@@ -17,12 +17,15 @@ namespace Pal.Game;
 public partial class Main
 {
     // Presentation cursors are owned by the request. ACK replay cannot replay an earlier event.
-    private sealed class BattlePresentationCursor(ScriptUpdateClock updateClock, ScreenScriptFacts screen, IndexedCanvas64K canvas)
+    private sealed class BattlePresentationCursor(Guid requestId, ScriptUpdateClock updateClock, ScreenScriptFacts screen, IndexedCanvas64K canvas)
     {
+        public BattlePresentedAudio PresentedAudio { get; } = new(requestId);
         public ScriptUpdateClock Updates { get; } = updateClock;
         public int EventSequence;
         public int PauseSequence;
         public int ActionSequence;
+        public int PreviewSequence;
+        public bool CancelAutoAttack;
         public ClassicBattleView? ActionBefore;
         public ClassicBattleView? PresentedCombat;
         public bool VictoryMusic;
@@ -338,8 +341,20 @@ public partial class Main
         return true;
     }
     private ClassicBattleView WorldBattleCombat => worldBattleCursor?.PresentedCombat ?? worldBattleRequest!.Session.Current;
+    private static BattleEvent? NextBattleAction(BattleSession session, BattlePresentationCursor cursor)
+    {
+        var action = session.Events.FirstOrDefault(item => item.Kind == "action" && item.Sequence > cursor.ActionSequence);
+        if (action is not null || cursor.ActionBefore is null || cursor.PreviewSequence != 0
+            || session.PendingPause is not { Category: BattlePauseCategory.Display } pause) return action;
+        // Ordinary displays carry Current. A poison display can also supply a frozen
+        // strike from this execution, before its canonical action is available.
+        var display = session.Events.Last();
+        return display.Pause?.Sequence == pause.Sequence && !ReferenceEquals(display.Combat, session.Current)
+            ? display : null;
+    }
+
     private static bool HasBattleAction(TriggerBattleRequest request, BattlePresentationCursor cursor) =>
-        request.Session.Events.Any(item => item.Kind == "action" && item.Sequence > cursor.ActionSequence);
+        NextBattleAction(request.Session, cursor) is not null;
     private static bool ResolveBattleAction(TriggerBattleRequest request, BattlePresentationCursor cursor,
         out ClassicBattleView before, out ClassicBattleView previousAction)
     {
@@ -350,7 +365,7 @@ public partial class Main
             cursor.ActionBefore ??= request.Session.Current;
             if (!request.Session.Advance()) return false;
         }
-        var action = request.Session.Events.FirstOrDefault(item => item.Kind == "action" && item.Sequence > cursor.ActionSequence);
+        var action = NextBattleAction(request.Session, cursor);
         if (action is null) return false;
         // ACK replaces the graph. Compare action identities only within this current graph;
         // a passed queue slot retains the preceding strike, including across hook receipts.
@@ -359,19 +374,38 @@ public partial class Main
             ?? request.Session.Events[0].Combat;
         before = cursor.ActionBefore ?? before;
         cursor.ActionBefore = null;
-        cursor.ActionSequence = action.Sequence;
+        if (action.Kind == "action") cursor.ActionSequence = action.Sequence;
+        else cursor.PreviewSequence = action.Sequence;
         cursor.PresentedCombat = action.Combat;
         return true;
     }
 
     private void ConsumeBattleEvents(TriggerBattleRequest request, BattlePresentationCursor cursor, AudioStateMachine? audio)
     {
-        foreach (var item in request.Session.Events.Where(item => item.Sequence > cursor.EventSequence))
+        var session = request.Session;
+        if (cursor.CancelAutoAttack && (session.PendingPause is null or { Category: BattlePauseCategory.RoundBoundary }))
         {
+            cursor.CancelAutoAttack = false;
+            if (session.Result is null && session.Settlement is null && session.Current.AutoBattle)
+                session.DisableAutoBattle();
+        }
+        foreach (var item in session.Events.Where(item => item.Sequence > cursor.EventSequence))
+        {
+            // The same Advance can pause repeatedly. Its first subsequent action
+            // closes the preview even when intervening receipts rebuilt the graph.
+            if (cursor.PreviewSequence != 0 && item.Sequence > cursor.PreviewSequence && item.Kind == "action")
+            {
+                cursor.ActionSequence = item.Sequence;
+                cursor.PreviewSequence = 0;
+            }
             foreach (var sound in item.Sounds)
                 if (sound.SoundId > 0 || sound.Kind == BattleSfxKind.EnemiesCleared)
                     audio?.PlaySound(sound.SoundId, AudioSoundSource.Battle, sound.Kind.ToString());
-            if (item.Script?.Audio is { } intent) audio?.PresentScript(intent);
+            if (item.Script?.Audio is { } intent && audio is not null)
+            {
+                audio.PresentScript(intent);
+                cursor.PresentedAudio.RecordPresented(item);
+            }
             if (item.Script?.Visual is { } visual) ConsumeBattleVisual(cursor, visual);
             cursor.EventSequence = item.Sequence;
         }
@@ -486,6 +520,7 @@ public partial class Main
         ConsumeBattleEvents(request, cursor, audio);
         while (session.PendingPause is { } pause)
         {
+            if (HasBattleAction(request, cursor)) return false;
             if (EnterBattleRoundBoundary(request, cursor)) return true;
             // These boundaries start the private script only after feedback/settlement finishes.
             if (pause.Category is BattlePauseCategory.RoleHook or BattlePauseCategory.BattleEnd)

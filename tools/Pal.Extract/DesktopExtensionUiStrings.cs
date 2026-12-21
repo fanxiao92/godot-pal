@@ -45,6 +45,24 @@ public static class DesktopExtensionUiStrings
             new("system.return_to_title", "desktop-system-menu", zh.ReturnToTitleLabel, en.ReturnToTitleLabel),
             new("system.quit_game", "desktop-system-menu", zh.QuitGameLabel, en.QuitGameLabel),
 
+            // NativeCampaignData supplies these defaults when a campaign omits the corresponding
+            // words. PalMenuView validates all entry labels even on the status and inventory pages.
+            new("menu.status", "desktop-menu", "状态", "STATUS"),
+            new("menu.equipment", "desktop-menu", "装备", "EQUIP"),
+            new("menu.items", "desktop-menu", "物品", "ITEM"),
+            new("menu.magic", "desktop-menu", "仙术", "MAGIC"),
+            new("menu.system", "desktop-menu", "系统", "SYSTEM"),
+            new("menu.cash", "desktop-menu", "金钱", "CASH"),
+            new("status.level", "desktop-status", "等级", "LV"),
+            new("status.hp", "desktop-status", "体力", "HP"),
+            new("status.mp", "desktop-status", "真气", "MP"),
+            new("status.experience", "desktop-status", "经验", "EXP"),
+            new("status.attack", "desktop-status", "武术", "ATK"),
+            new("status.magic_power", "desktop-status", "灵力", "MAG"),
+            new("status.defense", "desktop-status", "防御", "DEF"),
+            new("status.dexterity", "desktop-status", "身法", "DEX"),
+            new("status.flee_rate", "desktop-status", "吉运", "FLEE"),
+
             // Desktop title/save status indicators
             new("title.slot_prefix", "desktop-title-status", "进度", "SLOT"),
             new("title.slot_occupied", "desktop-title-status", "有存档", "SAVED"),

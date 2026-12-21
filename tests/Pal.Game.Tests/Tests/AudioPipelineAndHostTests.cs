@@ -13,10 +13,13 @@ using Godot;
 using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.State;
+using Pal.Extract;
 using Pal.Game.Audio;
 using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
+using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -31,6 +34,96 @@ namespace Pal.Game.Tests;
 [TestCategory("Audio")]
 public class AudioPipelineAndHostTests
 {
+    [TestCase("unlisted", Timeout = 25000)]
+    [TestCase("cold", Timeout = 25000)]
+    [TestCase("cached", Timeout = 25000)]
+    [TestCase("missing", Timeout = 25000)]
+    [TestCase("wrong id", Timeout = 25000)]
+    public async Task World_switch_reads_registered_Rix_on_demand_and_releases_the_failed_host(string scenario)
+    {
+        var builder = SyntheticCampaignFixture.Create().WithEventObject1Trigger(1).WithCommandsJson("""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setMusic","musicId":1,"mode":0,"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"advance","next":"L0003","source":{"index":2,"opcode":1,"operands":[0,0,0]}},
+              {"label":"L0003","op":"setMusic","musicId":7,"mode":0,"next":"L0004","source":{"index":3,"opcode":67,"operands":[7,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """);
+        bool listed = scenario != "unlisted";
+        if (listed) builder.WithBgmTracks(7);
+        using var fixture = builder.Build();
+        string saves = $"user://world-switch-track-{Guid.NewGuid():N}";
+        var config = fixture.CreateConfiguration("en", saves, battleSeed: 0, settingsPath: $"{saves}/settings.json");
+        try
+        {
+            string uri = $"{fixture.RootUri}/Audio/Bgm/bgm_0007.res";
+            using (var host = new WorldBoundaryHost(config))
+            {
+                await StartFirstTrack(host);
+                var main = host.Main;
+                var scene = main.ActiveScene!;
+                var audio = main.AudioHost!;
+                var player = audio.BgmPlayer;
+                var manifest = audio.Manifest!;
+                AssertThat(manifest.HasBgm(7)).IsEqual(listed);
+                AssertThat(manifest.CachedBgmCount).IsEqual(1);
+                if (scenario == "cached") AssertThat(manifest.LoadBgmRixTrack(7)!.TrackId).IsEqual(7);
+                if (scenario is "missing" or "cached") File.Delete(ProjectSettings.GlobalizePath(uri));
+                if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(8), uri)).IsEqual(Error.Ok);
+
+                host.Tap(Key.Enter);
+                await host.WaitFor(() => main.Failure is not null || main.AudioSnapshot?.CurrentBgmId == 7, "second search switches music");
+                if (scenario is not ("missing" or "wrong id"))
+                {
+                    host.AssertHealthy();
+                    var snapshot = main.AudioSnapshot!;
+                    AssertThat(snapshot.BgmStreamLoaded).IsEqual(listed);
+                    AssertThat(snapshot.BgmUsesRixSynth).IsEqual(listed);
+                    if (listed) AssertThat(snapshot.BgmStreamUri).IsEqual(uri);
+                    else AssertThat(snapshot.BgmStreamUri).IsNull();
+                    AssertThat(manifest.CachedBgmCount).IsEqual(listed ? 2 : 1);
+                    await host.AwaitUpdates(1);
+                    return;
+                }
+
+                AssertThat(main.Failure!).Contains("Exploration update failed: " + uri);
+                AssertThat(main.Failure!).Contains(scenario == "missing" ? "missing native BGM" : "TrackId mismatch (8 != 7)");
+                AssertThat(manifest.CachedBgmCount).IsEqual(1);
+                AssertThat(main.WorldLoadFailureTerminal).IsFalse();
+                AssertThat(main.ProcessMode).IsEqual(Node.ProcessModeEnum.Disabled);
+                AssertThat(main.ActiveScene).IsNull();
+                AssertThat(scene.IsDisposed).IsTrue();
+                AssertThat(main.WorldRenderPlan).IsNull();
+                AssertThat(main.AudioHost).IsNull();
+                AssertThat(GodotObject.IsInstanceValid(audio)).IsFalse();
+                AssertThat(GodotObject.IsInstanceValid(player)).IsFalse();
+            }
+
+            AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(7), uri)).IsEqual(Error.Ok);
+            using var restarted = new WorldBoundaryHost(config);
+            await StartFirstTrack(restarted);
+            restarted.Tap(Key.Enter);
+            await restarted.WaitFor(() => restarted.Main.AudioSnapshot?.BgmStreamUri == uri, "fresh host plays repaired track");
+            AssertThat(restarted.Main.AudioSnapshot!.BgmUsesRixSynth).IsTrue();
+            restarted.AssertHealthy();
+        }
+        finally
+        {
+            string path = ProjectSettings.GlobalizePath(saves);
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+
+        static async Task StartFirstTrack(WorldBoundaryHost host)
+        {
+            await host.AwaitUpdates(1);
+            host.Tap(Key.Enter);
+            await host.WaitFor(() => host.Main.AudioSnapshot?.CurrentBgmId == 1 && !host.Main.Dynamic!.BlocksSceneUpdates,
+                "first search starts music and returns to exploration");
+            AssertThat(host.Main.AudioSnapshot!.BgmStreamUri).EndsWith("/bgm_0001.res");
+        }
+    }
+
     [TestCase(Timeout = 15000)]
     public void PrepareAudio_and_NativeAudioManifest_roundtrip_preserves_pcm_and_seamless_loop_bounds()
     {
@@ -85,7 +178,7 @@ public class AudioPipelineAndHostTests
             Directory.CreateDirectory(Path.Combine(input, "bgm"));
             Directory.CreateDirectory(Path.Combine(input, "sfx"));
 
-            byte[] rixBytes = BuildSyntheticRix();
+            byte[] rixBytes = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, 112, 0x8000); // Eight updates per loop.
             byte[] sfxWav = EncodeMono16Wav(22050, 1102, 880.0);
             File.WriteAllBytes(Path.Combine(input, "bgm", "bgm_0005.rix"), rixBytes);
             File.WriteAllBytes(Path.Combine(input, "sfx", "sfx_0045.wav"), sfxWav);
@@ -175,11 +268,347 @@ public class AudioPipelineAndHostTests
         }
     }
 
-    private static byte[] BuildSyntheticRix()
+    [TestCase(Timeout = 15000)]
+    public async Task PalAudioHost_waits_at_511_free_frames_then_submits_the_next_512_before_underrun()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(data.ObjectVariant).IsEqual("win95");
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        string uri = manifest.BgmTracksById[1].StreamUri;
+        var track = ResourceLoader.Load<PalRixTrack>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(track.SourceSha256).IsEqual(data.SourceSha256);
+        AssertThat(track.SampleRate).IsEqual(49716);
+        // 46 silent updates, then one audible update: 32660 + 710 frames.
+        track.RixBytes = BuildSyntheticRix(644, 0x9000, 0xB07F, 0xC03C, 14, 0x8000);
+        AssertThat(ResourceSaver.Save(track, uri)).IsEqual(Error.Ok);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        state.ApplySetMusic(1, 1);
+
+        // Advance the actual generator explicitly, without racing the Dummy mixer.
+        AudioServer.Lock();
+        try
+        {
+            host.Sync(0.0);
+            var playback = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            var generator = (AudioStreamGenerator)host.BgmPlayer.Stream;
+            AssertThat(generator.MixRate).IsEqual(49716f);
+            float scale = AudioServer.GetMixRate() / generator.MixRate;
+            // Initial fill is 63 complete chunks (32256 frames). No further chunk fits.
+            AssertThat(playback.GetFramesAvailable()).IsEqual(511);
+            int skips = playback.GetSkips();
+            host.Sync(0.0);
+            AssertThat(playback.GetFramesAvailable()).IsEqual(511);
+            Vector2[] lead = playback.MixAudio(scale, 2048);
+            AssertThat(lead.Length).IsEqual(2048);
+            AssertThat(lead.All(frame => frame == Vector2.Zero)).IsTrue();
+            AssertThat(playback.PushBuffer(new Vector2[playback.GetFramesAvailable() - 512])).IsTrue();
+            AssertThat(playback.GetFramesAvailable()).IsEqual(512);
+            host.Sync(0.0);
+            AssertThat(playback.GetFramesAvailable()).IsEqual(0);
+            AssertThat(playback.GetSkips()).IsEqual(skips);
+            AssertThat(host.GetSnapshot().BgmPlayerPlaying).IsTrue();
+
+            // The accepted block crosses note-on. Only a separate over-read causes skips.
+            Vector2[] mixed = playback.MixAudio(scale, 65536);
+            AssertThat(mixed.Any(frame => frame.X != 0 && frame.X == frame.Y)).IsTrue();
+            AssertThat(playback.GetSkips() > skips).IsTrue();
+            int available = playback.GetFramesAvailable();
+            host.Sync(0.0);
+            // 602 source frames remain: one full block and one padded final block.
+            AssertThat(available - playback.GetFramesAvailable()).IsEqual(1024);
+
+            state.ApplySetMusic(2, 0);
+            host.Sync(0.0);
+            AssertThat(host.GetSnapshot().CurrentBgmId).IsEqual(2);
+            AssertThat(host.GetSnapshot().BgmLoop).IsTrue();
+            var loop = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            AssertThat(loop.GetInstanceId() != playback.GetInstanceId()).IsTrue();
+            AssertThat(loop.GetFramesAvailable()).IsEqual(511);
+        }
+        finally
+        {
+            AudioServer.Unlock();
+        }
+    }
+
+    [TestCase(false, Timeout = 15000)]
+    [TestCase(true, Timeout = 15000)]
+    public async Task PalAudioHost_drains_the_last_Rix_block_before_completing_a_one_shot(bool loop)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        SetRixPhrase(manifest, 56);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        state.ApplySetMusic(1, loop ? 0 : 1);
+        AudioServer.Lock();
+        try
+        {
+            host.Sync(0);
+            AssertThat(host.BgmPlayer.Playing).IsTrue();
+            var playback = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            float scale = AudioServer.GetMixRate() / ((AudioStreamGenerator)host.BgmPlayer.Stream).MixRate;
+            // 4 updates at 49716 Hz: 2840 source frames, padded to six chunks.
+            AssertThat(playback.GetFramesAvailable()).IsEqual(loop ? 511 : 32767 - 3072);
+            var first = playback.MixAudio(scale, 512);
+            AssertThat(first.Any(frame => frame.X != 0)).IsTrue();
+            int partial = playback.GetFramesAvailable();
+            AssertThat(partial).IsBetween(32767 - (loop ? 32256 : 3072) + 1, 32766);
+            host.Sync(0);
+            AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(playback.GetInstanceId());
+            if (!loop) AssertThat(playback.GetFramesAvailable()).IsEqual(partial);
+            var tail = playback.MixAudio(scale, 4096);
+            AssertThat(tail.Skip(1536).Any(frame => frame.X != 0)).IsTrue();
+            if (!loop) AssertThat(playback.GetFramesAvailable()).IsEqual(32767);
+            AssertThat(state.MusicId).IsEqual(1);
+            host.Sync(0);
+            AssertThat(state.MusicId).IsEqual(loop ? 1 : 0);
+            AssertThat(host.BgmPlayer.Playing).IsEqual(loop);
+            host.Sync(0);
+            AssertThat(host.GetSnapshot().BgmStreamLoaded).IsEqual(loop);
+            AssertThat(host.GetSnapshot().PersistedMusicId).IsEqual(1);
+        }
+        finally { AudioServer.Unlock(); }
+    }
+
+    [TestCase(0, Timeout = 15000)]
+    [TestCase(1, Timeout = 15000)]
+    [TestCase(14, Timeout = 15000)]
+    public async Task PalAudioHost_stops_a_loop_that_cannot_produce_another_Rix_update(int delay)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        SetRixPhrase(manifest, (ushort)delay);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        AudioServer.Lock();
+        try
+        {
+            state.ApplySetMusic(1, 0);
+            host.Sync(0);
+            var playback = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            // Zero duration, one update then signed carry absorbs a pass, or a live loop.
+            int queued = delay switch { 0 => 512, 1 => 1024, _ => 32256 };
+            AssertThat(playback.GetFramesAvailable()).IsEqual(32767 - queued);
+            var mixed = playback.MixAudio(1, 65536);
+            AssertThat(mixed.Any(frame => frame.X != 0)).IsEqual(delay != 0);
+            host.Sync(0);
+            host.Sync(0);
+            var snapshot = host.GetSnapshot();
+            AssertThat(snapshot.CurrentBgmId).IsEqual(delay == 14 ? 1 : 0);
+            AssertThat(snapshot.PersistedMusicId).IsEqual(1);
+            AssertThat(snapshot.BgmPlayerPlaying).IsEqual(delay == 14);
+            AssertThat(playback.GetFramesAvailable()).IsEqual(delay == 14 ? 511 : 32767);
+        }
+        finally { AudioServer.Unlock(); }
+    }
+
+    [TestCase(1, Timeout = 15000)]
+    [TestCase(14, Timeout = 15000)]
+    public async Task PalAudioHost_keeps_the_outgoing_loop_clock_when_a_zero_second_request_replaces_the_target(int delay)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        SetRixPhrase(manifest, (ushort)delay);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        AudioServer.Lock();
+        try
+        {
+            state.ApplySetMusic(1, 0);
+            host.Sync(0);
+            var old = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            state.ApplySetMusic(2, 3);
+            host.Sync(0.5);
+            state.ApplySetMusic(3, 0);
+            old.MixAudio(1, 65536);
+            AssertThat(old.GetFramesAvailable()).IsEqual(32767);
+            host.Sync(0.25);
+            AssertThat(state.PendingMusicId).IsEqual(3);
+            AssertThat(state.CurrentGain).IsEqual(0.5);
+            AssertThat(state.FadePhase).IsEqual(AudioFadePhase.FadingOut);
+            AssertThat(old.GetFramesAvailable()).IsEqual(delay == 14 ? 511 : 32767);
+            AssertThat(host.BgmPlayer.Playing).IsEqual(delay == 14);
+            host.Sync(0);
+            AssertThat(host.BgmPlayer.Playing).IsEqual(delay == 14);
+            AssertThat(state.MusicId).IsEqual(1);
+            AssertThat(state.PendingMusicId).IsEqual(3);
+            AssertThat(state.CurrentGain).IsEqual(0.5);
+            host.Sync(0.75);
+            AssertThat(state.MusicId).IsEqual(3);
+            AssertThat(state.PendingMusicId).IsNull();
+            AssertThat(state.CurrentGain).IsEqual(1.0);
+            AssertThat(host.GetSnapshot().BgmStreamUri).EndsWith("/bgm_0003.res");
+            var next = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            AssertThat(next.GetInstanceId()).IsNotEqual(old.GetInstanceId());
+            AssertThat(next.GetFramesAvailable()).IsEqual(511);
+            host.Sync(0);
+            AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(next.GetInstanceId());
+            AssertThat(manifest.CachedBgmCount).IsEqual(2);
+        }
+        finally { AudioServer.Unlock(); }
+    }
+
+    [TestCase("loop", Timeout = 15000)]
+    [TestCase("switch", Timeout = 15000)]
+    [TestCase("stop", Timeout = 15000)]
+    [TestCase("rebind", Timeout = 15000)]
+    [TestCase("fade", Timeout = 15000)]
+    public async Task PalAudioHost_hands_off_a_buffered_Rix_one_shot_without_replaying_its_tail(string action)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        SetRixPhrase(manifest, 56);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        AudioServer.Lock();
+        try
+        {
+            state.ApplySetMusic(1, 1);
+            host.Sync(0);
+            var old = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            AssertThat(old.GetFramesAvailable()).IsEqual(32767 - 3072);
+            switch (action)
+            {
+                case "loop": state.ApplySetMusic(1, 0); break;
+                case "switch": state.ApplySetMusic(2, 0); break;
+                case "stop": state.PlayMusic(0, false, 0); break;
+                case "rebind":
+                    state = new AudioStateMachine();
+                    state.ApplySetMusic(2, 0);
+                    host.Bind(state, manifest);
+                    break;
+                case "fade": state.ApplySetMusic(2, 3); break;
+            }
+            host.Sync(0);
+            if (action == "stop")
+            {
+                AssertThat(host.BgmPlayer.Playing).IsFalse();
+                AssertThat(host.BgmPlayer.Stream).IsNull();
+                AssertThat(state.MusicId).IsEqual(0);
+                return;
+            }
+            if (action == "loop")
+            {
+                AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(old.GetInstanceId());
+                AssertThat(old.GetFramesAvailable()).IsEqual(511);
+                var mixed = old.MixAudio(1, 8192);
+                AssertThat(mixed.Skip(4096).Any(frame => frame.X != 0)).IsTrue();
+                state.ApplySetMusic(1, 1);
+                host.Sync(0);
+                AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(old.GetInstanceId());
+                old.MixAudio(1, 65536);
+                host.Sync(0);
+                AssertThat(state.MusicId).IsEqual(0);
+                return;
+            }
+            if (action == "fade")
+            {
+                AssertThat(state.PendingMusicId).IsEqual(2);
+                AssertThat(old.GetFramesAvailable()).IsEqual(32767 - 3072);
+                old.MixAudio(1, 8192);
+                host.Sync(0.25);
+                AssertThat(state.FadePhase).IsEqual(AudioFadePhase.FadingIn);
+                AssertThat(state.PendingMusicId).IsNull();
+                AssertThat(state.MusicId).IsEqual(2);
+            }
+            host.Sync(0);
+            var next = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            AssertThat(next.GetInstanceId()).IsNotEqual(old.GetInstanceId());
+            AssertThat(next.GetFramesAvailable()).IsEqual(511);
+            AssertThat(host.GetSnapshot().BgmStreamUri).EndsWith("/bgm_0002.res");
+            host.Sync(0);
+            AssertThat(state.MusicId).IsEqual(2);
+            AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(next.GetInstanceId());
+        }
+        finally { AudioServer.Unlock(); }
+    }
+
+    [TestCase(0, Timeout = 15000)]
+    [TestCase(1, Timeout = 15000)]
+    [TestCase(14, Timeout = 15000)]
+    public async Task PalAudioHost_does_not_restart_a_drained_CD_Rix_or_treat_it_as_a_failed_request(int delay)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithBgmTracks(10004, 22).Build();
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        SetRixPhrase(manifest, (ushort)delay, 10004);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        AudioServer.Lock();
+        try
+        {
+            state.ApplySetMusic(1, 0);
+            host.Sync(0);
+            state.ApplyPlayCdMusic(4, 22);
+            host.Sync(0);
+            AssertThat(state.CdTrack).IsEqual(4);
+            AssertThat(state.MusicId).IsEqual(0);
+            AssertThat(host.GetSnapshot().BgmStreamUri).EndsWith("/bgm_10004.res");
+            var cd = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            AssertThat(cd.GetFramesAvailable()).IsEqual(delay switch { 0 => 32255, 1 => 31743, _ => 511 });
+            state.ApplyPlayCdMusic(-2, 22);
+            host.Sync(0);
+            AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(cd.GetInstanceId());
+            cd.MixAudio(1, 65536);
+            host.Sync(0);
+            host.Sync(0);
+            AssertThat(state.CdTrack == 4).IsEqual(delay == 14);
+            AssertThat(state.IsPlaying).IsEqual(delay == 14);
+            AssertThat(host.BgmPlayer.Playing).IsEqual(delay == 14);
+            AssertThat(cd.GetFramesAvailable()).IsEqual(delay == 14 ? 511 : 32767);
+            AssertThat(state.CdAvailable).IsTrue();
+            AssertThat(state.MusicId).IsEqual(0);
+            AssertThat(host.GetSnapshot().PersistedMusicId).IsEqual(22);
+            AssertThat(host.GetSnapshot().PersistedMusicMode).IsEqual(0);
+            AssertThat(manifest.CachedBgmCount).IsEqual(2);
+            state.ApplyPlayCdMusic(4, 22);
+            host.Sync(0);
+            AssertThat(state.CdTrack).IsEqual(4);
+            if (delay != 14) AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsNotEqual(cd.GetInstanceId());
+            state.ApplyPlayCdMusic(5, 22);
+            host.Sync(0);
+            AssertThat(state.CdTrack).IsNull();
+            AssertThat(state.MusicId).IsEqual(22);
+            AssertThat(state.Loop).IsTrue();
+            AssertThat(host.GetSnapshot().BgmStreamUri).EndsWith("/bgm_0022.res");
+            AssertThat(((AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback()).GetFramesAvailable()).IsEqual(511);
+        }
+        finally { AudioServer.Unlock(); }
+    }
+
+    private static void SetRixPhrase(NativeAudioManifest manifest, ushort delay, int id = 1)
+    {
+        string uri = manifest.BgmTracksById[id].StreamUri;
+        var track = ResourceLoader.Load<PalRixTrack>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(track.SampleRate).IsEqual(49716);
+        track.RixBytes = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, delay, 0x8000);
+        AssertThat(ResourceSaver.Save(track, uri)).IsEqual(Error.Ok);
+    }
+
+    private static byte[] BuildSyntheticRix(params ushort[] patternWords)
     {
         const int insOffset = 0x10;
         const int insSize = 64;
-        ushort[] patternWords = [0x9000, 0xB07F, 0xC03C, 0x0008, 0x8000];
         int patternOffset = insOffset + insSize;
         byte[] data = new byte[patternOffset + patternWords.Length * 2];
         data[0] = 0xAA;
@@ -291,6 +720,47 @@ public class AudioPipelineAndHostTests
         AssertThat(wav.LoopMode).IsEqual(AudioStreamWav.LoopModeEnum.Forward);
         AssertThat(wav.LoopBegin).IsEqual(22050);
         AssertThat(wav.LoopEnd).IsEqual(44100);
+    }
+
+    [TestCase("unchanged", Timeout = 15000)]
+    [TestCase("same", Timeout = 15000)]
+    [TestCase("different", Timeout = 15000)]
+    [TestCase("set", Timeout = 15000)]
+    [TestCase("stopped", Timeout = 15000)]
+    public async Task PalAudioHost_keeps_the_last_playing_voice_across_same_manifest_Bind(string scenario)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost(sfxPoolSize: 2);
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        AudioServer.Lock();
+        try
+        {
+            state.PlaySound(45);
+            host.Sync(0);
+            var first = host.SfxPlayers[0];
+            ulong playback = first.GetStreamPlayback().GetInstanceId();
+            if (scenario == "stopped") first.Stop();
+            if (scenario == "set") host.SetManifest(manifest);
+            else if (scenario != "unchanged")
+            {
+                state = new AudioStateMachine();
+                host.Bind(state, scenario == "different" ? NativeAudioManifest.Load(fixture.AudioManifestUri) : manifest);
+            }
+            state.PlaySound(45);
+            host.Sync(0);
+            bool duplicate = scenario is "unchanged" or "same";
+            var snapshot = host.GetSnapshot();
+            AssertThat(snapshot.TotalSfxDispatched).IsEqual(duplicate ? 1L : 2L);
+            AssertThat(snapshot.ActiveSfxVoiceCount).IsEqual(duplicate || scenario == "stopped" ? 1 : 2);
+            if (scenario != "stopped") AssertThat(first.GetStreamPlayback().GetInstanceId()).IsEqual(playback);
+            AssertThat(host.SfxPlayers[1].Playing).IsEqual(!duplicate);
+            if (!duplicate) AssertThat(host.SfxPlayers[1].GetStreamPlayback().GetInstanceId()).IsNotEqual(playback);
+        }
+        finally { AudioServer.Unlock(); }
     }
 
     [TestCase(Timeout = 15000)]
@@ -407,6 +877,101 @@ public class AudioPipelineAndHostTests
         AssertThat(sSfx.RecentSfxEvents[1].Tag).IsEqual("BattleUiReady");
         AssertThat(sSfx.RecentSfxEvents[1].PoolSlot).IsNotEqual(sSfx.RecentSfxEvents[0].PoolSlot);
         AssertThat(sSfx.RecentSfxEvents[2].PoolSlot).IsNotEqual(sSfx.RecentSfxEvents[1].PoolSlot);
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task World_entry_submits_exported_rix_and_mono_pcm_on_the_first_audio_update()
+    {
+        // PrepareAudio requires a fresh output under res://Assets; use the audio world's isolated root.
+        using var world = new AudioWorldFixture(1, 5, BuildFiveAudioOpcodesCommands());
+        using var staging = new ExportAudioStagingScope();
+        byte[] rix = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, 112, 0x8000);
+        byte[] wav = EncodeMono16Wav(22050, 22050, 880.0);
+        WriteSingleTrackArchive(Path.Combine(staging.ArchivesDir, "MUS.MKF"), 5, rix);
+        WriteSingleTrackArchive(Path.Combine(staging.ArchivesDir, "Sounds.mkf"), 45, wav);
+        var all = new AudioIdSelection(AudioSelectionMode.All, []);
+        AudioExporter.Export(staging.ArchivesDir, staging.ExportDir, all, all);
+        string output = ProjectSettings.GlobalizePath(world.AssetRootUri + "/Audio");
+        Directory.Delete(output, recursive: true); // Remove only the fixture's default synthetic audio.
+        var prepared = PrepareAudio.Prepare(staging.ExportDir, output);
+
+        var config = GameSceneConfiguration.Create(world.AssetRootUri, titleMenu: false, language: "en",
+            saveDirectory: staging.SavesUri, settingsPath: staging.SavesUri + "/settings.json", battleSeed: 19);
+        AssertThat(prepared.ManifestUri).IsEqual(config.AudioManifest);
+        using var worldHost = new MultiSceneWorldHostTests.WorldHost(config);
+        PalAudioHostSnapshot? first = null;
+        int freeFrames = int.MaxValue;
+        await worldHost.Wait(() =>
+        {
+            // The independent setBattleMusic command marks the entry script, not playback success.
+            if (first is not null) return true;
+            if (worldHost.Main.AudioSnapshot is not { BattleMusicId: 11 } snapshot) return false;
+            first = snapshot;
+            if (snapshot.BgmPlayerPlaying && worldHost.Main.AudioHost!.BgmPlayer.GetStreamPlayback() is AudioStreamGeneratorPlayback playback)
+                freeFrames = playback.GetFramesAvailable();
+            return true;
+        });
+        worldHost.AssertHealthy();
+        var audio = worldHost.Main.AudioHost!;
+        AssertThat(first!.CurrentBgmId).IsEqual(5);
+        AssertThat(first.BgmStreamUri).IsEqual(world.AssetRootUri + "/Audio/Bgm/bgm_0005.res");
+        AssertThat(first.BgmUsesRixSynth).IsTrue();
+        AssertThat(first.BgmPlayerPlaying).IsTrue();
+        var generator = (AudioStreamGenerator)audio.BgmPlayer.Stream;
+        var empty = (AudioStreamGeneratorPlayback)generator.InstantiatePlayback();
+        AssertThat(freeFrames).IsLess(empty.GetFramesAvailable());
+        AssertThat(first.TotalSfxDispatched).IsEqual(1L);
+        AssertThat(first.ActiveSfxVoiceCount).IsEqual(1);
+        var sound = first.RecentSfxEvents.Single();
+        AssertThat(sound.SoundId).IsEqual(45);
+        AssertThat(sound.StreamUri).IsEqual(world.AssetRootUri + "/Audio/Sfx/sfx_0045.res");
+        var stream = (AudioStreamWav)audio.SfxPlayers[sound.PoolSlot].Stream;
+        AssertThat(stream.Stereo).IsFalse();
+        AssertThat(stream.Data.AsSpan().SequenceEqual(wav.AsSpan(44))).IsTrue();
+    }
+
+    private sealed class ExportAudioStagingScope : IDisposable
+    {
+        private readonly string rootDir;
+        public string ArchivesDir { get; }
+        public string ExportDir { get; }
+        public string SavesUri { get; }
+
+        public ExportAudioStagingScope()
+        {
+            string id = Guid.NewGuid().ToString("N");
+            // Stage under tests/ (outside res:// == tests/Pal.Game.Tests) so PrepareAudio accepts it as an external input.
+            string projectRoot = Path.TrimEndingDirectorySeparator(ProjectSettings.GlobalizePath("res://"));
+            string testsDir = Directory.GetParent(projectRoot)?.FullName
+                ?? throw new InvalidOperationException($"Cannot resolve tests/ parent directory from '{projectRoot}'.");
+            rootDir = Path.Combine(testsDir, ".world-audio-staging-" + id);
+            ArchivesDir = Directory.CreateDirectory(Path.Combine(rootDir, "mkf")).FullName;
+            ExportDir = Path.Combine(rootDir, "export");
+            SavesUri = "user://world-audio-" + id;
+        }
+
+        public void Dispose()
+        {
+            var errors = new List<Exception>();
+            try { CleanUserDir(SavesUri); }
+            catch (Exception ex) { errors.Add(ex); }
+            try
+            {
+                if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true);
+            }
+            catch (Exception ex) { errors.Add(ex); }
+            if (errors.Count > 0)
+                throw new AggregateException($"Failed to clean up audio export staging '{rootDir}'.", errors);
+        }
+    }
+
+    private static void WriteSingleTrackArchive(string path, int id, byte[] payload)
+    {
+        using var writer = new BinaryWriter(File.Create(path));
+        int start = (id + 2) * sizeof(int);
+        for (int i = 0; i <= id; i++) writer.Write(start);
+        writer.Write(start + payload.Length);
+        writer.Write(payload);
     }
 
     [TestCase(Timeout = 30000)]

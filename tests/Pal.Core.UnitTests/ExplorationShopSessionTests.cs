@@ -296,6 +296,34 @@ public class ExplorationShopSessionTests
         Assert.Equal(ExplorationShopMode.Closed, lastShop.Mode);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(65535)]
+    public void BuyPreflightUsesTheAuthoredStoreIndex(int storeId)
+    {
+        var fixture = BuyFixture(storeId).Load();
+        var cash = new CashLiveState(300);
+        var bag = new InventoryLiveState([]);
+        var missing = Assert.Throws<InvalidDataException>(() => TriggerScriptSession.ValidateEntry(
+            fixture, Language(), ShopContent(), "shared", "npc", cashLiveState: cash, inventoryLiveState: bag));
+        Assert.Contains($"showBuyMenu store {storeId} is not authored", missing.Message);
+        var content = Content(shopObjects: ShopObjects(), stores: [new(storeId, [300])]);
+        Assert.Empty(TriggerScriptSession.ValidateEntry(fixture, Language(), content, "shared", "npc",
+            cashLiveState: cash, inventoryLiveState: bag).BattleTeamIds);
+    }
+
+    [Fact]
+    public void StoreIndicesAreUniqueWordsButItemIdsStayPositive()
+    {
+        foreach (int id in new[] { -1, 65536 })
+            Assert.Throws<InvalidDataException>(() => Content(shopObjects: ShopObjects(), stores: [new(id, [300])]));
+        Assert.Contains("$.stores[1]", Assert.Throws<InvalidDataException>(() => Content(
+            shopObjects: ShopObjects(), stores: [new(0, [300]), new(0, [199])])).Message);
+        Assert.Contains("items[0]", Assert.Throws<InvalidDataException>(() => Content(
+            shopObjects: ShopObjects(), stores: [new(0, [0])])).Message);
+    }
+
     [Fact]
     public void ShopContentValidationRejectsBrokenAuthoring()
     {

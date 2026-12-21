@@ -38,15 +38,16 @@ public sealed class ClassicBattleEquipmentSessionTests
         var session = new ClassicBattleSession(Definition(Content()), random, BattleEquipmentState.Initialize(Content()));
         session.SelectAttack(0, 0);
         session.SelectAttack(1, 0);
-        // First strike kills slot 0; the battle must not finish mid-action.
+        // 43 - 53 writes a WORD. The object remains until the whole action is checked.
         Assert.True(session.ResolveNextAction());
         Assert.Equal(ClassicBattlePhase.Resolving, session.Current.Phase);
         Assert.Null(session.Completion);
-        Assert.Equal(0, session.Current.Enemies[0].Hp);
+        Assert.Equal((65526, 7), (session.Current.Enemies[0].Hp, session.Current.Enemies[0].ObjectId));
+        Assert.Equal((0, 0), (session.ExperienceGained, session.CashGained));
+        Assert.DoesNotContain(session.PendingSfxEvents, e => e.Kind == BattleSfxKind.EnemyDeath);
         Assert.False(session.Current.LastAction!.SecondStrike);
         Assert.Equal(53, session.Current.LastAction.Damage);
-        // The second strike keeps the validated slot: it lands on the dead slot and cannot
-        // reduce HP below zero again (fight.c:3628 keeps sTarget through the t loop).
+        // The second strike keeps sTarget and leaves 65473 (SHORT -63), retiring slot 0.
         Assert.True(session.ResolveNextAction());
         var second = session.Current.LastAction!;
         Assert.True(second.SecondStrike);

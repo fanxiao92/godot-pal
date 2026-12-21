@@ -35,6 +35,7 @@ public partial class Main
 {
     private NativeWorldManifest? worldManifest;
     private ActiveSceneScope? worldActiveScene;
+    private Action? worldMapReloadHandler;
     private PalOffscreenCompositor? worldCompositor;
     private OriginalBattleRandom? worldRandom;
     private BattleEquipmentState? worldEquipment;
@@ -178,7 +179,16 @@ public partial class Main
             var palette = compositor.Palette.CopyActiveColors();
             var uiLut = new PalUiLutContext(compositor.Palette);
 
-            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null);
+            try
+            {
+                scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null);
+            }
+            catch (InvalidDataException error) when (manifest.ScenesById.TryGetValue(world.SceneId, out var scene))
+            {
+                throw new InvalidDataException(
+                    $"Initial scene={world.SceneId}, map={scene.MapId}: {error.Message}. " +
+                    $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate the packs.", error);
+            }
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
@@ -226,7 +236,7 @@ public partial class Main
             SaveContentIdentity = manifest.SaveContentIdentity;
             storySaveStorage = saveStorage;
             SelectedLanguage = selected.Language;
-            dynamicSession = session;
+            BindWorldSession(session);
             menu = worldMenu;
             lastAppliedMenuSettingsRevision = 0;
             worldConfirmDialogView = confirmView;
@@ -259,6 +269,7 @@ public partial class Main
         }
         catch
         {
+            UnbindWorldMapReload();
             UnbindWorldDialogueDisplay();
             ReleaseWorldCampaign();
             ReleaseWorldCutsceneAndTitle();
@@ -549,8 +560,14 @@ public partial class Main
         // 4. Advance Core session when menu is closed
         bool changed = false;
         bool restoredThisTick = false;
+        bool menuOpenPressed = false;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
+            // PAL_StartFrame: menu wins over search. Resolve both edges before a search
+            // can be latched for a later world tick, but check menu eligibility after it.
+            var action = pendingMenuInput.ConsumeNext();
+            menuOpenPressed = action == ExplorationMenuKey.Cancel;
+            if (action == ExplorationMenuKey.Confirm) dynamic.PressSearch();
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
@@ -596,12 +613,47 @@ public partial class Main
 
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
-        ApplyWorldMenuInput();
+        ApplyWorldMenuInput(menuOpenPressed);
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
         // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
         if (changed || visualReloaded)
             RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
+    }
+
+    private void BindWorldSession(DynamicEventSession session)
+    {
+        UnbindWorldMapReload();
+        dynamicSession = session;
+        var world = session.World;
+        var observed = world.PendingMapReload;
+        bool committing = false;
+
+        // 0099(FFFF) publishes before the next instruction or auto object reads terrain.
+        // Only a fresh request belongs to this notification: a battle result publishes its
+        // own batch while PendingBattle is still set, and must keep the normal host receipt.
+        void OnWorldChanged()
+        {
+            if (committing || dynamicSession != session || world.PendingMapReload is not { } reload
+                || ReferenceEquals(observed, reload)) return;
+            observed = reload;
+            if (ActiveWorldTriggerScript?.PendingBattle is not null || world.PendingSceneChange is not null
+                || reload.SceneId != world.SceneId || reload.SceneId != worldActiveScene?.SceneId) return;
+
+            committing = true;
+            try { TryCommitPendingWorldTransitions(); }
+            finally { committing = false; }
+        }
+
+        worldMapReloadHandler = OnWorldChanged;
+        world.WorldChanged += worldMapReloadHandler;
+    }
+
+    private void UnbindWorldMapReload()
+    {
+        if (dynamicSession is not null && worldMapReloadHandler is not null)
+            dynamicSession.World.WorldChanged -= worldMapReloadHandler;
+        worldMapReloadHandler = null;
     }
 
     private bool TryCommitPendingWorldTransitions()
@@ -636,6 +688,11 @@ public partial class Main
                 var previewRules = candidate.Rules.WithObjects(previewObjects);
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
                 ValidateIndexedPlanTextures(candidate, previewPlan);
+
+                // The session checks the live destination auto entries before committing. Keep
+                // the old scope until that check succeeds, just as for the texture preview.
+                if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
+                    throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
             }
             catch
             {
@@ -645,9 +702,6 @@ public partial class Main
 
             // Phase 2: atomic swap & deterministic unload of old ActiveSceneScope
             SwapActiveSceneScope(candidate);
-
-            if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
-                throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
 
             // A nested onEnter/touch script can park before the outer 0x0009 draws its first frame.
             worldSceneEntryWait = dynamic.Trigger?.PendingSceneWait is { } wait ? (wait, wait.FramesRemaining) : null;
@@ -1152,11 +1206,15 @@ public partial class Main
         var world = dynamicSession!.World;
         bool visualChanged = SyncWorldPlayerSprites(world);
 
-        // 0x0075 setParty: refresh exploration menu member list whenever party composition changes
-        if (world.PartyCompositionVersion != worldAppliedPartyCompositionVersion)
+        // A parked menu owns its request until the script returns, even across 0075.
+        // Keep the version outstanding so a new member can be bound after the receipt.
+        if (world.PartyCompositionVersion != worldAppliedPartyCompositionVersion && worldMenuScript is null)
         {
             worldAppliedPartyCompositionVersion = world.PartyCompositionVersion;
-            if (roleLiveState is not null && worldEquipment is not null && worldPoisons is not null && worldInventory is not null)
+            bool resumed = menu is { Mode: ExplorationMenuMode.ItemTargets or ExplorationMenuMode.MagicTargets
+                or ExplorationMenuMode.MagicCasters or ExplorationMenuMode.MagicList }
+                && world.PartyRoles.SequenceEqual(menu.Party.Select(member => member.RoleId));
+            if (!resumed && roleLiveState is not null && worldEquipment is not null && worldPoisons is not null && worldInventory is not null)
             {
                 FreeWorldMenuView();
                 menu = BuildWorldMenu(world.PartyRoles, roleLiveState, worldEquipment, worldPoisons, worldInventory);
@@ -1345,7 +1403,7 @@ public partial class Main
         && dynamicSession is { BlocksSceneUpdates: false, Trigger: null, PendingTrigger: null }
         && dynamicSession.World is { PendingSceneChange: null, PendingMapReload: null, EnteringScene: false };
 
-    private void ApplyWorldMenuInput()
+    private void ApplyWorldMenuInput(bool menuOpenPressed)
     {
         if (worldManifest is null || menu is null) return;
         try
@@ -1436,7 +1494,6 @@ public partial class Main
         catch (InvalidDataException error) { Fail($"World menu failed: {error.Message}"); }
         finally
         {
-            menuOpenPressed = false;
             pendingMenuInput.Clear();
         }
     }
@@ -1491,6 +1548,9 @@ public partial class Main
         catch (InvalidDataException) { return 0; }
     }
 
+    private int[] ReadWorldSlotSavedTimes() => Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
+        .Select(ReadSlotSavedTimes).ToArray();
+
     private string ResolveSlotLabel(int index)
     {
         const int firstSlotWord = 43; // ui.h LOADMENU_LABEL_SLOT_FIRST
@@ -1535,11 +1595,10 @@ public partial class Main
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
         uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
-        // Refresh on entry only: presenting the blinking cursor must not decode saves every frame.
+        // Refresh on entry and save confirmation, not on every cursor blink.
         if (menu.Mode == ExplorationMenuMode.SystemMenu)
         {
-            worldSlotSavedTimes ??= Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
-                .Select(ReadSlotSavedTimes).ToArray();
+            worldSlotSavedTimes ??= ReadWorldSlotSavedTimes();
             worldSlotLabels ??= Enumerable.Range(0, PlayerSaveContract.SaveSlotCount).Select(ResolveSlotLabel).ToArray();
         }
         else worldSlotSavedTimes = null;
@@ -1757,8 +1816,19 @@ public partial class Main
     {
         var gate = worldSaveGate!;
         var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu);
+        // uigame.c reads all five slots at confirmation, not just the loaded save.
+        worldSlotSavedTimes = ReadWorldSlotSavedTimes();
+        int highest = worldSlotSavedTimes.Max();
+        // Until WORD rollover is decided, a full slot must not block lower-count sessions.
+        int previous = highest == ushort.MaxValue ? worldSaveCount : highest;
+        if (previous == ushort.MaxValue)
+        {
+            menu!.CompleteSave(pending.Id, succeeded: false);
+            MainLog.WorldSaveRejected(logger, pending.Slot, "saved-times-overflow");
+            return;
+        }
         var outcome = gate.TryCapture(gate.CreateRequest(), activity, pending.Slot,
-            worldSaveCount + 1, worldManifest!.SaveContentIdentity);
+            previous + 1, worldManifest!.SaveContentIdentity);
         if (!outcome.Captured)
         {
             menu!.CompleteSave(pending.Id, succeeded: false);
@@ -1773,8 +1843,7 @@ public partial class Main
             return;
         }
         worldSaveCount = outcome.Save!.SavedTimes;
-        if (worldSlotSavedTimes is not null)
-            worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
+        worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
         CurrentRecoverySlot = pending.Slot;
         menu!.CompleteSave(pending.Id, succeeded: true);
         MainLog.WorldSaveCompleted(logger, pending.Slot, dynamicSession!.World.SceneId, worldSaveCount);
@@ -1840,6 +1909,8 @@ public partial class Main
         bool routeC = worldCompositor is not null;
         var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId);
         candidateScope.MapScene.Visible = false;
+        // Equipment replay can draw before a later item or auto-script validation rejects the load.
+        var candidateRandom = worldRandom!.Fork();
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
         StaticScenePlan restoredPlan;
@@ -1861,18 +1932,24 @@ public partial class Main
             var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
             TriggerScriptSession.UpdateAllEquipments(
                 manifest.Events, language, manifest.ObjectTable, roles.Roles, roles.Equipment,
-                roles.Inventory, roles.Poisons, worldCandidate.World, worldRandom);
+                roles.Inventory, roles.Poisons, worldCandidate.World, candidateRandom);
             newSession = CreateWorldDynamicSession(
-                worldCandidate.World, candidateScope.Rules, manifest, language, worldRandom,
+                worldCandidate.World, candidateScope.Rules, manifest, language, candidateRandom,
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
             ValidateIndexedPlanTextures(candidateScope, restoredPlan);
             newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons, roles.Inventory);
+            // Equipment replay may have selected a different track than the one in the save.
+            audioHost?.ValidateCandidateBgm(newSession.World.Audio);
         }
-        catch
+        catch (Exception error)
         {
+            candidateRandom.Dispose();
             candidateScope.Dispose();
+            // Equipment replay can change an object's pose after the initial restore plan passed.
+            if (error is MissingSceneObjectFrameException)
+                throw new InvalidDataException(error.Message, error);
             throw;
         }
 
@@ -1913,7 +1990,9 @@ public partial class Main
         worldSaveGate = new ExplorationSaveGate(roles.Roles, roles.Inventory, roles.Cash, newSession.World, ActiveLoggerFactory);
         worldSaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot;
-        dynamicSession = newSession;
+        worldRandom.Dispose();
+        worldRandom = candidateRandom;
+        BindWorldSession(newSession);
         audioHost?.Bind(newSession.World.Audio, audioHost.Manifest);
         menu = newMenu;
         lastAppliedMenuSettingsRevision = 0;
@@ -1927,7 +2006,6 @@ public partial class Main
         pendingWorldConfirmDecision = null;
         worldConfirmDialogView?.HideDialog();
         pendingWorldAnyKey = false;
-        menuOpenPressed = false;
         pendingMenuInput.Clear();
         ResetWorldCampaignSessionState();
         if (sceneChanged)
@@ -2041,6 +2119,7 @@ public partial class Main
 
     private void ReleaseWorld()
     {
+        UnbindWorldMapReload();
         if (worldRendererSubscribed)
         {
             RenderingServer.FramePostDraw -= StartWorldAfterSceneDraw;

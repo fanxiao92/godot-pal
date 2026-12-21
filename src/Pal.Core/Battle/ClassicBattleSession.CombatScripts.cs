@@ -76,9 +76,13 @@ public sealed partial class ClassicBattleSession
     {
         if (!IsValidEnemySlot(slot) || enemyHp[slot] == 0) return;
         enemyHp[slot] = Math.Max(0, enemyHp[slot] - Math.Max(0, damage));
-        if (enemyHp[slot] != 0) return;
+        if (enemyHp[slot] == 0) RetireDefeatedEnemy(slot, actorIndex);
+    }
 
+    private void RetireDefeatedEnemy(int slot, int actorIndex)
+    {
         // fight.c:748-757: retire the target, not its action identity or victory script.
+        enemyHp[slot] = 0;
         enemyObjectIds[slot] = 0;
         experienceGained += enemies[slot].Experience;
         cashGained += enemies[slot].Cash;
@@ -97,7 +101,7 @@ public sealed partial class ClassicBattleSession
     {
         int partyIndex = PartyIndexOfRole(roleId);
         if (partyIndex < 0) return false;
-        if (statField is not (17 or 18 or 19 or 20 or 21)) return false;
+        if (!BattleEquipmentState.SupportsStatBoost(statField)) return false;
         BoostRoleHookStat(partyIndex, statField, percent);
         return true;
     }
@@ -117,8 +121,7 @@ public sealed partial class ClassicBattleSession
     {
         if (isBossBattle) return false;
         EmitBattleSfx(BattleSfxKind.PlayerEscape, BattleSfxIds.Escape, actorIndex: movingPlayerIndex);
-        Finish(ClassicBattlePhase.Escaped);
-        Publish();
+        WriteScriptOutcome(ClassicBattlePhase.Escaped);
         return true;
     }
 
@@ -254,7 +257,7 @@ public sealed partial class ClassicBattleSession
             }
         }
 
-        magicSelections[partyIndex] = (magicObjectId, normalizedTarget, isDefensive);
+        magicSelections[partyIndex] = (magicObjectId, normalizedTarget, magicObj is null ? isDefensive : !magicObj.IsUsableToEnemy);
         CommitRoundWhenComplete();
         EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: normalizedTarget);
         Publish();
@@ -381,7 +384,7 @@ public sealed partial class ClassicBattleSession
         writeObjectScriptSlot?.Invoke(itemObjectId, 0, nextEntry);
     }
 
-    private bool TryExecutePlayerMagic(int actor, int magicObjectId, int targetSlot, bool isDefensive)
+    private bool TryExecutePlayerMagic(int actor, int magicObjectId, int targetSlot)
     {
         var caster = players[actor];
         MagicObjectInfo? magicObj = boundObjectTable?.GetMagic(magicObjectId);
@@ -389,7 +392,8 @@ public sealed partial class ClassicBattleSession
         BattleMagicRecord? magicRec = boundMagicTable is not null && boundMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
 
         int costMp = magicRec?.CostMp ?? 0;
-        // fight.c:3305-3349: a faster action can silence the caster or drain MP after selection.
+        // fight.c:3286-3349: a faster script can remove the selected object, silence the caster or drain MP.
+        if (caster.Magics.Count > 0 && !caster.Magics.Contains(magicObjectId)) return false;
         if (playerStatuses[actor][StatusSilence] > 0 || playerMp[actor] < costMp) return false;
         if (!autoBattle) playerMp[actor] -= costMp;
 
@@ -399,7 +403,8 @@ public sealed partial class ClassicBattleSession
         int scriptOnSuccess = boundObjectTable?.GetScriptSlot(magicObjectId, 0, boundObjectScriptOverrides) ?? 0;
         var records = new List<ClassicBattleAction>();
 
-        if (isDefensive)
+        // fight.c 4182: the effect follows the spell type, not the command's priority/fallback flag.
+        if (IsDefensiveMagic(magicObj, magicRec))
         {
             bool isTrance = magicRec is not null && (BattleMagicType)magicRec.Type == BattleMagicType.Trance;
             int successCaller = targetSlot != AllTargets
@@ -559,40 +564,75 @@ public sealed partial class ClassicBattleSession
         }
     }
 
-    /// <summary>script.c 0x0089 setBattleResult: stores raw BATTLERESULT word and settles terminal outcomes.</summary>
+    private ClassicBattlePhase? pendingScriptOutcome;
+    private bool deferScriptOutcome;
+
+    // Actions and turn scans own their nested scripts. A standalone invocation owns
+    // its result until it actually returns, including across dialogue/choice pauses.
+    internal readonly struct ScriptResultScope : IDisposable
+    {
+        internal ClassicBattleSession? Owner { get; }
+
+        internal ScriptResultScope(ClassicBattleSession battle)
+        {
+            if (battle.deferScriptOutcome) return;
+            Owner = battle;
+            battle.deferScriptOutcome = true;
+        }
+
+        internal void Complete()
+        {
+            if (Owner?.pendingScriptOutcome is null) return;
+            Owner.SettleScriptOutcome();
+            Owner.Publish();
+        }
+
+        public void Dispose()
+        {
+            if (Owner is null) return;
+            Owner.pendingScriptOutcome = null;
+            Owner.deferScriptOutcome = false;
+        }
+    }
+
+    /// <summary>script.c:2563 stores the word; battle.c:774 checks the last write, not each instruction.</summary>
     public void SetScriptBattleResult(int resultWord)
     {
-        int word = unchecked((ushort)resultWord);
-        scriptBattleResult = word;
-        switch (word)
+        scriptBattleResult = unchecked((ushort)resultWord);
+        WriteScriptOutcome(scriptBattleResult switch
         {
-            case 0: // kBattleResultTerminated
-            case 3: // kBattleResultWon
-                Finish(ClassicBattlePhase.Won);
-                break;
-            case 1: // kBattleResultLost
-                Finish(ClassicBattlePhase.Lost);
-                break;
-            case 0xFFFF: // kBattleResultFleed
-                Finish(ClassicBattlePhase.Escaped);
-                break;
-        }
+            0 or 3 => ClassicBattlePhase.Won,
+            1 => ClassicBattlePhase.Lost,
+            0xFFFF => ClassicBattlePhase.Escaped,
+            1000 => null,
+            1001 when openingPending => null,
+            _ => pendingScriptOutcome
+        });
+    }
+
+    private void WriteScriptOutcome(ClassicBattlePhase? outcome)
+    {
+        pendingScriptOutcome = outcome;
+        if (!deferScriptOutcome) SettleScriptOutcome();
         Publish();
+    }
+
+    private void SettleScriptOutcome()
+    {
+        if (pendingScriptOutcome is not { } outcome) return;
+        pendingScriptOutcome = null;
+        Finish(outcome);
     }
 
     /// <summary>script.c 0x0021 inflictDamageToEnemy.</summary>
     public void InflictDamageToEnemy(int scope, int callerSlot, int damage)
     {
-        int dmg = unchecked((ushort)damage);
-        if (scope != 0)
+        // script.c:1035-1048 subtracts an unsigned operand before the signed KO check.
+        for (int slot = 0; slot < enemyCount; slot++)
         {
-            for (int i = 0; i < enemyCount; i++)
-                if (IsValidEnemySlot(i))
-                    ApplyEnemyDamage(i, dmg);
-        }
-        else if (IsValidEnemySlot(callerSlot))
-        {
-            ApplyEnemyDamage(callerSlot, dmg);
+            if ((scope == 0 && slot != callerSlot) || !IsValidEnemySlot(slot)) continue;
+            enemyHp[slot] = unchecked((ushort)(enemyHp[slot] - damage));
+            if (unchecked((short)enemyHp[slot]) <= 0) RetireDefeatedEnemy(slot, -1);
         }
         Publish();
     }
@@ -869,6 +909,39 @@ public sealed partial class ClassicBattleSession
 
         if (!CanCooperate(casterPartyIndex))
             throw new InvalidOperationException("Cooperative magic requires a healthy caster and partner.");
+        return CastCooperativeMagic(casterPartyIndex, targetSlot, CooperativeContributors(), objectTable, magicTable, battlefieldMagicEffects);
+    }
+
+    // Freeze contributors before paying HP: the cost itself can make a member dying.
+    private int[] CooperativeContributors() => Enumerable.Range(0, players.Length).Where(CanContribute).ToArray();
+
+    private void ResolveCooperativeMagic(int actor, int targetSlot)
+    {
+        var contributors = CooperativeContributors();
+        if (contributors.Length < 2)
+        {
+            // fight.c:3500-3506: a lost single enemy target cycles from the old slot, not slot zero.
+            if (!canAttackAll[actor] && targetSlot >= 0 && targetSlot < enemyCount && enemyHp[targetSlot] == 0
+                && boundObjectTable?.GetMagic(cooperativeMagic[actor]) is not { IsUsableToEnemy: false })
+            {
+                for (int offset = 1; offset < enemyCount; offset++)
+                {
+                    int slot = (targetSlot + offset) % enemyCount;
+                    if (!IsValidEnemySlot(slot) || enemyHp[slot] == 0) continue;
+                    targetSlot = slot;
+                    break;
+                }
+            }
+            PerformFallback(actor, targetSlot, offensive: true);
+            return;
+        }
+        CastCooperativeMagic(actor, targetSlot, contributors, boundObjectTable, boundMagicTable, boundBattlefieldMagicEffects);
+        actionIndex++;
+    }
+
+    private BattleCooperativeMagicResult CastCooperativeMagic(int casterPartyIndex, int targetSlot, int[] contributors,
+        RuntimeObjectUnionTable? objectTable, BattleMagicTable? magicTable, IReadOnlyList<int>? battlefieldMagicEffects)
+    {
         int magicObjectId = cooperativeMagic[casterPartyIndex];
 
         var effectiveObjectTable = objectTable ?? boundObjectTable;
@@ -882,9 +955,6 @@ public sealed partial class ClassicBattleSession
         thisTurnCoop = true;
         NotifyCooperativeMagic(casterPartyIndex, magicRec?.SoundId ?? 0);
 
-        // Freeze contributors before paying HP: the cost itself can make a member dying.
-        var contributors = Enumerable.Range(0, players.Length).Where(CanContribute).ToArray();
-
         int hpCost = magicRec?.CostMp ?? 0;
         int combinedStr = 0;
         foreach (int idx in contributors)
@@ -896,17 +966,24 @@ public sealed partial class ClassicBattleSession
         }
         int str = combinedStr / 4;
 
-        bool hitAll = targetSlot == AllTargets
-            || magicObj?.IsApplyToAll == true
-            || (magicRec is not null && (BattleMagicType)magicRec.Type != BattleMagicType.Normal);
-
-        int resolvedTarget = hitAll ? AllTargets : targetSlot;
-        if (!hitAll && (resolvedTarget < 0 || resolvedTarget >= enemyCount || !IsValidEnemySlot(resolvedTarget) || enemyHp[resolvedTarget] == 0))
+        // fight.c:3399-3409,3552-3573: the object flags select first, then the spell type
+        // can narrow a group to slot zero or expand a single selection to the whole enemy team.
+        int resolvedTarget = magicObj?.IsApplyToAll == true || targetSlot == AllTargets
+            ? AllTargets : ResolveLivingEnemySlot(targetSlot);
+        if (magicObj is not null && magicRec is not null)
         {
-            resolvedTarget = -1;
-            for (int i = 0; i < enemyCount; i++)
-                if (IsValidEnemySlot(i) && enemyHp[i] > 0) { resolvedTarget = i; break; }
+            resolvedTarget = (BattleMagicType)magicRec.Type switch
+            {
+                BattleMagicType.Normal or BattleMagicType.ApplyToPlayer or BattleMagicType.Trance
+                    when resolvedTarget == AllTargets => 0,
+                BattleMagicType.AttackAll or BattleMagicType.AttackWhole or BattleMagicType.AttackField
+                    or BattleMagicType.ApplyToParty or BattleMagicType.Summon => AllTargets,
+                _ => resolvedTarget
+            };
         }
+        else if (magicRec is not null && (BattleMagicType)magicRec.Type != BattleMagicType.Normal)
+            resolvedTarget = AllTargets;
+        bool hitAll = resolvedTarget == AllTargets;
 
         var damageBySlot = new Dictionary<int, int>();
         var actionRecords = new List<ClassicBattleAction>();
@@ -1016,7 +1093,7 @@ public sealed partial class ClassicBattleSession
                 var elemRes = new int[5];
                 for (int x = 0; x < 5; x++)
                     elemRes[x] = 100 + (x < player.ElementalResistance.Count ? player.ElementalResistance[x] : 0);
-                int poisonRes = 100 + player.PoisonResistance;
+                int poisonRes = 100 + EffectivePoisonResistance(i);
                 int sDamage = CalcMagicDamage(str, def, elemRes, poisonRes, 20, magicRec, boundBattlefieldMagicEffects);
                 int divisor = ((defending[i] ? 2 : 1) * (playerStatuses[i][StatusProtect] > 0 ? 2 : 1)) + (autoDefend[i] ? 1 : 0);
                 if (divisor > 0) sDamage /= divisor;
@@ -1209,9 +1286,7 @@ public sealed partial class ClassicBattleSession
     public void EnemyEscape()
     {
         EmitBattleSfx(BattleSfxKind.EnemyEscape, BattleSfxIds.Escape);
-        scriptBattleResult = 0;
-        Finish(ClassicBattlePhase.Won);
-        Publish();
+        SetScriptBattleResult(0);
     }
 
     /// <summary>script.c 0x006B blowAwayEnemies: g_Battle.iBlow = (SHORT)strength.</summary>
@@ -1629,6 +1704,26 @@ public sealed partial class ClassicBattleSession
         Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
     }
 
+    // fight.c:1616-1631 shares HP with the interpreter. The last strike hasn't been
+    // published yet, and a poison can affect the entire party, not just its caller.
+    private int RunRoundEndPlayerPoison(int entry, int roleId)
+    {
+        if (boundRoleLiveState is null) return runPlayerPoisonScript!(entry, roleId);
+        Span<int> before = stackalloc int[players.Length];
+        playerHp.AsSpan().CopyTo(before);
+        for (int i = 0; i < players.Length; i++)
+        {
+            int id = players[i].RoleId;
+            if (boundRoleLiveState.Roles.TryGetValue(id, out var role) && role.Hp != before[i])
+                boundRoleLiveState.SetField(id, 9, before[i]);
+        }
+        int next = runPlayerPoisonScript!(entry, roleId);
+        for (int i = 0; i < players.Length; i++)
+            if (boundRoleLiveState.Roles.TryGetValue(players[i].RoleId, out var role) && role.Hp != before[i])
+                playerHp[i] = role.Hp;
+        return next;
+    }
+
     /// <summary>fight.c:1614-1662: end-of-round player poisons + status decrements, then enemy poisons + status decrements.</summary>
     private void SettleEndOfRoundPoisonsAndStatuses()
     {
@@ -1645,10 +1740,11 @@ public sealed partial class ClassicBattleSession
                     : (boundObjectTable?.GetScriptSlot(slot.PoisonId, 0) ?? 0);
                 if (scriptAddr != 0 && runPlayerPoisonScript is not null)
                 {
-                    int nextEntry = runPlayerPoisonScript(scriptAddr, roleId);
+                    int nextEntry = RunRoundEndPlayerPoison(scriptAddr, roleId);
                     if (useBound) boundPartyPoisons!.TryUpdateScriptEntry(roleId, j, nextEntry);
                     else playerPoisons[i][j] = slot with { ScriptEntry = nextEntry };
                     EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    SettleScriptOutcome();
                     if (Completion is not null) return;
                 }
             }
@@ -1677,6 +1773,7 @@ public sealed partial class ClassicBattleSession
                     int nextEntry = enemyPoisonRunner(scriptAddr, i);
                     enemyPoisons[i][j] = slot with { ScriptEntry = nextEntry };
                     EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    SettleScriptOutcome();
                     if (Completion is not null) return;
                     if (enemyHp[i] == 0) break;
                 }

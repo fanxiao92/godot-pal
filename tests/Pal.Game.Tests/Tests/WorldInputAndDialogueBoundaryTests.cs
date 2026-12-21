@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Microsoft.Extensions.Logging;
 using Pal.Core.Dialogue;
 using Pal.Core.Exploration;
 using Pal.Game.Resources;
@@ -230,6 +231,45 @@ public class WorldInputAndDialogueBoundaryTests
         host.AssertHealthy();
     }
 
+    [TestCase("upper", 5, Timeout = 20000)]
+    [TestCase("lower", 5, Timeout = 20000)]
+    [TestCase("upper", 0, Timeout = 20000)]
+    [TestCase("lower", 6, Timeout = 20000)]
+    public async Task First_dialogue_display_binds_the_requested_portrait_or_reports_its_id(string box, int portrait)
+    {
+        int opcode = box == "upper" ? 0x003C : 0x003D;
+        using var fixture = SyntheticCampaignFixture.Create().WithPortraits(5).WithEventObject1Trigger(1)
+            .WithCommandsJson($$$"""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setDialog","box":"{{{box}}}","portraitId":{{{portrait}}},"color":0,"rngWord":0,"next":"L0002","source":{"index":1,"opcode":{{{opcode}}},"operands":[{{{portrait}}},0,0]}},
+              {"label":"L0002","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0003","source":{"index":2,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """).Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://portrait-{fixture.Guid}"));
+        await host.AwaitUpdates(1);
+        host.AssertHealthy();
+        var main = host.Main;
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => main.Failure is not null || main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
+            "first bound dialogue or missing portrait diagnostic");
+        if (portrait == 6)
+        {
+            AssertThat(main.Failure!).Contains("missing bound dialogue portrait 6.");
+            return;
+        }
+        host.AssertHealthy();
+        var display = main.Display!;
+        AssertThat(display.Current!.VisibleText).IsEqual("Synthetic dialogue");
+        AssertThat(display.LastPortraitPosition).IsEqual(portrait == 0 ? Vector2I.Zero :
+            box == "upper" ? new Vector2I(24, 31) : new Vector2I(246, 120));
+        AssertThat(display.LastTextOrigin.X).IsEqual(portrait == 0 ? 44 : box == "upper" ? 96 : 20);
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => display.Current?.Phase is null or DialogueDisplayPhase.Completed, "dialogue returned");
+        host.AssertHealthy();
+    }
+
     internal sealed class WorldBoundaryHost : IDisposable
     {
         private readonly ISceneRunner runner;
@@ -237,10 +277,10 @@ public class WorldInputAndDialogueBoundaryTests
         public Main Main { get; }
         public int UpdateCount { get; private set; }
 
-        public WorldBoundaryHost(GameSceneConfiguration config)
+        public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null)
         {
             Main = new Main();
-            Main.Configure(config);
+            Main.Configure(config, loggerFactory);
             Main.UpdateCompleted += OnUpdated;
             runner = ISceneRunner.Load(Main, autoFree: true);
             AssertHealthy();

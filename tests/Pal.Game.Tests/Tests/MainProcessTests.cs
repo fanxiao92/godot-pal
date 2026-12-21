@@ -41,7 +41,24 @@ public class MainProcessTests
         string missing = Path.Combine(Path.GetTempPath(), "pal-missing-pck-" + Guid.NewGuid().ToString("N"));
         var result = await RunMain("--assets-pck-dir", missing);
         AssertThat(result.ExitCode).IsEqual(1);
-        AssertThat(result.Text.Contains(missing, StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("mode=pck-mount", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("<external-assets>", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("pal-missing-pck-", StringComparison.Ordinal)).IsFalse();
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase(4095, Timeout = 20000)]
+    [TestCase(4096, Timeout = 20000)]
+    [TestCase(5000, Timeout = 20000)]
+    public async Task LongMissingDirectoryIsRedactedWithoutLosingTheRepairHint(int length)
+    {
+        string prefix = Path.Combine(GameProjectMount.TestProjectRoot, "private-pck-");
+        string missing = prefix.PadRight(length, 'x');
+        var result = await RunMain("--assets-pck-dir", missing);
+        AssertThat(result.ExitCode).IsEqual(1);
+        AssertThat(result.Text).Contains("<external-assets>");
+        AssertThat(result.Text).Contains("Generate them locally with `make assets-pack`.");
+        AssertThat(result.Text.Contains("private-pck-", StringComparison.Ordinal)).IsFalse();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 

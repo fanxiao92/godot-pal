@@ -64,6 +64,15 @@ internal readonly record struct SharedExecutionOutcome(
 /// TriggerScriptSession (PAL_RunTriggerScript) and DynamicEventSession (PAL_RunAutoScript).</summary>
 internal static class SharedScriptInterpreter
 {
+    // 0075 uses one-based role words. Validate the whole command before publishing any party change.
+    internal static int[] ResolveParty(int role0, int role1, int role2)
+    {
+        int[] words = [role0, role1, role2];
+        if (words.Any(word => word is < 0 or > 6))
+            throw new InvalidDataException("setParty requires role words in 0..6.");
+        return words.Where(word => word != 0).Select(word => word - 1).Distinct().DefaultIfEmpty(0).ToArray();
+    }
+
     internal static readonly OpcodeCapability[] SharedCapabilities =
     [
         new(0x000B, "walkStep", OpcodeSupportLevel.Full, "World"),
@@ -440,7 +449,7 @@ internal static class SharedScriptInterpreter
             case "boostStat":
                 if (!caps.HasBattle && (!caps.HasRoleOwner || !caps.HasEquipmentOwner))
                     throw new InvalidDataException($"{command.Position}: boostStat requires explicit live-role and equipment owners (or battle role hook) in {contextLabel}.");
-                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
+                if (!BattleEquipmentState.SupportsStatBoost(command.StatField))
                     throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
                 pushSuccessor(Next(command));
                 return true;
@@ -499,6 +508,21 @@ internal static class SharedScriptInterpreter
                 return true;
             default:
                 return false;
+        }
+    }
+
+    private static void WriteRoleWord(RoleLiveState roles, BattleEquipmentState? equipment, int roleId, TriggerCommand command)
+    {
+        int field = command.StatField;
+        int slot = field - 11;
+        int worn = slot is >= 0 and < BattleEquipmentState.SlotCount ? roles.GetField(roleId, field) : 0;
+        if (command.Op == "incPlayerAttr") roles.AddField(roleId, field, command.Amount);
+        else roles.SetField(roleId, field, command.Amount);
+        // A direct slot clear is not an unequip command: no stock return or equipment script.
+        if (worn != 0 && roles.GetField(roleId, field) == 0 && equipment is not null && equipment.Equipment(roleId)[slot] == worn)
+        {
+            equipment.SetEquipmentSlotWord(roleId, slot, 0);
+            equipment.ClearEffectRegister(roleId, slot);
         }
     }
 
@@ -576,7 +600,7 @@ internal static class SharedScriptInterpreter
                 // script.c 0x0019: roleId = operand[2] == 0 ? caller : operand[2] - 1
                 int roleId = command.RoleOperand == 0 ? caller : command.RoleOperand - 1;
                 if (roleId is >= 0 and < BattleEquipmentState.RoleCount && roles.Roles.ContainsKey(roleId))
-                    roles.AddField(roleId, command.StatField, command.Amount);
+                    WriteRoleWord(roles, ctx.EquipmentState, roleId, command);
                 outcome = new(Next(command));
                 return true;
             }
@@ -590,7 +614,7 @@ internal static class SharedScriptInterpreter
                     if (equipPart >= 0 && equipPart < BattleEquipmentState.RegisterCount && ctx.EquipmentState is not null)
                         ctx.EquipmentState.SetEffectRegisterField(roleId, equipPart, command.StatField, command.Amount);
                     else if (roles.Roles.ContainsKey(roleId))
-                        roles.SetField(roleId, command.StatField, command.Amount);
+                        WriteRoleWord(roles, ctx.EquipmentState, roleId, command);
                 }
                 outcome = new(Next(command));
                 return true;
@@ -911,7 +935,7 @@ internal static class SharedScriptInterpreter
             }
             case "setState" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectState(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.State, command.Position);
+                    world.SetObjectState(CurrentObjectId(command.EventObjectId, caller), command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "hide" when world is not null:
@@ -920,7 +944,7 @@ internal static class SharedScriptInterpreter
                 return true;
             case "setTriggerMode" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetTriggerMode(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.TriggerModeWord, command.Position);
+                    world.SetTriggerMode(CurrentObjectId(command.EventObjectId, caller), command.TriggerModeWord, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setSceneScripts" when world is not null:
@@ -940,7 +964,7 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "setObjectPosition" when world is not null:
-                world.SetObjectPosition(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SetObjectPosition(CurrentObjectId(command.EventObjectId, caller),
                     command.TileX, command.TileY, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -950,12 +974,12 @@ internal static class SharedScriptInterpreter
                 return true;
             case "setTriggerEntry" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectEntry(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.Value, true, command.Position);
+                    world.SetObjectEntry(CurrentObjectId(command.EventObjectId, caller), command.Value, true, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setAutoEntry" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectEntry(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.Value, false, command.Position);
+                    world.SetObjectEntry(CurrentObjectId(command.EventObjectId, caller), command.Value, false, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setBattlefield" when world is not null:
@@ -1158,13 +1182,13 @@ internal static class SharedScriptInterpreter
                 return true;
             }
             case "setObjectPositionRelativeToParty" when world is not null:
-                world.SetObjectPositionRelativeToParty(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SetObjectPositionRelativeToParty(CurrentObjectId(command.EventObjectId, caller),
                     command.OffsetX, command.OffsetY, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setObjectFacing" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectFacing(command.EventObjectId == 0xffff ? caller : command.EventObjectId,
+                    world.SetObjectFacing(CurrentObjectId(command.EventObjectId, caller),
                         command.Direction, command.Frame, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -1174,12 +1198,12 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "moveObject" when world is not null:
-                world.MoveObject(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.MoveObject(CurrentObjectId(command.EventObjectId, caller),
                     command.OffsetX, command.OffsetY, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setObjectLayer" when world is not null:
-                world.SetObjectLayer(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SetObjectLayer(CurrentObjectId(command.EventObjectId, caller),
                     command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -1188,7 +1212,7 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "syncState" when world is not null:
-                world.SyncState(caller, command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SyncState(caller, CurrentObjectId(command.EventObjectId, caller),
                     command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -1268,7 +1292,7 @@ internal static class SharedScriptInterpreter
                 outcome = new(command.TargetAddress!.Value);
                 return true;
             case "stateMatchJump" when world is not null:
-                outcome = new(world.DoesObjectStateMatch(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                outcome = new(world.DoesObjectStateMatch(CurrentObjectId(command.EventObjectId, caller),
                     command.State, command.Position) ? command.TargetAddress!.Value : Next(command));
                 return true;
             case "sceneMatchJump" when world is not null:
@@ -1313,7 +1337,7 @@ internal static class SharedScriptInterpreter
             case "boostStat":
             {
                 int roleId = command.RoleOperand == 0 ? caller : command.RoleOperand - 1;
-                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
+                if (!BattleEquipmentState.SupportsStatBoost(command.StatField))
                     throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
                 ctx.Battle?.BoostPlayerStatByRole(roleId, command.StatField, command.Amount);
                 if (ctx.EquipmentState is not null && roles is not null && roleId is >= 0 and < BattleEquipmentState.RoleCount && roles.Roles.ContainsKey(roleId))
@@ -1505,6 +1529,13 @@ internal static class SharedScriptInterpreter
                 outcome = default;
                 return false;
         }
+    }
+
+    // script.c:624-639 folds only pCurrent's zero-based index, not wCurEventObjectID or the caller.
+    private static int CurrentObjectId(int operand, int caller)
+    {
+        if (operand is 0 or 0xffff) return caller;
+        return operand - 1 > 0x9000 ? operand - 0x9000 : operand;
     }
 
     private static bool TryReviveOne(

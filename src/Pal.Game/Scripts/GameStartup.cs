@@ -4,6 +4,7 @@ using Godot;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core;
+using Pal.Core.Logging;
 using Pal.Game.Cutscene;
 using Pal.Game.Logging;
 
@@ -29,7 +30,7 @@ public partial class GameStartup : Main
             if (packCli.RemainingArguments.Length > 0)
             {
                 throw new InvalidDataException(
-                    $"Unsupported launch arguments: {string.Join(" ", packCli.RemainingArguments)}. " +
+                    "Unsupported launch arguments. " +
                     $"Only {ExternalAssetPackPolicy.CliDirFlag} <dir> is accepted.");
             }
             cliAssetsPackDir = packCli.AssetsPackDir;
@@ -69,7 +70,11 @@ public partial class GameStartup : Main
         }
         catch (Exception error)
         {
-            Fail(StartupDiagnostics.Format("pck-mount", GameSceneConfiguration.DefaultAssetRootUri, error.Message));
+            // Failed also feeds the protocol and desktop alert, not just the logging sink.
+            var redactor = LogPathRedactor.CreateFromEnvironment(
+                externalAssetsRoot: cliAssetsPackDir ?? (string.IsNullOrEmpty(envAssetsPackDir)
+                    ? executableDir ?? worktreePackDir : envAssetsPackDir.Trim()));
+            Fail(StartupDiagnostics.Format("pck-mount", GameSceneConfiguration.DefaultAssetRootUri, redactor.RedactText(error.Message)));
             return;
         }
 

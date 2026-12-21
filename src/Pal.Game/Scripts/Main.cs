@@ -53,7 +53,6 @@ public partial class Main : Node2D
     private RoleLiveState? roleLiveState;
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
-    private bool menuOpenPressed;
     private MenuFrameInputLatch pendingMenuInput;
     private (Key Physical, ExplorationMenuKey Verb)? heldMenuNavigation;
     internal ExplorationShopSession? shop;
@@ -239,9 +238,14 @@ public partial class Main : Node2D
         {
             if (HandlePrivateBattleAnyKey(key)) return;
             if (HandleWorldInput(key)) return;
-            if (menu is { Mode: not (ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
-                or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess) }
-                && ExtraMenuKey(key.Keycode) is { } navigation)
+            if (shop is { Mode: ExplorationShopMode.SellList } && ExtraMenuKey(key.Keycode) is { } sellKey
+                && sellKey is ExplorationMenuKey.PageUp or ExplorationMenuKey.PageDown or ExplorationMenuKey.Home or ExplorationMenuKey.End)
+            {
+                if (key.Pressed && !key.Echo) pendingShopInput.Record(sellKey);
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (IsMenuInteractive && ExtraMenuKey(key.Keycode) is { } navigation)
             {
                 QueueMenuNavigation(key, navigation);
                 return;
@@ -249,19 +253,7 @@ public partial class Main : Node2D
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-                if (menu is { Mode: ExplorationMenuMode.ItemScript or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess })
-                {
-                    if (key.Pressed) GetViewport().SetInputAsHandled();
-                    else dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (menu is { Mode: not ExplorationMenuMode.Closed })
-                {
-                    QueueMenuNavigation(key, DirectionMenuKey(i / 2));
-                    if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (shop is { Mode: not ExplorationShopMode.Closed })
+                if (IsShopOpen)
                 {
                     if (key.Pressed)
                     {
@@ -269,6 +261,18 @@ public partial class Main : Node2D
                         GetViewport().SetInputAsHandled();
                     }
                     else dynamicSession?.Release((ExplorationKey)i);
+                    return;
+                }
+                if (IsMenuScriptRunning)
+                {
+                    if (key.Pressed) GetViewport().SetInputAsHandled();
+                    else dynamicSession?.Release((ExplorationKey)i);
+                    return;
+                }
+                if (IsMenuOpen)
+                {
+                    QueueMenuNavigation(key, DirectionMenuKey(i / 2));
+                    if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
                     return;
                 }
                 if (dynamicSession is { } dynamic)
@@ -280,48 +284,54 @@ public partial class Main : Node2D
             }
             if (key.Pressed && !key.Echo && IsConfirmKey(key))
             {
-                if (menu is { Mode: ExplorationMenuMode.ItemScript or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess })
+                if (IsShopOpen)
+                {
+                    pendingShopInput.Record(ExplorationMenuKey.Confirm);
+                    GetViewport().SetInputAsHandled();
                     return;
-                if (menu is { Mode: not ExplorationMenuMode.Closed })
+                }
+                if (IsMenuScriptRunning)
+                    return;
+                if (IsMenuOpen)
                 {
                     pendingMenuInput.Record(ExplorationMenuKey.Confirm);
                     GetViewport().SetInputAsHandled();
                 }
-                else if (shop is { Mode: not ExplorationShopMode.Closed })
+                else if (dynamicSession is { Phase: DynamicEventPhase.Exploring })
                 {
-                    pendingShopInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (dynamicSession is { Phase: DynamicEventPhase.Exploring } dynamic)
-                {
-                    dynamic.PressSearch();
+                    pendingMenuInput.Record(ExplorationMenuKey.Confirm);
                     GetViewport().SetInputAsHandled();
                 }
                 return;
             }
-            if (key.Pressed && !key.Echo && IsCancelKey(key) && shop is { Mode: not ExplorationShopMode.Closed })
+            if (key.Pressed && !key.Echo && IsCancelKey(key))
             {
-                pendingShopInput.Record(ExplorationMenuKey.Cancel);
-                GetViewport().SetInputAsHandled();
-                return;
-            }
-            if (key.Pressed && !key.Echo && IsCancelKey(key) && menu is not null && shop is not { Mode: not ExplorationShopMode.Closed })
-            {
-                if (menu.Mode is not (ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
-                    or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess))
+                if (IsShopOpen)
+                {
+                    pendingShopInput.Record(ExplorationMenuKey.Cancel);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (menu is not null && !IsMenuScriptRunning)
                 {
                     pendingMenuInput.Record(ExplorationMenuKey.Cancel);
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (menu.Mode == ExplorationMenuMode.Closed)
-                {
-                    menuOpenPressed = true;
                     GetViewport().SetInputAsHandled();
                 }
             }
         }
         catch (Exception error) { Fail($"Exploration input failed: {error.Message}"); }
     }
+
+    private bool IsShopOpen => shop is { Mode: not ExplorationShopMode.Closed };
+
+    private bool IsMenuScriptRunning => menu is
+    {
+        Mode: ExplorationMenuMode.ItemScript or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess
+    };
+
+    private bool IsMenuOpen => menu is { Mode: not ExplorationMenuMode.Closed };
+
+    private bool IsMenuInteractive => IsMenuOpen && !IsMenuScriptRunning;
 
     public override void _Process(double delta)
     {
@@ -451,9 +461,13 @@ public partial class Main : Node2D
     private static DesktopSettings ApplyMenuAudioSettings(DesktopSettings current, ExplorationSystemAudioSettings menuAudio) =>
         current with
         {
-            MasterVolume = DesktopSettings.PercentToVolume(menuAudio.MasterVolumePercent),
-            BgmVolume = DesktopSettings.PercentToVolume(menuAudio.BgmVolumePercent),
-            SfxVolume = DesktopSettings.PercentToVolume(menuAudio.SfxVolumePercent),
+            // Menu percentages are rounded for display. Only convert a slider that actually moved.
+            MasterVolume = menuAudio.MasterVolumePercent == current.MasterVolumePercent
+                ? current.MasterVolume : DesktopSettings.PercentToVolume(menuAudio.MasterVolumePercent),
+            BgmVolume = menuAudio.BgmVolumePercent == current.BgmVolumePercent
+                ? current.BgmVolume : DesktopSettings.PercentToVolume(menuAudio.BgmVolumePercent),
+            SfxVolume = menuAudio.SfxVolumePercent == current.SfxVolumePercent
+                ? current.SfxVolume : DesktopSettings.PercentToVolume(menuAudio.SfxVolumePercent),
             MusicMuted = menuAudio.MusicMuted,
             SoundMuted = menuAudio.SoundMuted,
         };

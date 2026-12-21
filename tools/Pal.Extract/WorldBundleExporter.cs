@@ -110,7 +110,7 @@ public static class WorldBundleExporter
             int sceneId = Word(scriptChunk, offset + 2);
             int mapNum = Word(scriptChunk, offset + 4);
             if (mapNum == 0) continue;
-            if (selectedSceneIds is null || sceneId == 0 || selectedSceneIds.Contains(sceneId))
+            if (selectedSceneIds is null || sceneId is 0 or 0xFFFF || selectedSceneIds.Contains(sceneId))
                 ids.Add(mapNum);
         }
         return [.. ids];
@@ -199,25 +199,10 @@ public static class WorldBundleExporter
             JsonObject objectScriptsDocument = ObjectUnionTable.ExportScriptEntriesDocument(
                 objectsRaw, viewEvidence, scriptInstructionCount);
 
-            // Parse all EVENTOBJECT records once for sprite frame requirements.
-            var allEventObjects = new SceneObject[totalEventObjects];
-            for (int i = 0; i < totalEventObjects; i++)
-            {
-                int p = i * 32;
-                allEventObjects[i] = new SceneObject(
-                    i + 1, Signed(eventObjectsRaw, p), Word(eventObjectsRaw, p + 2), Word(eventObjectsRaw, p + 4),
-                    Signed(eventObjectsRaw, p + 6), Word(eventObjectsRaw, p + 8), Word(eventObjectsRaw, p + 10),
-                    Signed(eventObjectsRaw, p + 12), Word(eventObjectsRaw, p + 14), Word(eventObjectsRaw, p + 16),
-                    Word(eventObjectsRaw, p + 18), Word(eventObjectsRaw, p + 20), Word(eventObjectsRaw, p + 22),
-                    Word(eventObjectsRaw, p + 24), Word(eventObjectsRaw, p + 26), Word(eventObjectsRaw, p + 28),
-                    Word(eventObjectsRaw, p + 30));
-            }
-
             // Parse all SCENE metadata and gather deduplicated map/sprite requirements from selected scenes.
             var worldScenes = new List<WorldSceneRecord>(totalSceneCount);
             var uniqueMapIds = new SortedSet<int>();
-            var uniqueSpriteIds = new SortedSet<int>();
-            var selectedFramesBySprite = new Dictionary<int, HashSet<int>>();
+            var eventSpriteIds = new HashSet<int>();
 
             for (int sceneId = 1; sceneId <= totalSceneCount; sceneId++)
             {
@@ -234,19 +219,10 @@ public static class WorldBundleExporter
                 bool isSelected = selectedSet.Contains(sceneId);
                 for (int objIdx = start; objIdx < end; objIdx++)
                 {
-                    SceneObject obj = allEventObjects[objIdx];
-                    if (obj.wSpriteNum == 0) continue;
-                    sceneSpriteIds.Add(obj.wSpriteNum);
-                    if (isSelected)
-                    {
-                        uniqueSpriteIds.Add(obj.wSpriteNum);
-                        if (!selectedFramesBySprite.TryGetValue(obj.wSpriteNum, out var frames))
-                        {
-                            frames = new HashSet<int>();
-                            selectedFramesBySprite[obj.wSpriteNum] = frames;
-                        }
-                        if (obj.InitialFrameIndex is int frameIndex) frames.Add(frameIndex);
-                    }
+                    int spriteId = Word(eventObjectsRaw, objIdx * 32 + 16); // EVENTOBJECT.wSpriteNum
+                    if (spriteId == 0) continue;
+                    sceneSpriteIds.Add(spriteId);
+                    if (isSelected) eventSpriteIds.Add(spriteId);
                 }
                 if (isSelected && mapId > 0) uniqueMapIds.Add(mapId);
 
@@ -254,6 +230,7 @@ public static class WorldBundleExporter
                     sceneId, mapId, scriptOnEnter, scriptOnTeleport, start, end, isSelected, [.. sceneSpriteIds]));
             }
 
+            var uniqueSpriteIds = new SortedSet<int>(eventSpriteIds);
             // All 6 party role walk sprites + follower walk sprites.
             var partyRoleSprites = new List<PartyRoleSpriteManifest>(MaxPlayerRoles);
             for (int roleId = 0; roleId < MaxPlayerRoles; roleId++)
@@ -356,11 +333,11 @@ public static class WorldBundleExporter
                     int count = SpriteDecoder.GetFrameCount(raw, strictOffsets: false);
                     if (count is < 1 or > 4096)
                         throw new InvalidDataException("Sprite frame count is empty or exceeds the resource limit.");
-                    IEnumerable<int> selected = selectedFramesBySprite.TryGetValue(spriteId, out var extra) ? extra : [];
-                    var indices = Enumerable.Range(0, count).Concat(selected).Distinct().Order();
+                    // Scripts can select the last offset slot after entry. It is not part of the nominal cycle.
+                    int slots = eventSpriteIds.Contains(spriteId) ? count + 1 : count;
                     int remainingPixels = IndexedImage.MaxPixels;
                     var frames = new List<IndexedImage>();
-                    foreach (int index in indices)
+                    foreach (int index in Enumerable.Range(0, slots))
                     {
                         var frame = DecodeResource("frame", index, () =>
                             SpriteDecoder.TryDecodeFrame(raw, index, out var decoded, remainingPixels, allowTrailingData: true) ? decoded : null);
@@ -686,7 +663,6 @@ public static class WorldBundleExporter
     private static string? SpriteReference(int id) => id == 0 ? null : $"sprites/{id}.json";
 
     private static ushort Word(byte[] bytes, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(offset));
-    private static short Signed(byte[] bytes, int offset) => BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(offset));
 
     private static string HashFile(string path)
     {
@@ -708,19 +684,6 @@ public static class WorldBundleExporter
     private sealed record FollowerSpriteManifest(int wSpriteNum, string Sprite);
     private sealed record DecodedWorldMap(int MapId, int DecodedByteLength, MapCell[] Cells, SortedDictionary<int, IndexedImage> Frames, IndexedImage? Preview);
     private sealed record ArtifactIdentity(string Path, long ByteLength, string Sha256);
-
-    internal static string? SpriteReferencePublic(int id) => SpriteReference(id);
 }
 
 internal sealed record SceneSprite(int Id, int DecodedByteLength, int FrameCount, List<IndexedImage> Frames);
-
-internal sealed record SceneObject(int Id, short sVanishTime, ushort x, ushort y, short sLayer,
-    ushort wTriggerScript, ushort wAutoScript, short sState, ushort wTriggerMode, ushort wSpriteNum,
-    ushort nSpriteFrames, ushort wDirection, ushort wCurrentFrameNum, ushort nScriptIdleFrame,
-    ushort wSpritePtrOffset, ushort nSpriteFramesAuto, ushort wScriptIdleFrameCountAuto)
-{
-    public string? Sprite => WorldBundleExporter.SpriteReferencePublic(wSpriteNum);
-    public int? InitialFrameIndex => wSpriteNum == 0 ? null : wDirection * nSpriteFrames +
-        (nSpriteFrames == 3 ? wCurrentFrameNum switch { 2 => 0, 3 => 2, _ => wCurrentFrameNum } : wCurrentFrameNum);
-    public bool InitiallyVisible => wSpriteNum != 0 && sState > 0 && sVanishTime <= 0;
-}

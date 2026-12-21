@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Godot;
+using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.Cutscene;
 using Pal.Core.Dialogue;
@@ -171,17 +172,7 @@ public partial class Main
 
         if (selected.TitleMenu)
         {
-            worldTitleMenu = new PalTitleMenuController(
-                worldCutscenePlayer,
-                compositor,
-                world.Audio,
-                slot =>
-                {
-                    try { return saveStorage.ReadSlot(slot) is not null; }
-                    catch (InvalidDataException) { return false; }
-                },
-                paletteLoader: LoadWorldPaletteRgbOrDefault,
-                getSlotSavedTimes: ReadSlotSavedTimes);
+            worldTitleMenu = CreateWorldTitleMenuController(worldCutscenePlayer, compositor, world.Audio, saveStorage);
             worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
             AddChild(worldTitleMenuOverlay);
@@ -195,6 +186,32 @@ public partial class Main
             worldTitleMenu = null;
             worldTitleMenuOverlay = null;
         }
+    }
+
+    private PalTitleMenuController CreateWorldTitleMenuController(
+        PalCutscenePlayer player,
+        PalOffscreenCompositor compositor,
+        AudioStateMachine audio,
+        PlayerSaveStorage? saveStorage) => new(
+        player,
+        compositor,
+        audio,
+        slot =>
+        {
+            try { return saveStorage?.ReadSlot(slot) is not null; }
+            catch (InvalidDataException) { return false; }
+        },
+        paletteLoader: LoadTitlePalette,
+        getSlotSavedTimes: ReadSlotSavedTimes);
+
+    private PaletteRgb[]? LoadTitlePalette(int paletteId, bool night)
+    {
+        if (paletteId == PalTitleMenuController.TitleSplashPaletteId && !worldManifest!.Manifest.PaletteUris.ContainsKey(paletteId))
+        {
+            MainLog.TitleSplashPaletteMissing(logger, paletteId);
+            return null;
+        }
+        return LoadWorldPaletteRgbOrDefault(paletteId, night);
     }
 
     private void SyncWorldTitleMenuOverlay()
@@ -436,11 +453,12 @@ public partial class Main
         CurrentRecoverySlot = null;
         WorldSceneSwitches = 0;
         WorldMapReloads = 0;
-        dynamicSession = newSession;
+        BindWorldSession(newSession);
         audioHost?.Bind(world.Audio, audioHost.Manifest);
         menu = newMenu;
         lastAppliedMenuSettingsRevision = 0;
         FreeWorldMenuView();
+        ClearWorldMenuScript();
         WorldRenderPlan = initialPlan;
         WorldLoadFailureTerminal = false;
         WorldLoadFailure = null;
@@ -452,7 +470,6 @@ public partial class Main
         pendingWorldAnyKey = false;
         pendingTitleInput.Clear();
         pendingWorldEndingAnyKey = false;
-        menuOpenPressed = false;
         pendingMenuInput.Clear();
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
@@ -585,7 +602,8 @@ public partial class Main
         if (worldEndingRequest is null || worldCutscenePlayer is null) return;
         var finished = worldEndingRequest;
         worldEndingRequest = null;
-        _ = dynamicSession?.Trigger?.AcknowledgeEnding(finished.Id);
+        _ = ActiveWorldTriggerScript?.AcknowledgeEnding(finished.Id);
+        if (worldMenuScript is not null) ClearWorldMenuScript();
 
         WorldEndingCompleted = true;
         WorldEndingCompletedCount++;
@@ -625,16 +643,11 @@ public partial class Main
     {
         ClearHeldExplorationDirections();
         RebuildWorldToNewGameBaseline();
-        worldTitleMenu = new PalTitleMenuController(
+        worldTitleMenu = CreateWorldTitleMenuController(
             worldCutscenePlayer!,
             worldCompositor!,
             dynamicSession!.World.Audio,
-            slot =>
-            {
-                try { return storySaveStorage?.ReadSlot(slot) is not null; }
-                catch (InvalidDataException) { return false; }
-            },
-            paletteLoader: LoadWorldPaletteRgbOrDefault);
+            storySaveStorage);
         worldTitleMenu.EnterMainMenu();
         SyncWorldTitleMenuOverlay();
         worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
@@ -647,9 +660,16 @@ public partial class Main
 
         if (worldEndingRequest is null)
         {
-            if (dynamicSession?.Trigger is not { Phase: TriggerScriptPhase.WaitingForEnding, PendingEnding: { } pending })
-                return false;
+            if (dynamicSession is null) return false;
+            var pending = ActiveWorldTriggerScript?.PendingEnding ?? dynamicSession.PendingAutoEnding;
+            if (pending is null) return false;
 
+            if (worldMenuScript is not null)
+            {
+                // The ending never returns to menu settlement. Keep only the script for its receipt.
+                menu = null;
+                FreeWorldMenuView();
+            }
             worldEndingRequest = pending;
             worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
             pendingWorldEndingAnyKey = false;

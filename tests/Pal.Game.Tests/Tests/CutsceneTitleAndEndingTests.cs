@@ -14,11 +14,15 @@ using Pal.Core.Cutscene;
 using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Core.State;
 using Pal.Game.Cutscene;
 using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
+using Pal.Tests.Fixtures;
 using static GdUnit4.Assertions;
+using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -497,7 +501,8 @@ public class CutsceneTitleAndEndingTests
                 (0x0000, """{"op":"end","mode":"keep"}"""),
                 (0x0000, """{"op":"end","mode":"keep"}""")));
 
-        var config = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false);
+        var config = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
+            saveDirectory: world.SaveDirectory, battleSeed: 1);
         AssertThat(config.TitleMenu).IsFalse();
         AssertThat(config.CutsceneManifest).IsEqual(world.AssetRootUri + "/Cutscenes/PalCutsceneManifest.tres");
 
@@ -507,6 +512,96 @@ public class CutsceneTitleAndEndingTests
         AssertThat(host.Main.WorldTitleMenu).IsNull();
         AssertThat(host.Main.TitleMenuSnapshot).IsNull();
         AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(1);
+    }
+
+    [TestCase(false, Timeout = 15000)]
+    [TestCase(true, Timeout = 15000)]
+    public void Accepted_title_video_reaches_the_menu_once_without_reading_the_splash_palette(bool skip)
+    {
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen);
+            bool finished = false;
+            var loaded = new List<int>();
+            var title = new PalTitleMenuController(player, screen, new Pal.Core.Audio.AudioStateMachine(), _ => false,
+                tryStartVideo: name => name == "2.avi", updateVideo: stop => finished || stop,
+                paletteLoader: (id, _) => { loaded.Add(id); return new PaletteRgb[256]; });
+            title.StartIntroSequence();
+            title.Advance(40);
+            AssertThat(title.IsPlayingVideo).IsTrue();
+            AssertThat(loaded.Count).IsEqual(0);
+            if (skip) title.PressConfirm();
+            AssertThat(title.IsPlayingVideo).IsEqual(!skip);
+            finished = true;
+            title.Advance(40);
+            title.Advance(40);
+            AssertThat(title.IsPlayingVideo).IsFalse();
+            AssertThat(title.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(title.NewGameRequested).IsFalse();
+            AssertThat(loaded.ToArray()).ContainsExactly(0);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(767, Timeout = 15000)]
+    [TestCase(768, Timeout = 15000)]
+    public void Registered_day_palette_must_be_complete_even_when_night_is_absent(int length)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var manifest = ResourceLoader.Load<PalWorldManifest>(fixture.WorldManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        manifest.NightPaletteUris.Remove(1);
+        AssertThat(ResourceSaver.Save(manifest, fixture.WorldManifestUri)).IsEqual(Error.Ok);
+        string uri = manifest.PaletteUris[1];
+        var day = ResourceLoader.Load<PalPalette>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        day.Rgb = day.Rgb[..length];
+        AssertThat(ResourceSaver.Save(day, uri)).IsEqual(Error.Ok);
+        var world = NativeWorldManifest.Load(fixture.WorldManifestUri);
+        if (length == 767)
+        {
+            AssertThrown(() => world.LoadPaletteRgb(1, night: false)).IsInstanceOf<InvalidDataException>();
+            AssertThat(world.PaletteLoadDiskCount).IsEqual(0);
+            return;
+        }
+        AssertThat(world.LoadPaletteRgb(1, night: true)[1]).IsEqual(new PaletteRgb(70, 74, 162));
+    }
+
+    [TestCase(true, Timeout = 20000)]
+    [TestCase(false, Timeout = 20000)]
+    public async Task Title_without_video_skips_only_the_splash_whose_day_palette_is_absent(bool hasPalette)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        if (!hasPalette)
+        {
+            var manifest = ResourceLoader.Load<PalWorldManifest>(fixture.WorldManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            manifest.PaletteUris.Remove(1);
+            manifest.NightPaletteUris.Remove(1);
+            AssertThat(ResourceSaver.Save(manifest, fixture.WorldManifestUri)).IsEqual(Error.Ok);
+        }
+
+        string root = $"user://splash-palette-{fixture.Guid}";
+        try
+        {
+            using var logs = new FakeLoggerFactory();
+            using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", root, titleMenu: true, settingsPath: root + "/settings.json"), logs);
+            var main = host.Main;
+            AssertThat(main.TitleMenuSnapshot!.AviFallbacks).Contains("2.avi");
+            AssertThat(main.TitleMenuSnapshot.Phase).IsEqual(hasPalette ? TitleMenuPhase.IntroTitleSplash : TitleMenuPhase.MainMenu);
+            if (hasPalette)
+            {
+                host.Tap(Key.Enter);
+                await host.AwaitUpdates(1);
+            }
+            AssertThat(main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(main.WorldTitleMenuOverlay!.IsMainMenuVisible).IsTrue();
+            AssertThat(main.Dynamic!.World.Audio.MusicId).IsEqual(PalTitleMenuController.MainMenuBgmMusicId);
+            AssertThat(logs.Events.Count(e => e.EventId.Name == "TitleSplashPaletteMissing")).IsEqual(hasPalette ? 0 : 1);
+            host.Tap(Key.Enter);
+            await host.AwaitUpdates(2);
+            AssertThat(main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.Playing);
+            host.AssertHealthy();
+        }
+        finally { CleanupSaveNamespace(root); }
     }
 
     [TestCase(Timeout = 45000)]
@@ -531,7 +626,7 @@ public class CutsceneTitleAndEndingTests
             var config = GameSceneConfiguration.Create(
                 assetRootUri: world.AssetRootUri,
                 titleMenu: true,
-                saveDirectory: saveNamespace);
+                saveDirectory: saveNamespace, battleSeed: 1);
             AssertThat(config.TitleMenu).IsTrue();
 
             // 1. Launch into WIN95 intro sequence: 1.avi fallback -> RNG 6 -> 2.avi fallback -> FBP 3 + 0x49 + 0x47 -> Main Menu FBP 2
@@ -645,6 +740,36 @@ public class CutsceneTitleAndEndingTests
     }
 
     [TestCase(Timeout = 20000)]
+    public void Single_frame_movies_finish_without_stop_across_eviction_and_reset()
+    {
+        using var fixture = new SyntheticCutsceneFixture();
+        var manifest = NativeCutsceneManifest.Load(fixture.ManifestUri, maxCachedRngMovies: 2);
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, manifest);
+            var canvas = new IndexedCanvas64K();
+            foreach (int id in new[] { 1, 6, 10, 1 })
+            {
+                var single = new RngPlaybackSpec(id, 1, 1, 16, false);
+                AssertThat(player.StartRngPlayback(single, canvas, false)).IsFalse();
+                AssertThat(player.IsRngPlaying).IsFalse();
+                AssertThat(player.CanvasRg8Buffer![4]).IsEqual(id == 6 ? (byte)33 : (byte)44);
+            }
+            AssertThat((player.RngFramesPresented, manifest.CachedRngCount, manifest.RngEvictionCount)).IsEqual((4, 2, 2));
+            player.Reset();
+            AssertThat(manifest.CachedRngCount).IsEqual(0);
+            AssertThat(player.IsOverlayVisible).IsFalse();
+            AssertThat(player.StartRngPlayback(new RngPlaybackSpec(6, 0, 1, 16, false), canvas, false)).IsTrue();
+            AssertThat(player.AdvanceRngPlayback(63).Completed).IsTrue();
+            AssertThat(player.IsRngPlaying).IsFalse();
+            AssertThat(player.RngFramesPresented).IsEqual(2);
+            AssertThat(player.CanvasRg8Buffer![4]).IsEqual((byte)33);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
     public void Single_frame_rng_owns_the_full_fade_and_skip_restores_the_target_palette()
     {
         using var fixture = new SyntheticCutsceneFixture();
@@ -680,7 +805,8 @@ public class CutsceneTitleAndEndingTests
             (0x0037, """{"op":"playRng","startFrame":0,"endFrame":0,"speed":16}"""),
             (0, """{"op":"end","mode":"keep"}""")));
         using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
-        using var host = new CutsceneWorldHost(GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false));
+        using var host = new CutsceneWorldHost(GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
+            saveDirectory: world.SaveDirectory, battleSeed: 1));
         await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene);
         var player = host.Main.WorldCutscenePlayer!;
         var palette = host.Main.WorldCompositor!.Palette;
@@ -725,7 +851,8 @@ public class CutsceneTitleAndEndingTests
                 (0x0000, """{"op":"end","mode":"keep"}""")));
         using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
 
-        var config = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false);
+        var config = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
+            saveDirectory: world.SaveDirectory, battleSeed: 1);
 
         using var host = new CutsceneWorldHost(config);
         host.AssertHealthy();
@@ -751,6 +878,97 @@ public class CutsceneTitleAndEndingTests
         AssertThat(host.Main.WorldCutscenePlayer.IsOverlayVisible).IsFalse();
     }
 
+    [TestCase(Timeout = 25000)]
+    public async Task Ending_fallback_reveals_both_indexed_movies_before_returning_control_once()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithEventObject1Trigger(1)
+            .WithCommandsJson(BuildCommandsJson(
+                (0, """{"op":"end","mode":"keep"}"""),
+                (0x00A0, """{"op":"quitGame"}"""),
+                (0, """{"op":"end","mode":"keep"}""")))
+            .WithPalettes(4, 5, 8).WithFbpIds(69, 70, 76, 77).WithMgoSprites(571, 572)
+            .WithRngMovies(10, 11).WithBgmTracks(9, 17, 25, 26).Build();
+        var manifest = ResourceLoader.Load<PalCutsceneManifest>(fixture.CutsceneManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        string uri = manifest.RngMovieUris[10];
+        var movie = ResourceLoader.Load<PalRngMovie>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        movie.FrameCount = manifest.RngFrameCounts[10] = 2;
+        movie.FrameOffsets = [0, 4, 9];
+        movie.FrameBytecodeBlob = [0x06, 42, 43, 0, 0x02, 0x06, 44, 45, 0];
+        AssertThat(ResourceSaver.Save(movie, uri)).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(manifest, fixture.CutsceneManifestUri)).IsEqual(Error.Ok);
+
+        string root = $"user://ending-palettes-{fixture.Guid}";
+        try
+        {
+            using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", root, titleMenu: true, settingsPath: root + "/settings.json"));
+            var main = host.Main;
+            host.Tap(Key.Enter);
+            await host.AwaitUpdates(1);
+            AssertThat(main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            host.Tap(Key.Enter);
+            await host.WaitFor(() => main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing && !main.Dynamic!.World.EnteringScene, "new game");
+            host.Tap(Key.Enter);
+            await host.WaitFor(() => main.WorldEndingActive, "0x00A0");
+            var player = main.WorldCutscenePlayer!;
+            var screen = main.WorldCompositor!;
+            var session = player.EndingSession!;
+            void AdvanceTo(EndingStepKind kind)
+            {
+                for (int i = 0; i < 64 && session.CurrentStep?.Kind != kind; i++) main.StepWorldEndingForHost(1000);
+                AssertThat(session.CurrentStep!.Kind).IsEqual(kind);
+            }
+            PaletteRgb Marker(int pixel, byte index)
+            {
+                AssertThat(player.IsOverlayVisible).IsTrue();
+                AssertThat(player.CanvasRg8Buffer![pixel * 2]).IsEqual(index);
+                return screen.Palette.ActivePalette[index];
+            }
+
+            AdvanceTo(EndingStepKind.PlayEndingAnimation);
+            AssertThat(player.AviFallbackNames).Contains("5.avi");
+            AssertThat(Marker(0, 191)).IsEqual(default(PaletteRgb));
+            main.StepWorldEndingForHost(300, anyKeyPressed: true);
+            AssertThat(Marker(0, 191).R is > 0 and < 191).IsTrue();
+            main.StepWorldEndingForHost(300);
+            AssertThat(Marker(0, 191)).IsEqual(new PaletteRgb(191, 249, 229)); // PAT 4, FBP 70
+            main.StepWorldEndingForHost(399 * 50);
+            AssertThat(screen.WavePhase).IsEqual(15);
+            AssertThat(Marker(0, 244)).IsEqual(new PaletteRgb(200, 152, 88)); // FBP 69, row 1
+            main.StepWorldEndingForHost(50);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.ColorFade);
+            AssertThat(screen.WaveLevel).IsEqual(0);
+
+            AdvanceTo(EndingStepKind.FadeOut); // After RNG 11
+            AdvanceTo(EndingStepKind.PlayRng);
+            AssertThat(session.CurrentStep!.RngSpec!.RngId).IsEqual(10);
+            AssertThat(Marker(0, 42)).IsEqual(default(PaletteRgb));
+            main.StepWorldEndingForHost(300);
+            AssertThat(Marker(0, 42).R is > 0 and < 218).IsTrue();
+            main.StepWorldEndingForHost(466);
+            AssertThat(Marker(0, 42)).IsEqual(new PaletteRgb(218, 214, 62)); // PAT 8
+            AssertThat(player.CanvasRg8Buffer![4]).IsEqual((byte)0);
+            main.StepWorldEndingForHost(1);
+            AssertThat(Marker(2, 44)).IsEqual(new PaletteRgb(228, 220, 76));
+            AssertThat(session.CurrentStep!.FbpId).IsEqual(77);
+            AdvanceTo(EndingStepKind.WaitForAnyKey);
+            AssertThat(Marker(0, 43)).IsEqual(new PaletteRgb(28, 100, 52)); // PAT 5, FBP 76
+            AssertThat(main.WorldEndingCompletedCount).IsEqual(0);
+            host.Tap(Key.Enter);
+            await host.AwaitUpdates(1);
+            for (int i = 0; i < 8 && main.WorldEndingActive; i++) main.StepWorldEndingForHost(1000);
+            AssertThat(main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(main.StepWorldEndingForHost(1000, true)).IsFalse();
+            AssertThat(main.WorldEndingCompletedCount).IsEqual(1);
+            host.Tap(Key.Enter);
+            await host.AwaitUpdates(2);
+            AssertThat(main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.Playing);
+            AssertThat(player.IsOverlayVisible).IsFalse();
+            AssertThat(main.WorldEndingCompletedCount).IsEqual(1);
+            host.AssertHealthy();
+        }
+        finally { CleanupSaveNamespace(root); }
+    }
+
     [TestCase(Timeout = 45000)]
     public async Task Ending_0x00A0_emits_EndingCompleted_and_stops_without_quit_in_automation_and_returns_to_title_in_title_menu_mode()
     {
@@ -765,7 +983,8 @@ public class CutsceneTitleAndEndingTests
         using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
 
         // 1. Direct automation mode: emits EndingCompleted and stops cleanly (NEVER calls GetTree().Quit())
-        var autoConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false);
+        var autoConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
+            saveDirectory: world.SaveDirectory, battleSeed: 1);
         using (var autoHost = new CutsceneWorldHost(autoConfig))
         {
             int signalCount = 0;
@@ -798,7 +1017,8 @@ public class CutsceneTitleAndEndingTests
         }
 
         // 2. Title menu mode: emits EndingCompleted AND returns to Title Main Menu!
-        var titleConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: true);
+        var titleConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: true,
+            saveDirectory: world.SaveDirectory, battleSeed: 1);
         using (var titleHost = new CutsceneWorldHost(titleConfig))
         {
             int signalCount = 0;
@@ -1120,6 +1340,7 @@ public class CutsceneTitleAndEndingTests
         public string AssetRootUri { get; }
         public string RootUri => AssetRootUri + "/World";
         public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string SaveDirectory { get; } = $"user://cutscene-world-{Guid.NewGuid():N}";
 
         public SyntheticCutsceneWorldFixture(int scene1OnEnter, int obj1Trigger, string commandsJson, bool includeScene2 = false)
         {
@@ -1133,6 +1354,7 @@ public class CutsceneTitleAndEndingTests
                 Rgb = Enumerable.Range(0, 768).Select(i => (byte)(i & 255)).ToArray(),
             };
             Save(pal0Day, "Palettes/Palette-0.tres");
+            Save(SyntheticPalette.CreateResource(1), "Palettes/Palette-1.tres");
 
             var map1 = SaveMap(1);
             var sprites = new Dictionary<int, PalSprite>();
@@ -1223,6 +1445,7 @@ public class CutsceneTitleAndEndingTests
                 NewGameBaseline = baseline,
             };
             manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
+            manifest.PaletteUris[1] = RootUri + "/Palettes/Palette-1.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             if (includeScene2)
@@ -1294,6 +1517,7 @@ public class CutsceneTitleAndEndingTests
         {
             string disk = ProjectSettings.GlobalizePath(AssetRootUri);
             if (Directory.Exists(disk)) Directory.Delete(disk, true);
+            CleanupSaveNamespace(SaveDirectory);
         }
 
         private static void WriteMinimalTitleDomains(string assetRootUri, string sha)

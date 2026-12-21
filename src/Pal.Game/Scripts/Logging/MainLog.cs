@@ -143,6 +143,13 @@ internal static partial class MainLog
     public static partial void WorldBattleStarted(ILogger logger, int enemyTeamId, bool isBoss, string partyRoles);
 
     [LoggerMessage(
+        EventName = "WorldBattleSettlementPageAdvanced",
+        Level = LogLevel.Debug,
+        Message = "Battle settlement page advanced: PageIndex={PageIndex}, Confirmed={Confirmed}, ShownAt={ShownAt}, PreviousTick={PreviousTick}, CurrentTick={CurrentTick}")]
+    public static partial void WorldBattleSettlementPageAdvanced(
+        ILogger logger, int pageIndex, bool confirmed, uint shownAt, uint previousTick, uint currentTick);
+
+    [LoggerMessage(
         EventName = "WorldBattleCompleted",
         Level = LogLevel.Information,
         Message = "World battle completed: EnemyTeamId={EnemyTeamId}, Outcome={Outcome}, ExperienceGranted={ExperienceGranted}, CashGranted={CashGranted}")]
@@ -153,6 +160,12 @@ internal static partial class MainLog
         Level = LogLevel.Information,
         Message = "Title menu started: Phase={Phase}, CutsceneManifest={CutsceneManifest}")]
     public static partial void TitleMenuStarted(ILogger logger, string phase, string cutsceneManifest);
+
+    [LoggerMessage(
+        EventName = "TitleSplashPaletteMissing",
+        Level = LogLevel.Warning,
+        Message = "Skipping title splash: day palette {PaletteId} is absent from the world manifest.")]
+    public static partial void TitleSplashPaletteMissing(ILogger logger, int paletteId);
 
     [LoggerMessage(
         EventName = "TitleNewGameStarted",

@@ -357,7 +357,16 @@ public partial class PrepareAudio : Node
                 string actualSha = Sha256Hex(rixBytes);
                 Require(string.Equals(actualSha, rixSha256, StringComparison.Ordinal),
                     $"{ctx}: rixSha256 mismatch for '{rixPath}'");
-                RixSequencer.Validate(rixBytes);
+                try
+                {
+                    RixSequencer.Validate(rixBytes);
+                }
+                catch (InvalidDataException error)
+                {
+                    // Never echo an arbitrary sourceArchive from the input manifest.
+                    string archive = string.Equals(sourceArchive, "mus.mkf", StringComparison.OrdinalIgnoreCase) ? "mus.mkf" : "BGM";
+                    throw new InvalidDataException($"{ctx}: {archive}: chunk {id}: {error.Message}", error);
+                }
 
                 result.Add(new AudioTrackInput(
                     id, "rix", rixPath, sampleRate, 0, true, 0, 0,
