@@ -58,6 +58,24 @@ public class RixStreamPlayerTests
         Assert.Equal(warm.Samples, pcm[pass1..^1]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Enabling_loop_at_a_buffered_one_shot_tail_continues_with_the_signed_delay_carry(bool bufferedTail)
+    {
+        byte[] rix = BuildSyntheticRix(false, [15, 0x9000, 0xB07F, 0xC045, 14, 0x8000]);
+        var player = new RixStreamPlayer(rix, 48000, loop: !bufferedTail);
+        short[] first = new short[bufferedTail ? 2056 : 2055];
+        Assert.Equal(2055, player.RenderSamples(first));
+        Assert.Equal(bufferedTail, player.IsFinished);
+        player.Loop = true;
+        short[] next = new short[1370];
+        Assert.Equal(1370, player.RenderSamples(next));
+        Assert.Equal(1, player.LoopWrapCount);
+        Assert.Equal(3425, player.TotalSamplesRendered);
+        Assert.Equal(RixSequencer.RenderTwoPassLoop(rix, 48000).Samples, next);
+    }
+
     [Fact]
     public void Streaming_pass1_and_pass2_match_RixSequencer_sample_for_sample_across_arbitrary_chunks()
     {

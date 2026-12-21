@@ -19,6 +19,76 @@ public class WorldLoadRandomTests
 {
     private const int Draw = 12, InstallAuto = 16, RequireCash = 23, SwitchMusic = 29;
 
+    [TestCase(1, 10004, Timeout = 25000)]
+    [TestCase(0, 10005, Timeout = 25000)]
+    [TestCase(1, 0, Timeout = 25000)]
+    public async Task Load_loops_saved_music_until_the_next_search_selects_CD_or_fallback(int mode, int cdId)
+    {
+        var builder = SyntheticCampaignFixture.Create().WithBgmTracks(22).WithEventObject1Trigger(1)
+            .WithCommandsJson($$$"""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"setMusic","musicId":1,"mode":{{{mode}}},"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,{{{mode}}},0]}},
+                  {"label":"L0002","op":"changeCash","amount":1,"to":"L0000","next":"L0003","source":{"index":2,"opcode":30,"operands":[1,0,0]}},
+                  {"label":"L0003","op":"end","mode":"advance","next":"L0004","source":{"index":3,"opcode":1,"operands":[0,0,0]}},
+                  {"label":"L0004","op":"playCdMusic","track":4,"musicId":22,"next":"L0005","source":{"index":4,"opcode":163,"operands":[4,22,0]}},
+                  {"label":"L0005","op":"changeCash","amount":2,"to":"L0000","next":"L0006","source":{"index":5,"opcode":30,"operands":[2,0,0]}},
+                  {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """);
+        if (cdId != 0) builder.WithBgmTracks(cdId);
+        using var fixture = builder.Build();
+        string saves = $"user://world-load-loop-{Guid.NewGuid():N}";
+        try
+        {
+            using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", saves, battleSeed: 0,
+                settingsPath: $"{saves}/settings.json"));
+            await host.AwaitUpdates(1);
+            var main = host.Main;
+            var audio = main.AudioHost!;
+            var original = audio.StateMachine;
+            await Search(host);
+            await SaveBothAndSelectFirstForLoad(host);
+            var saved = PlayerSaveJson.Decode(main.SaveStorage!.ReadSlot(1)!, fixture.SourceIdentity);
+            AssertThat(saved.World.Music!.MusicId).IsEqual(1);
+            AssertThat(saved.World.Music.Mode).IsEqual(mode);
+            await Press(host, Key.Enter);
+            AssertThat(main.WorldLoadFailure).IsNull();
+            AssertThat(main.CurrentRecoverySlot).IsEqual(1);
+            AssertThat(ReferenceEquals(main.AudioHost, audio)).IsTrue();
+            AssertThat(ReferenceEquals(audio.StateMachine, original)).IsFalse();
+            AssertThat(audio.StateMachine!.CdAvailable).IsEqual(cdId != 0);
+            AssertThat(main.AudioSnapshot!.PersistedMusicMode).IsEqual(mode);
+            AssertThat(main.AudioSnapshot!.BgmLoop).IsTrue();
+            AssertThat(main.AudioSnapshot!.BgmStreamUri).EndsWith("/bgm_0001.res");
+            var restored = (AudioStreamGeneratorPlayback)audio.BgmPlayer.GetStreamPlayback();
+            main.Notification((int)Node.NotificationApplicationFocusOut);
+            await host.AwaitUpdates(1);
+            main.Notification((int)Node.NotificationApplicationFocusIn);
+            await host.AwaitUpdates(1);
+            AssertThat(audio.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(restored.GetInstanceId());
+            AssertThat(restored.GetFramesAvailable()).IsLess(32767);
+            await Search(host);
+            bool cd = cdId == 10004;
+            var next = main.AudioSnapshot!;
+            if (cd) AssertThat(next.CdTrack).IsEqual(4);
+            else AssertThat(next.CdTrack).IsNull();
+            AssertThat(next.CurrentBgmId).IsEqual(cd ? 0 : 22);
+            AssertThat(next.PersistedMusicId).IsEqual(22);
+            AssertThat(next.BgmLoop).IsTrue();
+            AssertThat(next.BgmStreamUri).EndsWith(cd ? "/bgm_10004.res" : "/bgm_0022.res");
+            var playback = (AudioStreamGeneratorPlayback)audio.BgmPlayer.GetStreamPlayback();
+            AssertThat(playback.GetInstanceId()).IsNotEqual(restored.GetInstanceId());
+            AssertThat(playback.GetFramesAvailable()).IsLess(32767);
+            host.AssertHealthy();
+        }
+        finally
+        {
+            string path = ProjectSettings.GlobalizePath(saves);
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+    }
+
     [TestCase("missing", Timeout = 25000)]
     [TestCase("wrong id", Timeout = 25000)]
     [TestCase("cached", Timeout = 25000)]

@@ -605,14 +605,20 @@ public sealed partial class TriggerScriptSession
 
     /// <summary>Only this request's settled lifecycle completion can release the event; presentation timing belongs to the host.</summary>
     public bool AcknowledgeBattle(Guid requestId, BattleResult? completion) =>
-        AcknowledgeBattle(requestId, completion, null);
+        AcknowledgeBattle(requestId, completion, null, null);
 
     /// <summary>Commit an already presented private canvas with its owned result, before the outer script resumes.</summary>
-    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion, IndexedCanvas64K? presentedCanvas)
+    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion, IndexedCanvas64K? presentedCanvas) =>
+        AcknowledgeBattle(requestId, completion, presentedCanvas, null);
+
+    /// <summary>Commit an already presented private canvas and audio receipt with its owned result, before the outer script resumes.</summary>
+    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion, IndexedCanvas64K? presentedCanvas,
+        BattlePresentedAudio? presentedAudio)
     {
         if (Phase != TriggerScriptPhase.WaitingForBattle || PendingBattle is not { } request || request.Id != requestId
             || _mergedBattleRequestId == requestId || !request.Session.OwnsResult(completion)) return false;
-        MergeBattleResult(request, completion!, presentedCanvas);
+        if (presentedAudio is not null && presentedAudio.RequestId != requestId) return false;
+        MergeBattleResult(request, completion!, presentedCanvas, presentedAudio);
         // script.c 0x0007: the next instruction may itself start another battle.
         if (_world is not null) _world.AutoBattle = false;
         // The reload diagnostic carries the enemy team/context of the battle that actually lost.

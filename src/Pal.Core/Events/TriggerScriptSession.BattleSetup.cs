@@ -124,7 +124,8 @@ public sealed partial class TriggerScriptSession
         }));
     }
 
-    private void MergeBattleResult(TriggerBattleRequest request, BattleResult result, IndexedCanvas64K? presentedCanvas)
+    private void MergeBattleResult(TriggerBattleRequest request, BattleResult result, IndexedCanvas64K? presentedCanvas,
+        BattlePresentedAudio? presentedAudio)
     {
         // Validate all candidate owners and the world effects before publishing any live value.
         var state = result.State;
@@ -151,7 +152,8 @@ public sealed partial class TriggerScriptSession
         _mergedBattleRequestId = request.Id;
 
         if (presentedCanvas is not null) _world?.CutsceneCanvas.CopyFrom(presentedCanvas);
-        _world?.ApplyBattleResult(result, _events, notify: false, replayRngPixels: presentedCanvas is null);
+        _world?.ApplyBattleResult(result, _events, notify: false, replayRngPixels: presentedCanvas is null,
+            presentedAudio: presentedAudio, battleRequestId: request.Id);
         if (_roleLiveState is not null) _roleLiveState.MergeSettledRoles(candidateRoles.Roles.Values.ToArray());
         else _battleRoles = candidateRoles.Roles;
         EquipmentState?.RestoreFrom(candidateEquipment);

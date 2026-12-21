@@ -64,7 +64,14 @@ public sealed class RixStreamPlayer
     public bool Loop
     {
         get => loop;
-        set => loop = value;
+        set
+        {
+            loop = value;
+            // The host may still be draining a completed one-shot. Continue at its
+            // natural wrap without resetting the synth or reviving a zero-frame pass.
+            if (loop && isFinished && passProducedSamples)
+                isFinished = !HandleEndOfPass();
+        }
     }
 
     public bool IsFinished => isFinished;

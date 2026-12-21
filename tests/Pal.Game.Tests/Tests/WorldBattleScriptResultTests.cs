@@ -106,6 +106,12 @@ public class WorldBattleScriptResultTests
         var hook = battle.Events.Single(e => e.Kind == "roleHookCompleted");
         AssertThat(hook.Combat.ScriptBattleResult!.Value).IsEqual(1);
         AssertThat(hook.Combat.Players.Select(p => p.Hp).Order().ToArray()).ContainsExactly(19, 20);
+        var voice = battle.Events.SelectMany(e => e.Sounds).Single(s => s.Kind == BattleSfxKind.PlayerDying);
+        AssertThat(voice.SoundId).IsEqual(28);
+        var dispatched = main.AudioSnapshot!.RecentSfxEvents.Single(s => s.Tag == nameof(BattleSfxKind.PlayerDying));
+        AssertThat(dispatched.SoundId).IsEqual(28);
+        AssertThat(dispatched.Source).IsEqual(AudioSoundSource.Battle);
+        AssertThat(dispatched.StreamLoaded).IsTrue();
         AssertThat(hook.Combat.EnemyHp).IsEqual(clearEnemy ? 0 : 43);
         AssertThat(hook.Combat.Phase).IsEqual(clearEnemy ? ClassicBattlePhase.Won : ClassicBattlePhase.Resolving);
         AssertThat(battle.Events.Any(e => e.Sequence > hook.Sequence && e.Kind == "action"
@@ -118,6 +124,139 @@ public class WorldBattleScriptResultTests
         AssertVictoryMusic(log, true);
     }
 
+    [TestCase(false, Timeout = 30000)]
+    [TestCase(true, Timeout = 30000)]
+    public async Task Dying_hook_sound_is_presented_once_and_recorded_without_redispatch_on_return(bool playSound)
+    {
+        using var fixture = Campaign(1, dying: true, playSound: playSound);
+        using var log = new FakeLoggerFactory();
+        using var host = Start(fixture, log, seed: 4);
+        var main = host.Main;
+        await host.AwaitUpdates(1);
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu, "first player command");
+        var battle = main.Dynamic!.Trigger!.PendingBattle!.Session;
+        await Attack(host);
+        await host.WaitFor(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu, "second player command");
+        var deliveries = new List<(bool InBattle, long Sequence, int Slot, ulong Playback)>();
+        int queuedAtCommit = -1;
+        var world = main.Dynamic.World;
+        void OnCommit()
+        {
+            if (queuedAtCommit < 0 && battle.Result is not null)
+                queuedAtCommit = world.Audio.PendingSounds.Count(s => s.SoundId == 45);
+        }
+        void Capture()
+        {
+            foreach (var sound in main.AudioSnapshot!.RecentSfxEvents.Where(s => s.Source == AudioSoundSource.Script && s.SoundId == 45))
+            {
+                if (deliveries.Count != 0 && deliveries[^1].Sequence >= sound.Sequence) continue;
+                var voice = main.AudioHost!.SfxPlayers[sound.PoolSlot];
+                deliveries.Add((main.WorldBattleActive, sound.Sequence, sound.PoolSlot,
+                    voice.Playing ? voice.GetStreamPlayback().GetInstanceId() : 0));
+            }
+        }
+        main.UpdateCompleted += Capture;
+        world.WorldChanged += OnCommit;
+        try
+        {
+            host.Tap(Key.D);
+            await ReturnToWorld(host);
+            await host.AwaitUpdates(1);
+        }
+        finally
+        {
+            main.UpdateCompleted -= Capture;
+            world.WorldChanged -= OnCommit;
+        }
+        AssertThat(main.WorldCash!.Cash).IsEqual(40u);
+        AssertThat(battle.Result!.ExperienceGranted).IsEqual(17);
+        AssertThat(battle.Events.Count(e => e.Script?.Audio?.Kind == ScriptAudioKind.PlaySound)).IsEqual(playSound ? 1 : 0);
+        AssertThat(world.SoundRequests.Select(s => s.SoundId).ToArray()).IsEqual(playSound ? new[] { 45 } : Array.Empty<int>());
+        AssertThat(main.AudioSnapshot!.RecentSfxEvents.Count(s => s.Tag == nameof(BattleSfxKind.PlayerDying))).IsEqual(1);
+        AssertThat(deliveries.Count(d => d.InBattle && d.Playback != 0)).IsEqual(playSound ? 1 : 0);
+        AssertThat(deliveries.Count(d => !d.InBattle)).OverrideFailureMessage(
+            $"queued at commit: {queuedAtCommit}, deliveries: {string.Join(", ", deliveries)}").IsEqual(0);
+        AssertThat(queuedAtCommit).IsEqual(0);
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Outer_script_sound_after_battle_still_dispatches_after_presented_hook_sound()
+    {
+        using var fixture = Campaign(1, dying: true, playSound: true, outerPlaySound: true);
+        using var log = new FakeLoggerFactory();
+        using var host = Start(fixture, log, seed: 4);
+        var main = host.Main;
+        await host.AwaitUpdates(1);
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu, "first player command");
+        var battle = main.Dynamic!.Trigger!.PendingBattle!.Session;
+        await Attack(host);
+        await host.WaitFor(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu, "second player command");
+        var deliveries = new List<(bool InBattle, long Sequence, int SoundId)>();
+        var world = main.Dynamic.World;
+        void Capture()
+        {
+            foreach (var sound in main.AudioSnapshot!.RecentSfxEvents.Where(s => s.Source == AudioSoundSource.Script && s.SoundId == 45))
+            {
+                if (deliveries.Count != 0 && deliveries[^1].Sequence >= sound.Sequence) continue;
+                deliveries.Add((main.WorldBattleActive, sound.Sequence, sound.SoundId));
+            }
+        }
+        main.UpdateCompleted += Capture;
+        try
+        {
+            host.Tap(Key.D);
+            await ReturnToWorld(host);
+            await host.AwaitUpdates(1);
+        }
+        finally
+        {
+            main.UpdateCompleted -= Capture;
+        }
+        AssertThat(world.SoundRequests.Select(s => s.SoundId).ToArray()).ContainsExactly(45, 45);
+        AssertThat(deliveries.Count(d => d.InBattle)).IsEqual(1);
+        AssertThat(deliveries.Count(d => !d.InBattle)).IsEqual(1);
+    }
+
+    [TestCase("setMusicOneShot", Timeout = 30000)]
+    [TestCase("stopMusic", Timeout = 30000)]
+    [TestCase("playCdMusic", Timeout = 30000)]
+    public async Task Battle_hook_music_opcodes_commit_persisted_words_and_exit_battle_restores_loop(string variant)
+    {
+        string hookCmd = variant switch
+        {
+            "setMusicOneShot" => """{"label":"L0010","op":"setMusic","musicId":1,"mode":1,"next":"L0011","source":{"index":16,"opcode":67,"operands":[1,1,0]}}""",
+            "stopMusic" => """{"label":"L0010","op":"stopMusic","fadeUnits":2,"next":"L0011","source":{"index":16,"opcode":119,"operands":[2,0,0]}}""",
+            _ => """{"label":"L0010","op":"playCdMusic","track":4,"musicId":1,"next":"L0011","source":{"index":16,"opcode":163,"operands":[4,1,0]}}"""
+        };
+        using var fixture = Campaign(1, dying: true, hookCommandOverride: hookCmd);
+        using var log = new FakeLoggerFactory();
+        using var host = Start(fixture, log, seed: 4);
+        var main = host.Main;
+        await host.AwaitUpdates(1);
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu, "first player command");
+        await Attack(host);
+        await host.WaitFor(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu, "second player command");
+        host.Tap(Key.D);
+        await ReturnToWorld(host);
+        var world = main.Dynamic!.World;
+        int expectedPersistedId = variant == "stopMusic" ? 0 : 1;
+        int expectedPersistedMode = variant == "setMusicOneShot" ? 1 : 0;
+        AssertThat(world.Audio.PersistedMusic).IsEqual(new TriggerMusicState(expectedPersistedId, expectedPersistedMode));
+        AssertThat(world.Audio.CdTrack is null).IsTrue();
+        // Advance past battle.c:1849's 1.0s exit-battle fade to inspect settled post-battle state.
+        main.AudioHost!.Sync(1.2);
+        var snap = main.AudioSnapshot!;
+        AssertThat(snap.CurrentBgmId).IsEqual(expectedPersistedId);
+        AssertThat(snap.CdTrack is null).IsTrue();
+        if (expectedPersistedId > 0)
+            AssertThat(snap.BgmLoop).IsTrue();
+        else
+            AssertThat(snap.IsPlaying).IsFalse();
+    }
+
     private static void AssertVictoryMusic(FakeLoggerFactory log, bool won)
     {
         var requests = log.Events.Where(e => e.EventId.Name == "BattleAudioStateChanged"
@@ -128,7 +267,7 @@ public class WorldBattleScriptResultTests
 
     private static WorldBoundaryHost Start(SyntheticCampaignFixture fixture, FakeLoggerFactory log, ulong seed = 1)
     {
-        // A one-tick one-shot finishes inside the first 0.4 s generator fill, before UpdateCompleted.
+        // Keep the victory cue longer than a single generator fill.
         string uri = $"{fixture.RootUri}/Audio/Bgm/bgm_0003.res";
         var track = ResourceLoader.Load<PalRixTrack>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         AssertThat(track.TrackId).IsEqual(3);
@@ -174,7 +313,12 @@ public class WorldBattleScriptResultTests
     private const string ClearEnemy = """{"label":"L0010","op":"inflictDamageToEnemy","scope":1,"damage":43,"next":"L0011","source":{"index":16,"opcode":33,"operands":[1,43,0]}}""";
     private const string KeepEnemy = """{"label":"L0010","op":"end","mode":"keep","next":"L0011","source":{"index":16,"opcode":0,"operands":[0,0,0]}}""";
 
-    private static SyntheticCampaignFixture Campaign(int word, bool dying = false, bool clearEnemy = false) => SyntheticCampaignFixture.Create()
+    private const string HookSound = """{"label":"L0010","op":"playSound","soundId":45,"next":"L0011","source":{"index":16,"opcode":71,"operands":[45,0,0]}}""";
+    private const string OuterCash = """{"label":"L0003","op":"changeCash","amount":10,"to":"L0004","next":"L0004","source":{"index":3,"opcode":30,"operands":[10,4,0]}}""";
+    private const string OuterSound = """{"label":"L0003","op":"playSound","soundId":45,"next":"L0004","source":{"index":3,"opcode":71,"operands":[45,0,0]}}""";
+
+    private static SyntheticCampaignFixture Campaign(int word, bool dying = false, bool clearEnemy = false,
+        bool playSound = false, bool outerPlaySound = false, string? hookCommandOverride = null) => SyntheticCampaignFixture.Create()
         .WithEventObject1Trigger(dying ? 1 : 2)
         .WithRoles(roles =>
         {
@@ -187,6 +331,7 @@ public class WorldBattleScriptResultTests
                 roles[i].Defense = 100;
                 roles[i].NameWord = 36 + i;
                 roles[i].CoveredBy = 1 - i;
+                roles[i].DyingSound = 28;
             }
         })
         .WithWords("en", words =>
@@ -226,7 +371,7 @@ public class WorldBattleScriptResultTests
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":0,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,0]}},
               {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":"L0005","isBoss":false,"fleeTarget":"L0007","next":"L0003","source":{"index":2,"opcode":7,"operands":[1,5,7]}},
-              {"label":"L0003","op":"changeCash","amount":10,"to":"L0004","next":"L0004","source":{"index":3,"opcode":30,"operands":[10,4,0]}},
+              {{{(outerPlaySound ? OuterSound : OuterCash)}}},
               {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0005","op":"changeCash","amount":100,"to":"L0006","next":"L0006","source":{"index":5,"opcode":30,"operands":[100,6,0]}},
               {"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}},
@@ -239,7 +384,7 @@ public class WorldBattleScriptResultTests
               {"label":"L000D","op":"changeCash","amount":7,"to":"L000E","next":"L000E","source":{"index":13,"opcode":30,"operands":[7,14,0]}},
               {"label":"L000E","op":"end","mode":"keep","next":"L000F","source":{"index":14,"opcode":0,"operands":[0,0,0]}},
               {"label":"L000F","op":"setBattleResult","result":1,"next":"L0010","source":{"index":15,"opcode":137,"operands":[1,0,0]}},
-              {{{(clearEnemy ? ClearEnemy : KeepEnemy)}}},
+              {{{(hookCommandOverride ?? (clearEnemy ? ClearEnemy : playSound ? HookSound : KeepEnemy))}}},
               {"label":"L0011","op":"end","mode":"keep","next":null,"source":{"index":17,"opcode":0,"operands":[0,0,0]}}
             ]
             """).Build();
