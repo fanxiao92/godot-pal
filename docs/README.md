@@ -24,3 +24,7 @@
 ## 4. 架构决策记录（ADR）
 
 - [架构决策记录索引（docs/adr/README.md）](adr/README.md) — 唯一权威 ADR 索引，按“活跃 ADR（Accepted）”与“历史 ADR（Superseded / Deprecated）”分区维护。
+
+## 5. 审计与风险追踪报告
+
+- [`#595` 忠实度修复结果与剩余 Release 风险双向汇总报告](research/spec-595-audit-summary.md) — 原 50 组、13 组补查、复判差异、`V-01`–`V-83`、`H-195`–`H-206` 与 B01–B12 修复/待决/实机交接的脱敏双向对账。
