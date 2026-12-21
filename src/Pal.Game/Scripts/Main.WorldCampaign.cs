@@ -49,6 +49,7 @@ public partial class Main
     private int worldBattleFeedbackBeforeHp;
     private int[] worldBattleFeedbackEnemiesBefore = [];
     private bool worldBattleSpellWasEnemy;
+    private bool worldBattleCooperativeCast;
     private int worldBattleBaseScreenWave;
     private int worldBattleWavePhase;
     private Vector2? worldBattleFleeOrigin;
@@ -318,9 +319,14 @@ public partial class Main
                     GetViewport().SetInputAsHandled();
                     return true;
                 }
-                if (WorldBattleAutoBattle && WorldBattleMode is StoryBattlePresentation.Resolving or StoryBattlePresentation.Feedback)
+                if (WorldBattleAutoBattle && WorldBattleMode is StoryBattlePresentation.Resolving
+                    or StoryBattlePresentation.Feedback or StoryBattlePresentation.RoundBoundary)
                 {
-                    worldBattleRequest.Session.DisableAutoBattle();
+                    var session = worldBattleRequest.Session;
+                    if (session.PendingPause is { Category: not BattlePauseCategory.RoundBoundary })
+                        worldBattleCursor!.CancelAutoAttack = true;
+                    else if (session.Result is null && session.Settlement is null)
+                        session.DisableAutoBattle();
                     GetViewport().SetInputAsHandled();
                     return true;
                 }
@@ -334,12 +340,12 @@ public partial class Main
     }
 
     // =========================================================================
-    // 0x004E requestReload (both trigger & auto scripts)
+    // 0x004E requestReload (trigger, menu and auto scripts)
     // =========================================================================
 
     private void ObserveWorldLostReload()
     {
-        var req = dynamicSession?.Trigger?.PendingLostReload ?? dynamicSession?.PendingAutoLostReload;
+        var req = ActiveWorldTriggerScript?.PendingLostReload ?? dynamicSession?.PendingAutoLostReload;
         if (req is null || ReferenceEquals(req, worldLostReloadRequest)) return;
 
         worldLostReloadRequest = req;
@@ -401,16 +407,11 @@ public partial class Main
         if (worldTitleMenuEnabled && worldTitleMenu is not null && worldCutscenePlayer is not null && worldCompositor is not null)
         {
             RebuildWorldToNewGameBaseline();
-            worldTitleMenu = new PalTitleMenuController(
+            worldTitleMenu = CreateWorldTitleMenuController(
                 worldCutscenePlayer,
                 worldCompositor,
                 dynamicSession!.World.Audio,
-                slot =>
-                {
-                    try { return storySaveStorage?.ReadSlot(slot) is not null; }
-                    catch (InvalidDataException) { return false; }
-                },
-                paletteLoader: LoadWorldPaletteRgbOrDefault);
+                storySaveStorage);
             worldTitleMenu.EnterMainMenu();
             SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
@@ -434,14 +435,18 @@ public partial class Main
         {
             if (shop is { Mode: not ExplorationShopMode.Closed })
             {
-                if (pendingShopInput.ConsumeNext() is { } key)
+                var action = pendingShopInput.ConsumeNext();
+                bool frameEndMenu = action == ExplorationMenuKey.Cancel && shop.Mode == ExplorationShopMode.BuyList
+                    && worldShopIsAuto && dynamicSession.PendingAutoShopRequest is { IsBuy: true } request
+                    && request.Id == shopRequestId && ActiveWorldTriggerScript is null && dynamicSession.PendingAutoTransition is null;
+                if (action is { } key)
                     shop.Press(key);
 
                 if (shop.Mode == ExplorationShopMode.Closed)
                 {
                     bool acked = worldShopIsAuto
                         ? dynamicSession.AcknowledgeAutoShop(shopRequestId)
-                        : dynamicSession.Trigger?.AcknowledgeShop(shopRequestId) == true;
+                        : ActiveWorldTriggerScript?.AcknowledgeShop(shopRequestId) == true;
                     if (!acked)
                         throw new InvalidOperationException("Closed world shop does not match the active request.");
                     shopRequestId = Guid.Empty;
@@ -449,6 +454,10 @@ public partial class Main
                     FreeWorldShopView();
                     if (Display is not null) BindDynamicDisplay();
                     MainLog.WorldShopClosed(logger);
+                    // PAL_StartFrame still sees kKeyMenu after a direct auto buy list returns.
+                    // Touch scripts clear it instead. Open once without queuing another key.
+                    if (frameEndMenu && WorldMenuOpenableState())
+                        ApplyWorldMenuInput(menuOpenPressed: true);
                 }
                 else
                 {
@@ -459,7 +468,7 @@ public partial class Main
 
             TriggerShopRequest? pending = null;
             bool isAuto = false;
-            if (dynamicSession.Trigger is { Phase: TriggerScriptPhase.WaitingForShop, PendingShopRequest: { } trigShop })
+            if (ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForShop, PendingShopRequest: { } trigShop })
             {
                 pending = trigShop;
             }
@@ -548,11 +557,12 @@ public partial class Main
     private bool ProcessWorldBattleIfActive()
     {
         if (dynamicSession is null && worldBattleRequest is null) return false;
+        uint previousTick = worldBattleNow;
         uint now = worldBattleNow = BattleUpdateTick();
 
         if (worldBattleRequest is null)
         {
-            if (dynamicSession?.Trigger is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
+            if (dynamicSession is null || ActiveWorldTriggerScript is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
                 return false;
             if (worldCampaign is null)
                 throw new InvalidDataException("World 0x0007 startBattle requires --campaign-data.");
@@ -577,6 +587,9 @@ public partial class Main
                 equipment: worldEquipment,
                 liveRoles: roleLiveState);
             BeginNativeBattlePresentation(pending, palette, visual, world.Audio, world.CutsceneCanvas, now);
+            // The suspended menu draws above battle. PresentWorldMenu restores it on actual return.
+            if (menuView is not null && ReferenceEquals(worldMenuScript?.PendingBattle, pending))
+                menuView.Visible = false;
             if (applyLighting)
             {
                 worldAppliedPaletteId = world.PaletteId;
@@ -783,6 +796,12 @@ public partial class Main
                 if (cancel)
                 {
                     worldBattleCycle = 0;
+                    if (worldBattlePendingCommand == WorldBattlePendingTargetCommand.CooperativeMagic)
+                    {
+                        worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
+                        WorldBattleMode = StoryBattlePresentation.AttackMenu;
+                        break;
+                    }
                     WorldBattleMode = worldBattlePendingCommand == WorldBattlePendingTargetCommand.Magic
                         ? StoryBattlePresentation.MagicMenu : StoryBattlePresentation.ItemMenu;
                     break;
@@ -931,7 +950,7 @@ public partial class Main
                 var playerOrigins = worldBattleVisual!.PlayerOrigins(combat.Players.Count);
                 var magicVisualSpec = action.MagicObjectId is int magicObjectId
                     ? ResolveWorldMagicVisual(lifecycle, magicObjectId) : null;
-                if (magicVisualSpec is not null || action.ItemObjectId is not null || theft is not null
+                if (magicVisualSpec is not null || cooperation is not null || action.ItemObjectId is not null || theft is not null
                     || action is { Attacker: ClassicBattleSide.Player, FriendlyFire: true })
                 {
                     worldBattleNumbers.BeginAction();
@@ -939,6 +958,7 @@ public partial class Main
                     worldBattleEnemyPresentation = null;
                     worldBattlePlayerPresentation = null;
                     worldBattleSpellWasEnemy = action.Attacker == ClassicBattleSide.Enemy;
+                    worldBattleCooperativeCast = cooperation is not null;
                     worldBattleAction = new(now, magicVisualSpec is null ? null : tick => CreateWorldSpellPresentation(
                         magicVisualSpec, action.Attacker == ClassicBattleSide.Player,
                         action.AttackAll ? -1 : action.TargetIndex, combat, tick), playerOrigins,
@@ -1031,7 +1051,9 @@ public partial class Main
                     if (worldBattleAction.Advance(now)) AdvanceWorldBattleEnemies();
                     if (!worldBattleFeedbackBorn && worldBattleAction.ResultVisible)
                     {
-                        EnqueueWorldHpDeltaNumbers(worldBattleAction.PlayersBefore, worldBattleAction.EnemiesBefore,
+                        // fight.c:3980 backs up HP after cooperative payment. Keep the original
+                        // panel snapshot for staging, but don't float the party's cost as damage.
+                        EnqueueWorldHpDeltaNumbers(worldBattleCooperativeCast ? [] : worldBattleAction.PlayersBefore, worldBattleAction.EnemiesBefore,
                             WorldBattleCombat, worldBattleVisual!.PlayerOrigins(WorldBattleCombat.Players.Count), now);
                         worldBattleFeedbackBorn = true;
                     }
@@ -1086,6 +1108,8 @@ public partial class Main
                 bool bossRewards = worldBattleRequest.IsBoss && worldBattleSettlementPages![worldBattleSettlementStage] is StoryBattleSettlementPage.Rewards;
                 if (confirm || unchecked(now - worldBattleSettlementShownAt) >= (bossRewards ? 5500u : 3000u))
                 {
+                    MainLog.WorldBattleSettlementPageAdvanced(logger, worldBattleSettlementStage, confirm,
+                        worldBattleSettlementShownAt, previousTick, now);
                     worldBattleSettlementStage++;
                     if (worldBattleSettlementStage < worldBattleSettlementPages!.Count)
                     {
@@ -1148,7 +1172,7 @@ public partial class Main
         worldBattleAudio = audio;
         worldBattleRequest = pending;
         if (dynamicSession is not null) SyncShakeRequest(dynamicSession.World);
-        worldBattleCursor = new(worldBattleScriptUpdates,
+        worldBattleCursor = new(pending.Id, worldBattleScriptUpdates,
             dynamicSession?.World.CaptureBattleScreen() ?? new ScreenScriptFacts(), canvas)
         {
             ActivePaletteId = dynamicSession?.World.PaletteId ?? worldAppliedPaletteId,
@@ -1628,11 +1652,13 @@ public partial class Main
         }
         ClearWorldBattleState();
 
-        dynamicSession!.World.Audio.ExitBattle();
         void CaptureCommittedScreen()
         {
             // Consume presentation time once at result publication, before Continue can arm another effect.
-            dynamicSession.World.WorldChanged -= CaptureCommittedScreen;
+            dynamicSession!.World.WorldChanged -= CaptureCommittedScreen;
+            // battle.c:1849: restore the settled persisted world track with loop=true and 1.0s fade
+            // after battle script words commit and before the outer script resumes.
+            dynamicSession.World.Audio.ExitBattle();
             ResumePresentedScreenAnimation(dynamicSession.World, screenCursor);
             // Only receipt an actual 0x008B at publication, before the outer script can issue another.
             if (screenCursor.AppliedSetPalette && dynamicSession.World.PendingPaletteApply is { } applied)
@@ -1640,11 +1666,12 @@ public partial class Main
             if (screenCursor.FadeToRed is not null)
                 worldAppliedFadeToRedSpec = dynamicSession.World.LastFadeToRedSpec;
         }
-        dynamicSession.World.WorldChanged += CaptureCommittedScreen;
+        dynamicSession!.World.WorldChanged += CaptureCommittedScreen;
         try
         {
-            if (!dynamicSession!.Trigger!.AcknowledgeBattle(request.Id, completion,
-                    screenCursor.CanvasChanged ? screenCursor.Canvas : null))
+            if (ActiveWorldTriggerScript?.AcknowledgeBattle(request.Id, completion,
+                    screenCursor.CanvasChanged ? screenCursor.Canvas : null,
+                    screenCursor.PresentedAudio) != true)
                 throw new InvalidOperationException("World battle completion was not owned by the active trigger.");
         }
         finally

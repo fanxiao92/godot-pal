@@ -355,6 +355,43 @@ public class PartyTrailPushAndSetPartyTests
         Assert.False(session.World.PendingPlayerSpriteReload);
     }
 
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    public void SetParty_checks_role_words_before_publishing_or_clearing_poison(int word)
+    {
+        var (session, poisons) = CreateSession([EndKeep(0), SetPartyCmd(1, word, 0, 0), EndKeep(2)], onEnter: 0);
+        Assert.True(poisons.TryAddPoison(0, poisonId: 500, scriptEntry: 9, poisonLevel: 1));
+        var oldRow = poisons.Slots(0);
+        var world = session.World;
+        var script = session.CreateScriptSession();
+        int notifications = 0;
+        void Changed() => notifications++;
+        world.WorldChanged += Changed;
+        Exception? error;
+        try { error = Record.Exception(() => script.StartAtAddress(1, 0)); }
+        finally { world.WorldChanged -= Changed; }
+
+        if (word == 7)
+        {
+            Assert.Equal(0, notifications);
+            Assert.Equal(0, world.PartyCompositionVersion);
+            Assert.False(world.PendingPlayerSpriteReload);
+            Assert.Equal([0], world.PartyRoles);
+            Assert.Equal([0], poisons.PartyRoleIds);
+            Assert.Equal(new PoisonSlot(500, 9), oldRow[0]);
+            Assert.IsType<InvalidDataException>(error);
+            return;
+        }
+        Assert.Null(error);
+        Assert.True(notifications > 0);
+        Assert.Equal(1, world.PartyCompositionVersion);
+        Assert.True(world.PendingPlayerSpriteReload);
+        Assert.Equal([5], world.PartyRoles);
+        Assert.Equal([5], poisons.PartyRoleIds);
+        Assert.Equal(new PoisonSlot(0, 0), oldRow[0]);
+    }
+
     [Fact]
     public void SetParty_0x0075_empty_operands_keeps_role0_and_still_arms_reload_and_poison_clear()
     {

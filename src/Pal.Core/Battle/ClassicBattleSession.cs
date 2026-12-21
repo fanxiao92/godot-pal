@@ -36,6 +36,7 @@ public sealed partial class ClassicBattleSession
     private readonly ClassicBattleCounts[] counts;
     private readonly int?[] targets;
     private readonly int?[] coopTargets;
+    private readonly bool[] skippedByCooperation;
     private readonly (int TargetSlot, Action<ClassicBattleSession, int, int> Execute, bool IsMagic, bool IsOffensiveMagic)?[] scriptActions;
     private readonly (int MagicObjectId, int TargetSlot, bool IsDefensive)?[] magicSelections;
     private readonly (int ItemObjectId, int TargetSlot, bool IsThrow)?[] itemSelections;
@@ -54,6 +55,7 @@ public sealed partial class ClassicBattleSession
     private BattleCooperativeMagicResult? lastCooperativeMagic;
     private bool thisTurnCoop;
     private ClassicBattleQueueEntry[] queue = [];
+    private readonly bool[] queuedOrdinaryAction;
     private readonly IBattleRandom random;
     private readonly Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript;
     private readonly bool combatScriptsEnabled;
@@ -75,6 +77,7 @@ public sealed partial class ClassicBattleSession
     private int blowOffset;
     private bool autoBattle; // gpGlobals->fAutoBattle, enabled by script
     private bool autoAttack; // g_Battle.UI.fAutoAttack, toggled by the player
+    internal bool PlayerAutoAttack => autoAttack;
     private bool isEnemyMoving;
     private int movingPlayerIndex;
     private int? scriptBattleResult;
@@ -194,7 +197,9 @@ public sealed partial class ClassicBattleSession
             || EquipmentGrantsAttackAll(p.RoleId, equipment)).ToArray();
         cooperativeMagic = players.Select(p => ResolveCooperativeMagic(p, equipment)).ToArray();
         targets = new int?[players.Length];
+        queuedOrdinaryAction = new bool[players.Length];
         coopTargets = new int?[players.Length];
+        skippedByCooperation = new bool[players.Length];
         scriptActions = new (int, Action<ClassicBattleSession, int, int>, bool, bool)?[players.Length];
         magicSelections = new (int, int, bool)?[players.Length];
         itemSelections = new (int, int, bool)?[players.Length];
@@ -304,7 +309,7 @@ public sealed partial class ClassicBattleSession
         boundBattlefieldMagicEffects = battlefieldMagicEffects;
     }
 
-    // PAL_IsPlayerHealthy: the caster must be healthy too, not just two other members.
+    // uibattle.c: selection requires a healthy caster. At execution only the count matters.
     private bool CanContribute(int index) => CanCastMagic(index) && !IsPlayerDying(index)
         && playerStatuses[index][StatusPuppet] == 0;
 
@@ -318,9 +323,14 @@ public sealed partial class ClassicBattleSession
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
         if (!CanCooperate(partyIndex))
             throw new InvalidOperationException("Cooperative magic requires a healthy caster and partner.");
-        if (targetSlot != AllTargets && (targetSlot < 0 || targetSlot >= enemyCount || enemyHp[targetSlot] == 0))
+        bool ally = boundObjectTable?.GetMagic(cooperativeMagic[partyIndex]) is { IsUsableToEnemy: false };
+        if (targetSlot != AllTargets && (targetSlot < 0 || (ally ? targetSlot >= players.Length : targetSlot >= enemyCount || enemyHp[targetSlot] == 0)))
             throw new ArgumentOutOfRangeException(nameof(targetSlot));
         coopTargets[partyIndex] = targetSlot;
+        // fight.c:1417-1424: keep queue draws, but a skipped command never becomes an attack,
+        // even if that member moves first or the cast later falls back. Forced actors still act.
+        for (int i = partyIndex + 1; i < players.Length; i++)
+            skippedByCooperation[i] = NeedsSelection(i);
         CommitRoundWhenComplete();
         EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: targetSlot);
         Publish();
@@ -331,7 +341,7 @@ public sealed partial class ClassicBattleSession
         playerHp[partyIndex] > 0 && !Unresponsive(partyIndex);
 
     private bool NeedsSelection(int partyIndex) =>
-        CanSelectAction(partyIndex) && targets[partyIndex] is null && coopTargets[partyIndex] is null
+        !skippedByCooperation[partyIndex] && CanSelectAction(partyIndex) && targets[partyIndex] is null && coopTargets[partyIndex] is null
         && !fleeing[partyIndex] && !defendingSelection[partyIndex] && scriptActions[partyIndex] is null
         && magicSelections[partyIndex] is null && itemSelections[partyIndex] is null;
 
@@ -406,6 +416,9 @@ public sealed partial class ClassicBattleSession
         }
         for (int i = 0; i < players.Length; i++)
         {
+            // fight.c 1505-1528: a later puppet retains only what was actually queued, even at speed zero.
+            queuedOrdinaryAction[i] = CanSelectAction(i) && (targets[i] is not null || defendingSelection[i]
+                || fleeing[i] || magicSelections[i] is not null || itemSelections[i] is not null || scriptActions[i] is not null);
             // fight.c:1505-1517: dead, asleep, or paralyzed players get queue dexterity 0 without
             // drawing random (puppeted dead players also enter at dexterity 0 and auto-attack).
             if (playerHp[i] == 0 || playerStatuses[i][StatusSleep] > 0 || playerStatuses[i][StatusDisabled] > 0)
@@ -449,12 +462,16 @@ public sealed partial class ClassicBattleSession
         if (Current.Phase == ClassicBattlePhase.RoleHook)
             throw new InvalidOperationException("A role hook is pending; acknowledge it before advancing the battle.");
         if (Current.Phase != ClassicBattlePhase.Resolving) return false;
+        using var results = new ScriptResultScope(this);
         var entry = queue[actionIndex];
         if (entry.Side == ClassicBattleSide.Player)
         {
             int actor = entry.ActorIndex;
             movingPlayerIndex = actor;
-            if (thisTurnCoop)
+            // fight.c:3608 resets iBlow on entry, not between strikes of a dual attack.
+            bool skipped = thisTurnCoop || skippedByCooperation[actor];
+            if (!skipped && !pendingSecondStrike) blowOffset = 0;
+            if (skipped)
             {
                 // A successful cast owns the rest of the party's turn, including forced actions.
                 actionIndex++;
@@ -467,10 +484,14 @@ public sealed partial class ClassicBattleSession
                 CompletePlayerAction(actor);
                 actionIndex++;
             }
-            else if (playerHp[actor] == 0)
+            else if (playerHp[actor] == 0 && playerStatuses[actor][StatusPuppet] > 0 && coopTargets[actor] is int puppetTarget)
             {
-                // fight.c 1731-1737: a dead member without kStatusPuppet passes; a puppeted dead
-                // member auto-attacks enemies physically.
+                // A puppet raised after selection keeps its committed cast, but cannot contribute.
+                ResolveCooperativeMagic(actor, puppetTarget);
+            }
+            else if (playerHp[actor] == 0 && (playerStatuses[actor][StatusPuppet] == 0 || !queuedOrdinaryAction[actor]))
+            {
+                // fight.c 1731-1747: without a puppet pass; without a queued action default to attack.
                 if (playerStatuses[actor][StatusPuppet] > 0)
                 {
                     int autoTarget = canAttackAll[actor] ? AllTargets : FirstLivingEnemySlot();
@@ -486,12 +507,12 @@ public sealed partial class ClassicBattleSession
                     actionIndex++;
                 }
             }
-            else if (playerStatuses[actor][StatusSleep] > 0 || playerStatuses[actor][StatusDisabled] > 0)
+            else if (playerHp[actor] > 0 && (playerStatuses[actor][StatusSleep] > 0 || playerStatuses[actor][StatusDisabled] > 0))
             {
                 // fight.c 1738-1742: asleep or paralyzed player skips its turn (kBattleActionPass).
                 actionIndex++;
             }
-            else if (playerStatuses[actor][StatusConfused] > 0)
+            else if (playerHp[actor] > 0 && playerStatuses[actor][StatusConfused] > 0)
             {
                 // fight.c 1743-1747: confused player attacks a random living ally unless dying (pass).
                 if (!IsPlayerDying(actor))
@@ -513,17 +534,11 @@ public sealed partial class ClassicBattleSession
             }
             else if (coopTargets[actor] is int coopTarget)
             {
-                if (!CanCooperate(actor))
-                    PerformFallback(actor, coopTarget, offensive: true);
-                else
-                {
-                    ExecuteCooperativeMagic(actor, coopTarget, boundObjectTable, boundMagicTable, boundBattlefieldMagicEffects);
-                    actionIndex++;
-                }
+                ResolveCooperativeMagic(actor, coopTarget);
             }
             else if (magicSelections[actor] is { } magicSel)
             {
-                if (TryExecutePlayerMagic(actor, magicSel.MagicObjectId, magicSel.TargetSlot, magicSel.IsDefensive))
+                if (TryExecutePlayerMagic(actor, magicSel.MagicObjectId, magicSel.TargetSlot))
                     actionIndex++;
                 else
                     PerformFallback(actor, magicSel.TargetSlot, !magicSel.IsDefensive);
@@ -596,9 +611,12 @@ public sealed partial class ClassicBattleSession
             {
                 if (runEnemyScript is not null && enemyReadyScripts[entry.ActorIndex] != 0)
                     enemyReadyScripts[entry.ActorIndex] = runEnemyScript(enemyReadyScripts[entry.ActorIndex], entry.ActorIndex);
+                SettleScriptOutcome();
                 if (Completion is not null) { Publish(); return true; }
                 if (enemyHp[entry.ActorIndex] > 0 && hidingTime <= 0)
                 {
+                    // fight.c:1719-1724,4576: each actual enemy move begins after its ready script.
+                    blowOffset = 0;
                     // PAL_BattleBackupStat (fight.c:595) snapshots party HP before the enemy action; only
                     // the post-action role-hook checks read it (PAL_BattlePostActionCheck fight.c:768-880,
                     // fCheckPlayers=TRUE after enemy attack actions, never after player actions).
@@ -715,6 +733,7 @@ public sealed partial class ClassicBattleSession
 
     private void SettleRoundOrFinish()
     {
+        SettleScriptOutcome();
         if (Completion is not null || HasPendingNextRound) return;
         if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) Finish(ClassicBattlePhase.Won);
         else if (playerHp.All(hp => hp == 0)) Finish(ClassicBattlePhase.Lost);
@@ -724,11 +743,11 @@ public sealed partial class ClassicBattleSession
             Array.Clear(defending);
 
             // fight.c 1611-1664: run end-of-round player poisons + status decrements, then enemy
-            // poisons + status decrements, followed by victory/defeat settlement.
-            SettleEndOfRoundPoisonsAndStatuses();
+            // poisons + status decrements. A wipe here can still be reversed by the
+            // turn-start scripts (fight.c:1664-1692) before the next frame checks loss.
+            using (new ScriptResultScope(this)) SettleEndOfRoundPoisonsAndStatuses();
             if (Completion is not null) return;
             if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
-            if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
 
             if (deferNextRound) { HasPendingNextRound = true; return; }
             BeginNextRound();
@@ -740,30 +759,51 @@ public sealed partial class ClassicBattleSession
     internal bool RunOpeningScripts()
     {
         if (!openingPending) return false;
+        BeginNextRound(opening: true);
         openingPending = false;
-        BeginNextRound();
         Publish();
         return true;
     }
 
-    private void BeginNextRound()
+    private void BeginNextRound(bool opening = false)
     {
         // fight.c 1670-1692: decrement hiding countdown; if not hidden, run enemy wScriptOnTurnStart.
         if (hidingTime > 0) hidingTime--;
         if (hidingTime == 0 && runEnemyScript is not null)
         {
+            using var results = new ScriptResultScope(this);
+            // Only a zero-to-live transition during this scan can undo a death. A stale
+            // positive role snapshot must not revive a member whose combat HP is zero.
+            Span<bool> deadAtTurnStart = stackalloc bool[players.Length];
+            for (int i = 0; i < players.Length; i++)
+                deadAtTurnStart[i] = !opening && playerHp[i] == 0 && boundRoleLiveState is not null
+                    && boundRoleLiveState.Roles.TryGetValue(players[i].RoleId, out var role) && role.Hp == 0;
+
+            // fight.c:1664-1691 checks deaths before the scan. ApplyEnemyDamage clears IDs
+            // immediately, so preserve eligibility only for this pass, not the script or object.
+            Span<bool> presentAtTurnStart = stackalloc bool[MaxEnemies];
+            for (int i = 0; i < MaxEnemies; i++)
+                presentAtTurnStart[i] = !opening && i < enemyCount && enemyObjectIds[i] != 0;
             for (int i = 0; i < enemyCount; i++)
             {
-                if (enemyObjectIds[i] == 0 || enemyHp[i] == 0) continue;
+                if (!presentAtTurnStart[i] && (enemyObjectIds[i] == 0 || enemyHp[i] == 0)) continue;
                 if (enemyTurnStartScripts[i] != 0)
                     enemyTurnStartScripts[i] = runEnemyScript(enemyTurnStartScripts[i], i);
-                if (Completion is not null) return;
+                // Only battle.c's pre-battle pass stops early. In fight.c a later slot can overwrite the result.
+                if (opening && (pendingScriptOutcome is not null || scriptBattleResult == 1000)) break;
             }
+            for (int i = 0; i < players.Length; i++)
+                if (deadAtTurnStart[i] && boundRoleLiveState is not null
+                    && boundRoleLiveState.Roles.TryGetValue(players[i].RoleId, out var revived) && revived.Hp > 0)
+                    playerHp[i] = revived.Hp;
+            SettleScriptOutcome();
+            if (Completion is not null) return;
         }
         if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
         if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
         Array.Clear(targets);
         Array.Clear(coopTargets);
+        Array.Clear(skippedByCooperation);
         thisTurnCoop = false;
         Array.Clear(scriptActions);
         Array.Clear(magicSelections);
@@ -813,6 +853,7 @@ public sealed partial class ClassicBattleSession
 
     private bool Hook(ClassicBattleRoleHook hook)
     {
+        pendingScriptOutcome = null;
         pendingRoleHook = hook;
         Current = Current with { Phase = ClassicBattlePhase.RoleHook, PendingRoleHook = hook };
         return true;
@@ -860,9 +901,9 @@ public sealed partial class ClassicBattleSession
         return color == 0xFF ? null : color;
     }
 
-    private void Publish()
-    {
-        Current = Current with
+    private void Publish() => Current = CaptureCombatView();
+
+    internal ClassicBattleView CaptureCombatView() => Current with
         {
             PlayerHp = playerHp[0], EnemyHp = enemyHp[0], Counts = counts[0],
             Players = Array.AsReadOnly(players.Select((p, i) =>
@@ -907,7 +948,6 @@ public sealed partial class ClassicBattleSession
             LastCooperativeMagic = lastCooperativeMagic,
             LastStealResult = lastStealResult
         };
-    }
 
     /// <summary>One strike of the member's attack action: the single-target branch
     /// (fight.c 3624-3673) or the all-target branch (fight.c 3686-3735) by the committed selection.</summary>
@@ -922,8 +962,7 @@ public sealed partial class ClassicBattleSession
         var player = players[partyIndex];
         int slot = targets[partyIndex]!.Value;
         // SelectAutoTargetFrom: fixed reference leaves iPrevEnemyTarget at its initial -1. The
-        // reference dual loop keeps the validated slot for its second strike even after the first
-        // strike kills it (fight.c:3628-3673); HP is simply not reduced below zero again.
+        // dual loop keeps the validated slot even when the first strike leaves exactly zero HP.
         if (!secondStrike)
         {
             while (enemyHp[slot] == 0) slot = (slot + 1) % enemyCount;
@@ -950,7 +989,10 @@ public sealed partial class ClassicBattleSession
             actorIndex: partyIndex,
             targetIndex: slot);
         EmitBattleSfx(BattleSfxKind.PlayerWeapon, player.WeaponSound, actorIndex: partyIndex, targetIndex: slot);
-        ApplyEnemyDamage(slot, damage, partyIndex);
+        // fight.c:3665 writes a WORD per strike; only :4419/:748 reads it as a SHORT.
+        enemyHp[slot] = unchecked((ushort)(enemyHp[slot] - damage));
+        if (!pendingSecondStrike && unchecked((short)enemyHp[slot]) <= 0)
+            RetireDefeatedEnemy(slot, partyIndex);
         var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemy.Id, damage, critical, false)
         { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
             DualAttack = playerStatuses[partyIndex][StatusDualAttack] > 0 };
@@ -990,13 +1032,17 @@ public sealed partial class ClassicBattleSession
             strike /= division;
             if (strike <= 0) strike = 1;
             int previousHp = enemyHp[slot];
-            int remainingHp = Math.Max(0, (int)(previousHp - strike));
-            ApplyEnemyDamage(slot, previousHp - remainingHp, partyIndex);
+            enemyHp[slot] = Math.Max(0, (int)(previousHp - strike));
             records.Add(new(Current.Round, ClassicBattleSide.Player, enemy.Id, previousHp - enemyHp[slot], critical, false)
             { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
                 AttackAll = true, DualAttack = dualAttack });
             division *= 2;
         }
+        // fight.c:4419,741-757: retire once in formation order, not in strike order.
+        if (!pendingSecondStrike)
+            for (int slot = 0; slot < enemyCount; slot++)
+                if (enemyHp[slot] == 0 && enemyObjectIds[slot] != 0 && pendingAttackAllTargets.Contains(slot))
+                    RetireDefeatedEnemy(slot, partyIndex);
         Current = Current with { LastAction = records[^1], LastActionTargets = Array.AsReadOnly(records.ToArray()) };
     }
 
@@ -1093,7 +1139,7 @@ public sealed partial class ClassicBattleSession
         if (!evaded && enemy.AttackEquivItem != 0 && enemy.AttackEquivItemRate >= itemRateRoll)
         {
             int poisonRoll = random.NextInclusive(1, 100);
-            if (player.PoisonResistance < poisonRoll)
+            if (EffectivePoisonResistance(target) < poisonRoll)
                 ExecuteEnemyAttackEquivItem(enemy.AttackEquivItem, target);
         }
         // A covered strike is not an evade: the coverer intercepted it (fight.c:4959-4973 keeps
@@ -1129,6 +1175,9 @@ public sealed partial class ClassicBattleSession
 
     /// <summary>global.c 1736-1886: the effective panel is the base plus every effect register (WORD sum).</summary>
     private static int EffectivePanel(int panel, int boost) => unchecked((ushort)(panel + boost));
+
+    private int EffectivePoisonResistance(int partyIndex) => battleEquipment?.EffectivePoisonResistance(
+        basePlayers[partyIndex].RoleId, basePlayers[partyIndex].PoisonResistance) ?? players[partyIndex].PoisonResistance;
 
     /// <summary>PAL_PlayerCanAttackAll (global.c 2048-2080): any non-zero equipment rgwAttackAll
     /// register over the seven effect registers grants the all-target attack.</summary>
@@ -1195,6 +1244,7 @@ public sealed partial class ClassicBattleSession
             19 => player.Defense * percent / 100,
             20 => player.Dexterity * percent / 100,
             21 => player.FleeRate * percent / 100,
+            22 => player.PoisonResistance * percent / 100,
             _ => throw new InvalidDataException($"Temporary stat boost field {statField} is not a supported panel word.")
         }));
         switch (statField)
@@ -1203,7 +1253,13 @@ public sealed partial class ClassicBattleSession
             case 18: boostMagicPower[partyIndex] = value; break;
             case 19: boostDefense[partyIndex] = value; break;
             case 20: boostDexterity[partyIndex] = value; break;
-            default: boostFlee[partyIndex] = value; break;
+            case 21: boostFlee[partyIndex] = value; break;
+            case 22:
+                if (battleEquipment is not null)
+                    battleEquipment.SetEffectRegisterField(player.RoleId, BattleEquipmentState.SlotCount, 22, value);
+                else
+                    players[partyIndex] = players[partyIndex] with { PoisonResistance = Math.Min(100, EffectivePanel(player.PoisonResistance, value)) };
+                break;
         }
         Publish();
     }
@@ -1288,6 +1344,9 @@ public sealed partial class ClassicBattleSession
 
     private void Finish(ClassicBattlePhase outcome)
     {
+        // fight.c:810-815,873-878 restores OnGoing on return from either role hook.
+        // Keep the raw script word, but let the receipt check survivors before settling.
+        if (pendingRoleHook is not null) return;
         if (outcome == ClassicBattlePhase.Won && Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0))
             EmitBattleSfx(BattleSfxKind.EnemiesCleared, BattleSfxIds.EnemiesCleared);
         Current = Current with { Phase = outcome };

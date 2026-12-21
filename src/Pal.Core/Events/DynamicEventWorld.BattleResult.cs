@@ -24,17 +24,19 @@ public sealed partial class DynamicEventWorld
     }
 
     // Only the trigger owning the real session result calls this commit; no script executes here.
-    internal void ApplyBattleResult(BattleResult result, TriggerEventCollection scripts, bool notify, bool replayRngPixels = true)
+    internal void ApplyBattleResult(BattleResult result, TriggerEventCollection scripts, bool notify,
+        bool replayRngPixels = true, BattlePresentedAudio? presentedAudio = null, Guid battleRequestId = default)
     {
         bool previous = applyingBattleResult;
         applyingBattleResult = true;
-        try { ApplyBattleResultValues(result, scripts, replayRngPixels); }
+        try { ApplyBattleResultValues(result, scripts, replayRngPixels, presentedAudio, battleRequestId); }
         finally { applyingBattleResult = previous; }
         EventsLog.BattleResultApplied(_logger, result.Outcome, SceneId, result.State.WorldEffects.Count);
         if (notify) PublishWorldChanged();
     }
 
-    private void ApplyBattleResultValues(BattleResult result, TriggerEventCollection scripts, bool replayRngPixels)
+    private void ApplyBattleResultValues(BattleResult result, TriggerEventCollection scripts, bool replayRngPixels,
+        BattlePresentedAudio? presentedAudio, Guid battleRequestId)
     {
         var state = result.State;
         var snapshot = state.Script;
@@ -64,11 +66,12 @@ public sealed partial class DynamicEventWorld
         // including any PAL_EndDialog at a nested return, in the ordered script effects.
         using var redraws = state.ScriptEffects.Where(e => e.Op == "redraw").GetEnumerator();
         foreach (var effect in state.WorldEffects)
-            ReplayWorldEffect(effect, scripts, redraws, replayRngPixels);
+            ReplayWorldEffect(effect, scripts, redraws, replayRngPixels, presentedAudio, battleRequestId);
     }
 
     private void ReplayWorldEffect(BattleWorldEffect effect, TriggerEventCollection scripts,
-        IEnumerator<BattleScriptEffect> redraws, bool replayRngPixels)
+        IEnumerator<BattleScriptEffect> redraws, bool replayRngPixels,
+        BattlePresentedAudio? presentedAudio, Guid battleRequestId)
     {
         if (effect.ScriptAddress < 0 || effect.ScriptAddress >= scripts.InstructionCount)
             throw new InvalidDataException($"Battle world effect references out-of-range script address {effect.ScriptAddress}.");
@@ -177,19 +180,24 @@ public sealed partial class DynamicEventWorld
                 SetBattlefield(cmd.Frames);
                 break;
             case "setMusic":
-                Audio.ApplySetMusic(cmd.MusicId, cmd.MusicMode);
+                if (presentedAudio?.Matches(battleRequestId, effect) == true)
+                    Audio.RestoreScriptState(new(new TriggerMusicState(Math.Max(0, cmd.MusicId), cmd.MusicMode), Audio.BattleMusicId));
+                else
+                    Audio.ApplySetMusic(cmd.MusicId, cmd.MusicMode);
                 break;
             case "setBattleMusic":
                 SetBattleMusic(cmd.MusicId);
                 break;
             case "playSound":
-                RecordSound(cmd.Position, cmd.Value);
+                RecordSound(cmd.Position, cmd.Value, dispatch: presentedAudio?.Matches(battleRequestId, effect) != true);
                 break;
             case "stopMusic":
-                RecordStopMusic(cmd.Position, cmd.Frames == 0 ? 2 : cmd.Frames * 3, cmd.Frames);
+                RecordStopMusic(cmd.Position, cmd.Frames == 0 ? 2 : cmd.Frames * 3, cmd.Frames,
+                    dispatch: presentedAudio?.Matches(battleRequestId, effect) != true);
                 break;
             case "playCdMusic":
-                RecordCdMusic(cmd.Position, cmd.Amount, cmd.MusicId);
+                RecordCdMusic(cmd.Position, cmd.Amount, cmd.MusicId,
+                    dispatch: presentedAudio?.Matches(battleRequestId, effect) != true);
                 break;
             case "shakeScreen":
                 SetScreenShake(cmd.Frames, cmd.Value);

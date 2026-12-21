@@ -60,6 +60,106 @@ public sealed class CampaignClosureAuditorTests
         Assert.Contains("PASS", summaryText);
     }
 
+    [Theory]
+    [InlineData(5, true, false)]
+    [InlineData(5, false, false)]
+    [InlineData(5, false, true)]
+    [InlineData(0, true, false)]
+    public void AuditFromChunks_reports_missing_nonzero_dialogue_portraits_even_for_empty_chunks(
+        ushort portrait, bool empty, bool prepared)
+    {
+        var fixture = BuildSynthetic300SceneFixture(upperPortrait: portrait);
+        var availability = fixture.CompleteAvailability with { HasPortrait = id => id is 3 or 6 || (id == 5 && prepared) };
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, availability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => (arch == "mus.mkf" && id == 3) || (arch == "rgm.mkf" && id == portrait && empty),
+            isArchiveChunkNonEmpty: (arch, id) => (arch == "mgo.mkf" && id == 71) || (arch == "fbp.mkf" && id is 0 or 1 or 3 or 4 or 5)
+                || (arch == "rgm.mkf" && availability.HasPortrait(id)));
+        var portraits = report.Categories.Single(c => c.Category == "portraits");
+        Assert.Equal(portrait == 0 || prepared ? Array.Empty<int>() : new[] { 5 }, portraits.MissingIds);
+        Assert.Equal(portrait == 0 ? 2 : 3, portraits.RequiredCount);
+        Assert.Equal(portrait == 0 || prepared, report.Passed);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 3, 0)] // Role only.
+    [InlineData(5, 6, 7, 3)] // Unreferenced.
+    [InlineData(5, 6, 6, 3)] // Lower dialogue.
+    [InlineData(0, 3, 3, 1)] // Lower and role.
+    [InlineData(3, 3, 3, 1)] // Both dialogues and role, counted once.
+    public void AuditFromChunks_only_exempts_empty_portraits_without_dialogue_references(
+        ushort upper, ushort lower, int emptyId, int required)
+    {
+        var fixture = BuildSynthetic300SceneFixture(upper, lower);
+        var availability = fixture.CompleteAvailability with { HasPortrait = id => id != emptyId && fixture.CompleteAvailability.HasPortrait(id) };
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, availability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => (arch == "mus.mkf" && id == 3) || (arch == "rgm.mkf" && id == emptyId));
+        var portraits = report.Categories.Single(c => c.Category == "portraits");
+        Assert.Equal(required, portraits.RequiredCount);
+        Assert.Equal(emptyId == upper || emptyId == lower ? new[] { emptyId } : Array.Empty<int>(), portraits.MissingIds);
+    }
+
+    [Theory]
+    [InlineData(0, false, false)]
+    [InlineData(0, false, true)]
+    [InlineData(0, true, false)]
+    [InlineData(3, false, false)]
+    [InlineData(3, false, true)]
+    [InlineData(3, true, false)]
+    public void AuditFromChunks_requires_nonempty_fire_effects_including_zero(ushort effect, bool empty, bool prepared)
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        WriteWord(fixture.Magics, 0, effect);
+        var availability = fixture.CompleteAvailability with { HasBattleFireEffect = id => id == 1 || (id == effect && prepared) };
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, availability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => (arch == "mus.mkf" && id == 3) || (arch == "fire.mkf" && id == effect && empty),
+            isArchiveChunkNonEmpty: (arch, id) => (arch == "mgo.mkf" && id == 71) || (arch == "fbp.mkf" && id is 0 or 1 or 3 or 4 or 5)
+                || (arch == "fire.mkf" && id == effect && !empty));
+        Assert.Equal(empty || prepared, report.Passed);
+        var fire = report.Categories.Single(c => c.Category == "battleFireEffects");
+        Assert.Equal(empty ? 0 : 1, fire.RequiredCount);
+        Assert.Equal(prepared ? 1 : 0, fire.FoundCount);
+        Assert.Equal(empty || prepared ? Array.Empty<int>() : new[] { (int)effect }, fire.MissingIds);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(0, false)]
+    [InlineData(65535, true)] // Only the summon row references zero; it uses a fighter sprite.
+    public void AuditFromChunks_skips_fire_zero_without_a_known_nonempty_ordinary_effect(ushort effect, bool? nonempty)
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        WriteWord(fixture.Magics, 0, effect);
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, fixture.CompleteAvailability,
+            isArchiveChunkNonEmpty: nonempty.HasValue ? (arch, id) => arch == "fire.mkf" && id == 0 && nonempty.Value : null);
+        var fire = report.Categories.Single(c => c.Category == "battleFireEffects");
+        Assert.Equal((0, 0), (fire.RequiredCount, fire.FoundCount));
+        Assert.Empty(fire.MissingIds);
+    }
+
+    [Theory]
+    [InlineData(12, 9, "byte length 168 is divisible by both")]
+    [InlineData(15, 7, "object 7 is referenced both as item")]
+    [InlineData(8, 0, "enemy view evidence object 8 is outside the 8-record table")]
+    public void AuditFromChunks_rejects_invalid_object_evidence_before_claiming_closure(
+        int records, ushort learned, string reason)
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        WriteWord(fixture.Roles, 192 * 2, learned);
+        var error = Assert.Throws<InvalidDataException>(() => CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects[..(records * 14)], fixture.Scripts,
+            fixture.Stores, fixture.Enemies, fixture.EnemyTeams, fixture.Roles, fixture.Magics,
+            fixture.BattleFields, true, fixture.CompleteAvailability));
+        Assert.Contains(reason, error.Message);
+    }
+
     [Fact]
     public void AuditFromChunks_detects_missing_references_across_domains()
     {
@@ -198,7 +298,7 @@ public sealed class CampaignClosureAuditorTests
         byte[] BattleFields,
         CampaignClosureAvailability CompleteAvailability);
 
-    private static SyntheticFixture BuildSynthetic300SceneFixture()
+    private static SyntheticFixture BuildSynthetic300SceneFixture(ushort upperPortrait = 5, ushort lowerPortrait = 6)
     {
         byte[] eventObjects = new byte[2 * 32];
         WriteWord(eventObjects, 0 * 32 + 16, 10);
@@ -221,8 +321,8 @@ public sealed class CampaignClosureAuditorTests
             (0x0098, 20, 0, 0),
             (0x0065, 0, 21, 0),
             (0x008B, 2, 0, 0),
-            (0x003C, 5, 0, 0),
-            (0x003D, 6, 0, 0),
+            (0x003C, upperPortrait, 0, 0),
+            (0x003D, lowerPortrait, 0, 0),
             (0xFFFF, 100, 0, 0),
             (0xFFFF, 200, 0, 0),
             (0x0043, 2, 0, 0),

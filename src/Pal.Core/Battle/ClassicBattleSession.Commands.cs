@@ -23,17 +23,19 @@ public sealed partial class ClassicBattleSession
                 int number = obj?.MagicId ?? objectId;
                 var magic = boundMagicTable is not null && boundMagicTable.TryGet(number, out var row) ? row : null;
                 if (playerMp[partyIndex] < (magic?.CostMp ?? 0)) continue;
-                bool ally = IsDefensiveMagic(obj, magic);
-                AddTargets(BattleCommandKind.Magic, objectId, ally, IsMagicApplyToAll(obj, magic, ally));
+                bool allyEffect = IsDefensiveMagic(obj, magic);
+                bool all = IsMagicApplyToAll(obj, magic, allyEffect);
+                // Single slots must stay in the effect's index domain even when the flags disagree.
+                bool ally = all && obj is not null ? !obj.IsUsableToEnemy : allyEffect;
+                AddTargets(BattleCommandKind.Magic, objectId, ally, all);
             }
         if (CanCooperate(partyIndex))
         {
             int objectId = cooperativeMagic[partyIndex];
             var obj = boundObjectTable?.GetMagic(objectId);
-            int number = obj?.MagicId ?? objectId;
-            var magic = boundMagicTable is not null && boundMagicTable.TryGet(number, out var row) ? row : null;
-            AddTargets(BattleCommandKind.CooperativeMagic, 0, ally: false,
-                obj?.IsApplyToAll == true || magic is not null && (BattleMagicType)magic.Type != BattleMagicType.Normal);
+            bool all = obj?.IsApplyToAll ?? (boundMagicTable is not null && boundMagicTable.TryGet(objectId, out var magic)
+                && (BattleMagicType)magic.Type != BattleMagicType.Normal);
+            AddTargets(BattleCommandKind.CooperativeMagic, 0, ally: obj is { IsUsableToEnemy: false }, all);
         }
         if (boundInventory is not null)
             foreach (var slot in boundInventory.Slots)

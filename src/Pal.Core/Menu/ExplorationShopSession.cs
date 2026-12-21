@@ -47,6 +47,8 @@ public sealed class ExplorationShopSession
     public const int ShopOwnedWord = 60030, ShopPriceWord = 60031;
     public const int CashWord = 60007;
 
+    // PalShopView uses a single nine-row window rather than the inventory grid.
+    private const int SellPageSize = 9;
     private readonly CashLiveState cash;
     private readonly InventoryLiveState inventory;
     private readonly RoleLiveState roles;
@@ -104,7 +106,11 @@ public sealed class ExplorationShopSession
     public int ConfirmIndex { get; private set; }
     /// <summary>The remembered sell cursor (the reference's iCurInvMenuItem over the compressed
     /// bag): it survives closes and clamps to the current list, without wrap.</summary>
-    public int SelectedSellItem { get; private set; }
+    public int SelectedSellItem
+    {
+        get => inventory.SelectedSlot;
+        private set => inventory.SelectedSlot = value;
+    }
     /// <summary>The object selected in the sell flow (uigame.c PAL_SellMenu's confirmed w).</summary>
     public int SellSelection { get; private set; }
     /// <summary>The store row of the open buy flow (lprgStore[wStoreNum]); 0 outside it.</summary>
@@ -127,8 +133,7 @@ public sealed class ExplorationShopSession
     public void OpenSell()
     {
         if (Mode != ExplorationShopMode.Closed) throw new InvalidOperationException("A shop menu is already open.");
-        ClampSellCursor();
-        Mode = ExplorationShopMode.SellList;
+        EnterSellList();
     }
 
     public void Press(ExplorationMenuKey key)
@@ -213,6 +218,18 @@ public sealed class ExplorationShopSession
                     case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
                         if (SelectedSellItem < rows.Count - 1) SelectedSellItem++;
                         break;
+                    case ExplorationMenuKey.PageUp:
+                        SelectedSellItem = Math.Max(0, SelectedSellItem - SellPageSize);
+                        break;
+                    case ExplorationMenuKey.PageDown:
+                        if (rows.Count > 0) SelectedSellItem = Math.Min(rows.Count - 1, SelectedSellItem + SellPageSize);
+                        break;
+                    case ExplorationMenuKey.Home:
+                        SelectedSellItem = 0;
+                        break;
+                    case ExplorationMenuKey.End:
+                        SelectedSellItem = Math.Max(0, rows.Count - 1);
+                        break;
                     case ExplorationMenuKey.Confirm:
                         if (rows.Count == 0) break;
                         var row = rows[SelectedSellItem];
@@ -248,11 +265,10 @@ public sealed class ExplorationShopSession
                             if (inventory.RemoveItem(SellSelection, 1) == 1)
                                 cash.Credit((uint)(binding.Price / 2));
                         }
-                        Mode = ExplorationShopMode.SellList;
-                        ClampSellCursor();
+                        EnterSellList();
                         break;
                     case ExplorationMenuKey.Cancel:
-                        Mode = ExplorationShopMode.SellList;
+                        EnterSellList();
                         break;
                 }
                 break;
@@ -348,8 +364,11 @@ public sealed class ExplorationShopSession
         return count;
     }
 
-    private void ClampSellCursor()
+    private void EnterSellList()
     {
+        // PAL_SellMenu re-enters PAL_ItemSelectMenuInit even after a declined sale.
+        Mode = ExplorationShopMode.SellList;
+        inventory.Compress();
         int count = SellRows().Count;
         if (SelectedSellItem >= count) SelectedSellItem = Math.Max(0, count - 1);
     }

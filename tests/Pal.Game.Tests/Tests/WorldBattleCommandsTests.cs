@@ -1206,9 +1206,8 @@ public class WorldBattleCommandsTests
             host.Tap(Key.C);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && request.Session.Current.SelectingPlayerIndex == 1);
-            host.Tap(Key.D);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 2, maxFrames: 600);
+            AssertThat(request.Session.Current.SelectingPlayerIndex == 0).IsTrue();
             AssertThat(host.Main.WorldBattle!.Current.LastCooperativeMagic!.MagicObjectId).IsEqual(201);
             var cast = request.Session.Events.First(e => e.Kind == "action" && e.Combat.LastCooperativeMagic is not null).Combat;
             AssertThat(cast.LastCooperativeMagic!.ContributorPartyIndices.SequenceEqual(new[] { 0, 1 })).IsTrue();
@@ -1217,7 +1216,7 @@ public class WorldBattleCommandsTests
                 AssertThat(cast.Players[i].Hp).IsEqual(beforeCoop[i].Hp - 15);
                 AssertThat(cast.Players[i].Mp).IsEqual(50);
             }
-            // The faster cooperative cast skips the second member's queued defend this round.
+            // The cooperative cast ends selection without another defend this round.
             AssertThat(request.Session.Current.Players[1].Counts.Defense).IsEqual(2);
             AssertThat(host.Main.WorldBattle.Current.Players[0].Mp).IsEqual(50);
             AssertThat(host.Main.WorldBattle.Current.Players[0].Hp).IsLessEqual(85);

@@ -8,6 +8,74 @@ namespace Pal.Core.UnitTests;
 
 public class RixStreamPlayerTests
 {
+    [Theory]
+    [InlineData(44100, 1, 13, 630, 630, 630)]
+    [InlineData(22050, 1, 13, 315, 315, 315)]
+    [InlineData(48000, 1, 13, 685, 685, 685)]
+    [InlineData(44100, 14, 0, 630, 630, 630)]
+    [InlineData(22050, 14, 0, 315, 315, 315)]
+    [InlineData(48000, 14, 0, 685, 685, 685)]
+    [InlineData(44100, 140, 0, 6300, 6300, 6300)]
+    [InlineData(22050, 140, 0, 3150, 3150, 3150)]
+    [InlineData(48000, 140, 0, 6850, 6850, 6850)]
+    [InlineData(44100, 15, 14, 1260, 1890, 1260)]
+    [InlineData(22050, 15, 14, 630, 945, 630)]
+    [InlineData(48000, 15, 14, 1370, 2055, 1370)]
+    [InlineData(44100, 1, 0, 630, 630, 0)]
+    [InlineData(22050, 1, 0, 315, 315, 0)]
+    [InlineData(48000, 1, 0, 685, 685, 0)]
+    public void Rix_reference_updates_and_loop_carry(int rate, int first, int second, int beforeNote, int pass1, int pass2)
+    {
+        // 1 + 13 leaves no time for the note; 15 + 14 leaves -13 on rewind.
+        ushort[] words = second == 0
+            ? [(ushort)first, 0x8000]
+            : [(ushort)first, 0x9000, 0xB07F, 0xC045, (ushort)second, 0x8000];
+        byte[] rix = BuildSyntheticRix(false, words);
+        var cold = RixSequencer.Render(rix, false, rate);
+        var warm = RixSequencer.RenderTwoPassLoop(rix, rate);
+        var stream = new RixStreamPlayer(rix, rate);
+        Assert.Equal(pass1, cold.Samples.Length);
+        Assert.Equal(pass2, warm.Samples.Length);
+        Assert.Equal(pass1 / (rate / 70), cold.TotalTicksPerPass);
+        Assert.Equal(pass2 / (rate / 70), warm.TotalTicksPerPass);
+
+        short[] pcm = new short[pass1 + pass2 + 1];
+        Assert.Equal(pass1, stream.RenderSamples(pcm.AsSpan(0, pass1)));
+        Assert.Equal(0, stream.LoopWrapCount);
+        Assert.Equal(beforeNote == pass1 ? -1 : beforeNote, Array.FindIndex(pcm, 0, pass1, s => s != 0));
+        Assert.Equal(cold.Samples, pcm[..pass1]);
+
+        // Probe the next event before disabling further wraps. A one-unit loop
+        // cannot produce a frame on its second pass and must stop on its own.
+        int next = stream.RenderSamples(pcm.AsSpan(pass1, 1));
+        Assert.Equal(pass2 == 0 ? 0 : 1, next);
+        Assert.Equal(1, stream.LoopWrapCount);
+        Assert.Equal(pass2 == 0, stream.IsFinished);
+        stream.Loop = false;
+        Assert.Equal(pass2 - next, stream.RenderSamples(pcm.AsSpan(pass1 + next)));
+        Assert.True(stream.IsFinished);
+        Assert.Equal(pass1 + pass2, stream.TotalSamplesRendered);
+        Assert.Equal(warm.Samples, pcm[pass1..^1]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Enabling_loop_at_a_buffered_one_shot_tail_continues_with_the_signed_delay_carry(bool bufferedTail)
+    {
+        byte[] rix = BuildSyntheticRix(false, [15, 0x9000, 0xB07F, 0xC045, 14, 0x8000]);
+        var player = new RixStreamPlayer(rix, 48000, loop: !bufferedTail);
+        short[] first = new short[bufferedTail ? 2056 : 2055];
+        Assert.Equal(2055, player.RenderSamples(first));
+        Assert.Equal(bufferedTail, player.IsFinished);
+        player.Loop = true;
+        short[] next = new short[1370];
+        Assert.Equal(1370, player.RenderSamples(next));
+        Assert.Equal(1, player.LoopWrapCount);
+        Assert.Equal(3425, player.TotalSamplesRendered);
+        Assert.Equal(RixSequencer.RenderTwoPassLoop(rix, 48000).Samples, next);
+    }
+
     [Fact]
     public void Streaming_pass1_and_pass2_match_RixSequencer_sample_for_sample_across_arbitrary_chunks()
     {
@@ -15,11 +83,11 @@ public class RixStreamPlayerTests
             rhythmMode: false,
             patternWords:
             [
-                0x000A, // 10 ticks initial silence
+                140,    // 10 ticks initial silence
                 0x9000, // Instrument 0 on ch 0
                 0xB07F, // Max volume
                 0xC045, // Note A4 (stays keyed on across 0x8000 loop boundary)
-                0x000A, // 10 ticks
+                140,    // 10 ticks
                 0x8000  // Loop / EOF
             ]);
 
@@ -59,7 +127,7 @@ public class RixStreamPlayerTests
                 0x9000,
                 0xB07F,
                 0xC03C,
-                0x0004, // 4 * 315 = 1260 samples
+                56,     // 4 * 315 = 1260 samples
                 0x8000
             ]);
 
@@ -71,6 +139,32 @@ public class RixStreamPlayerTests
         Assert.Equal(4 * RixSequencer.SamplesPerTick, written);
         Assert.True(player.IsFinished);
         Assert.All(buffer[written..], s => Assert.Equal((short)0, s));
+    }
+
+    [Fact]
+    public void Max_ticks_cuts_at_the_next_update_not_the_raw_delay_or_next_note()
+    {
+        byte[] rix = BuildSyntheticRix(false, [15, 0x9000, 0xC045, 140, 0x8000]);
+        var silent = RixSequencer.Render(rix, false, 48000, maxTicksPerPass: 2);
+        var audible = RixSequencer.Render(rix, false, 48000, maxTicksPerPass: 3);
+        Assert.Equal(2, silent.TotalTicksPerPass);
+        Assert.Equal(1370, silent.Samples.Length);
+        Assert.All(silent.Samples, s => Assert.Equal((short)0, s));
+        Assert.Equal(3, audible.TotalTicksPerPass);
+        Assert.Equal(2055, audible.Samples.Length);
+        Assert.Equal(1370, Array.FindIndex(audible.Samples, s => s != 0));
+    }
+
+    [Fact]
+    public void Rate_below_one_frame_per_update_stops_without_spinning()
+    {
+        byte[] rix = BuildSyntheticRix(false, [140, 0x8000]);
+        var player = new RixStreamPlayer(rix, 69);
+        short[] buffer = [1];
+        Assert.Equal(0, player.RenderSamples(buffer));
+        Assert.True(player.IsFinished);
+        Assert.Equal((short)0, buffer[0]);
+        Assert.Empty(RixSequencer.RenderTwoPassLoop(rix, 69).Samples);
     }
 
     [Fact]

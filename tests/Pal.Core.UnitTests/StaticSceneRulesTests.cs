@@ -187,7 +187,7 @@ public class StaticSceneRulesTests
     {
         var sprite = new SceneSprite(7, []);
         var obj = new SceneObject(93, 65000, 65000, 1, 0, 0, 7, 3, 1, 3, sprite);
-        var error = Assert.Throws<InvalidOperationException>(() => new StaticSceneRules(DrawMap(), [obj]).BuildPlan(Leader()));
+        var error = Assert.Throws<MissingSceneObjectFrameException>(() => new StaticSceneRules(DrawMap(), [obj]).BuildPlan(Leader()));
         Assert.Contains("Object 93 sprite 7 is missing frame 5", error.Message);
         Assert.Throws<InvalidOperationException>(() => new StaticSceneRules(DrawMap()).BuildPlan(
             Leader() with { Sprite = new SceneSprite(2, []) }));

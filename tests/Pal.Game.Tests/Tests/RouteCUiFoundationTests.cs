@@ -183,6 +183,22 @@ public class RouteCUiFoundationTests
             .IsInstanceOf<InvalidDataException>();
     }
 
+    [TestCase]
+    public void IndexedTextBuffer_preserves_menu_text_advance_but_clips_at_the_right_edge_without_wrapping()
+    {
+        var font = CreateSyntheticFont(); // one ink pixel at the origin of each 8x15 cell
+        using var buffer = new PalIndexedTextBuffer();
+        AssertThat(buffer.DrawText(font, "", 96, 0, 1)).IsEqual(0);
+        AssertThat(buffer.DrawText(font, new string('A', 28), 96, 0, 1)).IsEqual(224);
+        AssertThat(buffer.GetPixel(312, 0).Index).IsEqual((byte)1);
+        AssertThat(buffer.DrawText(font, new string('A', 32), 319, 0, 2)).IsEqual(256);
+        AssertThat(buffer.DrawText(font, new string('A', 33), 320, 0, 3)).IsEqual(264);
+        AssertThat(buffer.DrawText(font, "B", 321, 0, 4)).IsEqual(8);
+        AssertThat(buffer.GetPixel(319, 0).Index).IsEqual((byte)2);
+        AssertThat(buffer.GetPixel(0, 1).Alpha).IsEqual((byte)0);
+        AssertThat(buffer.GetPixel(1, 1).Alpha).IsEqual((byte)0);
+    }
+
     [TestCase(Timeout = 15000)]
     public async Task UiLutContext_requires_external_compositor_palette_and_supports_mono_tint_and_blink_without_mutating_palette_or_backup()
     {

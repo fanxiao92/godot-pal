@@ -87,6 +87,7 @@ public class DialogueLanguageCliTests
             Assert.Equal(1, missing.ExitCode);
             Assert.Contains("m_eng.slf", missing.Stderr);
             Assert.Empty(missing.Stdout);
+            Assert.False(Directory.Exists(Path.Combine(root, "missing")));
 
             await File.WriteAllTextAsync(Path.Combine(input, "m_eng.slf"), "[BEGIN MESSAGE] 61\ninvalid\n[END MESSAGE] 60\n");
             var malformed = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", Path.Combine(root, "invalid")]);
@@ -190,6 +191,19 @@ public class DialogueLanguageCliTests
             Assert.Contains(' ', codepoints);  // Printable ASCII 0x20
             Assert.Contains('退', codepoints); // Desktop extension UI manifest ("退出游戏")
             Assert.Contains('返', codepoints); // Desktop extension UI manifest ("返回标题")
+
+            // Neither vocabulary supplies menu labels. All pages validate the entry list before drawing.
+            foreach (char ch in "状态装备物品仙术系统金钱等级体力真气经验武术灵力防御身法吉运俠劍".Distinct())
+            {
+                Assert.True(codepoints.Contains(ch), $"Missing menu or dialogue glyph U+{(int)ch:X4}");
+                var glyph = Assert.Single(font.RootElement.GetProperty("glyphs").EnumerateArray(),
+                    g => g.GetProperty("codepoint").GetInt32() == ch);
+                Assert.Equal("Unifont", glyph.GetProperty("source").GetString());
+                Assert.Equal(16, glyph.GetProperty("width").GetInt32());
+                Assert.Equal(16, glyph.GetProperty("height").GetInt32());
+                Assert.Equal(2, glyph.GetProperty("rowBytes").GetInt32());
+                Assert.Equal(64, glyph.GetProperty("bitmap").GetString()!.Length);
+            }
         }
         finally
         {

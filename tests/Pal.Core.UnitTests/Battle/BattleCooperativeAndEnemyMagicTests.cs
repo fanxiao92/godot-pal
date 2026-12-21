@@ -55,17 +55,17 @@ public sealed class BattleCooperativeAndEnemyMagicTests
     public void Losing_a_partner_after_selection_falls_back_to_attack_without_canceling_their_action()
     {
         var session = new ClassicBattleSession(new ClassicBattleDefinition(
-            [new(0, 100, 100, 80, 20, 60) { CooperativeMagic = 50 }, new(1, 100, 100, 60, 20, 50)],
+            [new(1, 100, 100, 60, 20, 50), new(0, 100, 100, 80, 20, 60) { CooperativeMagic = 50 }],
             [new(1, 2, 500, 20, 10, 10, 1)]), new ScriptedRandom(1, 1, 1)); // non-critical fallback
-        session.SelectCooperativeMagic(0, 0);
-        session.SelectDefend(1);
-        Assert.True(session.TrySetPlayerStatus(1, (int)BattleStatus.Silence, 2));
+        session.SelectDefend(0);
+        session.SelectCooperativeMagic(1, 0);
+        Assert.True(session.TrySetPlayerStatus(0, (int)BattleStatus.Silence, 2));
         Assert.True(session.ResolveNextAction());
         Assert.Null(session.Current.LastCooperativeMagic);
         Assert.Null(session.Current.LastAction?.MagicObjectId);
         Assert.InRange(session.Current.EnemyHp, 1, 499);
         Assert.True(session.ResolveNextAction());
-        Assert.True(session.Current.Players[1].IsDefending);
+        Assert.True(session.Current.Players[0].IsDefending);
     }
 
     [Fact]
@@ -96,8 +96,6 @@ public sealed class BattleCooperativeAndEnemyMagicTests
 
         // Execute cooperative magic via SelectCooperativeMagic -> ResolveNextAction
         session.SelectCooperativeMagic(0, targetSlot: -1);
-        session.SelectDefend(1);
-        session.SelectAttack(2, 0);
         Assert.Equal(ClassicBattlePhase.Resolving, session.Current.Phase);
 
         // Step until p0's cooperative magic executes
@@ -141,8 +139,7 @@ public sealed class BattleCooperativeAndEnemyMagicTests
             [new(0, 100, 100, 40, 50, 60) { CooperativeMagic = 50 }, new(1, 100, 100, 40, 50, 50),
              new(2, 19, 100, 40, 50, 40)], [new(1, 2, 500, 10, 10, 10, 1)]), new ScriptedRandom());
         session.SelectCooperativeMagic(0, 0);
-        session.SelectDefend(1);
-        session.SelectAttack(2, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, session.Current.Phase);
         Assert.True(session.ResolveNextAction());
         Assert.NotNull(session.Current.LastCooperativeMagic);
         int afterCast = session.Current.EnemyHp;

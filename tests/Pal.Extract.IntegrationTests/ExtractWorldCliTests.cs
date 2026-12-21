@@ -41,6 +41,12 @@ public sealed class ExtractWorldCliTests : IDisposable
             2, 0, 1, 3,    // scene 3: map 2, onTeleport=1, range [3..4)
             0, 0, 0, 4);   // sentinel
 
+        WriteSceneArchive(eventObjects, scenes);
+        WriteOtherArchives();
+    }
+
+    private void WriteSceneArchive(byte[] eventObjects, byte[] scenes, int paletteId = 1, int? gesture = null)
+    {
         // 7 WIN95 OBJECT records (98 bytes, divisible by 14 not 12):
         // 0: player (nameWord=0), 1: item (store), 2: magic (rgwMagic), 3: enemy (enemyTeam),
         // 4: poison (0x0029), 5..6: undetermined.
@@ -59,13 +65,18 @@ public sealed class ExtractWorldCliTests : IDisposable
         // 0: end keep
         // 1: applyPoisonToPlayer (objectId=4)
         // 2: setFollower (spriteNum0=20, spriteNum1=21)
-        // 3: setPalette (paletteId=1)
+        // 3: setPalette or setObjectGesture
         byte[] script = Words(
             0x0000, 0, 0, 0,
             0x0029, 0, 4, 0,
             0x0098, 20, 21, 0,
-            0x008B, 1, 0, 0);
+            gesture.HasValue ? 0x0014 : 0x008B, gesture ?? paletteId, 0, 0);
 
+        MkfFixture.Write(input, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
+    }
+
+    private void WriteOtherArchives(byte[]? eventSprite = null)
+    {
         // PLAYERROLES (450 WORDs = 900 bytes):
         // All 6 roles have walk sprites [1, 2, 3, 4, 5, 6] and levels [1, 2, 3, 4, 5, 6].
         var roleWords = new int[450];
@@ -86,7 +97,6 @@ public sealed class ExtractWorldCliTests : IDisposable
         byte[] enemy = new byte[70];
         byte[] enemyTeam = Words(3, 0xFFFF, 0, 0, 0); // enemy 3
 
-        MkfFixture.Write(input, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
         MkfFixture.Write(input, "DATA.MKF", store, enemy, enemyTeam, Words(roleWords));
 
         byte[] compressedMap = Compress(map);
@@ -99,6 +109,7 @@ public sealed class ExtractWorldCliTests : IDisposable
         for (int i = 0; i < mgoChunks.Length; i++) mgoChunks[i] = [];
         foreach (int id in new[] { 1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21 })
             mgoChunks[id] = compressedSprite;
+        if (eventSprite is not null) mgoChunks[10] = Compress(eventSprite);
         MkfFixture.Write(input, "MGO.MKF", mgoChunks);
 
         // PAT chunks 0 (day+night 1536 bytes) and 1 (day-only 768 bytes).
@@ -108,6 +119,83 @@ public sealed class ExtractWorldCliTests : IDisposable
         var pat1 = new byte[768];
         pat1[0] = 10; pat1[1] = 20; pat1[2] = 30;
         MkfFixture.Write(input, "PAT.MKF", pat0, pat1);
+    }
+
+    private void WriteWin95Campaign(int recordCount, int learned)
+    {
+        // MAP and MGO already contain YJ2. The other four probes must skip a short chunk.
+        foreach (string name in new[] { "ABC.MKF", "F.MKF", "FBP.MKF", "FIRE.MKF" })
+            MkfFixture.Write(input, name, [1, 2, 3], Compress(Sprite));
+        byte[] objects = new byte[recordCount * 14];
+        Words(0, 37, 0, 0, 0, 0, 32).CopyTo(objects, 14);
+        Words(1, 0, 0, 0, 0, 0, 1).CopyTo(objects, 28);
+        MkfFixture.Write(input, "SSS.MKF", EventObject(100, 200, 0, 0, 1, 10),
+            Words(1, 0, 0, 0, 0, 0, 0, 1), objects, [1, 2, 3], new byte[8]);
+        var roles = new int[450];
+        for (int r = 0; r < 6; r++)
+        {
+            roles[12 + r] = r + 1;
+            roles[36 + r] = 1;
+            roles[384 + r] = 3;
+        }
+        roles[192] = learned;
+        var enemies = new int[4 * 35];
+        enemies[11] = 75;
+        enemies[3 * 35 + 11] = 40;
+        MkfFixture.Write(input, "DATA.MKF", Words(1, 0, 0, 0, 0, 0, 0, 0, 0), Words(enemies),
+            Words(3, 0xFFFF, 0, 0, 0), Words(roles), new byte[64], new byte[12], new byte[20],
+            [], [], [], [], new byte[40], [], new byte[100], new byte[200]);
+    }
+
+    [Theory]
+    [InlineData(7, 2, null)]
+    [InlineData(6, 2, "byte length 84 is divisible by both")]
+    [InlineData(7, 1, "object 1 is referenced both as item")]
+    [InlineData(3, 2, "enemy view evidence object 3 is outside the 3-record table")]
+    public async Task World_and_campaign_keep_the_same_object_boundary_with_six_windows_signatures(
+        int recordCount, int learned, string? rejection)
+    {
+        WriteWin95Campaign(recordCount, learned);
+        string campaign = Path.Combine(directory, "campaign");
+        var worldResult = await CliProcess.Run(directory, "extract-world", "--input", input, "--output", output, "--scenes", "all", "--no-preview");
+        var campaignResult = await CliProcess.Run(directory, "export-campaign-data", "--input", input, "--output", campaign);
+        foreach (var result in new[] { worldResult, campaignResult })
+        {
+            Assert.Empty(result.Stdout);
+            Assert.True(result.ExitCode == (rejection is null ? 0 : 1), result.Stderr);
+            if (rejection is not null) Assert.Contains(rejection, result.Stderr);
+        }
+        if (rejection is not null)
+        {
+            Assert.False(Directory.Exists(output));
+            Assert.False(Directory.Exists(campaign));
+            return;
+        }
+        using var world = ReadJson("object.json");
+        using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(campaign, "campaign-data.json")));
+        Assert.Equal("win95", data.RootElement.GetProperty("objectVariant").GetString());
+        foreach (var rows in new[] { world.RootElement.GetProperty("records"), data.RootElement.GetProperty("objects") })
+        {
+            Assert.Equal("item", rows[1].GetProperty("view").GetString());
+            Assert.Equal("magic", rows[2].GetProperty("view").GetString());
+            Assert.Equal("enemy", rows[3].GetProperty("view").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(3, "header is truncated")]
+    [InlineData(23, "offset table extends beyond end of file")]
+    [InlineData(-1, "chunk 4: offset exceeds end of file")]
+    public async Task Campaign_refuses_preexisting_truncation_without_publishing(int length, string reason)
+    {
+        WriteWin95Campaign(7, 2);
+        using (var sss = File.OpenWrite(Path.Combine(input, "SSS.MKF")))
+            sss.SetLength(length < 0 ? sss.Length - 1 : length);
+        var result = await CliProcess.Run(directory, "export-campaign-data", "--input", input, "--output", output);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Contains("SSS.MKF: " + reason, result.Stderr);
+        Assert.False(Directory.Exists(output));
     }
 
     [Fact]
@@ -202,6 +290,66 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.False(scenes[2].GetProperty("selected").GetBoolean());
     }
 
+    [Theory]
+    [InlineData(null, "scene 300 or its next object boundary is outside the table")]
+    [InlineData(1, null)]
+    [InlineData(2, "scene 300 object range is outside chunk 0")]
+    public async Task Scene_300_requires_a_successor_row_and_a_window_within_the_object_pool(
+        int? end, string? rejection)
+    {
+        // All 300 rows start at zero. Only a distinct successor can close the last window.
+        byte[] scenes = Enumerable.Repeat(Words(1, 0, 0, 0), 300).SelectMany(row => row).ToArray();
+        if (end.HasValue) scenes = [.. scenes, .. Words(0, 0, 0, end.Value)];
+        WriteSceneArchive(EventObject(100, 200, 1, 0, 1, 10), scenes);
+
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "300", "--no-preview");
+        if (rejection is not null)
+        {
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains(rejection, result.Stderr);
+            Assert.False(Directory.Exists(output));
+            return;
+        }
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var world = ReadJson("world-scenes.json");
+        Assert.Equal(300, world.RootElement.GetProperty("totalSceneCount").GetInt32());
+        Assert.Equal([300], IntArray(world.RootElement.GetProperty("selectedSceneIds")));
+        var last = Assert.Single(world.RootElement.GetProperty("scenes").EnumerateArray(),
+            scene => scene.GetProperty("selected").GetBoolean());
+        Assert.Equal(300, last.GetProperty("sceneId").GetInt32());
+        Assert.Equal(0, last.GetProperty("wEventObjectIndex").GetInt32());
+        Assert.Equal(1, last.GetProperty("nextEventObjectIndex").GetInt32());
+        using var objects = ReadJson("event-object.json");
+        Assert.Equal(1, objects.RootElement.GetProperty("records").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData(6, false, 0, 22)] // Script-only alias of frame 1.
+    [InlineData(6, false, 1, 22)] // Also referenced by the initial direction.
+    [InlineData(9, true, 0, 33)]  // Distinct image after the two nominal frames.
+    [InlineData(0, false, 0, 0)]
+    [InlineData(9, false, 0, 0)]  // End of buffer.
+    public async Task Extract_world_exports_only_decodable_script_frame_slots_without_extending_the_cycle(
+        int lastWord, bool thirdImage, int direction, int expectedPixel)
+    {
+        byte[] sprite = [3, 0, 6, 0, (byte)lastWord, 0, 1, 0, 1, 0, 1, 11, 1, 0, 1, 0, 1, 22];
+        WriteOtherArchives(thirdImage ? [.. sprite, 1, 0, 1, 0, 1, 33] : sprite);
+        WriteSceneArchive(Words(0, 144, 120, 0, 3, 0, 1, 1, 10, 2, direction, 0, 0, 0, 0, 0),
+            Words(1, 0, 0, 0, 0, 0, 0, 1), gesture: 2);
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "1", "--no-preview");
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var document = ReadJson("sprites/10.json");
+        Assert.Equal(2, document.RootElement.GetProperty("frameCount").GetInt32());
+        var frames = document.RootElement.GetProperty("frames").EnumerateArray().ToArray();
+        Assert.Equal(expectedPixel == 0 ? new[] { 0, 1 } : [0, 1, 2], frames.Select(f => f.GetProperty("index").GetInt32()));
+        Assert.Equal(expectedPixel != 0, File.Exists(Path.Combine(output, "sprites", "10", "2.png")));
+        if (expectedPixel != 0)
+            Assert.Equal((byte)expectedPixel, Assert.Single(frames[2].GetProperty("indices").GetBytesFromBase64()));
+    }
+
     [Fact]
     public async Task Extract_world_without_no_preview_renders_preview_png_for_each_unique_map()
     {
@@ -242,6 +390,34 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.Contains("--no-preview", help.Stdout);
     }
 
+    [Theory]
+    [InlineData(0, 0, true)]   // No ending or script requires the empty splash palette.
+    [InlineData(1, 0, false)]
+    [InlineData(9, 0, false)]
+    [InlineData(1, 767, false)]
+    [InlineData(1, 768, true)]
+    [InlineData(1, 769, false)]
+    [InlineData(1, 1535, false)]
+    public async Task Extract_world_requires_the_day_palette_referenced_by_setPalette(int paletteId, int splashBytes, bool accepted)
+    {
+        WriteSceneArchive(EventObject(100, 200, 1, 0, 1, 10), Words(1, 3, 0, 0, 0, 0, 0, 1), paletteId);
+        MkfFixture.Write(input, "PAT.MKF", new byte[768], new byte[splashBytes], [], new byte[768], [], [], [], [], []);
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "all", "--no-preview");
+        if (!accepted)
+        {
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains($"pat.mkf: chunk {paletteId}", result.Stderr);
+            Assert.False(Directory.Exists(output));
+            return;
+        }
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var manifest = ReadJson("manifest.json");
+        int[] palettes = IntArray(manifest.RootElement.GetProperty("deduplication").GetProperty("uniquePaletteIds"));
+        Assert.Equal(paletteId == 0 ? new[] { 0, 3 } : new[] { 0, 1, 3 }, palettes);
+    }
+
     [Fact]
     public async Task Extract_world_discovers_dynamic_0x0099_maps_and_win95_ending_palettes()
     {
@@ -275,6 +451,25 @@ public sealed class ExtractWorldCliTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("1", 0xFFFF, true)] // Only the hot swap references map 2 in this selection.
+    [InlineData("all", 0xFFFF, true)]
+    [InlineData("1,3", 0xFFFF, true)] // Scene 3 already uses map 2.
+    [InlineData("1", 0, true)]
+    [InlineData("1", 1, true)]
+    [InlineData("1", 3, false)]
+    public async Task Extract_world_includes_the_current_scene_reload_map_in_a_subset(string scenes, int target, bool included)
+    {
+        WriteDynamicAndEndingFixture(input, includeMap4: true, includeAllEndingPalettes: true, target);
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", scenes, "--no-preview");
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var manifest = ReadJson("manifest.json");
+        var ids = IntArray(manifest.RootElement.GetProperty("deduplication").GetProperty("uniqueMapIds"));
+        Assert.Equal(included ? 1 : 0, ids.Count(id => id == 2));
+        Assert.Equal(included, File.Exists(Path.Combine(output, "maps", "2", "tiles.json")));
+    }
+
     [Fact]
     public async Task Extract_world_reports_missing_dynamic_map_and_ending_palette_diagnostics()
     {
@@ -301,7 +496,7 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.False(Directory.Exists(missingPatOut));
     }
 
-    private void WriteDynamicAndEndingFixture(string targetInput, bool includeMap4, bool includeAllEndingPalettes)
+    private void WriteDynamicAndEndingFixture(string targetInput, bool includeMap4, bool includeAllEndingPalettes, int? reloadScene = null)
     {
         byte[] eventObjects =
         [
@@ -327,7 +522,7 @@ public sealed class ExtractWorldCliTests : IDisposable
             0x0000, 0, 0, 0,
             0x0029, 0, 4, 0,
             0x008B, 1, 0, 0,
-            0x0099, 0, 3, 0,   // current scene -> dynamic map 3
+            0x0099, reloadScene ?? 0, reloadScene.HasValue ? 2 : 3, 0,
             0x0099, 3, 4, 0,   // scene 3 -> dynamic map 4
             0x00A0, 0, 0, 0);  // WIN95 ending trigger -> requires palettes 0, 4, 5, 8
         var roleWords = new int[450];

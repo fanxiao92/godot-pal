@@ -73,6 +73,9 @@ public partial class PalAudioHost : Node
     private string? activeStreamUri;
     private RixStreamPlayer? activeRixPlayer;
     private AudioStreamGeneratorPlayback? activeRixPlayback;
+    private int rixBufferCapacity;
+    private bool drainingRix;
+    private int? drainedFadeSource;
     private int sfxPoolCursor;
     private int lastSfxId;
     private AudioStreamPlayer? lastSfxVoice;
@@ -142,6 +145,9 @@ public partial class PalAudioHost : Node
     {
         ArgumentNullException.ThrowIfNull(stateMachine);
         StateMachine = stateMachine;
+        // A world rebind keeps the SFX pool playing, including its last voice.
+        if (manifest is null || !ReferenceEquals(manifest, Manifest))
+            lastSfxVoice = null;
         BindManifest(manifest);
         activeBgmLoop = false;
         activeStreamUri = null;
@@ -184,6 +190,7 @@ public partial class PalAudioHost : Node
     /// <summary>Replaces the loaded native audio manifest and re-syncs the active track.</summary>
     public void SetManifest(NativeAudioManifest? manifest)
     {
+        lastSfxVoice = null;
         BindManifest(manifest);
         Sync(0.0);
     }
@@ -191,7 +198,7 @@ public partial class PalAudioHost : Node
     private void BindManifest(NativeAudioManifest? manifest)
     {
         Manifest = manifest;
-        lastSfxVoice = null;
+        drainedFadeSource = null;
         activeBgmId = -1;
         StateMachine?.SetAvailableCdTracks(EnumerateCdTracks(manifest));
     }
@@ -304,15 +311,40 @@ public partial class PalAudioHost : Node
         wav.LoopMode = loop ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled;
     }
 
+    private static int BgmStreamId(AudioStateSnapshot core) =>
+        core.CdTrack is int track ? CdTrackBase + track : core.MusicId;
+
+    // Bind runs Sync(0): resolve only the current stream, not a pending fade target.
+    internal void ValidateCandidateBgm(AudioStateMachine candidate)
+    {
+        if (Manifest is null) return;
+        candidate.SetAvailableCdTracks(EnumerateCdTracks(Manifest));
+        int streamId = BgmStreamId(candidate.GetSnapshot());
+        if (streamId <= 0 || !Manifest.BgmTracksById.TryGetValue(streamId, out var record)) return;
+        if (NativeAudioManifest.IsRixTrack(record))
+            Manifest.LoadBgmRixTrack(streamId);
+        else
+            Manifest.LoadBgmStream(streamId);
+    }
+
     private void ApplyBgmState(AudioStateSnapshot core)
     {
-        int streamId = core.CdTrack is int track ? CdTrackBase + track : core.MusicId;
+        int streamId = BgmStreamId(core);
+        // A degenerate loop can run out of samples before its outgoing fade expires.
+        // Keep the clock and latest target, but don't restart the exhausted source.
+        if (drainedFadeSource == streamId && core.PendingMusicId is not null)
+            return;
+        drainedFadeSource = null;
         bool loop = core.CdTrack is > 0 || core.Loop;
         if (streamId == activeBgmId && loop != activeBgmLoop)
         {
             activeBgmLoop = loop;
             if (activeRixPlayer is not null)
+            {
                 activeRixPlayer.Loop = activeBgmLoop;
+                if (!activeRixPlayer.IsFinished)
+                    drainingRix = false;
+            }
             else if (bgmPlayer.Stream is AudioStreamWav current && Manifest is not null)
                 ApplyWavLoop(current, Manifest.BgmTracksById[activeBgmId], activeBgmLoop);
         }
@@ -351,10 +383,7 @@ public partial class PalAudioHost : Node
                         bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
                         PalAssetConsumptionProbe.RecordAudioBgm(activeBgmId);
                         if (IsInsideTree())
-                        {
                             bgmPlayer.Play();
-                            activeRixPlayback = bgmPlayer.GetStreamPlayback() as AudioStreamGeneratorPlayback;
-                        }
                     }
                     else
                     {
@@ -397,8 +426,7 @@ public partial class PalAudioHost : Node
         else if (activeBgmId > 0 && bgmPlayer.Stream is not null && !bgmPlayer.Playing && IsInsideTree() && core.IsPlaying)
         {
             bgmPlayer.Play();
-            if (activeRixPlayer is not null)
-                activeRixPlayback = bgmPlayer.GetStreamPlayback() as AudioStreamGeneratorPlayback;
+            activeRixPlayback = null;
         }
 
         bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
@@ -414,11 +442,39 @@ public partial class PalAudioHost : Node
         if (activeRixPlayer is null || !bgmPlayer.Playing)
             return;
 
-        activeRixPlayback ??= bgmPlayer.GetStreamPlayback() as AudioStreamGeneratorPlayback;
         if (activeRixPlayback is null)
-            return;
+        {
+            activeRixPlayback = bgmPlayer.GetStreamPlayback() as AudioStreamGeneratorPlayback;
+            if (activeRixPlayback is null)
+                return;
+            rixBufferCapacity = activeRixPlayback.GetFramesAvailable();
+            drainingRix = false;
+        }
 
         int framesAvailable = activeRixPlayback.GetFramesAvailable();
+        if (drainingRix)
+        {
+            // A successful final push only queues PCM. Wait for this generator to consume it.
+            if (framesAvailable == rixBufferCapacity)
+            {
+                bgmPlayer.Stop();
+                bgmPlayer.Stream = null;
+                activeRixPlayer = null;
+                activeRixPlayback = null;
+                activeStreamUri = null;
+                if (StateMachine is { } state && BgmStreamId(state.GetSnapshot()) == activeBgmId)
+                {
+                    if (state.CdTrack is null && !state.Loop)
+                        state.NotifyTrackFinished();
+                    else if (state.PendingMusicId is not null)
+                        drainedFadeSource = activeBgmId;
+                    else
+                        state.PlayMusic(0, loop: false, fadeSeconds: 0);
+                }
+                activeBgmId = -1;
+            }
+            return;
+        }
         while (framesAvailable >= RixPushChunkFrames)
         {
             activeRixPlayer.RenderSamples(rixSampleScratch);
@@ -432,12 +488,9 @@ public partial class PalAudioHost : Node
                 break;
 
             framesAvailable -= RixPushChunkFrames;
-            if (!activeBgmLoop && activeRixPlayer.IsFinished)
+            if (activeRixPlayer.IsFinished)
             {
-                bgmPlayer.Stop();
-                activeRixPlayer = null;
-                activeRixPlayback = null;
-                OnBgmPlayerFinished();
+                drainingRix = true;
                 break;
             }
         }

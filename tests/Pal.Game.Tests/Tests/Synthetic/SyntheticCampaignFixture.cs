@@ -306,7 +306,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         PalPalette defaultPalette = palettesById[0];
 
         var mapsById = new Dictionary<int, PalMap>();
-        foreach (int mapId in spec.Scenes.Select(s => s.MapId).Distinct().Order())
+        foreach (int mapId in spec.Scenes.Select(s => s.MapId).Union(spec.DynamicMapIds).Order())
         {
             spec.BlockedCellsByMap.TryGetValue(mapId, out HashSet<int>? blockedCells);
             mapsById[mapId] = SaveMap(rootUri, mapId, blockedCells);
@@ -380,6 +380,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 Mp = role.Mp,
                 Equipment = role.Equipment.ToArray(),
                 AttackStrength = role.AttackStrength,
+                AttackAll = role.AttackAll,
                 MagicStrength = role.MagicStrength,
                 Defense = role.Defense,
                 Dexterity = role.Dexterity,
@@ -403,7 +404,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
             PartyRoleSpriteIds = spec.Roles.Select(r => r.SpriteNum).ToArray(),
             PartyRoleWalkFrames = spec.Roles.Select(r => r.WalkFrames).ToArray(),
             PartyRoleNameWords = Enumerable.Repeat(0, spec.Roles.Count).ToArray(),
-            FollowerSpriteIds = [],
+            FollowerSpriteIds = spec.FollowerSpriteIds,
             GlobalEventObjectsUri = $"{worldRoot}/GlobalEventObjects.tres",
             EventArchiveUri = $"{worldRoot}/EventArchive.tres",
             NewGameBaseline = baseline,
@@ -866,9 +867,11 @@ internal sealed class SyntheticCampaignSpec
     [
         new SyntheticSceneSpec(SceneId: 1, MapId: 1, WEventObjectIndex: 0, NextEventObjectIndex: 2, SpriteIds: [10, 11]),
     ];
+    public HashSet<int> DynamicMapIds { get; } = [];
     public Dictionary<int, HashSet<int>> BlockedCellsByMap { get; } = new();
     public SortedSet<int> PaletteIds { get; } = [0, 1, 3];
     public SortedSet<int> WorldSpriteIds { get; } = [1, 2, 3, 4, 5, 6, 10, 11];
+    public int[] FollowerSpriteIds { get; set; } = [];
     public List<PalGlobalEventObject> EventObjects { get; } =
     [
         new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 10, SpriteFrames = 1 },
@@ -1042,6 +1045,13 @@ public sealed class SyntheticCampaignBuilder
         return this;
     }
 
+    internal SyntheticCampaignBuilder WithFollowerSprites(params int[] spriteIds)
+    {
+        spec.FollowerSpriteIds = spriteIds;
+        spec.WorldSpriteIds.UnionWith(spriteIds);
+        return this;
+    }
+
     public SyntheticCampaignBuilder WithScenes(Action<List<SyntheticSceneSpec>> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -1052,6 +1062,12 @@ public sealed class SyntheticCampaignBuilder
     public SyntheticCampaignBuilder WithAdditionalScene(SyntheticSceneSpec scene)
     {
         spec.Scenes.Add(scene);
+        return this;
+    }
+
+    internal SyntheticCampaignBuilder WithDynamicMaps(IEnumerable<int> mapIds)
+    {
+        spec.DynamicMapIds.UnionWith(mapIds);
         return this;
     }
 

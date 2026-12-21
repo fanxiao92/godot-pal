@@ -199,6 +199,48 @@ public sealed class TriggerEventCollection
     internal int ResolveControlTarget(TriggerCommand command) =>
         Resolve(command.TargetReference!, command.Position.FileId, command.Position.ToString());
 
+    /// <summary>Script grants and direct equipment returns are inventory sources even
+    /// when another use of the same object prevents an unambiguous union view.</summary>
+    public IEnumerable<int> EnumerateInventorySources(CampaignWorldDefinition campaign)
+    {
+        foreach (var command in _commands.Values)
+        {
+            // PAL_AddItemToInventory treats a zero count as one.
+            if (command is { Op: "addItem", ObjectId: > 0, Amount: >= 0, Position.SourceAddress: > 0 })
+                yield return command.ObjectId;
+        }
+
+        // A world trigger starts outside equip-effect mode. Follow only the straight-line
+        // prefix: don't pair unrelated writes and removals across branches or equip scripts.
+        var worn = new Dictionary<(int Role, int Part), int>();
+        foreach (var obj in campaign.AllObjects)
+        {
+            if (obj.TriggerEntry == 0) continue;
+            worn.Clear();
+            for (int address = obj.TriggerEntry; address < InstructionCount; address++)
+            {
+                var command = _commands[address];
+                if (command.TargetReference is not null || command.Op is "end" or "randomBranch"
+                    or "startBattle" or "requestReload" or "equipItem" or "removeItem") break;
+                if (command.Op is "setPlayerStat" or "incPlayerAttr")
+                {
+                    int role = command.RoleOperand == 0 ? obj.Id : command.RoleOperand - 1;
+                    int part = command.StatField - 11;
+                    if (role >= BattleEquipmentState.RoleCount || part is < 0 or >= BattleEquipmentState.SlotCount) continue;
+                    if (command.Op == "setPlayerStat") worn[(role, part)] = unchecked((ushort)command.Amount);
+                    else worn.Remove((role, part));
+                }
+                else if (command.Op == "removeEquipment")
+                {
+                    for (int part = 0; part < BattleEquipmentState.SlotCount; part++)
+                        if ((command.EquipPartWord == 0 || command.EquipPartWord == part + 1)
+                            && worn.Remove((command.RoleOperand, part), out int id) && id != 0)
+                            yield return id;
+                }
+            }
+        }
+    }
+
     /// <summary>Object IDs explicitly referenced as items, magics, or poisons in parsed script commands.</summary>
     public ScriptObjectViewHints CollectObjectViewHints()
     {
@@ -817,7 +859,6 @@ public sealed class TriggerEventCollection
                     command.TileX = EventJson.Word(node, "x");
                     command.TileY = EventJson.Word(node, "y");
                     command.Layer = EventJson.Word(node, "h");
-                    if (command.Layer is < 0 or > 1) throw new InvalidDataException("walkTo.h must be 0 or 1.");
                     break;
                 case "setState":
                     // script.c 0x0049: operand0 selects pCurrent (0/0xFFFF = caller); state is a SHORT.
@@ -860,7 +901,6 @@ public sealed class TriggerEventCollection
                     command.TileX = EventJson.Word(node, "x");
                     command.TileY = EventJson.Word(node, "y");
                     command.Layer = EventJson.Word(node, "h");
-                    if (command.Layer is < 0 or > 1) throw new InvalidDataException("setPartyPos.h must be 0 or 1.");
                     break;
                 case "setPartyFacing":
                     // script.c 0x0015: wPartyDirection and the member gesture are plain WORDs

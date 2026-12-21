@@ -18,6 +18,7 @@ public sealed class ClassicBattleLifecycleSession
     private readonly IBattleRandom random;
     private readonly CashLiveState? cashLiveState;
     private readonly BattleEquipmentState? equipment;
+    private readonly bool combatScriptsEnabled;
     private ClassicBattleEndScript[] battleEndScripts;
     private bool useCurrentEnemyEndScripts;
     private readonly bool isBossBattle;
@@ -112,6 +113,7 @@ public sealed class ClassicBattleLifecycleSession
         this.random = random;
         this.cashLiveState = cashLiveState;
         this.equipment = equipment;
+        combatScriptsEnabled = enableCombatScripts;
         this.isBossBattle = isBossBattle;
         foreach (var role in this.roles.Values)
         {
@@ -433,7 +435,7 @@ public sealed class ClassicBattleLifecycleSession
             }
             if (combat.Phase == ClassicBattlePhase.Lost)
                 attachedAudio?.EnterBattleDefeat();
-            FinishSettlement();
+            FinishSettlement(combat.Phase);
         }
         else Current = View(combat);
     }
@@ -568,19 +570,27 @@ public sealed class ClassicBattleLifecycleSession
             role.Hp += (role.MaxHp - role.Hp) / 2;
             role.Mp += (role.MaxMp - role.Mp) / 2;
         }
-        FinishSettlement();
+        // PAL_StartBattle returns the main loop's result, not a word written inside PAL_BattleWon.
+        FinishSettlement(ClassicBattlePhase.Won);
     }
 
     /// <summary>PAL_BattleEnd (battle.c 1821-1830): clear timed statuses and low-level poisons
     /// after any victory scripts, before publishing the lifecycle completion.</summary>
-    private void FinishSettlement()
+    private void FinishSettlement(ClassicBattlePhase outcome)
     {
         foreach (var role in roles.Values)
             for (int i = 0; i < role.Statuses.Length; i++)
                 if (role.Statuses[i] <= 999) role.Statuses[i] = 0;
         activeCombat!.CurePartyPoisonsAfterBattle();
-        var combat = activeCombat.Current;
+        // battle.c:1826-1829 clears kBodyPartExtra for all roles, including nonparticipants.
+        if (combatScriptsEnabled && equipment is not null)
+            for (int id = 0; id < BattleEquipmentState.RoleCount; id++)
+                equipment.SetEffectRegisterField(id, BattleEquipmentState.SlotCount, 22, 0);
+        var combat = activeCombat.Current with { Phase = outcome };
         lastEnemyStrikeRawDamage = activeCombat.LastEnemyStrikeRawDamage;
+        // The terminal action may be recorded after release. Preserve DrainSfxEvents order
+        // (combat before level-ups) without replaying sounds already sent to attached audio.
+        lifecycleSfxEvents.InsertRange(0, activeCombat.DrainSfxEvents());
         activeCombat = null;
         Current = View(combat);
         Completion = new(this);
@@ -705,16 +715,13 @@ public sealed class ClassicBattleLifecycleSession
         bool equipmentAgrees = equipment is not { Declared: true }
             ? role.Equipment is { Count: 6 } && role.Equipment.All(x => x == 0)
             : role.Equipment is { Count: 6 } && role.Equipment.SequenceEqual(equipment.Equipment(role.RoleId));
-        // battle.c 1568-1576: only a zero-HP member's puppet word may enter the settled domain —
-        // the battle start clears it — while a living member's puppet is the unopened mid-battle
-        // puppet action domain and every other non-good status stays rejected in either spelling.
-        bool statusesAgree = role.Statuses is { Count: 9 } && DeadEntryPuppetAgrees(role) && (equipment is not { Declared: true }
-            ? role.Statuses.Where((_, status) => status != BattleEquipmentState.PuppetStatusIndex).All(x => x == 0)
-            : SettledStatusesAgree(equipment.StatusOverlay(role.RoleId), role.Statuses, role.Hp == 0));
+        bool statusesAgree = role.Statuses is { Count: 9 } && DeadEntryPuppetAgrees(role)
+            && SettledStatusesAgree(equipment is { Declared: true } ? equipment.StatusOverlay(role.RoleId) : null,
+                role.Statuses, role.Hp == 0, enableCombatScripts);
         if (role.RoleId != player.RoleId || role.Hp != player.Hp || role.MaxHp != player.MaxHp
             || !Word(role.Hp) || role.MaxHp is < 1 or > 65535 || !Word(role.Mp) || !Word(role.MaxMp)
             || (!enableCombatScripts && (role.Hp > 32767 || role.Hp > role.MaxHp || role.Mp > role.MaxMp))
-            || role.Level is < 0 or > 99
+            || !Word(role.Level) || (!enableCombatScripts && role.Level > MaxLevels)
             || !Word(role.Attack) || !Word(role.MagicPower) || !Word(role.Defense) || !Word(role.Dexterity) || !Word(role.FleeRate)
             || role.CoveredByRoleId is < 0 or > 5 || !equipmentAgrees || !statusesAgree
             || role.Magics is not { Count: 32 } || role.Magics.Any(x => !Word(x)))
@@ -743,21 +750,21 @@ public sealed class ClassicBattleLifecycleSession
         role.Hp == 0 ? Word(role.Statuses[BattleEquipmentState.PuppetStatusIndex])
             : role.Statuses[BattleEquipmentState.PuppetStatusIndex] == 0;
 
-    /// <summary>Timed statuses (1..999) and extra temporary effects are not part of this domain; the settled
-    /// state may only carry persistent equipment statuses (global.c:2255 good branch, >999 preserved by
-    /// the battle-end cleanup of global.c:2304) at or below the declared overlay value. A dead entry's
-    /// puppet slot is exempt: PAL_StartBattle clears it before the battle runs (battle.c:1576).</summary>
-    private static bool SettledStatusesAgree(IReadOnlyList<int> overlay, IReadOnlyList<int> statuses, bool deadEntryPuppet)
+    /// <summary>Scripted sleep ticks in combat. Persistent good statuses must still match the
+    /// equipment overlay; PAL_StartBattle clears dead entrants' puppet words (battle.c:1576).</summary>
+    private static bool SettledStatusesAgree(IReadOnlyList<int>? overlay, IReadOnlyList<int> statuses, bool dead, bool enableCombatScripts)
     {
         for (int status = 0; status < BattleEquipmentState.StatusCount; status++)
         {
-            if (deadEntryPuppet && status == BattleEquipmentState.PuppetStatusIndex) continue;
+            if (dead && status == BattleEquipmentState.PuppetStatusIndex) continue;
             int value = statuses[status];
+            if (enableCombatScripts && !dead && status == (int)BattleStatus.Sleep
+                && value is > 0 and < BattleEquipmentState.PersistentStatusFloor) continue;
             if (status < BattleEquipmentState.GoodStatusFirstIndex)
             {
                 if (value != 0) return false;
             }
-            else if (value != 0 && (value < BattleEquipmentState.PersistentStatusFloor || value > overlay[status]))
+            else if (value != 0 && (overlay is null || value < BattleEquipmentState.PersistentStatusFloor || value > overlay[status]))
                 return false;
         }
         return true;

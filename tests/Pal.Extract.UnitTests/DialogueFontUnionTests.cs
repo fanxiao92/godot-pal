@@ -7,6 +7,32 @@ namespace Pal.Extract.UnitTests;
 
 public sealed class DialogueFontUnionTests
 {
+    [Theory]
+    [InlineData("", "吉运")]
+    [InlineData("99=吉", "吉运")]
+    [InlineData("60018=身法", "身法")]
+    public void CollectFourClassFontCodepoints_covers_status_text_even_when_neither_language_supplies_the_label(
+        string extraWord, string expectedLabel)
+    {
+        string zh = $"""
+            [BEGIN WORDS]
+            36=甲
+            37=状态装备物品仙术系统金钱等级体力真气经验武术灵力防御身法运
+            {extraWord}
+            [END WORDS]
+            [BEGIN MESSAGE] 61
+            药A
+            [END MESSAGE] 62
+            """;
+        const string en = "[BEGIN WORDS]\n36=Hero\n[END WORDS]\n[BEGIN MESSAGE] 61\nHerb\n[END MESSAGE] 62";
+        Assert.Equal(extraWord == "99=吉", (zh + en).Contains('吉'));
+        Assert.Equal(extraWord == "60018=身法", (zh + en).Contains("60018=", StringComparison.Ordinal));
+
+        var union = DialogueLanguageExporter.CollectFourClassFontCodepoints(zh, en);
+        foreach (char ch in "甲状态装备物品仙术系统金钱等级体力真气经验武术灵力防御身法运药A" + expectedLabel)
+            Assert.Contains((int)ch, union);
+    }
+
     [Fact]
     public void CollectFourClassFontCodepoints_unions_messages_words_printable_ascii_and_desktop_extensions()
     {

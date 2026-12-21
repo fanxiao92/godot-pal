@@ -223,6 +223,7 @@ public sealed class NativeCampaignData
         if (data.Roles is null || data.Roles.Count == 0)
             throw new InvalidDataException($"{sourceIdentity}: PalCampaignData requires at least one role.");
 
+        data.ValidateEnemyTeamObjectReferences();
         var rolesById = new Dictionary<int, PalCampaignRole>();
         foreach (var r in data.Roles)
         {
@@ -462,9 +463,14 @@ public sealed class NativeCampaignData
         {
             foreach (var store in data.Stores)
             {
-                if (store is null || store.StoreId < 1 || store.Items is null) continue;
+                if (store is null || store.StoreId < 0 || store.Items is null) continue;
                 var items = store.Items.Where(id => id is >= 1 and <= 65535).Take(9).ToArray();
                 if (items.Length == 0) continue;
+                // Row zero also supplies alchemy. Only expose it to 0x0026 with real item price words,
+                // never the legacy placeholder for a missing object (even if another store added it).
+                if (store.StoreId == 0 && items.Any(id => !objectsById.TryGetValue(id, out var obj)
+                    || obj.RawWords.Length < 2 || !string.Equals(effectiveViews[id], "item", StringComparison.OrdinalIgnoreCase)))
+                    continue;
                 foreach (int itemId in items)
                 {
                     if (!shopObjects.ContainsKey(itemId))

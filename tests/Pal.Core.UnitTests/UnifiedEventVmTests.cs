@@ -13,6 +13,7 @@ public sealed class UnifiedEventVmTests
     private sealed class SequenceRandom(params int[] values) : IBattleRandom
     {
         private int _index;
+        public int Draws => _index;
         public int NextInclusive(int from, int to)
         {
             if (to <= from) return from;
@@ -153,6 +154,37 @@ public sealed class UnifiedEventVmTests
         Assert.True(session.AcknowledgeTransition(delay.Id));
         Assert.Equal(TriggerScriptPhase.Completed, session.Phase);
         Assert.Equal(7, session.Music?.MusicId);
+    }
+
+    [Theory]
+    [InlineData(101, 11)] // Never jumps, even at the maximum draw.
+    [InlineData(21, 11)]  // Reachable target not selected by 20.
+    [InlineData(20, 22)]  // Equality takes the jump.
+    public void RandomJump_checks_both_targets_before_drawing_but_executes_only_the_selected_one(int rate, int expectedMusic)
+    {
+        TriggerEventCollection Branch(string target, bool unsupported = false) => BuildCollection(6, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0006, $$$"""{"op":"randomJump","rate":{{{rate}}},"to":"{{{target}}}"}""", 6);
+            SetCmd(cmds, 2, 0x0043, """{"op":"setMusic","musicId":11,"mode":0}""", 6);
+            if (unsupported) SetCmd(cmds, 4, 0x0032, """{"op":"raw"}""", 6);
+            else SetCmd(cmds, 4, 0x0043, """{"op":"setMusic","musicId":22,"mode":0}""", 6);
+        });
+
+        var missing = Assert.Throws<InvalidDataException>(() => Branch("L0099"));
+        Assert.Contains("dangling reference 'L0099'", missing.Message);
+        var random = new SequenceRandom(20);
+        var invalid = new TriggerScriptSession(Branch("L0004", unsupported: true), Language(), random: random);
+        var error = Assert.Throws<InvalidDataException>(() => invalid.Start("scene", "npc", 5));
+        Assert.Contains("@0004", error.Message);
+        Assert.Contains("raw", error.Message);
+        Assert.Null(invalid.Music);
+        Assert.Equal(0, random.Draws);
+
+        var valid = new TriggerScriptSession(Branch("L0004"), Language(), random: random);
+        valid.Start("scene", "npc", 5);
+        Assert.Equal(TriggerScriptPhase.Completed, valid.Phase);
+        Assert.Equal(expectedMusic, valid.Music?.MusicId);
+        Assert.Equal(1, random.Draws);
     }
 
     [Fact]
@@ -425,6 +457,51 @@ public sealed class UnifiedEventVmTests
         Assert.Equal(1, req.SourceAddress);
         Assert.Equal(3, hitSession.World.Objects.Single(o => o.Id == 8).Direction);
         Assert.Equal(0, hitSession.World.Objects.Single(o => o.Id == 8).CurrentFrame);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(2, 3)]
+    public void Touch_returns_resume_at_the_next_object_before_auto_and_movement(int entry, int nextEntry)
+    {
+        var events = BuildCollection(7, cmds =>
+        {
+            SetCmd(cmds, 2, 1, """{"op":"end","mode":"advance"}""", 7);
+            SetCmd(cmds, 4, 15, """{"op":"face","direction":3,"frame":0}""", 7);
+            SetCmd(cmds, 5, 15, """{"op":"face","direction":2,"frame":0}""", 7);
+        });
+        var before = new SceneObject(4, 288, 320, 1, 3, 0, 0, 0, 0, 0);
+        var touch = before with { Id = 5, X = 320, VanishTime = 0, TriggerMode = 4, TriggerEntry = (ushort)entry };
+        var rules = MakeRules(before, touch, touch with { Id = 6, TriggerEntry = (ushort)(entry == 0 ? 0 : 1) },
+            before with { Id = 7, VanishTime = -3 }, before with { Id = 8, VanishTime = 0, AutoEntry = 4 });
+        var session = new DynamicEventSession(rules, TestLeader(320, 320), events, Language(), 1, 0, 0);
+        var objects = session.World.Objects;
+        uint now = 0;
+        for (int round = 1; round <= 2; round++)
+        {
+            if (round == 2) session.Press(ExplorationKey.EastPrimary);
+            session.Update(now += 100);
+            if (entry != 0)
+            {
+                foreach (int caller in new[] { 5, 6 })
+                {
+                    var request = Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger);
+                    Assert.Equal(caller, request.Caller);
+                    Assert.Equal(caller == 6 ? 1 : round == 1 ? entry : nextEntry, request.SourceAddress);
+                    Assert.Equal((3 - round, round - 4), (objects[0].VanishTime, objects[3].VanishTime));
+                    Assert.Equal((uint)round - 1, session.World.FrameNumber);
+                    session.StartTrigger(request.Id);
+                    session.Update(now += 100);
+                }
+            }
+            Assert.False(session.BlocksSceneUpdates);
+            Assert.Equal(nextEntry, objects[1].TriggerEntry);
+            Assert.Equal((3 - round, round - 3), (objects[0].VanishTime, objects[3].VanishTime));
+            Assert.Equal((round == 1 ? 3 : 2, 4 + round), (objects[4].Direction, objects[4].AutoEntry));
+            Assert.Equal((uint)round, session.World.FrameNumber);
+        }
+        Assert.Equal((336, 328), (session.World.Leader.X, session.World.Leader.Y));
     }
 
     [Theory]

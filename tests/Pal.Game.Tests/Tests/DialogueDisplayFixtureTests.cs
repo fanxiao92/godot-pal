@@ -84,6 +84,26 @@ public class DialogueDisplayFixtureTests
     }
 
     [TestCase(Timeout = 15000)]
+    public async Task Direct_start_rejects_a_missing_span_before_attachment_then_accepts_a_complete_range()
+    {
+        using var runner = LoadDisplayRunner();
+        var display = (PalDialogueDisplay)runner.Scene()!;
+        var language = CreateLanguage("en", "synthetic-fixture-span", "$1AB");
+        var font = CreateFont();
+        var portrait = CreatePortrait();
+        var prompts = CreatePrompts();
+        var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
+        void Start(int span) => display.Start(language, font, portrait, prompts, palette, 61, span, 59, 0, 79);
+
+        AssertThrown(() => Start(0)).IsInstanceOf<System.IO.InvalidDataException>();
+        AssertThat(display.Current).IsNull();
+        Start(1);
+        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
+        AssertThat(display.Current!.VisibleText).IsEqual("B");
+        await WithPressedKey(runner, Key.Enter, () => Task.CompletedTask);
+    }
+
+    [TestCase(Timeout = 15000)]
     public async Task Native_speaker_title_stays_separate_from_body_and_is_cleared_on_completion()
     {
         using var runner = LoadDisplayRunner();

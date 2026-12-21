@@ -17,9 +17,9 @@ public class RixSequencerTests
                 0x9000, // Select instrument 0 on channel 0
                 0xB07F, // Max volume on channel 0
                 0xC03C, // Note C4 on channel 0
-                0x0010, // Wait 16 ticks (16 * 315 = 5040 samples)
+                224,    // Wait 16 ticks (16 * 315 = 5040 samples)
                 0xC000, // Key-off channel 0
-                0x0008, // Wait 8 ticks (8 * 315 = 2520 samples)
+                112,    // Wait 8 ticks (8 * 315 = 2520 samples)
                 0x8000  // Loop / EOF
             ]);
 
@@ -50,11 +50,11 @@ public class RixSequencerTests
             instruments: [BuildSineInstrument(carrierTl: 0, releaseRate: 4)],
             patternWords:
             [
-                0x000A, // Wait 10 ticks before any note on channel 0
+                140,    // Wait 10 ticks before any note on channel 0
                 0x9000, // Select instrument 0 on channel 0
                 0xB07F, // Max volume
                 0xC045, // Note A4 on channel 0 (stays keyed on across 0x8000!)
-                0x000A, // Wait 10 ticks
+                140,    // Wait 10 ticks
                 0x8000  // Loop / EOF
             ]);
 
@@ -85,9 +85,9 @@ public class RixSequencerTests
                 0xB040, // Half volume
                 0xC03C, // C4
                 0xA0FF, // Pitch bend +1 semitone
-                0x0008, // Wait 8 ticks
+                112,    // Wait 8 ticks
                 0xC600, // Release BD
-                0x0004, // Wait 4 ticks
+                56,     // Wait 4 ticks
                 0x8000  // Loop / EOF
             ]);
 

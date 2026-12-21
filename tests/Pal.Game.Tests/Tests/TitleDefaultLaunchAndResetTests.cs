@@ -65,6 +65,79 @@ public class TitleDefaultLaunchAndResetTests
     }
 
     [TestCase(Timeout = 20000)]
+    public async Task InvalidInitialMapIdentifiesSceneAndMapReleasesResourcesAndAllowsCleanRestart()
+    {
+        using var fixture = Synthetic.SyntheticCampaignFixture.Create().Build();
+        string saves = $"user://startup-map-{Guid.NewGuid():N}";
+        var config = fixture.CreateConfiguration(saveDirectory: saves, settingsPath: saves + "/settings.json",
+            titleMenu: false, battleSeed: 0);
+        string uri = fixture.RootUri + "/World/Maps/Map-1.tres";
+        string disk = ProjectSettings.GlobalizePath(uri);
+        byte[] original = File.ReadAllBytes(disk);
+        var map = ResourceLoader.Load<PalMap>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+        map.RawCells = [];
+        AssertThat(ResourceSaver.Save(map, uri)).IsEqual(Error.Ok);
+        string failure;
+        using (var failed = new ResetTestHost(config))
+        {
+            await failed.AwaitFrame();
+            failure = failed.Failures.Single();
+            AssertThat(failure).Contains("invalid RawCells array length");
+            AssertThat(failure.Contains(fixture.DiskRoot, StringComparison.Ordinal)).IsFalse();
+            AssertThat(failed.Updates).IsEqual(0);
+            AssertThat(failed.Main.IsProcessingInput()).IsFalse();
+            AssertThat(failed.Main.ActiveScene).IsNull();
+            AssertThat(failed.Main.WorldCompositor).IsNull();
+            AssertThat(failed.Main.AudioHost).IsNull();
+            AssertThat(failed.Main.Dynamic).IsNull();
+            AssertThat(failed.Main.GetChildCount()).IsEqual(0);
+        }
+
+        File.WriteAllBytes(disk, original);
+        Pal.Game.Map.ActiveSceneScope scope;
+        using (var restarted = new ResetTestHost(config))
+        {
+            await restarted.Wait(() => restarted.Main.Dynamic!.World.FrameNumber > 0);
+            scope = restarted.Main.ActiveScene!;
+            restarted.Tap(Key.Escape);
+            await restarted.Wait(() => restarted.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            restarted.Tap(Key.Escape);
+            await restarted.Wait(() => restarted.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+        }
+        AssertThat(scope.IsDisposed).IsTrue();
+        AssertThat(failure).Contains("scene=1, map=1");
+        AssertThat(failure).Contains("make assets-pack");
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task MutedCampaignStillRequiresTheAudioDomainBeforeLoadingSettings()
+    {
+        using var fixture = Synthetic.SyntheticCampaignFixture.Create().Build();
+        string saves = $"user://startup-muted-{Guid.NewGuid():N}";
+        var config = fixture.CreateConfiguration(saveDirectory: saves, settingsPath: saves + "/settings.json",
+            titleMenu: true, battleSeed: 0);
+        try
+        {
+            var storage = new DesktopSettingsStorage(config.SettingsPath);
+            AssertThat(storage.Save(new DesktopSettings(MusicMuted: true, SoundMuted: true)).Published).IsTrue();
+            using (var complete = new ResetTestHost(config))
+            {
+                complete.AssertHealthy();
+                AssertThat(complete.Main.AudioHost!.MusicMuted && complete.Main.AudioHost.SoundMuted).IsTrue();
+                AssertThat(complete.Main.WorldTitleMenu).IsNotNull();
+            }
+            File.Delete(ProjectSettings.GlobalizePath(config.AudioManifest));
+            using var missing = new ResetTestHost(config);
+            await missing.AwaitFrame();
+            AssertThat(missing.Failures.Single()).Contains("missing: " + config.AudioManifest + ".");
+            AssertThat(missing.Main.DesktopSettingsStorage).IsNull();
+            AssertThat(missing.Main.AudioHost).IsNull();
+            AssertThat(missing.Updates).IsEqual(0);
+        }
+        finally { CleanupSaveNamespace(saves); }
+    }
+
+    [TestCase(Timeout = 20000)]
     public async Task DefaultLaunchFailsCleanlyWithPackHintWhenRequiredAssetsAreMissing()
     {
         string missingRoot = "res://Assets/RuntimeTests/missing-default-launch-" + Guid.NewGuid().ToString("N");
@@ -132,7 +205,7 @@ public class TitleDefaultLaunchAndResetTests
             var config = GameSceneConfiguration.Create(
                 assetRootUri: world.AssetRootUri,
                 titleMenu: true,
-                saveDirectory: saveNs);
+                saveDirectory: saveNs, battleSeed: 1);
 
             using var host = new ResetTestHost(config);
             host.AssertHealthy();
@@ -393,6 +466,7 @@ public class TitleDefaultLaunchAndResetTests
                 Rgb = Enumerable.Range(0, 768).Select(i => (byte)(i & 255)).ToArray(),
             };
             Save(pal0Day, "Palettes/Palette-0.tres");
+            Save(Synthetic.SyntheticPalette.CreateResource(1), "Palettes/Palette-1.tres");
 
             var map1 = SaveMap(1);
             var sprites = new Dictionary<int, PalSprite>();
@@ -480,6 +554,7 @@ public class TitleDefaultLaunchAndResetTests
                 NewGameBaseline = baseline,
             };
             manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
+            manifest.PaletteUris[1] = RootUri + "/Palettes/Palette-1.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });

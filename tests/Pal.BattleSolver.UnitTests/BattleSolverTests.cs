@@ -432,6 +432,21 @@ public sealed class BattleSolverTests
         }
     }
 
+    [Fact]
+    public void Role_hook_writing_three_without_clearing_the_enemy_cannot_win_in_one_round()
+    {
+        var scripts = SolverBattleFixture.Scripts(
+            SolverBattleFixture.Command(1, 0x1E, "changeCash", new() { ["amount"] = 7, ["to"] = "L0002" }),
+            SolverBattleFixture.Command(2, 0x89, "setBattleResult", new() { ["result"] = 3 }),
+            SolverBattleFixture.Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data) = SolverBattleFixture.Create(30000, enemyAttack: 1000, playerAttack: 1,
+            scripts: scripts, roleHookScript: 1);
+        var report = new BattleSolver().Solve(new(setup, data, BattleGoal.Win, new(RoundLimit: 1)), new FixedClock());
+        Assert.Equal("not_found_within_scope", report.Conclusion);
+        Assert.Equal(1, report.Scope.Budget.RoundLimit);
+        Assert.Null(report.Replay);
+    }
+
     [Theory]
     [InlineData("showMagicCastAnimation")]
     [InlineData("roleHook")]
@@ -447,7 +462,9 @@ public sealed class BattleSolverTests
                 : presentation == "roleHook"
                     ? SolverBattleFixture.Command(2, 0x89, "setBattleResult", new() { ["result"] = 3 })
                     : SolverBattleFixture.Command(2, 0, "end", new() { ["mode"] = "keep" }),
-            SolverBattleFixture.Command(3, 0, "end", new() { ["mode"] = "keep" }));
+            presentation == "roleHook"
+                ? SolverBattleFixture.Command(3, 0x21, "inflictDamageToEnemy", new() { ["scope"] = 1, ["damage"] = 30000 })
+                : SolverBattleFixture.Command(3, 0, "end", new() { ["mode"] = "keep" }));
         var (setup, data) = SolverBattleFixture.Create(presentation == "roleHook" ? 30000 : presentation == "battleEnd" ? 1 : 100,
             enemyAttack: presentation == "roleHook" ? 1000 : 0, playerAttack: presentation == "battleEnd" ? 1000 : 1,
             scripts: scripts, roleHookScript: presentation == "roleHook" ? 1 : 0,
@@ -466,7 +483,22 @@ public sealed class BattleSolverTests
         var commands = new Queue<BattleCommand>(report.Rounds.SelectMany(round => round.Commands));
         for (int transitions = 0; transitions < 100 && battle.Result is null; transitions++)
         {
-            if (battle.PendingPause is { } pause) Assert.True(battle.Acknowledge(pause.Sequence));
+            if (battle.PendingPause is { Kind: "roleHook" } hook)
+            {
+                Assert.Null(battle.Result);
+                Assert.Null(battle.Settlement);
+                Assert.True(battle.Current.Enemies[0].Hp > 0);
+                Assert.NotEqual(0, battle.Current.Enemies[0].ObjectId);
+                Assert.True(battle.Acknowledge(hook.Sequence));
+                Assert.False(battle.Acknowledge(hook.Sequence));
+                var write = Assert.Single(battle.Events, e => e.Script?.Op == "setBattleResult");
+                var hit = Assert.Single(battle.Events, e => e.Script?.Op == "inflictDamageToEnemy");
+                Assert.True(write.Sequence < hit.Sequence);
+                Assert.Equal(3, battle.Current.ScriptBattleResult);
+                Assert.True(hit.Combat.EnemyHp > 0);
+                Assert.Equal((0, 0), (battle.Current.Enemies[0].Hp, battle.Current.Enemies[0].ObjectId));
+            }
+            else if (battle.PendingPause is { } pause) Assert.True(battle.Acknowledge(pause.Sequence));
             else if (battle.Current.SelectingPlayerIndex is int selecting)
             {
                 var command = commands.Dequeue();
@@ -482,6 +514,7 @@ public sealed class BattleSolverTests
         Assert.Equal(20, battle.Result.BranchAddress);
         Assert.Equal(130u, battle.Result.State.Cash);
         Assert.Contains(battle.Result.Events, e => e.Pause?.Kind == presentation);
+        if (presentation == "roleHook") Assert.Equal(3, battle.Result.ScriptResultWord);
         Assert.Equal(battle.Result.EventHash, report.Replay!.EventHash);
         Assert.Equal(battle.Result.RandomState, report.Replay.RandomState);
         Assert.True(report.Replay.Passed);
