@@ -650,6 +650,48 @@ public class WorldBattleCommandsTests
         finally { host.Main.UpdateCompleted -= Sample; Engine.MaxFps = previousMaxFps; }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task Private_battle_fade_to_scene_replaces_an_older_backup_once_before_fading()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"backupScreen","next":"L0006","source":{"index":5,"opcode":166,"operands":[0,0,0]}},
+              {"label":"L0006","op":"fadeToScene","next":"L0007","source":{"index":6,"opcode":155,"operands":[0,0,0]}},
+              {"label":"L0007","op":"waitForAnyKey","next":"L0008","source":{"index":7,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L0008","op":"end","mode":"keep","next":null,"source":{"index":8,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
+        int previousMaxFps = Engine.MaxFps;
+        try
+        {
+            Engine.MaxFps = 60;
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
+            var compositor = host.Main.WorldBattleView!.Compositor!;
+            int backups = compositor.BackupCount;
+            host.Tap(Key.A);
+            await ConfirmAutoBattleRewards(host);
+            await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey"
+                && host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue, 600);
+            AssertThat(compositor.BackupCount).OverrideFailureMessage(
+                "0x009B fadeToScene in battle must unconditionally back up the current screen even when an older backup exists.").IsEqual(backups + 2);
+            host.Tap(Key.Space);
+            await host.Wait(() => !host.Main.WorldBattleActive);
+            host.AssertHealthy();
+        }
+        finally { Engine.MaxFps = previousMaxFps; }
+    }
+
     [TestCase(Key.H, Timeout = 60000)]
     [TestCase(Key.Up, Timeout = 60000)]
     public async Task Private_battle_any_key_and_screen_receipts_follow_real_updates_without_early_world_commit(Key anyKey)
