@@ -464,7 +464,7 @@ public partial class Main
         {
             cursor.RestoreOverlay = false;
             var target = BattlePalette(spec.PaletteId, spec.TargetNightPalette);
-            if (spec.RequiresBackupBeforeStart && (spec.Kind == ScreenTransitionKind.FadeScene || !compositor.HasBackup))
+            if (spec.RequiresBackupBeforeStart)
                 compositor.BackupScreen();
             compositor.SetRedFadeRemap(false);
             var model = ScreenTransitionSession.Start(spec, compositor.Palette.CopyActivePalette(), target);
