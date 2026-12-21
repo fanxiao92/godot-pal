@@ -112,6 +112,17 @@ public partial class Main
     public int WorldAppliedPaletteId => worldAppliedPaletteId;
     /// <summary>Night-palette flag last applied to the Route C LUT.</summary>
     public bool WorldAppliedNightPalette => worldAppliedNightPalette;
+    /// <summary>Applies the requested PAT.MKF palette directly to the Route C LUT (reused by 0x008B and E2E LUT probes).</summary>
+    public void ApplyWorldPaletteNow(int paletteId, bool nightPalette)
+    {
+        if (worldCompositor is null) return;
+        worldCompositor.SetRedFadeRemap(false);
+        var rgb = LoadWorldPaletteRgbOrDefault(paletteId, nightPalette);
+        worldCompositor.Palette.SetPalette(rgb);
+        SyncWorldPaletteColorsFromLut();
+        worldAppliedPaletteId = paletteId;
+        worldAppliedNightPalette = nightPalette;
+    }
     /// <summary>Total committed two-phase scene switches in this host.</summary>
     public int WorldSceneSwitches { get; private set; }
     /// <summary>Total committed 0x0099 hot map reloads in this host.</summary>
@@ -1227,12 +1238,7 @@ public partial class Main
         // 0x008B setPalette: immediate day-half palette apply when !NeedToFadeIn (non-persistent)
         if (world.PendingPaletteApply is { } paletteReq && worldCompositor is not null)
         {
-            worldCompositor.SetRedFadeRemap(false);
-            var rgb = LoadWorldPaletteRgbOrDefault(paletteReq.PaletteId, paletteReq.NightPalette);
-            worldCompositor.Palette.SetPalette(rgb);
-            SyncWorldPaletteColorsFromLut();
-            worldAppliedPaletteId = paletteReq.PaletteId;
-            worldAppliedNightPalette = paletteReq.NightPalette;
+            ApplyWorldPaletteNow(paletteReq.PaletteId, paletteReq.NightPalette);
             world.AcknowledgePaletteApply(paletteReq.Revision);
         }
 

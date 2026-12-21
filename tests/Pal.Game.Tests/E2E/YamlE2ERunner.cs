@@ -501,6 +501,11 @@ public static class YamlE2ERunner
                         string frameName = string.IsNullOrWhiteSpace(step.Name)
                             ? $"frame-{result.Frames.Count + 1:00}"
                             : step.Name;
+                        if (!step.AllowBlackFrame)
+                        {
+                            while (main.ActiveWorldTransition is { Spec.Kind: ScreenTransitionKind.FadeIn } && Time.GetTicksMsec() < deadline)
+                                await AwaitFrame();
+                        }
                         int settle = Math.Max(0, step.SettleFrames);
                         for (int i = 0; i < settle; i++) await AwaitFrame();
                         var image = await CaptureNextFramePostDrawAsync(main.GetViewport(), runner, deadline);
@@ -570,6 +575,7 @@ public static class YamlE2ERunner
                     {
                         var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_night_palette requires world mode.");
                         world.SetNightPalette(step.Night);
+                        main.ApplyWorldPaletteNow(world.PaletteId, step.Night);
                         await AwaitFrame();
                         break;
                     }

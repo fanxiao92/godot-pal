@@ -146,8 +146,8 @@ steps:
       - "compositor.hasBackup == true"
       - "compositor.backupCount >= 1"
   - action: key_hold
-    key: Down
-    condition: "leader.y >= 1512"
+    key: Left
+    condition: "leader.x <= 1520"
     timeoutMs: 10000
   - action: set_fade_step
     step: 36
@@ -166,7 +166,7 @@ steps:
       - "compositor.restoreCount >= 1"
   - action: capture
     name: "07-backup-restored"
-    settleFrames: 0
+    settleFrames: 1
   - action: set_fade_step
     step: -1
   - action: assert

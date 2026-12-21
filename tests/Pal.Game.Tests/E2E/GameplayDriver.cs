@@ -512,6 +512,11 @@ public sealed partial class GameplayDriver
             case "capture":
             {
                 string frameName = string.IsNullOrWhiteSpace(action.FrameName) ? $"driver-{getUpdates()}" : action.FrameName!;
+                if (!action.AllowBlackFrame)
+                {
+                    while (main.ActiveWorldTransition is { Spec.Kind: Pal.Core.State.ScreenTransitionKind.FadeIn } && Time.GetTicksMsec() < stepDeadline)
+                        await awaitFrame();
+                }
                 int settle = Math.Max(0, action.SettleFrames);
                 for (int i = 0; i < settle; i++) await awaitFrame();
 
