@@ -88,12 +88,17 @@ public sealed class FakeConsoleExeFixture : IDisposable
             {
                 if (mode == "fail-smoke2-exit")
                 {
-                    Console.Error.WriteLine("Unknown argument: --unknown-smoke-flag");
+                    Console.Error.WriteLine("Startup failed (mode=launch, assets-root=res://Assets/Pal): Unsupported launch arguments. Only --assets-pck-dir <dir> is accepted.");
                     return 0;
                 }
                 if (mode == "fail-smoke2-missing-assets")
                 {
-                    Console.Error.WriteLine("Missing required external asset pack: --unknown-smoke-flag");
+                    Console.Error.WriteLine("Missing required external asset pack: pal-assets.pck (Unsupported launch arguments, --assets-pck-dir)");
+                    return 1;
+                }
+                if (mode == "fail-smoke2-echoed-flag")
+                {
+                    Console.Error.WriteLine("Unsupported launch arguments: --unknown-smoke-flag. Only --assets-pck-dir <dir> is accepted.");
                     return 1;
                 }
                 if (mode == "fail-smoke2-stderr")
@@ -101,7 +106,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
                     Console.Error.WriteLine("generic failure");
                     return 1;
                 }
-                Console.Error.WriteLine("Unknown argument: --unknown-smoke-flag");
+                Console.Error.WriteLine("Startup failed (mode=launch, assets-root=res://Assets/Pal): Unsupported launch arguments. Only --assets-pck-dir <dir> is accepted.");
                 return 1;
             }
 
@@ -314,6 +319,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
     [InlineData("fail-smoke1-stderr", "Smoke 1 failed")]
     [InlineData("fail-smoke2-exit", "Smoke 2 failed")]
     [InlineData("fail-smoke2-missing-assets", "Smoke 2 failed")]
+    [InlineData("fail-smoke2-echoed-flag", "Smoke 2 failed")]
     [InlineData("fail-smoke2-stderr", "Smoke 2 failed")]
     [InlineData("fail-smoke3-version", "Smoke 3 failed")]
     [InlineData("fail-smoke3-exit", "Smoke 3 failed")]

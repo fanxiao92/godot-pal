@@ -355,11 +355,13 @@ public static partial class Win64Packager
                     $"Smoke 2 failed: expected exit code 1, got {smoke2.ExitCode}.\nstdout:\n{smoke2.StdOut}\nstderr:\n{smoke2.StdErr}");
             }
 
-            if (!smoke2.StdErr.Contains("--unknown-smoke-flag", StringComparison.Ordinal) ||
+            if (!smoke2.StdErr.Contains("Unsupported launch arguments", StringComparison.Ordinal) ||
+                !smoke2.StdErr.Contains("--assets-pck-dir", StringComparison.Ordinal) ||
+                smoke2.StdErr.Contains("--unknown-smoke-flag", StringComparison.Ordinal) ||
                 smoke2.StdErr.Contains("Missing required external asset pack", StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException(
-                    $"Smoke 2 failed: expected invalid-flag diagnostic mentioning '--unknown-smoke-flag' (not missing-assets error).\nstderr:\n{smoke2.StdErr}");
+                    $"Smoke 2 failed: expected sanitized unsupported-launch-arguments diagnostic mentioning '--assets-pck-dir' (without echoing '--unknown-smoke-flag' or missing-assets error).\nstderr:\n{smoke2.StdErr}");
             }
 
             logger.LogInformation("PASS smoke 2/3 (invalid flag fail-closed)");
