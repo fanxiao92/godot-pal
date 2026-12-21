@@ -452,9 +452,13 @@ public partial class Main : Node2D
     private static DesktopSettings ApplyMenuAudioSettings(DesktopSettings current, ExplorationSystemAudioSettings menuAudio) =>
         current with
         {
-            MasterVolume = DesktopSettings.PercentToVolume(menuAudio.MasterVolumePercent),
-            BgmVolume = DesktopSettings.PercentToVolume(menuAudio.BgmVolumePercent),
-            SfxVolume = DesktopSettings.PercentToVolume(menuAudio.SfxVolumePercent),
+            // Menu percentages are rounded for display. Only convert a slider that actually moved.
+            MasterVolume = menuAudio.MasterVolumePercent == current.MasterVolumePercent
+                ? current.MasterVolume : DesktopSettings.PercentToVolume(menuAudio.MasterVolumePercent),
+            BgmVolume = menuAudio.BgmVolumePercent == current.BgmVolumePercent
+                ? current.BgmVolume : DesktopSettings.PercentToVolume(menuAudio.BgmVolumePercent),
+            SfxVolume = menuAudio.SfxVolumePercent == current.SfxVolumePercent
+                ? current.SfxVolume : DesktopSettings.PercentToVolume(menuAudio.SfxVolumePercent),
             MusicMuted = menuAudio.MusicMuted,
             SoundMuted = menuAudio.SoundMuted,
         };
