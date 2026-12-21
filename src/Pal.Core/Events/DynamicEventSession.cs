@@ -1076,20 +1076,22 @@ public sealed partial class DynamicEventWorld
 
     /// <summary>Audio state-machine and observable stub recorders (0x0045, 0x0047, 0x0077, 0x00A3, 0x0092).</summary>
     internal void SetBattleMusic(int battleMusicId) => Audio.ApplySetBattleMusic(battleMusicId);
-    internal void RecordSound(TriggerPosition position, int soundId)
+    internal void RecordSound(TriggerPosition position, int soundId, bool dispatch = true)
     {
         soundRequests.Add(new(position, soundId));
-        Audio.PlaySound(soundId, AudioSoundSource.Script, "0x0047");
+        if (dispatch) Audio.PlaySound(soundId, AudioSoundSource.Script, "0x0047");
     }
-    internal void RecordStopMusic(TriggerPosition position, int fadeSeconds, int fadeUnits)
+    internal void RecordStopMusic(TriggerPosition position, int fadeSeconds, int fadeUnits, bool dispatch = true)
     {
         LastStopMusicRequest = new(position, fadeSeconds);
-        Audio.ApplyStopMusic(fadeUnits);
+        if (dispatch) Audio.ApplyStopMusic(fadeUnits);
+        else Audio.RestoreScriptState(new(new TriggerMusicState(0, 0), Audio.BattleMusicId));
     }
-    internal void RecordCdMusic(TriggerPosition position, int track, int fallbackMusicId)
+    internal void RecordCdMusic(TriggerPosition position, int track, int fallbackMusicId, bool dispatch = true)
     {
         LastCdMusicRequest = new(position, track, fallbackMusicId);
-        Audio.ApplyPlayCdMusic(track, fallbackMusicId);
+        if (dispatch) Audio.ApplyPlayCdMusic(track, fallbackMusicId);
+        else Audio.RestoreScriptState(new(new TriggerMusicState(Math.Max(0, fallbackMusicId), 0), Audio.BattleMusicId));
     }
     internal void RecordMagicCastAnimation(TriggerPosition position, int playerOperand) => magicCastAnimationRequests.Add(new(position, playerOperand));
 

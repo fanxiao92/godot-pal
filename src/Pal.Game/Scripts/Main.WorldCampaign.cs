@@ -1178,7 +1178,7 @@ public partial class Main
         worldBattleAudio = audio;
         worldBattleRequest = pending;
         if (dynamicSession is not null) SyncShakeRequest(dynamicSession.World);
-        worldBattleCursor = new(worldBattleScriptUpdates,
+        worldBattleCursor = new(pending.Id, worldBattleScriptUpdates,
             dynamicSession?.World.CaptureBattleScreen() ?? new ScreenScriptFacts(), canvas)
         {
             ActivePaletteId = dynamicSession?.World.PaletteId ?? worldAppliedPaletteId,
@@ -1658,11 +1658,13 @@ public partial class Main
         }
         ClearWorldBattleState();
 
-        dynamicSession!.World.Audio.ExitBattle();
         void CaptureCommittedScreen()
         {
             // Consume presentation time once at result publication, before Continue can arm another effect.
-            dynamicSession.World.WorldChanged -= CaptureCommittedScreen;
+            dynamicSession!.World.WorldChanged -= CaptureCommittedScreen;
+            // battle.c:1849: restore the settled persisted world track with loop=true and 1.0s fade
+            // after battle script words commit and before the outer script resumes.
+            dynamicSession.World.Audio.ExitBattle();
             ResumePresentedScreenAnimation(dynamicSession.World, screenCursor);
             // Only receipt an actual 0x008B at publication, before the outer script can issue another.
             if (screenCursor.AppliedSetPalette && dynamicSession.World.PendingPaletteApply is { } applied)
@@ -1670,11 +1672,12 @@ public partial class Main
             if (screenCursor.FadeToRed is not null)
                 worldAppliedFadeToRedSpec = dynamicSession.World.LastFadeToRedSpec;
         }
-        dynamicSession.World.WorldChanged += CaptureCommittedScreen;
+        dynamicSession!.World.WorldChanged += CaptureCommittedScreen;
         try
         {
             if (ActiveWorldTriggerScript?.AcknowledgeBattle(request.Id, completion,
-                    screenCursor.CanvasChanged ? screenCursor.Canvas : null) != true)
+                    screenCursor.CanvasChanged ? screenCursor.Canvas : null,
+                    screenCursor.PresentedAudio) != true)
                 throw new InvalidOperationException("World battle completion was not owned by the active trigger.");
         }
         finally

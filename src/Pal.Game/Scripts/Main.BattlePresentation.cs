@@ -17,8 +17,9 @@ namespace Pal.Game;
 public partial class Main
 {
     // Presentation cursors are owned by the request. ACK replay cannot replay an earlier event.
-    private sealed class BattlePresentationCursor(ScriptUpdateClock updateClock, ScreenScriptFacts screen, IndexedCanvas64K canvas)
+    private sealed class BattlePresentationCursor(Guid requestId, ScriptUpdateClock updateClock, ScreenScriptFacts screen, IndexedCanvas64K canvas)
     {
+        public BattlePresentedAudio PresentedAudio { get; } = new(requestId);
         public ScriptUpdateClock Updates { get; } = updateClock;
         public int EventSequence;
         public int PauseSequence;
@@ -400,7 +401,11 @@ public partial class Main
             foreach (var sound in item.Sounds)
                 if (sound.SoundId > 0 || sound.Kind == BattleSfxKind.EnemiesCleared)
                     audio?.PlaySound(sound.SoundId, AudioSoundSource.Battle, sound.Kind.ToString());
-            if (item.Script?.Audio is { } intent) audio?.PresentScript(intent);
+            if (item.Script?.Audio is { } intent && audio is not null)
+            {
+                audio.PresentScript(intent);
+                cursor.PresentedAudio.RecordPresented(item);
+            }
             if (item.Script?.Visual is { } visual) ConsumeBattleVisual(cursor, visual);
             cursor.EventSequence = item.Sequence;
         }

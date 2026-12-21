@@ -1,3 +1,4 @@
+using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.State;
 using Pal.Core.Events;
@@ -1560,6 +1561,198 @@ public sealed partial class BattleSetupEntryTests
         string frozen = JsonSerializer.Serialize(result);
         live.World.Audio.Advance(100);
         Assert.Equal(frozen, JsonSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public void Presented_audio_receipt_survives_ack_replay_and_skips_only_presented_sound_dispatch()
+    {
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x47, "playSound", new() { ["soundId"] = 45 }),
+            Command(4, 0x4D, "waitForAnyKey", new()),
+            Command(5, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts);
+        using var random = live.Random;
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        var receipt = new BattlePresentedAudio(request.Id);
+
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+
+        // Battle now suspends at waitForAnyKey after emitting playSound(45).
+        Assert.Equal("waitForAnyKey", request.Session.PendingPause!.Kind);
+        var beforeReplayEvent = Assert.Single(request.Session.Events, e => e.Script?.Audio?.Kind == ScriptAudioKind.PlaySound);
+        live.World.Audio.PresentScript(beforeReplayEvent.Script!.Audio!);
+        Assert.True(receipt.RecordPresented(beforeReplayEvent));
+        Assert.Single(live.World.Audio.DrainSounds(), s => s.SoundId == 45 && s.Source == AudioSoundSource.Script);
+
+        // Acknowledge triggers BattleSession.Replay(), rebuilding all BattleEvent instances.
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        var afterReplayEvent = Assert.Single(result.Events, e => e.Script?.Audio?.Kind == ScriptAudioKind.PlaySound);
+        Assert.False(ReferenceEquals(beforeReplayEvent, afterReplayEvent));
+
+        string beforeCommitJson = JsonSerializer.Serialize(result);
+        uint beforeCommitRng = result.RandomState;
+        int beforeCommitExp = result.ExperienceGranted;
+        ClassicBattlePhase beforeCommitOutcome = result.Outcome;
+
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result, presentedCanvas: null, presentedAudio: receipt));
+        Assert.Equal([45], live.World.SoundRequests.Select(s => s.SoundId).ToArray());
+        Assert.Empty(live.World.Audio.PendingSounds);
+        Assert.Equal(beforeCommitJson, JsonSerializer.Serialize(result));
+        Assert.Equal(beforeCommitRng, result.RandomState);
+        Assert.Equal(beforeCommitExp, result.ExperienceGranted);
+        Assert.Equal(beforeCommitOutcome, result.Outcome);
+    }
+
+    [Fact]
+    public void Presented_audio_receipt_dispatches_unpresented_duplicate_and_distinct_sound_requests()
+    {
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x47, "playSound", new() { ["soundId"] = 45 }),
+            Command(4, 0x47, "playSound", new() { ["soundId"] = 45 }),
+            Command(5, 0x47, "playSound", new() { ["soundId"] = 46 }),
+            Command(6, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts);
+        using var random = live.Random;
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        var receipt = new BattlePresentedAudio(request.Id);
+
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause!.Sequence));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        var soundEvents = result.Events.Where(e => e.Script?.Audio?.Kind == ScriptAudioKind.PlaySound).ToArray();
+        Assert.Equal(3, soundEvents.Length);
+
+        // Only the first playSound(45) was presented; the second playSound(45) and playSound(46) were not.
+        Assert.True(receipt.RecordPresented(soundEvents[0]));
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result, presentedCanvas: null, presentedAudio: receipt));
+        Assert.Equal([45, 45, 46], live.World.SoundRequests.Select(s => s.SoundId).ToArray());
+        Assert.Equal([45, 46], live.World.Audio.PendingSounds.Select(s => s.SoundId).ToArray());
+    }
+
+    [Fact]
+    public void Presented_audio_receipt_rejects_foreign_request_and_keeps_core_only_and_outer_script_dispatch()
+    {
+        var scripts = Scripts(
+            Command(1, 0, "end", new() { ["mode"] = "keep" }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x47, "playSound", new() { ["soundId"] = 45 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }),
+            Command(5, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(6, 0x47, "playSound", new() { ["soundId"] = 45 }),
+            Command(7, 0, "end", new() { ["mode"] = "keep" }));
+
+        // Core-only (no receipt): both battle sound and outer script sound dispatch normally.
+        var coreOnly = WorldCommitFixture.Create(scripts);
+        using var coreRandom = coreOnly.Random;
+        coreOnly.Trigger.StartAtAddress(5, 28);
+        var coreRequest = coreOnly.Trigger.PendingBattle!;
+        coreRequest.Session.SelectAttack(0, 0);
+        Assert.True(coreRequest.Session.Advance());
+        Assert.True(coreRequest.Session.Acknowledge(coreRequest.Session.PendingPause!.Sequence));
+        var coreResult = Assert.IsType<BattleResult>(coreRequest.Session.Result);
+        Assert.True(coreOnly.Trigger.AcknowledgeBattle(coreRequest.Id, coreResult));
+        Assert.Equal([45, 45], coreOnly.World.SoundRequests.Select(s => s.SoundId).ToArray());
+        Assert.Equal([45, 45], coreOnly.World.Audio.PendingSounds.Select(s => s.SoundId).ToArray());
+
+        // Foreign request receipt is rejected fail-closed; valid receipt skips battle sound but outer script still dispatches.
+        var live = WorldCommitFixture.Create(scripts);
+        using var liveRandom = live.Random;
+        live.Trigger.StartAtAddress(5, 28);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause!.Sequence));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        var battleSoundEvent = Assert.Single(result.Events, e => e.Script?.Audio?.Kind == ScriptAudioKind.PlaySound);
+
+        var foreignReceipt = new BattlePresentedAudio(Guid.NewGuid());
+        Assert.True(foreignReceipt.RecordPresented(battleSoundEvent));
+        Assert.False(live.Trigger.AcknowledgeBattle(request.Id, result, presentedCanvas: null, presentedAudio: foreignReceipt));
+        Assert.Equal(TriggerScriptPhase.WaitingForBattle, live.Trigger.Phase);
+        Assert.Empty(live.World.SoundRequests);
+
+        var validReceipt = new BattlePresentedAudio(request.Id);
+        Assert.True(validReceipt.RecordPresented(battleSoundEvent));
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result, presentedCanvas: null, presentedAudio: validReceipt));
+        Assert.Equal([45, 45], live.World.SoundRequests.Select(s => s.SoundId).ToArray());
+        Assert.Equal([45], live.World.Audio.PendingSounds.Select(s => s.SoundId).ToArray());
+    }
+
+    [Theory]
+    [InlineData("setMusic", 0x43, 12, 1, 12, 1, 12, true)]
+    [InlineData("setMusic", 0x43, 12, 3, 12, 3, 12, true)]
+    [InlineData("stopMusic", 0x77, 2, 0, 0, 0, 0, false)]
+    [InlineData("playCdMusic", 0xA3, 6, 13, 13, 0, 13, true)]
+    public void Presented_music_receipt_commits_persisted_words_and_exit_battle_restores_looping_world_track(
+        string op, int opcode, int value, int parameter,
+        int expectedPersistedId, int expectedPersistedMode, int expectedFinalMusicId, bool expectedFinalPlaying)
+    {
+        JsonObject fields = op switch
+        {
+            "setMusic" => new() { ["musicId"] = value, ["mode"] = parameter },
+            "stopMusic" => new() { ["fadeUnits"] = value },
+            _ => new() { ["track"] = value, ["musicId"] = parameter }
+        };
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, opcode, op, fields),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts);
+        using var random = live.Random;
+        live.World.Audio.SetAvailableCdTracks([6]);
+        live.World.Audio.ApplySetMusic(9, 0);
+        live.World.Audio.ApplySetBattleMusic(5);
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        var receipt = new BattlePresentedAudio(request.Id);
+
+        live.World.Audio.EnterBattle();
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause!.Sequence));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        var musicEvent = Assert.Single(result.Events, e => e.Script?.Audio is not null);
+        live.World.Audio.PresentScript(musicEvent.Script!.Audio!);
+        Assert.True(receipt.RecordPresented(musicEvent));
+        // Complete any in-battle fade started by the script, then play victory fanfare before exit.
+        live.World.Audio.Advance(10.0);
+        live.World.Audio.EnterBattleVictory(isBoss: true, expGained: true);
+        Assert.Equal(AudioStateMachine.BossBattleWinMusicId, live.World.Audio.MusicId);
+
+        void OnWorldChanged()
+        {
+            live.World.WorldChanged -= OnWorldChanged;
+            live.World.Audio.ExitBattle();
+        }
+        live.World.WorldChanged += OnWorldChanged;
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result, presentedCanvas: null, presentedAudio: receipt));
+
+        Assert.Equal(new TriggerMusicState(expectedPersistedId, expectedPersistedMode), live.World.Audio.PersistedMusic);
+        Assert.Null(live.World.Audio.CdTrack);
+        Assert.Equal(AudioFadePhase.FadingOut, live.World.Audio.FadePhase);
+        Assert.Equal(expectedFinalMusicId, live.World.Audio.PendingMusicId);
+        Assert.True(live.World.Audio.PendingLoop);
+
+        // battle.c:1849 always uses a 1.0s fade (0.5s out + 0.5s in), never replaying 0043's 0s/3s or 0077's 6s fade.
+        live.World.Audio.Advance(0.5);
+        Assert.Equal(expectedFinalMusicId, live.World.Audio.MusicId);
+        live.World.Audio.Advance(0.5);
+        Assert.Equal(AudioFadePhase.Idle, live.World.Audio.FadePhase);
+        Assert.Equal(expectedFinalPlaying, live.World.Audio.IsPlaying);
+        if (expectedFinalPlaying)
+            Assert.True(live.World.Audio.Loop);
     }
 
     [Theory]
