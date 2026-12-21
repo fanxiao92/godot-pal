@@ -77,6 +77,21 @@ public sealed class ExplorationMenuSessionTests
     }
 
     [Fact]
+    public void Status_keeps_original_body_parts_when_empty_slots_are_omitted()
+    {
+        var menu = Menu(roles: new RoleLiveState([
+            Role(0, equipment: [0, 171, 0, 0, 0, 171]), Role(1),
+        ]));
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Confirm);
+
+        var gear = menu.StatusView().Equipment;
+        Assert.Equal(new[] { (1, 171), (5, 171) }, gear.Select(item => (item.Part, item.ObjectId)).ToArray());
+        menu.Press(ExplorationMenuKey.Down);
+        Assert.Empty(menu.StatusView().Equipment);
+    }
+
+    [Fact]
     public void Status_pages_follow_party_order_and_reference_exit_paths_close_the_whole_menu()
     {
         // Non-sequential role ids keep party order distinct from role identity.

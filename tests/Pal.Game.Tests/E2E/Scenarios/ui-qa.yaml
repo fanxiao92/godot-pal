@@ -1,0 +1,28 @@
+name: ui-qa
+version: "1"
+description: "Read-only UI review: isolated new game, then the selected UiQaPlan checkpoints."
+usePolicyDriver: true
+requireGolden: false
+consumedAssetsProfiles: [title, menu]
+timeoutSeconds: 360
+battleCapacity: 0
+tolerancePercent: 1.0
+language: zh-Hans
+saveNamespace: user://ui-qa-local
+saveDirectory: user://ui-qa-local
+settingsPath: user://ui-qa-settings.json
+cleanupSaveBefore: true
+cleanupSaveAfter: true
+steps:
+  - action: wait
+    condition: "updates >= 1"
+    timeoutMs: 20000
+  - action: advance_dialogue
+    condition: "world.sceneId == 2 && world.sceneSwitches == 1"
+    timeoutMs: 45000
+  - action: advance_dialogue
+    condition: "world.sceneId == 2 && dynamic.triggerActive == false && dynamic.phase == Exploring && world.enteringScene == false"
+    timeoutMs: 90000
+  - action: wait
+    condition: "world.object.4.state == 1 && world.object.11.state == 0 && world.object.12.state == 0"
+    timeoutMs: 30000

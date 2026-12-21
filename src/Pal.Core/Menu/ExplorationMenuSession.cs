@@ -107,7 +107,11 @@ public sealed record ExplorationMenuMember(int RoleId, int NameWord, bool PanelD
     int AuthoredAttack, int AuthoredMagicPower, int AuthoredDefense, int AuthoredDexterity, int AuthoredFleeRate);
 
 /// <summary>One nonempty equipment slot with its resolved object-name word text.</summary>
-public sealed record ExplorationMenuEquipment(int ObjectId, string Name);
+public sealed record ExplorationMenuEquipment(int ObjectId, string Name)
+{
+    /// <summary>Original body-part index, not the row in the nonempty equipment list.</summary>
+    public int Part { get; init; }
+}
 
 /// <summary>Inventory row in equipment mode. An unbound item has no part (-1) or label.</summary>
 public sealed record ExplorationMenuEquipRow(int ObjectId, int Part, int Amount, string Name, string PartLabel,
@@ -1002,8 +1006,11 @@ public sealed class ExplorationMenuSession
             throw new InvalidDataException($"Role {member.RoleId} level {role.Level} is at or beyond its level-up table.");
         var stats = Attributes(member);
         var gear = new List<ExplorationMenuEquipment>();
-        foreach (int objectId in role.Equipment)
-            if (objectId != 0) gear.Add(new(objectId, Word(objectId)));
+        for (int part = 0; part < role.Equipment.Count; part++)
+        {
+            int objectId = role.Equipment[part];
+            if (objectId != 0) gear.Add(new(objectId, Word(objectId)) { Part = part });
+        }
         var poisonRows = new List<ExplorationMenuPoison>();
         if (poisons is not null)
             foreach (var slot in poisons.Slots(member.RoleId))

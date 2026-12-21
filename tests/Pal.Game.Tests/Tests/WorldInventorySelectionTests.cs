@@ -434,8 +434,8 @@ public class WorldInventorySelectionTests
         foreach (char ch in label)
             AssertThat(font.GetGlyph(ch).Width).IsEqual(16);
         var ink = (PalMenuView.NormalTextPaletteIndex, (byte)255);
-        AssertThat(main.MenuView.TextBuffer.GetPixel(13, 170)).IsEqual(ink);
-        AssertThat(main.MenuView.TextBuffer.GetPixel(29, 170)).IsEqual(ink);
+        AssertThat(main.MenuView.TextBuffer.GetPixel(7, 180)).IsEqual(ink);
+        AssertThat(main.MenuView.TextBuffer.GetPixel(23, 180)).IsEqual(ink);
         await Tap(host, Key.Escape);
         AssertThat(main.MenuView).IsNull();
 

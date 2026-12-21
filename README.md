@@ -49,9 +49,11 @@ make help          # 查看完整任务目录与变量说明
 make check-arch    # 架构边界、仓库卫生、账本零漂移与分析器守卫
 make unit          # 运行全部纯 .NET 单元测试
 make full          # 运行可提交全量本地验证套件（含 headless 游戏测试）
+make ui-qa PANEL=status ASSETS_PCK_DIR=<双包目录>  # 本机 GPU，移除 PANEL 跑全部 UI 状态
+make ui-qa-report FROM=.artifacts/ui-qa/<运行目录名>  # 只重建本机 HTML 和 JSON
 ```
 
-更完整的验证分层、多 worktree 并发规则与本地实机 GPU E2E 说明见 [docs/testing.md](docs/testing.md)。
+UI 截图只保存在本机。采集成功不代表验收通过；[人工确认与增量回归](docs/testing.md#ui-qa)说明基准登记和 `--strict` 用法。更多验证分层、多 worktree 并发规则与本地实机 GPU E2E 说明见 [docs/testing.md](docs/testing.md)。
 
 ## 4. 仓库模块结构
 

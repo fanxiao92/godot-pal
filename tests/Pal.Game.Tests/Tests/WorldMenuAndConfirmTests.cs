@@ -77,9 +77,10 @@ public class WorldMenuAndConfirmTests
             AssertThat(host.Main.RoleLiveState!.Roles[status.RoleId].Avatar).IsEqual(73);
             AssertThat(host.Main.MenuView.RenderedNumberDigitCount).IsGreater(0);
             AssertThat(host.Main.MenuView.RenderedPortraitCount).IsEqual(1);
+            AssertThat(host.Main.MenuView.RenderedPortraitId).IsEqual(73);
             AssertThat(status.Poisons.Single().Name).IsEqual("毒");
             // PAL_PlayerStatus uses the poison object's color plus ten, not the menu text index.
-            AssertThat(host.Main.MenuView.TextBuffer.GetPixel(180, 160).Index).IsEqual((byte)0x2A);
+            AssertThat(host.Main.MenuView.TextBuffer.GetPixel(185, 58).Index).IsEqual((byte)0x2A);
 
             // Close Status -> closes entire menu and frees MenuView
             host.Tap(Key.Escape);

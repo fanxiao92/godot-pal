@@ -22,11 +22,12 @@ public sealed class PalUiSpriteSheet
     public const int BoxStyle0Start = 0;       // 0..8  (3x3 nine-slice style 0)
     public const int BoxStyle1Start = 9;       // 9..17 (3x3 nine-slice style 1)
     public const int YellowDigitsStart = 19;   // 19..28 (0..9 yellow digits)
-    public const int CyanDigitsStart = 29;     // 29..38 (0..9 cyan digits)
+    public const int BlueDigitsStart = 29;     // 29..38 (0..9 blue digits)
     public const int SingleLineLeft = 44;      // 44..46 (single-line box left/mid/right)
     public const int SingleLineMid = 45;
     public const int SingleLineRight = 46;
     public const int LevelUpArrow = 47;
+    public const int CyanDigitsStart = 56;     // 56..65 (0..9 cyan digits)
     public const int BattleTargetArrowStart = 66; // 66..69
     public const int CursorInactive = 67;
     public const int CursorActive = 69;

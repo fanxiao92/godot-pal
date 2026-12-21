@@ -35,7 +35,9 @@ public sealed record E2ERunOptions(
     string? Filter,
     bool NoBuild,
     string? GodotPath,
-    string? AssetsPckDir);
+    string? AssetsPckDir,
+    string? UiPanel = null,
+    string? RejectStatus = null);
 
 public static class TestOrchestrator
 {
@@ -665,7 +667,10 @@ public static class TestOrchestrator
                     ["PAL_E2E_SCENARIO_PATH"] = yamlFile,
                     ["PAL_E2E_PHASE_INDEX"] = phaseIdx.ToString(CultureInfo.InvariantCulture),
                     ["PAL_E2E_ARTIFACTS_DIR"] = context.ArtifactsDir,
-                    ["PAL_E2E_GOLDEN_DIR"] = packConfig.GoldensDir,
+                    ["PAL_UI_QA_PANEL"] = options.UiPanel ?? string.Empty,
+                    ["PAL_UI_QA_REJECT_STATUS"] = options.RejectStatus ?? string.Empty,
+                    ["PAL_E2E_GOLDEN_DIR"] = options.UiPanel == null ? packConfig.GoldensDir
+                        : Path.Combine(context.RepoRoot, ".artifacts", "goldens"),
                     ["PAL_E2E_UPDATE_GOLDEN"] = options.UpdateGolden ? "1" : "0",
                     ["PAL_E2E_DEV_SNAPSHOT"] = options.DevSnapshot ? "1" : "0",
                     ["PAL_E2E_RESUME_FROM"] = options.ResumeFrom ?? string.Empty,
@@ -804,7 +809,13 @@ public static class TestOrchestrator
 
         var contactSheetRel = File.Exists(Path.Combine(context.ArtifactsDir, "contact-sheet.png")) ? "contact-sheet.png" : null;
         var consumedAssetsPath = Path.Combine(context.ArtifactsDir, "consumed-assets.json");
-        var gateProfiles = ConsumedAssetsGate.ResolveE2ELayerCProfiles(options.Scenario, scenarioFiles);
+        // Title-only review never enters the world, while single in-game panels skip the intro.
+        IReadOnlyList<string> gateProfiles = options.UiPanel switch
+        {
+            null or "all" => ConsumedAssetsGate.ResolveE2ELayerCProfiles(options.Scenario, scenarioFiles),
+            "title" => ["title"],
+            _ => ["menu"]
+        };
 
         var gameplayPassed = e2eScenarios.Count(s =>
             string.Equals(s["status"] as string, "passed", StringComparison.OrdinalIgnoreCase) &&
