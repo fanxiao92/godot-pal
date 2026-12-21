@@ -407,17 +407,11 @@ public partial class Main
         if (worldTitleMenuEnabled && worldTitleMenu is not null && worldCutscenePlayer is not null && worldCompositor is not null)
         {
             RebuildWorldToNewGameBaseline();
-            worldTitleMenu = new PalTitleMenuController(
+            worldTitleMenu = CreateWorldTitleMenuController(
                 worldCutscenePlayer,
                 worldCompositor,
                 dynamicSession!.World.Audio,
-                slot =>
-                {
-                    try { return storySaveStorage?.ReadSlot(slot) is not null; }
-                    catch (InvalidDataException) { return false; }
-                },
-                paletteLoader: LoadWorldPaletteRgbOrDefault,
-                getSlotSavedTimes: ReadSlotSavedTimes);
+                storySaveStorage);
             worldTitleMenu.EnterMainMenu();
             SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());

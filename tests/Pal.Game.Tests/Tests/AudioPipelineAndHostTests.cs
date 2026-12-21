@@ -884,61 +884,84 @@ public class AudioPipelineAndHostTests
     {
         // PrepareAudio requires a fresh output under res://Assets; use the audio world's isolated root.
         using var world = new AudioWorldFixture(1, 5, BuildFiveAudioOpcodesCommands());
-        string id = Guid.NewGuid().ToString("N");
-        string root = Path.Combine(Path.GetTempPath(), "pal-world-audio-" + id);
-        string saves = "user://world-audio-" + id;
-        try
-        {
-            string archives = Directory.CreateDirectory(Path.Combine(root, "mkf")).FullName;
-            string package = Path.Combine(root, "export");
-            byte[] rix = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, 112, 0x8000);
-            byte[] wav = EncodeMono16Wav(22050, 22050, 880.0);
-            WriteSingleTrackArchive(Path.Combine(archives, "MUS.MKF"), 5, rix);
-            WriteSingleTrackArchive(Path.Combine(archives, "Sounds.mkf"), 45, wav);
-            var all = new AudioIdSelection(AudioSelectionMode.All, []);
-            AudioExporter.Export(archives, package, all, all);
-            string output = ProjectSettings.GlobalizePath(world.AssetRootUri + "/Audio");
-            Directory.Delete(output, recursive: true); // Remove only the fixture's default synthetic audio.
-            var prepared = PrepareAudio.Prepare(package, output);
+        using var staging = new ExportAudioStagingScope();
+        byte[] rix = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, 112, 0x8000);
+        byte[] wav = EncodeMono16Wav(22050, 22050, 880.0);
+        WriteSingleTrackArchive(Path.Combine(staging.ArchivesDir, "MUS.MKF"), 5, rix);
+        WriteSingleTrackArchive(Path.Combine(staging.ArchivesDir, "Sounds.mkf"), 45, wav);
+        var all = new AudioIdSelection(AudioSelectionMode.All, []);
+        AudioExporter.Export(staging.ArchivesDir, staging.ExportDir, all, all);
+        string output = ProjectSettings.GlobalizePath(world.AssetRootUri + "/Audio");
+        Directory.Delete(output, recursive: true); // Remove only the fixture's default synthetic audio.
+        var prepared = PrepareAudio.Prepare(staging.ExportDir, output);
 
-            var config = GameSceneConfiguration.Create(world.AssetRootUri, titleMenu: false, language: "en",
-                saveDirectory: saves, settingsPath: saves + "/settings.json", battleSeed: 19);
-            AssertThat(prepared.ManifestUri).IsEqual(config.AudioManifest);
-            using var worldHost = new MultiSceneWorldHostTests.WorldHost(config);
-            PalAudioHostSnapshot? first = null;
-            int freeFrames = int.MaxValue;
-            await worldHost.Wait(() =>
-            {
-                // The independent setBattleMusic command marks the entry script, not playback success.
-                if (first is not null) return true;
-                if (worldHost.Main.AudioSnapshot is not { BattleMusicId: 11 } snapshot) return false;
-                first = snapshot;
-                if (snapshot.BgmPlayerPlaying && worldHost.Main.AudioHost!.BgmPlayer.GetStreamPlayback() is AudioStreamGeneratorPlayback playback)
-                    freeFrames = playback.GetFramesAvailable();
-                return true;
-            });
-            worldHost.AssertHealthy();
-            var audio = worldHost.Main.AudioHost!;
-            AssertThat(first!.CurrentBgmId).IsEqual(5);
-            AssertThat(first.BgmStreamUri).IsEqual(world.AssetRootUri + "/Audio/Bgm/bgm_0005.res");
-            AssertThat(first.BgmUsesRixSynth).IsTrue();
-            AssertThat(first.BgmPlayerPlaying).IsTrue();
-            var generator = (AudioStreamGenerator)audio.BgmPlayer.Stream;
-            var empty = (AudioStreamGeneratorPlayback)generator.InstantiatePlayback();
-            AssertThat(freeFrames).IsLess(empty.GetFramesAvailable());
-            AssertThat(first.TotalSfxDispatched).IsEqual(1L);
-            AssertThat(first.ActiveSfxVoiceCount).IsEqual(1);
-            var sound = first.RecentSfxEvents.Single();
-            AssertThat(sound.SoundId).IsEqual(45);
-            AssertThat(sound.StreamUri).IsEqual(world.AssetRootUri + "/Audio/Sfx/sfx_0045.res");
-            var stream = (AudioStreamWav)audio.SfxPlayers[sound.PoolSlot].Stream;
-            AssertThat(stream.Stereo).IsFalse();
-            AssertThat(stream.Data.AsSpan().SequenceEqual(wav.AsSpan(44))).IsTrue();
-        }
-        finally
+        var config = GameSceneConfiguration.Create(world.AssetRootUri, titleMenu: false, language: "en",
+            saveDirectory: staging.SavesUri, settingsPath: staging.SavesUri + "/settings.json", battleSeed: 19);
+        AssertThat(prepared.ManifestUri).IsEqual(config.AudioManifest);
+        using var worldHost = new MultiSceneWorldHostTests.WorldHost(config);
+        PalAudioHostSnapshot? first = null;
+        int freeFrames = int.MaxValue;
+        await worldHost.Wait(() =>
         {
-            CleanUserDir(saves);
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            // The independent setBattleMusic command marks the entry script, not playback success.
+            if (first is not null) return true;
+            if (worldHost.Main.AudioSnapshot is not { BattleMusicId: 11 } snapshot) return false;
+            first = snapshot;
+            if (snapshot.BgmPlayerPlaying && worldHost.Main.AudioHost!.BgmPlayer.GetStreamPlayback() is AudioStreamGeneratorPlayback playback)
+                freeFrames = playback.GetFramesAvailable();
+            return true;
+        });
+        worldHost.AssertHealthy();
+        var audio = worldHost.Main.AudioHost!;
+        AssertThat(first!.CurrentBgmId).IsEqual(5);
+        AssertThat(first.BgmStreamUri).IsEqual(world.AssetRootUri + "/Audio/Bgm/bgm_0005.res");
+        AssertThat(first.BgmUsesRixSynth).IsTrue();
+        AssertThat(first.BgmPlayerPlaying).IsTrue();
+        var generator = (AudioStreamGenerator)audio.BgmPlayer.Stream;
+        var empty = (AudioStreamGeneratorPlayback)generator.InstantiatePlayback();
+        AssertThat(freeFrames).IsLess(empty.GetFramesAvailable());
+        AssertThat(first.TotalSfxDispatched).IsEqual(1L);
+        AssertThat(first.ActiveSfxVoiceCount).IsEqual(1);
+        var sound = first.RecentSfxEvents.Single();
+        AssertThat(sound.SoundId).IsEqual(45);
+        AssertThat(sound.StreamUri).IsEqual(world.AssetRootUri + "/Audio/Sfx/sfx_0045.res");
+        var stream = (AudioStreamWav)audio.SfxPlayers[sound.PoolSlot].Stream;
+        AssertThat(stream.Stereo).IsFalse();
+        AssertThat(stream.Data.AsSpan().SequenceEqual(wav.AsSpan(44))).IsTrue();
+    }
+
+    private sealed class ExportAudioStagingScope : IDisposable
+    {
+        private readonly string rootDir;
+        public string ArchivesDir { get; }
+        public string ExportDir { get; }
+        public string SavesUri { get; }
+
+        public ExportAudioStagingScope()
+        {
+            string id = Guid.NewGuid().ToString("N");
+            // Stage under tests/ (outside res:// == tests/Pal.Game.Tests) so PrepareAudio accepts it as an external input.
+            string projectRoot = Path.TrimEndingDirectorySeparator(ProjectSettings.GlobalizePath("res://"));
+            string testsDir = Directory.GetParent(projectRoot)?.FullName
+                ?? throw new InvalidOperationException($"Cannot resolve tests/ parent directory from '{projectRoot}'.");
+            rootDir = Path.Combine(testsDir, ".world-audio-staging-" + id);
+            ArchivesDir = Directory.CreateDirectory(Path.Combine(rootDir, "mkf")).FullName;
+            ExportDir = Path.Combine(rootDir, "export");
+            SavesUri = "user://world-audio-" + id;
+        }
+
+        public void Dispose()
+        {
+            var errors = new List<Exception>();
+            try { CleanUserDir(SavesUri); }
+            catch (Exception ex) { errors.Add(ex); }
+            try
+            {
+                if (Directory.Exists(rootDir)) Directory.Delete(rootDir, true);
+            }
+            catch (Exception ex) { errors.Add(ex); }
+            if (errors.Count > 0)
+                throw new AggregateException($"Failed to clean up audio export staging '{rootDir}'.", errors);
         }
     }
 

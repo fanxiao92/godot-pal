@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Godot;
+using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.Cutscene;
 using Pal.Core.Dialogue;
@@ -171,17 +172,7 @@ public partial class Main
 
         if (selected.TitleMenu)
         {
-            worldTitleMenu = new PalTitleMenuController(
-                worldCutscenePlayer,
-                compositor,
-                world.Audio,
-                slot =>
-                {
-                    try { return saveStorage.ReadSlot(slot) is not null; }
-                    catch (InvalidDataException) { return false; }
-                },
-                paletteLoader: LoadTitlePalette,
-                getSlotSavedTimes: ReadSlotSavedTimes);
+            worldTitleMenu = CreateWorldTitleMenuController(worldCutscenePlayer, compositor, world.Audio, saveStorage);
             worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
             AddChild(worldTitleMenuOverlay);
@@ -196,6 +187,22 @@ public partial class Main
             worldTitleMenuOverlay = null;
         }
     }
+
+    private PalTitleMenuController CreateWorldTitleMenuController(
+        PalCutscenePlayer player,
+        PalOffscreenCompositor compositor,
+        AudioStateMachine audio,
+        PlayerSaveStorage? saveStorage) => new(
+        player,
+        compositor,
+        audio,
+        slot =>
+        {
+            try { return saveStorage?.ReadSlot(slot) is not null; }
+            catch (InvalidDataException) { return false; }
+        },
+        paletteLoader: LoadTitlePalette,
+        getSlotSavedTimes: ReadSlotSavedTimes);
 
     private PaletteRgb[]? LoadTitlePalette(int paletteId, bool night)
     {
@@ -636,16 +643,11 @@ public partial class Main
     {
         ClearHeldExplorationDirections();
         RebuildWorldToNewGameBaseline();
-        worldTitleMenu = new PalTitleMenuController(
+        worldTitleMenu = CreateWorldTitleMenuController(
             worldCutscenePlayer!,
             worldCompositor!,
             dynamicSession!.World.Audio,
-            slot =>
-            {
-                try { return storySaveStorage?.ReadSlot(slot) is not null; }
-                catch (InvalidDataException) { return false; }
-            },
-            paletteLoader: LoadTitlePalette);
+            storySaveStorage);
         worldTitleMenu.EnterMainMenu();
         SyncWorldTitleMenuOverlay();
         worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
