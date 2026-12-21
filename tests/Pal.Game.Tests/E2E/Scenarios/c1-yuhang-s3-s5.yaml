@@ -503,7 +503,7 @@ phases:
       - action: walk_to
         targetX: 1296
         targetY: 872
-        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        condition: "world.sceneId == 4 && world.enteringScene == false"
         timeoutMs: 45000
       - action: walk_to
         targetX: 1328
@@ -629,7 +629,7 @@ phases:
       - action: walk_to
         targetX: 1296
         targetY: 872
-        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        condition: "world.sceneId == 4 && world.enteringScene == false"
         timeoutMs: 45000
       - action: walk_to
         targetX: 1088
@@ -880,7 +880,7 @@ phases:
       - action: walk_to
         targetX: 1296
         targetY: 872
-        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        condition: "world.sceneId == 4 && world.enteringScene == false"
         timeoutMs: 45000
       - action: walk_to
         targetX: 1136
@@ -925,7 +925,7 @@ phases:
       - action: walk_to
         targetX: 1152
         targetY: 384
-        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        condition: "world.sceneId == 4 && world.enteringScene == false"
         timeoutMs: 25000
       - action: walk_to
         targetX: 1616
@@ -938,11 +938,11 @@ phases:
       - action: walk_to
         targetX: 1152
         targetY: 384
-        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        condition: "world.sceneId == 4 && world.enteringScene == false"
         timeoutMs: 25000
-      - action: wait
-        condition: "world.object.69.state == 0"
-        timeoutMs: 10000
+      - action: advance_dialogue
+        condition: "world.object.69.state == 0 && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
       - action: walk_to
         targetX: 1168
         targetY: 1368

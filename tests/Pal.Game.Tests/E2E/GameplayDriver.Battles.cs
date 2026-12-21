@@ -231,10 +231,9 @@ public sealed partial class GameplayDriver
     private BattleResult ReplayBattlePlan(TriggerBattleRequest request, SolveReport report, ulong deadline)
     {
         var replay = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
-        foreach (var round in report.Rounds)
+        void DrainPendingPauses(int maxRound)
         {
-            foreach (var command in round.Commands) { CheckBattleDeadline(deadline); replay.Select(command); }
-            while (replay.Result is null && replay.Current.SelectingPlayerIndex is null && replay.Current.Round <= round.Round)
+            while (replay.Result is null && (replay.PendingPause is not null || (replay.Current.SelectingPlayerIndex is null && replay.Current.Round <= maxRound)))
             {
                 CheckBattleDeadline(deadline);
                 if (replay.PendingPause is { } pause)
@@ -245,6 +244,17 @@ public sealed partial class GameplayDriver
                 }
                 else if (!replay.Advance()) throw new InvalidOperationException("Independent replay did not make progress.");
             }
+        }
+        foreach (var round in report.Rounds)
+        {
+            DrainPendingPauses(round.Round);
+            foreach (var command in round.Commands)
+            {
+                CheckBattleDeadline(deadline);
+                replay.Select(command);
+                DrainPendingPauses(round.Round);
+            }
+            DrainPendingPauses(round.Round);
         }
         var result = replay.Result ?? throw new InvalidOperationException("Solver plan did not produce a complete independent result.");
         if (result.EventHash != report.Replay!.EventHash || result.Outcome != report.Replay.Outcome
