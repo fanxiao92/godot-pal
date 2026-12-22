@@ -9,6 +9,7 @@ using Pal.Core.Battle;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
@@ -70,9 +71,6 @@ public partial class Main
     private int appliedShakeRevision;
     private bool worldWaveActive;
     private Guid worldConfirmRequestId;
-    private bool? pendingWorldConfirmDecision;
-    private bool pendingWorldAnyKey;
-    private bool pendingDismissWorldLoadFailure;
     private PalConfirmDialogView? worldConfirmDialogView;
     private TriggerScriptSession? worldMenuScript;
     private Guid worldMenuScriptRequestId;
@@ -370,6 +368,7 @@ public partial class Main
         dynamicBoundDisplay = Guid.Empty;
 
         var dlgDisplay = new PalDialogueDisplay(uiLut);
+        dlgDisplay.SetProcessInput(false);
         BindWorldDialogueDisplay(dlgDisplay);
         display = dlgDisplay;
         return langRes.ToCorePackage();
@@ -450,69 +449,36 @@ public partial class Main
         if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
     }
 
-    private bool HandleWorldInput(InputEventKey key)
+    private bool FeedActiveDialogueInput()
     {
-        if (worldManifest is null) return false;
-        if (HandleWorldCutsceneOrTitleInput(key)) return true;
-
-        // 1. Closable load-failure terminal (e.g. v1 save fail-closed rejection)
-        if (WorldLoadFailureTerminal)
-        {
-            if (key.Pressed && !key.Echo && (IsCancelKey(key) || IsConfirmKey(key)))
-            {
-                pendingDismissWorldLoadFailure = true;
-                GetViewport().SetInputAsHandled();
-            }
-            else if (key.Pressed)
-            {
-                GetViewport().SetInputAsHandled();
-            }
-            return true;
-        }
-
-        // 1b. 0x0007 world battle owns battle input while active
-        if (HandleWorldCampaignInput(key)) return true;
-
-        // 2. 0x004D captures input, but PAL_WaitForKey only accepts search/menu.
-        if (IsWaitingForWorldAnyKey())
-        {
-            if (key.Pressed)
-            {
-                if (!key.Echo && (IsConfirmKey(key) || IsCancelKey(key))) pendingWorldAnyKey = true;
-                GetViewport().SetInputAsHandled();
-                return true;
-            }
+        if (Display is not { IsActive: true } display)
             return false;
-        }
-
-        // 3. 0x000A confirm dialog owns direction, confirm, and cancel keys while parked
-        return ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm }
-            && HandleConfirmDialogInput(key, ref pendingWorldConfirmDecision);
+        bool searchOrMenu = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
+        bool advance = display.AcceptsAdvance && logicalInput.AnyKeyPressed;
+        bool accelerate = !display.AcceptsAdvance && searchOrMenu;
+        if (advance || accelerate)
+            display.SubmitInput(advance, accelerate);
+        logicalInput.ClearEdges();
+        return true;
     }
 
-    private bool HandleConfirmDialogInput(InputEventKey key, ref bool? decision)
+    private bool? ConsumeConfirmDialogAction()
     {
-        for (int i = 0; i < DirectionKeys.Length; i++)
+        LogicalKey? action = logicalInput.ConsumeFirstEdge(
+            [LogicalKey.Down, LogicalKey.Right, LogicalKey.Up, LogicalKey.Left, LogicalKey.Cancel, LogicalKey.Confirm]);
+        switch (action)
         {
-            if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-            if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
-            else
-            {
-                if (!key.Echo)
-                {
-                    WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
-                    SyncWorldConfirmView();
-                }
-                GetViewport().SetInputAsHandled();
-            }
-            return true;
+            case LogicalKey.Up or LogicalKey.Down or LogicalKey.Left or LogicalKey.Right:
+                WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
+                SyncWorldConfirmView();
+                return null;
+            case LogicalKey.Cancel:
+                return false;
+            case LogicalKey.Confirm:
+                return WorldConfirmSelectionIsYes;
+            default:
+                return null;
         }
-        if (key.Pressed && !key.Echo && (IsConfirmKey(key) || IsCancelKey(key)))
-        {
-            decision = IsConfirmKey(key) && WorldConfirmSelectionIsYes;
-            GetViewport().SetInputAsHandled();
-        }
-        return true;
     }
 
     private void ProcessWorldScene()
@@ -523,9 +489,10 @@ public partial class Main
         // 1. Closable load-failure terminal: freezes gameplay until explicitly dismissed.
         if (WorldLoadFailureTerminal)
         {
-            if (pendingDismissWorldLoadFailure)
+            bool dismiss = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
+            logicalInput.ClearEdges();
+            if (dismiss)
             {
-                pendingDismissWorldLoadFailure = false;
                 WorldLoadFailureTerminal = false;
                 WorldLoadFailure = null;
             }
@@ -542,7 +509,10 @@ public partial class Main
 
         // 1d. 0x004E lost reload, 0x0007 battle, and 0x0026/0x0027 shop own updates while active.
         if (ProcessWorldLostReloadIfActive())
+        {
+            logicalInput.ClearEdges();
             return;
+        }
         if (ProcessWorldBattleIfActive())
             return;
         if (ProcessWorldShopIfActive())
@@ -551,6 +521,7 @@ public partial class Main
         // PAL_MakeScene holds the new scene while the palette rises. No script owns this fade.
         if (worldSceneFadeIn is { } fade)
         {
+            logicalInput.ClearEdges();
             uint now = unchecked((uint)Time.GetTicksMsec());
             var step = fade.Session.Advance(Math.Max(0, unchecked((int)(now - fade.LastTickMs))));
             fade.LastTickMs = now;
@@ -566,7 +537,13 @@ public partial class Main
 
         // 2. Two-phase atomic scene switch (0x0059) or hot map reload (0x0099) before ticking
         if (TryCommitPendingWorldTransitions())
+        {
+            logicalInput.ClearEdges();
             return;
+        }
+
+        // 2b. Active dialogue display (world trigger or menu script) owns frame edge input.
+        FeedActiveDialogueInput();
 
         // 3. Apply parked 0x000A confirm dialog decision at the real update boundary
         ApplyWorldConfirmInput();
@@ -577,11 +554,16 @@ public partial class Main
         bool menuOpenPressed = false;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
-            // PAL_StartFrame: menu wins over search. Resolve both edges before a search
-            // can be latched for a later world tick, but check menu eligibility after it.
-            var action = pendingMenuInput.ConsumeNext();
-            menuOpenPressed = action == ExplorationMenuKey.Cancel;
-            if (action == ExplorationMenuKey.Confirm) dynamic.PressSearch();
+            dynamic.SetDirection((int?)logicalInput.CurrentDirection);
+            if (!IsWorldRngPlaying && !IsWaitingForWorldAnyKey())
+            {
+                // PAL_StartFrame: menu wins over search. Resolve both edges before a search
+                // can be latched for a later world tick, but check menu eligibility after it.
+                var action = logicalInput.ConsumeMenuAction();
+                menuOpenPressed = action == ExplorationMenuKey.Cancel;
+                if (action == ExplorationMenuKey.Confirm && dynamic.Phase == DynamicEventPhase.Exploring)
+                    dynamic.PressSearch();
+            }
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
@@ -606,6 +588,7 @@ public partial class Main
             if (TryCommitPendingWorldTransitions())
             {
                 worldSaveGate!.NotifyProductionUpdateCommitted();
+                logicalInput.ClearEdges();
                 return;
             }
 
@@ -628,6 +611,7 @@ public partial class Main
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
         ApplyWorldMenuInput(menuOpenPressed);
+        logicalInput.ClearEdges();
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
         // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
@@ -770,15 +754,14 @@ public partial class Main
             {
                 worldConfirmRequestId = confirm.Id;
                 WorldConfirmSelectionIsYes = false;
-                pendingWorldConfirmDecision = null;
                 ClearHeldExplorationDirections();
+                logicalInput.ClearEdges();
             }
             SyncWorldConfirmView();
         }
         else
         {
             worldConfirmRequestId = Guid.Empty;
-            pendingWorldConfirmDecision = null;
             worldConfirmDialogView?.HideDialog();
         }
     }
@@ -820,10 +803,10 @@ public partial class Main
     {
         SyncWorldConfirmState();
         var active = ActiveWorldTriggerScript;
-        if (active is not { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: { } confirm }
-            || pendingWorldConfirmDecision is not bool confirmed)
+        if (active is not { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: { } confirm })
             return;
-        pendingWorldConfirmDecision = null;
+        if (ConsumeConfirmDialogAction() is not bool confirmed)
+            return;
         worldConfirmRequestId = Guid.Empty;
         worldConfirmDialogView?.HideDialog();
         _ = active.AcknowledgeConfirm(confirm.Id, confirmed);
@@ -955,12 +938,13 @@ public partial class Main
             if (deadline == 0)
             {
                 deadline = 1;
-                pendingWorldAnyKey = false;
+                logicalInput.ClearEdges();
                 RenderWorldScene(clearRestoreOverlay: false);
                 return;
             }
-            if (!pendingWorldAnyKey) return;
-            pendingWorldAnyKey = false;
+            bool pressed = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
+            logicalInput.ClearEdges();
+            if (!pressed) return;
             deadline = 0;
             _ = acknowledge(transition.Id);
             onAcknowledged?.Invoke();
@@ -1444,14 +1428,14 @@ public partial class Main
                     // both arrived between updates. Never carry a hold into a new layer.
                     ulong now = Time.GetTicksMsec();
                     if (menu.PendingSave is null && menu.PendingLoad is null
-                        && pendingMenuInput.ConsumeNext() is { } key)
+                        && logicalInput.ConsumeMenuAction() is { } key)
                     {
                         menu.UpdateNavigationRepeat(null, now);
                         var before = menu.Mode;
                         menu.Press(key);
-                        if (menu.Mode != before) heldMenuNavigation = null;
+                        if (menu.Mode != before) logicalInput.ClearHeldNavigation();
                     }
-                    menu.UpdateNavigationRepeat(heldMenuNavigation?.Verb, now);
+                    menu.UpdateNavigationRepeat(LogicalInputState.ToMenuKey(logicalInput.HeldNavigation), now);
 
                     if (menu.SystemSettingsRevision != lastAppliedMenuSettingsRevision)
                     {
@@ -1503,7 +1487,7 @@ public partial class Main
         catch (InvalidDataException error) { Fail($"World menu failed: {error.Message}"); }
         finally
         {
-            pendingMenuInput.Clear();
+            logicalInput.ClearEdges();
         }
     }
 
@@ -1653,7 +1637,7 @@ public partial class Main
 
     private void FreeWorldMenuView()
     {
-        heldMenuNavigation = null;
+        logicalInput.ClearHeldNavigation();
         worldSlotSavedTimes = null;
         worldSlotLabels = null;
         if (menuView is not null && GodotObject.IsInstanceValid(menuView))
@@ -2012,10 +1996,8 @@ public partial class Main
         WorldLoadFailure = null;
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
-        pendingWorldConfirmDecision = null;
         worldConfirmDialogView?.HideDialog();
-        pendingWorldAnyKey = false;
-        pendingMenuInput.Clear();
+        logicalInput.ReleaseAll();
         ResetWorldCampaignSessionState();
         if (sceneChanged)
         {
@@ -2179,9 +2161,7 @@ public partial class Main
         worldWaveActive = false;
         worldWaveLastTickMs = 0;
         worldConfirmRequestId = Guid.Empty;
-        pendingWorldConfirmDecision = null;
-        pendingWorldAnyKey = false;
-        pendingDismissWorldLoadFailure = false;
+        logicalInput.ReleaseAll();
         desktopSettingsStorage = null;
         desktopSettings = DesktopSettings.Default;
         lastAppliedMenuSettingsRevision = 0;

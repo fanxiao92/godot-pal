@@ -49,6 +49,19 @@ public sealed class ExplorationInput
         directionOrder.Clear();
     }
 
+    public void SetDirection(int? direction)
+    {
+        heldKeys = 0;
+        directionOrder.Clear();
+        if (direction is int dir)
+        {
+            if (dir is < 0 or > 3)
+                throw new ArgumentOutOfRangeException(nameof(direction));
+            heldKeys = 1 << (dir * 2);
+            directionOrder.Add(dir);
+        }
+    }
+
     /// <summary>Pure deadline preflight; does not advance the exploration session.</summary>
     public bool IsUpdateDue(uint ticksMilliseconds) => session.IsUpdateDue(ticksMilliseconds);
 

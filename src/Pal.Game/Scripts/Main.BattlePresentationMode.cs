@@ -254,20 +254,5 @@ public partial class Main
             item.Kind == "action" && item.Sequence <= BattlePresentationActionSequence) != ordinal) return;
         BattlePresentationPendingCheckpoint = point.Name;
     }
-
-    private void HandleBattlePresentationKey(InputEventKey key)
-    {
-        if (BattlePresentationPendingCheckpoint is not null)
-        {
-            if (key.Pressed && !key.Echo && IsConfirmKey(key))
-            {
-                BattlePresentationPendingCheckpoint = null;
-                presentationCheckpointIndex++;
-                GetViewport().SetInputAsHandled();
-            }
-            return;
-        }
-        HandlePrivateBattleAnyKey(key);
-    }
 }
 #endif

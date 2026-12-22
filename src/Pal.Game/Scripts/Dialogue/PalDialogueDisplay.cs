@@ -61,6 +61,19 @@ public partial class PalDialogueDisplay : Control
     public event Action<Exception>? Failed;
     public DialogueDisplaySession? Session => _session;
     public DialogueDisplaySnapshot? Current => _session?.Current;
+    /// <summary>True while a dialogue session is active and not yet completed.</summary>
+    public bool IsActive => _session is not null && _session.Current.Phase != DialogueDisplayPhase.Completed;
+    /// <summary>True when the active dialogue accepts an advance press (waiting for advance or centerWindow).</summary>
+    public bool AcceptsAdvance => _session is not null
+        && (_session.Current.Phase == DialogueDisplayPhase.WaitingForAdvance || _box == "centerWindow");
+
+    /// <summary>Explicitly feeds logical advance/accelerate input from <see cref="Main"/>'s single-frame pipeline.</summary>
+    public void SubmitInput(bool advance, bool accelerate)
+    {
+        if (!IsActive) return;
+        _advancePressed |= advance;
+        _acceleratePressed |= accelerate;
+    }
 
     public PalDialogueDisplay(PalUiLutContext sharedLutContext)
     {

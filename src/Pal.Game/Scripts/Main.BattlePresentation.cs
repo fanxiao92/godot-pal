@@ -33,7 +33,6 @@ public partial class Main
         public TriggerDialogueRequest? Display;
         public TriggerTransitionRequest? Transition;
         public uint Deadline;
-        public bool AnyKey;
         public WorldTransitionDriver? Driver;
         public StoryBattleMagicCastDriver? Cast;
         public ScreenAnimationState ScreenAnimation = screen.Animation;
@@ -48,7 +47,6 @@ public partial class Main
         public PalCutscenePlayer? Cutscenes;
         public bool CanvasChanged;
         public bool RngStarted;
-        public bool RngSkip;
         public uint RngLastTick;
         public ScreenTransitionSession? FadeToRed;
         public uint RedLastTick;
@@ -59,7 +57,6 @@ public partial class Main
         public bool NeedToFadeIn;
         public ScreenTransitionSpec? LastFadeToRedSpec;
         public bool ChoicePending;
-        public bool? ChoiceDecision;
         public ScreenTransitionSpec? ResolvedScreenTransition;
         public bool ScreenTransitionResolved;
     }
@@ -144,7 +141,7 @@ public partial class Main
         {
             cursor.RngStarted = true;
             cursor.RngLastTick = now;
-            cursor.RngSkip = false;
+            logicalInput.ClearEdges();
             cursor.CanvasChanged = true;
             ClearHeldExplorationDirections();
             bool needFade = cursor.NeedToFadeIn;
@@ -160,11 +157,13 @@ public partial class Main
             }
             return !running;
         }
-        if (cursor.RngSkip)
+        bool skipBattleRng = logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Confirm)
+            || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel);
+        logicalInput.ClearEdges();
+        if (skipBattleRng)
         {
             player.StopRngPlayback();
             SyncWorldPaletteColorsFromLut();
-            cursor.RngSkip = false;
             return true;
         }
         int elapsed = Math.Max(0, unchecked((int)(now - cursor.RngLastTick)));
@@ -314,32 +313,6 @@ public partial class Main
         for (int step = 0; step < cursor.WaveSteps; step++) world.StepScreenWave();
     }
 
-    private bool HandlePrivateBattleAnyKey(InputEventKey key)
-    {
-        var cursor = WorldBattleMode == StoryBattlePresentation.HookDialogue ? worldBattleCursor : null;
-        if (cursor is { ChoicePending: true }) return HandleConfirmDialogInput(key, ref cursor.ChoiceDecision);
-        bool rng = cursor?.Transition?.RngPlayback is not null;
-        if (cursor?.Transition?.Kind != "waitForAnyKey" && !rng) return false;
-        if (key.Pressed)
-        {
-            if (!key.Echo)
-            {
-                if (rng) cursor!.RngSkip |= IsConfirmKey(key) || IsCancelKey(key);
-                else if (IsConfirmKey(key) || IsCancelKey(key)) cursor!.AnyKey = true;
-            }
-            GetViewport().SetInputAsHandled();
-        }
-        else
-        {
-            for (int i = 0; i < DirectionKeys.Length; i++)
-            {
-                if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-                dynamicSession?.Release((ExplorationKey)i);
-                break;
-            }
-        }
-        return true;
-    }
     private ClassicBattleView WorldBattleCombat => worldBattleCursor?.PresentedCombat ?? worldBattleRequest!.Session.Current;
     private static BattleEvent? NextBattleAction(BattleSession session, BattlePresentationCursor cursor)
     {
@@ -533,8 +506,8 @@ public partial class Main
             {
                 cursor.PauseSequence = pause.Sequence;
                 cursor.Display = null; cursor.Transition = null; cursor.Cast = null;
-                cursor.Deadline = 0; cursor.Driver = null; cursor.AnyKey = false; cursor.RngStarted = false;
-                cursor.ChoicePending = false; cursor.ChoiceDecision = null;
+                cursor.Deadline = 0; cursor.Driver = null; cursor.RngStarted = false;
+                cursor.ChoicePending = false;
                 cursor.ResolvedScreenTransition = null; cursor.ScreenTransitionResolved = false;
             }
             if (Display is not null) Display.ZIndex = 200;
@@ -545,12 +518,12 @@ public partial class Main
                     cursor.ChoicePending = true;
                     WorldConfirmSelectionIsYes = false;
                     ClearHeldExplorationDirections();
+                    logicalInput.ClearEdges();
                     SyncWorldConfirmView();
                 }
                 worldConfirmDialogView?.UpdateBlinkClock(now);
-                if (cursor.ChoiceDecision is not bool decision) return true;
+                if (ConsumeConfirmDialogAction() is not bool decision) return true;
                 cursor.ChoicePending = false;
-                cursor.ChoiceDecision = null;
                 worldConfirmDialogView?.HideDialog();
                 if (!session.SelectChoice(pause.Sequence, decision))
                     throw new InvalidOperationException("Battle choice receipt is stale.");
@@ -573,6 +546,11 @@ public partial class Main
                         throw new System.IO.InvalidDataException($"Battle script {pause.ScriptAddress}: missing bound dialogue portrait {portraitId}.");
                     Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
                     Display.SetProcess(true);
+                    logicalInput.ClearEdges();
+                }
+                else
+                {
+                    FeedActiveDialogueInput();
                 }
                 // Ordinary dialogue keeps the battle's outer idle updates visible while its
                 // producer waits. RNG dialogue owns its canvas and restores it separately.
@@ -611,6 +589,7 @@ public partial class Main
                 }
                 else if (transition.Kind == "showCollectedItem")
                 {
+                    if (cursor.Deadline != 0) FeedActiveDialogueInput();
                     if (!StepCollectedItem(transition.Parameter, now, ref cursor.Deadline)) return true;
                     Display!.SetProcess(false);
                 }
@@ -619,11 +598,13 @@ public partial class Main
                     if (cursor.Deadline == 0)
                     {
                         cursor.Deadline = 1;
-                        cursor.AnyKey = false;
+                        logicalInput.ClearEdges();
                         return true;
                     }
-                    if (!cursor.AnyKey) return true;
-                    cursor.AnyKey = false;
+                    bool anyKey = logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Confirm)
+                        || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel);
+                    logicalInput.ClearEdges();
+                    if (!anyKey) return true;
                 }
                 else if (cursor.ResolvedScreenTransition is { } screen)
                 {
