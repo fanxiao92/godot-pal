@@ -54,28 +54,9 @@ public static class ApkPackageAuditor
 
     public const string RequiredArm64EngineLib = "lib/arm64-v8a/libgodot_android.so";
 
-    public static readonly string[] RequiredEmbeddedAssetFiles =
-    [
-        "Dialogue/Dialogue/Font.tres",
-        "World/WorldManifest.tres",
-        "Audio/PalAudioManifest.tres",
-        "Cutscenes/PalCutsceneManifest.tres",
-        "CampaignData/PalCampaignData.tres",
-        "UiSprite/Sprites/9.res",
-        "EffectSprite/Sprites/10.res",
-    ];
+    public static readonly string[] RequiredEmbeddedAssetFiles = PackageAuditRules.RequiredEmbeddedAssetFiles;
 
-    public static readonly string[] RequiredEmbeddedAssetDirectories =
-    [
-        "FireEffects/Sprites/",
-        "FighterSprites/Sprites/",
-        "EnemySprites/Sprites/",
-        "ItemBitmaps/Sprites/",
-    ];
-
-    private static readonly string[] EmbeddedForbiddenDirectorySegments = ["Samples", "Editor"];
-    private static readonly string[] EmbeddedForbiddenRawExtensions = [".mkf", ".slf", ".msg", ".avi", ".pat", ".wor"];
-    private static readonly string[] EmbeddedForbiddenRawExactFileNames = ["m.msg", "word.dat"];
+    public static readonly string[] RequiredEmbeddedAssetDirectories = PackageAuditRules.RequiredEmbeddedAssetDirectories;
 
     private static readonly string[] RuntimeAssemblyExtensions =
     [
@@ -220,13 +201,13 @@ public static class ApkPackageAuditor
                         if (!isDir && (IsCountedShellAssetEntry(fullName) || isPck))
                             shellAssetsByteLength += entry.Length;
 
-                        string? forbidden = ShellPackageAuditor.MatchForbiddenPath(auditPath);
+                        string? forbidden = PackageAuditRules.MatchShellForbiddenPath(auditPath);
                         if (forbidden is not null)
                             violations.Add($"APK contains {forbidden}: '{fullName}'");
                     }
                     else
                     {
-                        string? forbidden = MatchEmbeddedForbiddenPath(auditPath);
+                        string? forbidden = PackageAuditRules.MatchEmbeddedForbiddenPath(auditPath);
                         if (forbidden is not null)
                             violations.Add($"Embedded APK contains {forbidden}: '{fullName}'");
                     }
@@ -278,7 +259,7 @@ public static class ApkPackageAuditor
         }
         else
         {
-            ValidateEmbeddedCoreAssets(virtualAssetPaths, violations);
+            PackageAuditRules.ValidateEmbeddedCoreAssets(virtualAssetPaths, "Embedded APK", "assets/", violations);
         }
 
         entries.Sort(static (a, b) => string.CompareOrdinal(a.Path, b.Path));
@@ -408,8 +389,8 @@ public static class ApkPackageAuditor
                 virtualAssetPaths.Add(virtualPath);
 
                 string? forbidden = mode == ApkAuditMode.Shell
-                    ? ShellPackageAuditor.MatchForbiddenPath(ge.Path)
-                    : MatchEmbeddedForbiddenPath(ge.Path);
+                    ? PackageAuditRules.MatchShellForbiddenPath(ge.Path)
+                    : PackageAuditRules.MatchEmbeddedForbiddenPath(ge.Path);
                 if (forbidden is not null)
                     violations.Add($"Nested .pck '{fullName}' contains {forbidden}: '{ge.Path}'");
             }
@@ -419,76 +400,6 @@ public static class ApkPackageAuditor
             nestedPcks.Add(new ApkNestedPckAudit(fullName, entry.Length, null));
             violations.Add($"Failed to parse nested .pck '{fullName}' GDPC directory: {ex.Message}");
         }
-    }
-
-    private static void ValidateEmbeddedCoreAssets(
-        HashSet<string> virtualAssetPaths,
-        List<string> violations)
-    {
-        foreach (string requiredFile in RequiredEmbeddedAssetFiles)
-        {
-            string expectedPath = "Assets/" + requiredFile;
-            string expectedRemapPath = expectedPath + ".remap";
-            if (!virtualAssetPaths.Contains(expectedPath) && !virtualAssetPaths.Contains(expectedRemapPath))
-            {
-                violations.Add($"Embedded APK is missing required core modern asset: 'assets/{expectedPath}'");
-            }
-        }
-
-        foreach (string requiredDir in RequiredEmbeddedAssetDirectories)
-        {
-            string expectedPrefix = "Assets/" + requiredDir;
-            bool hasAny = virtualAssetPaths.Any(p =>
-                p.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)
-                && p.Length > expectedPrefix.Length);
-            if (!hasAny)
-            {
-                violations.Add($"Embedded APK is missing required core modern asset domain files under: 'assets/{expectedPrefix}'");
-            }
-        }
-    }
-
-    private static string? MatchEmbeddedForbiddenPath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
-
-        string normalized = path.Replace('\\', '/');
-        if (normalized.StartsWith("res://", StringComparison.OrdinalIgnoreCase))
-            normalized = normalized["res://".Length..];
-
-        bool isDirectoryOnly = normalized.EndsWith('/');
-        string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0)
-            return null;
-
-        int dirSegmentLimit = isDirectoryOnly ? segments.Length : segments.Length - 1;
-        for (int i = 0; i < dirSegmentLimit; i++)
-        {
-            foreach (string forbiddenDir in EmbeddedForbiddenDirectorySegments)
-            {
-                if (string.Equals(segments[i], forbiddenDir, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden directory '{forbiddenDir}/'";
-            }
-        }
-
-        if (!isDirectoryOnly)
-        {
-            string fileName = segments[^1];
-            foreach (string forbiddenExact in EmbeddedForbiddenRawExactFileNames)
-            {
-                if (string.Equals(fileName, forbiddenExact, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden raw archive '{forbiddenExact}'";
-            }
-
-            foreach (string forbiddenExt in EmbeddedForbiddenRawExtensions)
-            {
-                if (fileName.EndsWith(forbiddenExt, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden raw archive extension '*{forbiddenExt}'";
-            }
-        }
-
-        return null;
     }
 
     private static string StripApkAssetsContainerPrefix(string fullName)

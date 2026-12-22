@@ -322,27 +322,62 @@ public class ExternalAssetPackPolicyTests
     }
 
     [Fact]
-    public void BuildOverlayMountPlan_ReturnsEmptyWhenDirectoryMissingOrContainsOnlyHostPack()
+    public void BuildOverlayMountPlan_ReturnsEmptyWhenDefaultDirectoryMissingOrContainsOnlyHostPack()
     {
         var androidLocation = new ExternalAssetPackLocation(
             ExternalAssetPackSource.AndroidExternalPacksDirectory,
             "/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs");
 
-        var missingPlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+        var missingAndroidPlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
             androidLocation,
             locationExists: false,
             []);
-        Assert.Same(androidLocation, missingPlan.Location);
-        Assert.Empty(missingPlan.Packs);
+        Assert.Same(androidLocation, missingAndroidPlan.Location);
+        Assert.Empty(missingAndroidPlan.Packs);
 
         var exeLocation = new ExternalAssetPackLocation(
             ExternalAssetPackSource.ExecutableDirectory,
             "D:/embedded-win64");
+        var missingExePlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            exeLocation,
+            locationExists: false,
+            []);
+        Assert.Same(exeLocation, missingExePlan.Location);
+        Assert.Empty(missingExePlan.Packs);
+
+        var worktreeLocation = new ExternalAssetPackLocation(
+            ExternalAssetPackSource.WorktreeLocalDirectory,
+            "D:/wt/.artifacts/asset-packs");
+        var missingWorktreePlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            worktreeLocation,
+            locationExists: false,
+            []);
+        Assert.Same(worktreeLocation, missingWorktreePlan.Location);
+        Assert.Empty(missingWorktreePlan.Packs);
+
         var hostOnlyPlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
             exeLocation,
             locationExists: true,
             ["Pal.Game.pck", "pal-patch-.pck", "README.txt"]);
         Assert.Empty(hostOnlyPlan.Packs);
+    }
+
+    [Fact]
+    public void BuildOverlayMountPlan_FailsClosedWhenExplicitCliOrEnvOverrideDirectoryMissing()
+    {
+        var cliLocation = new ExternalAssetPackLocation(ExternalAssetPackSource.CliArgument, "D:/missing-overlay-cli");
+        var cliError = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.BuildOverlayMountPlan(cliLocation, locationExists: false, []));
+        Assert.Contains("--assets-pck-dir", cliError.Message);
+        Assert.Contains("D:/missing-overlay-cli", cliError.Message);
+        Assert.Contains("will not fall back", cliError.Message);
+
+        var envLocation = new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, "D:/missing-overlay-env");
+        var envError = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.BuildOverlayMountPlan(envLocation, locationExists: false, []));
+        Assert.Contains("PAL_ASSETS_PACK_DIR", envError.Message);
+        Assert.Contains("D:/missing-overlay-env", envError.Message);
+        Assert.Contains("will not fall back", envError.Message);
     }
 
     [Fact]

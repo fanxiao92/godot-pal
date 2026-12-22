@@ -325,6 +325,11 @@ public sealed class ApkPackageAuditorTests
     [InlineData("assets/Assets/Raw/words.wor")]
     [InlineData("assets/Editor/PackExternalAssets.tscn")]
     [InlineData("assets/Samples/AuthoredBattle/sample.tres")]
+    [InlineData("assets/Assets/.stamps/world.json")]
+    [InlineData("assets/Assets/.gdignore")]
+    [InlineData("assets/Assets/cache-manifest.json")]
+    [InlineData("assets/Assets/golden-manifest.json")]
+    [InlineData("assets/Assets/closure-audit.json")]
     public void Embedded_apk_with_raw_archive_or_non_prod_dir_fails_closed(string forbiddenEntry)
     {
         string[] entries =

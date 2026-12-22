@@ -17,7 +17,7 @@ public static class ExternalAssetPackMounter
     {
         foreach (string markerUri in ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris)
         {
-            if (!Godot.FileAccess.FileExists(markerUri))
+            if (!ResourceLoader.Exists(markerUri))
                 return false;
         }
         return true;

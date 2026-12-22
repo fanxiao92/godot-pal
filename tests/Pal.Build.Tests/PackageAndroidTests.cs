@@ -5,6 +5,7 @@ using System.Text.Json;
 using Pal.Build.Assets;
 using Pal.Build.Packaging;
 using Pal.Build.Tests.Fixtures;
+using Pal.Core.Logging;
 using Xunit;
 
 namespace Pal.Build.Tests;
@@ -258,10 +259,18 @@ public sealed class PackageAndroidTests
         Assert.Contains(calls, c => c.Contains("--export-release", StringComparison.Ordinal) && c.Contains("Android", StringComparison.Ordinal));
         Assert.DoesNotContain(calls, c => c.Contains("--export-debug", StringComparison.Ordinal));
 
-        // During export, release keystore was injected; afterwards, export_presets.cfg is restored with empty keystore fields.
+        // During export, release keystore is NEVER written into export_presets.cfg;
+        // it is passed exclusively via GODOT_ANDROID_KEYSTORE_RELEASE_* environment variables.
         var duringExportPresets = File.ReadAllText(capturedPresetsPath, Utf8NoBom);
-        Assert.Contains("keystore/release_user=\"godotpal-release\"", duringExportPresets, StringComparison.Ordinal);
-        Assert.Contains($"keystore/release_password=\"{secretPassword}\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.Contains("keystore/release=\"\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.Contains("keystore/release_user=\"\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.Contains("keystore/release_password=\"\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretPassword, duringExportPresets, StringComparison.Ordinal);
+        Assert.DoesNotContain(keystorePath, duringExportPresets, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Contains(calls, c => c == "EXPORT_KEYSTORE_PATH_SET=1");
+        Assert.Contains(calls, c => c == "EXPORT_KEYSTORE_USER=godotpal-release");
+        Assert.Contains(calls, c => c == "EXPORT_KEYSTORE_PASSWORD_SET=1");
 
         Assert.Equal(originalPresetsBytes, File.ReadAllBytes(exportPresetsPath));
         Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "android")));
@@ -271,6 +280,168 @@ public sealed class PackageAndroidTests
         Assert.DoesNotContain(secretPassword, result.StdErr, StringComparison.Ordinal);
         var summaryText = File.ReadAllText(Path.Combine(outDir, "run-summary.json"), Utf8NoBom);
         Assert.DoesNotContain(secretPassword, summaryText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildAndroidExportEnv_PrependsJdkBinToPathAndSetsReleaseKeystoreEnvVars()
+    {
+        var isoEnv = new Dictionary<string, string> { ["HOME"] = "/iso/home" };
+        var jdkHome = Path.Combine(Path.GetTempPath(), "fake-jdk-17");
+        var sdkRoot = Path.Combine(Path.GetTempPath(), "fake-android-sdk");
+        var signing = new AndroidReleaseSigningConfig("/secret/dir/release.jks", "pal-alias", "s3cr3t!");
+
+        var env = AndroidPackager.BuildAndroidExportEnv(isoEnv, jdkHome, sdkRoot, signing);
+
+        var expectedJdkBin = Path.Combine(jdkHome, "bin");
+        Assert.True(env.TryGetValue("PATH", out var pathValue));
+        Assert.NotNull(pathValue);
+        Assert.StartsWith(expectedJdkBin, pathValue!, StringComparison.Ordinal);
+        Assert.Equal(jdkHome, env["JAVA_HOME"]);
+        Assert.Equal(sdkRoot, env["ANDROID_HOME"]);
+        Assert.Equal(sdkRoot, env["ANDROID_SDK_ROOT"]);
+        Assert.Equal(signing.KeystorePath, env["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"]);
+        Assert.Equal(signing.KeystoreUser, env["GODOT_ANDROID_KEYSTORE_RELEASE_USER"]);
+        Assert.Equal(signing.KeystorePassword, env["GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"]);
+    }
+
+    [Fact]
+    public void SanitizeDiagnostics_RedactsKeystorePasswordKeystorePathAndHostPaths()
+    {
+        var repoRoot = Path.Combine(Path.GetTempPath(), "pal-worktree-test");
+        var homeRoot = Path.Combine(Path.GetTempPath(), "pal-home-test");
+        var keystorePath = Path.Combine(homeRoot, "secrets", "release.jks");
+        var signing = new AndroidReleaseSigningConfig(keystorePath, "pal-alias", "SuperSecretPass!42");
+        var redactor = new LogPathRedactor(worktreeRoot: repoRoot, homeRoot: homeRoot, caseInsensitive: OperatingSystem.IsWindows());
+
+        var raw = $"Failed signing with {keystorePath} and {keystorePath.Replace('\\', '/')} using pass=SuperSecretPass!42 in {Path.Combine(repoRoot, "src", "Pal.Game")}";
+        var sanitized = AndroidPackager.SanitizeDiagnostics(raw, redactor, signing);
+
+        Assert.DoesNotContain("SuperSecretPass!42", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain(keystorePath, sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(keystorePath.Replace('\\', '/'), sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(repoRoot, sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("<redacted>", sanitized, StringComparison.Ordinal);
+        Assert.Contains("<redacted-keystore>", sanitized, StringComparison.Ordinal);
+        Assert.Contains("<worktree>/src/Pal.Game", sanitized, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PackageAndroid_ShellMode_DirtyExportPresets_FailsClosed()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
+        var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
+
+        void RunGit(params string[] args)
+        {
+            var r = PalCliProcessRunner.RunProcess("git", args, fixture.RepoDir, timeout: TimeSpan.FromSeconds(30));
+            if (r.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({r.ExitCode}): {r.StdErr}");
+            }
+        }
+
+        RunGit("init");
+        RunGit("config", "user.email", "test@example.com");
+        RunGit("config", "user.name", "Test User");
+        RunGit("add", ".");
+        RunGit("commit", "-m", "initial");
+
+        File.AppendAllText(exportPresetsPath, "; uncommitted dirty edit\n", Utf8NoBom);
+        var dirtyBytes = File.ReadAllBytes(exportPresetsPath);
+
+        var outDir = fixture.CreateArtifactDir("android-shell-dirty-presets");
+        var env = CreateCleanAndroidEnv(fixture);
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "android",
+                "--version", "v1.2.3",
+                "--godot-path", fakeGodot,
+                "--jdk-home", jdkDir,
+                "--android-sdk", sdkDir,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("export_presets.cfg", result.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("uncommitted", result.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(dirtyBytes, File.ReadAllBytes(exportPresetsPath));
+        Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "android")));
+    }
+
+    [Fact]
+    public void PackageAndroid_ExportFailureInReleaseMode_RedactsKeystorePasswordAndPath()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
+        var keystorePath = Path.Combine(fixture.RootDir, "private-release.jks");
+        FakeRepoFixture.WriteFile(keystorePath, "fake-jks-bytes");
+
+        const string secretPassword = "ultra-secret-release-pw-777";
+        var outDir = fixture.CreateArtifactDir("android-release-export-fail");
+        var env = CreateCleanAndroidEnv(fixture, extra: new Dictionary<string, string?>
+        {
+            ["PAL_ANDROID_KEYSTORE_PATH"] = keystorePath,
+            ["PAL_ANDROID_KEYSTORE_USER"] = "pal-release",
+            ["PAL_ANDROID_KEYSTORE_PASSWORD"] = secretPassword,
+            ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = "1",
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "android",
+                "--signing", "release",
+                "--version", "v1.5.0",
+                "--godot-path", fakeGodot,
+                "--jdk-home", jdkDir,
+                "--android-sdk", sdkDir,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.DoesNotContain(secretPassword, result.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain(secretPassword, result.StdErr, StringComparison.Ordinal);
+        Assert.DoesNotContain(keystorePath, result.StdErr, StringComparison.OrdinalIgnoreCase);
+        var summaryText = File.ReadAllText(Path.Combine(outDir, "run-summary.json"), Utf8NoBom);
+        Assert.DoesNotContain(secretPassword, summaryText, StringComparison.Ordinal);
+        Assert.DoesNotContain(keystorePath, summaryText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void PackageAndroid_BenignShutdownAdbNoise_IgnoredAndPasses()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
+        var outDir = fixture.CreateArtifactDir("android-benign-adb-noise");
+        var env = CreateCleanAndroidEnv(fixture, extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_BENIGN_ADB_NOISE"] = "1",
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "android",
+                "--version", "v1.2.3",
+                "--godot-path", fakeGodot,
+                "--jdk-home", jdkDir,
+                "--android-sdk", sdkDir,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.True(result.ExitCode == 0, $"Expected exit 0, got {result.ExitCode}.\nSTDOUT:\n{result.StdOut}\nSTDERR:\n{result.StdErr}");
     }
 
     [Fact]
@@ -476,12 +647,12 @@ public sealed class PackageAndroidTests
         }
         else
         {
-            var javaPath = Path.Combine(binDir, "java");
-            FakeRepoFixture.WriteFile(javaPath, "#!/usr/bin/env sh\nprintf 'openjdk version \"17.0.12\" 2024-07-16\\n' >&2\nexit 0\n");
-            MakeUnixExecutable(javaPath);
-            var javacPath = Path.Combine(binDir, "javac");
-            FakeRepoFixture.WriteFile(javacPath, "#!/usr/bin/env sh\nexit 0\n");
-            MakeUnixExecutable(javacPath);
+            FakeRepoFixture.WriteUnixShellScript(
+                Path.Combine(binDir, "java"),
+                "#!/bin/sh\nprintf 'openjdk version \"17.0.12\" 2024-07-16\\n' >&2\nexit 0\n");
+            FakeRepoFixture.WriteUnixShellScript(
+                Path.Combine(binDir, "javac"),
+                "#!/bin/sh\nexit 0\n");
         }
 
         return jdkDir;
@@ -513,8 +684,7 @@ public sealed class PackageAndroidTests
                          Path.Combine(ptDir, "adb"),
                      })
             {
-                FakeRepoFixture.WriteFile(path, "#!/usr/bin/env sh\nexit 0\n");
-                MakeUnixExecutable(path);
+                FakeRepoFixture.WriteUnixShellScript(path, "#!/bin/sh\nexit 0\n");
             }
         }
 
@@ -574,12 +744,29 @@ public sealed class PackageAndroidTests
                 ") else (",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=0",
                 ")",
+                "if not \"%GODOT_ANDROID_KEYSTORE_RELEASE_PATH%\"==\"\" (",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_KEYSTORE_PATH_SET=1",
+                ") else (",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_KEYSTORE_PATH_SET=0",
+                ")",
+                "if not \"%GODOT_ANDROID_KEYSTORE_RELEASE_USER%\"==\"\" (",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_KEYSTORE_USER=%GODOT_ANDROID_KEYSTORE_RELEASE_USER%",
+                ")",
+                "if not \"%GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD%\"==\"\" (",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_KEYSTORE_PASSWORD_SET=1",
+                ") else (",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_KEYSTORE_PASSWORD_SET=0",
+                ")",
                 "if not \"%PAL_FAKE_CAPTURE_PRESETS%\"==\"\" (",
                 "  copy /Y \"!PROJ_DIR!\\export_presets.cfg\" \"%PAL_FAKE_CAPTURE_PRESETS%\" >nul",
                 ")",
                 "if \"%PAL_FAKE_ANDROID_EXPORT_FAIL%\"==\"1\" (",
-                "  echo ERROR: Simulated Android export failure 1>&2",
+                "  echo ERROR: Simulated Android export failure for %GODOT_ANDROID_KEYSTORE_RELEASE_PATH% pass=%GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD% 1>&2",
                 "  exit /b 1",
+                ")",
+                "if \"%PAL_FAKE_BENIGN_ADB_NOISE%\"==\"1\" (",
+                "  echo ERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\". 1>&2",
+                "  echo    at: _EDITOR_GET (editor/settings/editor_settings.cpp:1100) 1>&2",
                 ")",
                 "echo fake-apk-payload > \"!EXPORT_APK!\"",
                 "exit /b 0",
@@ -592,7 +779,7 @@ public sealed class PackageAndroidTests
             var exePath = Path.Combine(godotDir, "godot-mono");
             var content = string.Join("\n", new[]
             {
-                "#!/usr/bin/env sh",
+                "#!/bin/sh",
                 "printf 'godot %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"",
                 "if [ \"$1\" = \"--version\" ]; then",
                 $"  printf '%s\\n' '{PinnedVersion}'",
@@ -611,20 +798,36 @@ public sealed class PackageAndroidTests
                 "  else",
                 "    printf 'EXPORT_ASSETS_EXISTS=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
                 "  fi",
+                "  if [ -n \"${GODOT_ANDROID_KEYSTORE_RELEASE_PATH:-}\" ]; then",
+                "    printf 'EXPORT_KEYSTORE_PATH_SET=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  else",
+                "    printf 'EXPORT_KEYSTORE_PATH_SET=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  fi",
+                "  if [ -n \"${GODOT_ANDROID_KEYSTORE_RELEASE_USER:-}\" ]; then",
+                "    printf 'EXPORT_KEYSTORE_USER=%s\\n' \"$GODOT_ANDROID_KEYSTORE_RELEASE_USER\" >> \"$PAL_TEST_CALLS_LOG\"",
+                "  fi",
+                "  if [ -n \"${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:-}\" ]; then",
+                "    printf 'EXPORT_KEYSTORE_PASSWORD_SET=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  else",
+                "    printf 'EXPORT_KEYSTORE_PASSWORD_SET=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  fi",
                 "  if [ -n \"${PAL_FAKE_CAPTURE_PRESETS:-}\" ]; then",
                 "    cp \"$PROJ_DIR/export_presets.cfg\" \"$PAL_FAKE_CAPTURE_PRESETS\"",
                 "  fi",
                 "  if [ \"${PAL_FAKE_ANDROID_EXPORT_FAIL:-}\" = \"1\" ]; then",
-                "    printf 'ERROR: Simulated Android export failure\\n' >&2",
+                "    printf 'ERROR: Simulated Android export failure for %s pass=%s\\n' \"${GODOT_ANDROID_KEYSTORE_RELEASE_PATH:-}\" \"${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:-}\" >&2",
                 "    exit 1",
+                "  fi",
+                "  if [ \"${PAL_FAKE_BENIGN_ADB_NOISE:-}\" = \"1\" ]; then",
+                "    printf 'ERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\\n' >&2",
+                "    printf '   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1100)\\n' >&2",
                 "  fi",
                 "  printf 'fake-apk-payload\\n' > \"$EXPORT_APK\"",
                 "  exit 0",
                 "fi",
                 "exit 0",
             }) + "\n";
-            FakeRepoFixture.WriteFile(exePath, content);
-            MakeUnixExecutable(exePath);
+            FakeRepoFixture.WriteUnixShellScript(exePath, content);
             return exePath;
         }
     }
@@ -669,7 +872,7 @@ public sealed class PackageAndroidTests
 
         var unixContent = string.Join("\n", new[]
         {
-            "#!/usr/bin/env sh",
+            "#!/bin/sh",
             "printf 'dotnet %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"",
             "if [ \"$1\" = \"build\" ]; then",
             "  case \"$*\" in",
@@ -802,6 +1005,7 @@ public sealed class PackageAndroidTests
             ["PAL_ANDROID_KEYSTORE_PASSWORD"] = null,
             ["PAL_FAKE_CAPTURE_PRESETS"] = null,
             ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = null,
+            ["PAL_FAKE_BENIGN_ADB_NOISE"] = null,
         };
 
         if (extra is not null)
@@ -815,17 +1019,5 @@ public sealed class PackageAndroidTests
         return fixture.CreateIsolatedEnv(
             disableEnvLocal: disableEnvLocal,
             extra: overrides);
-    }
-
-    private static void MakeUnixExecutable(string path)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(
-                path,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-        }
     }
 }

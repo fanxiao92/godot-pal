@@ -99,7 +99,7 @@ public sealed class FakeRepoFixture : IDisposable
 
         var unixLines = new List<string>
         {
-            "#!/usr/bin/env sh",
+            "#!/bin/sh",
             "printf 'dotnet %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"",
         };
         if (dumpEnvVars is not null)
@@ -122,8 +122,16 @@ public sealed class FakeRepoFixture : IDisposable
         }
         else
         {
-            var path = Path.Combine(BinDir, name);
-            WriteFile(path, unixShellContent);
+            WriteUnixShellScript(Path.Combine(BinDir, name), unixShellContent);
+        }
+    }
+
+    public static void WriteUnixShellScript(string path, string content)
+    {
+        var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
+        WriteFile(path, normalized);
+        if (!OperatingSystem.IsWindows())
+        {
             File.SetUnixFileMode(
                 path,
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
@@ -172,7 +180,7 @@ public sealed class FakeRepoFixture : IDisposable
 
         var unixScript = string.Join(
             "\n",
-            "#!/usr/bin/env sh",
+            "#!/bin/sh",
             "OUT_FILE=\"\"",
             "while [ $# -gt 0 ]; do",
             "  if [ \"$1\" = \"--output\" ]; then",

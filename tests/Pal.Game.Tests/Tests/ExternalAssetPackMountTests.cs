@@ -432,12 +432,55 @@ public class ExternalAssetPackMountTests
         AssertThat(direct.Text).Contains("PAL_GAME_READY:Core ready");
         AssertThat(direct.Text.Contains("ERROR:", StringComparison.Ordinal)).IsFalse();
 
-        // Missing external overlay directory is optional in embedded mode and does not block startup
+        // Existing empty external overlay directory is optional in embedded mode and does not block startup
+        string emptyOverlayDir = Path.Combine(embeddedProject.ScratchDirectory, "empty-overlay");
+        Directory.CreateDirectory(emptyOverlayDir);
+        var emptyOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", emptyOverlayDir);
+        AssertThat(emptyOverlay.ExitCode).IsEqual(0);
+        AssertThat(emptyOverlay.Text).Contains("scene=1; map=1;");
+        AssertThat(emptyOverlay.Text).Contains("PAL_GAME_READY:Core ready");
+
+        // Explicit CLI override pointing to a missing overlay directory fails closed
         string missingOverlayDir = Path.Combine(embeddedProject.ScratchDirectory, "missing-overlay");
         var missingOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", missingOverlayDir);
-        AssertThat(missingOverlay.ExitCode).IsEqual(0);
-        AssertThat(missingOverlay.Text).Contains("scene=1; map=1;");
-        AssertThat(missingOverlay.Text).Contains("PAL_GAME_READY:Core ready");
+        AssertThat(missingOverlay.ExitCode).IsEqual(1);
+        AssertThat(missingOverlay.Text).Contains("--assets-pck-dir");
+        AssertThat(missingOverlay.Text).Contains("will not fall back");
+        AssertThat(missingOverlay.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task EmbeddedCoreAssetsWithRemappedMarkersStartDirectlyWithoutExternalPacks()
+    {
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
+
+        // Simulate Godot 4 exported package where .tres markers are replaced by .tres.remap + remapped resource
+        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        foreach (string markerUri in ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris)
+        {
+            string relPath = markerUri["res://".Length..].Replace('/', Path.DirectorySeparatorChar);
+            string originalFile = Path.Combine(embeddedProject.ProjectDirectory, relPath);
+            AssertThat(File.Exists(originalFile)).IsTrue();
+
+            string remappedUri = markerUri[..^".tres".Length] + ".exported.tres";
+            string remappedFile = Path.Combine(
+                embeddedProject.ProjectDirectory,
+                remappedUri["res://".Length..].Replace('/', Path.DirectorySeparatorChar));
+            File.Move(originalFile, remappedFile);
+            File.WriteAllText(
+                originalFile + ".remap",
+                $"[remap]\n\npath=\"{remappedUri}\"\n",
+                utf8NoBom);
+            AssertThat(File.Exists(originalFile)).IsFalse();
+        }
+
+        var direct = await embeddedProject.RunHeadless();
+        AssertThat(direct.ExitCode).IsEqual(0);
+        AssertThat(direct.Text).Contains("PAL_WORLD_MANIFEST_LOADED:");
+        AssertThat(direct.Text).Contains("scene=1; map=1;");
+        AssertThat(direct.Text).Contains("PAL_GAME_READY:Core ready");
+        AssertThat(direct.Text.Contains("ERROR:", StringComparison.Ordinal)).IsFalse();
     }
 
     [TestCase(Timeout = 30000)]

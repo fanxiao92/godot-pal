@@ -60,14 +60,6 @@ public static class ShellPackageAuditor
         "data_Pal.Game_windows_x86_64/GodotSharp.dll",
     ];
 
-    private static readonly string[] ForbiddenDirectorySegments = ["Assets", "Samples", "Editor"];
-    private static readonly string[] ForbiddenExtensions = [".mkf", ".slf", ".ogg", ".wav", ".ogv"];
-    private static readonly string[] ForbiddenExactFileNames = ["m.msg", "word.dat"];
-
-    private static readonly string[] EmbeddedForbiddenDirectorySegments = ["Samples", "Editor", ".stamps"];
-    private static readonly string[] EmbeddedForbiddenExtensions = [".mkf", ".slf", ".msg", ".avi", ".pat", ".wor"];
-    private static readonly string[] EmbeddedForbiddenExactFileNames = ["m.msg", "word.dat", ".gdignore", "cache-manifest.json", "golden-manifest.json", "closure-audit.json"];
-
     public static bool TryParseMode(string? value, out Win64PackageAuditMode mode)
     {
         if (string.Equals(value, "shell", StringComparison.OrdinalIgnoreCase))
@@ -197,91 +189,11 @@ public static class ShellPackageAuditor
         return buffer;
     }
 
-    public static string? MatchForbiddenPath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
+    public static string? MatchForbiddenPath(string path) =>
+        PackageAuditRules.MatchShellForbiddenPath(path);
 
-        string normalized = path.Replace('\\', '/');
-        if (normalized.StartsWith("res://", StringComparison.OrdinalIgnoreCase))
-            normalized = normalized["res://".Length..];
-
-        bool isDirectoryOnly = normalized.EndsWith('/');
-        string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0)
-            return null;
-
-        int dirSegmentLimit = isDirectoryOnly ? segments.Length : segments.Length - 1;
-        for (int i = 0; i < dirSegmentLimit; i++)
-        {
-            foreach (string forbiddenDir in ForbiddenDirectorySegments)
-            {
-                if (string.Equals(segments[i], forbiddenDir, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden directory '{forbiddenDir}/'";
-            }
-        }
-
-        if (!isDirectoryOnly)
-        {
-            string fileName = segments[^1];
-            foreach (string forbiddenExact in ForbiddenExactFileNames)
-            {
-                if (string.Equals(fileName, forbiddenExact, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden file '{forbiddenExact}'";
-            }
-
-            foreach (string forbiddenExt in ForbiddenExtensions)
-            {
-                if (fileName.EndsWith(forbiddenExt, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden extension '*{forbiddenExt}'";
-            }
-        }
-
-        return null;
-    }
-
-    public static string? MatchEmbeddedForbiddenPath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
-
-        string normalized = path.Replace('\\', '/');
-        if (normalized.StartsWith("res://", StringComparison.OrdinalIgnoreCase))
-            normalized = normalized["res://".Length..];
-
-        bool isDirectoryOnly = normalized.EndsWith('/');
-        string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0)
-            return null;
-
-        int dirSegmentLimit = isDirectoryOnly ? segments.Length : segments.Length - 1;
-        for (int i = 0; i < dirSegmentLimit; i++)
-        {
-            foreach (string forbiddenDir in EmbeddedForbiddenDirectorySegments)
-            {
-                if (string.Equals(segments[i], forbiddenDir, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden directory '{forbiddenDir}/'";
-            }
-        }
-
-        if (!isDirectoryOnly)
-        {
-            string fileName = segments[^1];
-            foreach (string forbiddenExact in EmbeddedForbiddenExactFileNames)
-            {
-                if (string.Equals(fileName, forbiddenExact, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden file '{forbiddenExact}'";
-            }
-
-            foreach (string forbiddenExt in EmbeddedForbiddenExtensions)
-            {
-                if (fileName.EndsWith(forbiddenExt, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden extension '*{forbiddenExt}'";
-            }
-        }
-
-        return null;
-    }
+    public static string? MatchEmbeddedForbiddenPath(string path) =>
+        PackageAuditRules.MatchEmbeddedForbiddenPath(path);
 
     public static ShellPackageAuditResult Audit(
         IReadOnlyList<string> exportRelativeFiles,
@@ -352,7 +264,7 @@ public static class ShellPackageAuditor
 
             if (mode == Win64PackageAuditMode.Embedded)
             {
-                ValidateEmbeddedCoreAssets(virtualAssetPaths, violations);
+                PackageAuditRules.ValidateEmbeddedCoreAssets(virtualAssetPaths, "Embedded Pal.Game.pck", "res://", violations);
             }
         }
         catch (InvalidDataException ex)
@@ -432,33 +344,6 @@ public static class ShellPackageAuditor
             ZipEntries: zipEntries,
             Violations: violations,
             Mode: mode);
-    }
-
-    private static void ValidateEmbeddedCoreAssets(
-        HashSet<string> virtualAssetPaths,
-        List<string> violations)
-    {
-        foreach (string requiredFile in ApkPackageAuditor.RequiredEmbeddedAssetFiles)
-        {
-            string expectedPath = "Assets/" + requiredFile;
-            string expectedRemapPath = expectedPath + ".remap";
-            if (!virtualAssetPaths.Contains(expectedPath) && !virtualAssetPaths.Contains(expectedRemapPath))
-            {
-                violations.Add($"Embedded Pal.Game.pck is missing required core modern asset: 'res://{expectedPath}'");
-            }
-        }
-
-        foreach (string requiredDir in ApkPackageAuditor.RequiredEmbeddedAssetDirectories)
-        {
-            string expectedPrefix = "Assets/" + requiredDir;
-            bool hasAny = virtualAssetPaths.Any(p =>
-                p.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)
-                && p.Length > expectedPrefix.Length);
-            if (!hasAny)
-            {
-                violations.Add($"Embedded Pal.Game.pck is missing required core modern asset domain files under: 'res://{expectedPrefix}'");
-            }
-        }
     }
 
     public static string FormatPckManifest(ShellPackageAuditResult result)

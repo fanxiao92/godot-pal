@@ -1,8 +1,5 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Pal.Build.Commands;
@@ -46,13 +43,6 @@ public static partial class AndroidPackager
     public const string EnvKeystorePassword = "PAL_ANDROID_KEYSTORE_PASSWORD";
 
     private static readonly DateTimeOffset VersionCodeEpochUtc = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
-    [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]", RegexOptions.CultureInvariant)]
-    private static partial Regex AnsiEscapeRegex();
-
-    [GeneratedRegex(@"^\s*(ERROR:|Unhandled exception)", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex ExportErrorRegex();
 
     [GeneratedRegex(@"^\[preset\.(\d+)\]\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex PresetHeaderRegex();
@@ -62,31 +52,6 @@ public static partial class AndroidPackager
 
     [GeneratedRegex(@"^name=""([^""]*)""\s*$", RegexOptions.CultureInvariant)]
     private static partial Regex PresetNameRegex();
-
-    private const string EphemeralSlnContent = """
-        Microsoft Visual Studio Solution File, Format Version 12.00
-        # Visual Studio Version 17
-        Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.Game", "Pal.Game.csproj", "{A9DDA4B9-98B1-438F-A942-1779F3663AA6}"
-        EndProject
-        Global
-        	GlobalSection(SolutionConfigurationPlatforms) = preSolution
-        		Debug|Any CPU = Debug|Any CPU
-        		ExportDebug|Any CPU = ExportDebug|Any CPU
-        		ExportRelease|Any CPU = ExportRelease|Any CPU
-        		Release|Any CPU = Release|Any CPU
-        	EndGlobalSection
-        	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.Debug|Any CPU.Build.0 = Debug|Any CPU
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.ExportDebug|Any CPU.ActiveCfg = ExportDebug|Any CPU
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.ExportDebug|Any CPU.Build.0 = ExportDebug|Any CPU
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.ExportRelease|Any CPU.ActiveCfg = ExportRelease|Any CPU
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.ExportRelease|Any CPU.Build.0 = ExportRelease|Any CPU
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.Release|Any CPU.ActiveCfg = Release|Any CPU
-        		{A9DDA4B9-98B1-438F-A942-1779F3663AA6}.Release|Any CPU.Build.0 = Release|Any CPU
-        	EndGlobalSection
-        EndGlobal
-        """;
 
     public static AndroidSigningMode ParseSigningMode(string? signing)
     {
@@ -224,6 +189,7 @@ public static partial class AndroidPackager
         // Step 1: Pre-flight Android toolchain verification (JDK 17, Android SDK 36, Godot 4.7.2.stable.mono Android templates).
         logger.LogInformation("Android package step 1/6: verifying Android toolchain via android-doctor");
         var pathRedactor = LogPathRedactor.CreateFromEnvironment(repoRoot);
+        Func<string, string> sanitize = text => SanitizeDiagnostics(text, pathRedactor, releaseSigning);
         var toolchainReport = await AndroidToolchain.EnsureReadyAsync(
             new AndroidToolchainProbeOptions(
                 JdkHome: options.JdkHome,
@@ -285,8 +251,13 @@ public static partial class AndroidPackager
                     logger.LogInformation("Android package step 2/6: running mandatory Release resource-loading compile lint");
                     await LintCommandModule.RunResourceLintAsync(repoRoot, "Release", cancellationToken, effectiveIo).ConfigureAwait(false);
                 }
+                else
+                {
+                    EmbeddedAssetsGuard.AssertExportPresetsClean(repoRoot, exportPresetsPath, "package android");
+                }
 
-                // Step 3: Snapshot export_presets.cfg, inject transient version/signing overrides, and unpack android_source.zip.
+                // Step 3: Snapshot export_presets.cfg, inject transient version overrides, and unpack android_source.zip.
+                // Release signing credentials are NEVER written into export_presets.cfg; they are passed exclusively via env vars.
                 logger.LogInformation(
                     "Android package step 3/6: preparing temporary Gradle build source and preset overrides (Version={Version}, VersionCode={VersionCode}, Signing={Signing}, EmbedAssets={EmbedAssets})",
                     resolvedVersion,
@@ -298,9 +269,8 @@ public static partial class AndroidPackager
                 var patchedPresetsBytes = PatchAndroidPresetOptionsBytes(
                     preOverrideExportPresetsBytes,
                     resolvedVersion,
-                    resolvedVersionCode,
-                    releaseSigning);
-                WriteBytesAtomically(exportPresetsPath, patchedPresetsBytes);
+                    resolvedVersionCode);
+                PackagingHelper.WriteBytesAtomically(exportPresetsPath, patchedPresetsBytes);
                 exportPresetsOverridden = true;
 
                 UnpackAndroidBuildTemplate(templatesDir, androidTempDir, androidBuildDir);
@@ -310,38 +280,40 @@ public static partial class AndroidPackager
                 logger.LogInformation("Android package step 4/6: running Godot headless import and building Pal.Extract (Release)");
                 var exportEnv = BuildAndroidExportEnv(isoEnv, jdkHome, androidSdkRoot, releaseSigning);
 
-                var importRes = await RunCaptureWithTimeoutAsync(
+                var importRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
                     godotExe,
                     ["--headless", "--path", gameProjectDir, "--editor", "--import"],
                     repoRoot,
                     options.TimeoutSeconds,
                     exportEnv,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    sanitize).ConfigureAwait(false);
                 if (importRes.ExitCode != 0)
                 {
                     throw new InvalidOperationException(
-                        $"Godot import failed (exit {importRes.ExitCode}):\n{SanitizeSecrets(importRes.StdOut, releaseSigning)}\n{SanitizeSecrets(importRes.StdErr, releaseSigning)}");
+                        $"Godot import failed (exit {importRes.ExitCode}):\n{sanitize(importRes.StdOut)}\n{sanitize(importRes.StdErr)}");
                 }
 
                 var buildTimeout = Math.Min(options.TimeoutSeconds, 300);
-                var extractBuildRes = await RunCaptureWithTimeoutAsync(
+                var extractBuildRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
                     "dotnet",
                     ["build", extractCsproj, "-c", "Release", "--disable-build-servers", "--nologo", "--verbosity", "quiet"],
                     repoRoot,
                     buildTimeout,
                     environmentOverrides: null,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    sanitize).ConfigureAwait(false);
                 if (extractBuildRes.ExitCode != 0)
                 {
                     throw new InvalidOperationException(
-                        $"dotnet build Pal.Extract.csproj (Release) failed (exit {extractBuildRes.ExitCode}):\n{extractBuildRes.StdOut}\n{extractBuildRes.StdErr}");
+                        $"dotnet build Pal.Extract.csproj (Release) failed (exit {extractBuildRes.ExitCode}):\n{sanitize(extractBuildRes.StdOut)}\n{sanitize(extractBuildRes.StdErr)}");
                 }
 
                 // Step 5: Export Android APK (--export-debug for debug signing, --export-release for release signing).
                 if (!File.Exists(ephemeralSlnPath))
                 {
                     Directory.CreateDirectory(gameProjectDir);
-                    File.WriteAllText(ephemeralSlnPath, EphemeralSlnContent + "\n", Utf8NoBom);
+                    File.WriteAllText(ephemeralSlnPath, PackagingHelper.EphemeralSlnContent + "\n", PackagingHelper.Utf8NoBom);
                     createdEphemeralSln = true;
                 }
 
@@ -351,21 +323,21 @@ public static partial class AndroidPackager
                     exportFlag,
                     apkFileName);
 
-                var exportRes = await RunCaptureWithTimeoutAsync(
+                var exportRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
                     godotExe,
                     ["--headless", "--path", gameProjectDir, exportFlag, AndroidPresetName, stagedApkPath],
                     repoRoot,
                     options.TimeoutSeconds,
                     exportEnv,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    sanitize).ConfigureAwait(false);
 
-                var exportCombined = SanitizeSecrets(
-                    AnsiEscapeRegex().Replace(exportRes.StdOut + "\n" + exportRes.StdErr, string.Empty),
-                    releaseSigning);
-                if (exportRes.ExitCode != 0 || ExportErrorRegex().IsMatch(exportCombined))
+                var exportRawCombined = exportRes.StdOut + "\n" + exportRes.StdErr;
+                if (exportRes.ExitCode != 0 || PackagingHelper.HasFatalExportErrors(exportRawCombined))
                 {
+                    var sanitizedCombined = sanitize(PackagingHelper.StripAnsiEscapes(exportRawCombined));
                     throw new InvalidOperationException(
-                        $"Godot headless Android export failed (exit {exportRes.ExitCode}):\n{exportCombined}");
+                        $"Godot headless Android export failed (exit {exportRes.ExitCode}):\n{sanitizedCombined}");
                 }
 
                 if (!File.Exists(stagedApkPath))
@@ -376,15 +348,18 @@ public static partial class AndroidPackager
             }
             finally
             {
+                var restoreErrors = new List<Exception>();
+
                 if (exportPresetsOverridden && preOverrideExportPresetsBytes is not null)
                 {
                     try
                     {
-                        WriteBytesAtomically(exportPresetsPath, preOverrideExportPresetsBytes);
+                        PackagingHelper.WriteBytesAtomically(exportPresetsPath, preOverrideExportPresetsBytes);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         logger.LogWarning(ex, "Failed to restore pre-override src/Pal.Game/export_presets.cfg.");
+                        restoreErrors.Add(new IOException("Failed to restore pre-override src/Pal.Game/export_presets.cfg.", ex));
                     }
                 }
 
@@ -400,12 +375,24 @@ public static partial class AndroidPackager
                     }
                 }
 
-                embeddedGuard?.Dispose();
+                try
+                {
+                    embeddedGuard?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    restoreErrors.Add(ex);
+                }
 
                 if (createdEphemeralSln && File.Exists(ephemeralSlnPath))
                 {
                     try { File.Delete(ephemeralSlnPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     createdEphemeralSln = false;
+                }
+
+                if (restoreErrors.Count > 0)
+                {
+                    throw new AggregateException("AndroidPackager failed to cleanly restore workspace state.", restoreErrors);
                 }
             }
 
@@ -418,7 +405,7 @@ public static partial class AndroidPackager
             }
 
             var auditMode = options.EmbedAssets ? "embedded" : "shell";
-            var auditRes = await RunCaptureWithTimeoutAsync(
+            var auditRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
                 "dotnet",
                 [
                     "exec", extractDll,
@@ -430,7 +417,8 @@ public static partial class AndroidPackager
                 repoRoot,
                 timeoutSeconds: 120,
                 environmentOverrides: null,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                sanitize).ConfigureAwait(false);
 
             if (!string.IsNullOrWhiteSpace(auditRes.StdOut))
             {
@@ -441,7 +429,7 @@ public static partial class AndroidPackager
             {
                 var auditLabel = options.EmbedAssets ? "Embedded APK integrity audit" : "Zero-copyright shell APK audit";
                 throw new InvalidOperationException(
-                    $"{auditLabel} failed (exit {auditRes.ExitCode}):\n{auditRes.StdErr}");
+                    $"{auditLabel} failed (exit {auditRes.ExitCode}):\n{sanitize(auditRes.StdErr)}");
             }
 
             Directory.CreateDirectory(resolvedOutDir);
@@ -452,8 +440,8 @@ public static partial class AndroidPackager
             File.Copy(stagedApkPath, finalApkPath, overwrite: true);
             File.Copy(stagedManifestPath, finalManifestPath, overwrite: true);
 
-            var apkSha256 = await ComputeSha256LowerHexAsync(finalApkPath, cancellationToken).ConfigureAwait(false);
-            File.WriteAllText(finalShaPath, $"{apkSha256}  {apkFileName}\n", Utf8NoBom);
+            var apkSha256 = await PackagingHelper.ComputeSha256LowerHexAsync(finalApkPath, cancellationToken).ConfigureAwait(false);
+            File.WriteAllText(finalShaPath, $"{apkSha256}  {apkFileName}\n", PackagingHelper.Utf8NoBom);
             effectiveIo.StdOut.WriteLine($"SHA256 ({apkFileName}): {apkSha256}");
 
             if (options.EmbedAssets)
@@ -484,10 +472,9 @@ public static partial class AndroidPackager
     internal static byte[] PatchAndroidPresetOptionsBytes(
         byte[] originalBytes,
         string versionName,
-        int versionCode,
-        AndroidReleaseSigningConfig? releaseSigning)
+        int versionCode)
     {
-        var text = Utf8NoBom.GetString(originalBytes);
+        var text = PackagingHelper.Utf8NoBom.GetString(originalBytes);
         var lineEnding = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal);
         var lines = normalized.Split('\n').ToList();
@@ -560,13 +547,6 @@ public static partial class AndroidPackager
             ["version/name"] = $"\"{EscapeGodotConfigString(versionName)}\"",
         };
 
-        if (releaseSigning is not null)
-        {
-            updates["keystore/release"] = $"\"{EscapeGodotConfigString(releaseSigning.KeystorePath.Replace('\\', '/'))}\"";
-            updates["keystore/release_user"] = $"\"{EscapeGodotConfigString(releaseSigning.KeystoreUser)}\"";
-            updates["keystore/release_password"] = $"\"{EscapeGodotConfigString(releaseSigning.KeystorePassword)}\"";
-        }
-
         var applied = new HashSet<string>(StringComparer.Ordinal);
         for (var i = optionsStart; i < optionsEnd; i++)
         {
@@ -598,7 +578,7 @@ public static partial class AndroidPackager
             }
         }
 
-        return Utf8NoBom.GetBytes(string.Join(lineEnding, lines));
+        return PackagingHelper.Utf8NoBom.GetBytes(string.Join(lineEnding, lines));
     }
 
     private static string EscapeGodotConfigString(string value) =>
@@ -635,7 +615,7 @@ public static partial class AndroidPackager
         }
     }
 
-    private static Dictionary<string, string?> BuildAndroidExportEnv(
+    public static Dictionary<string, string?> BuildAndroidExportEnv(
         IReadOnlyDictionary<string, string> isoEnv,
         string jdkHome,
         string androidSdkRoot,
@@ -646,6 +626,12 @@ public static partial class AndroidPackager
         {
             env[k] = v;
         }
+
+        var jdkBinDir = Path.Combine(jdkHome, "bin");
+        var existingPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        env["PATH"] = string.IsNullOrWhiteSpace(existingPath)
+            ? jdkBinDir
+            : jdkBinDir + Path.PathSeparator + existingPath;
 
         env["JAVA_HOME"] = jdkHome;
         env["ANDROID_HOME"] = androidSdkRoot;
@@ -664,127 +650,35 @@ public static partial class AndroidPackager
         return env;
     }
 
-    private static string SanitizeSecrets(string text, AndroidReleaseSigningConfig? releaseSigning)
+    public static string SanitizeDiagnostics(
+        string text,
+        LogPathRedactor pathRedactor,
+        AndroidReleaseSigningConfig? releaseSigning)
     {
-        if (string.IsNullOrEmpty(text) || releaseSigning is null || string.IsNullOrEmpty(releaseSigning.KeystorePassword))
+        if (string.IsNullOrEmpty(text))
         {
             return text;
         }
 
-        return text.Replace(releaseSigning.KeystorePassword, "<redacted>", StringComparison.Ordinal);
-    }
-
-    private static void WriteBytesAtomically(string targetPath, byte[] bytes)
-    {
-        var dir = Path.GetDirectoryName(targetPath) ?? ".";
-        var tmpPath = Path.Combine(dir, $".{Path.GetFileName(targetPath)}.tmp.{Guid.NewGuid():N}");
-        try
+        var sanitized = text;
+        if (releaseSigning is not null)
         {
-            File.WriteAllBytes(tmpPath, bytes);
-            File.Move(tmpPath, targetPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmpPath))
+            if (!string.IsNullOrEmpty(releaseSigning.KeystorePassword))
             {
-                try { File.Delete(tmpPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                sanitized = sanitized.Replace(releaseSigning.KeystorePassword, "<redacted>", StringComparison.Ordinal);
             }
-        }
-    }
 
-    private static async Task<string> ComputeSha256LowerHexAsync(string filePath, CancellationToken cancellationToken)
-    {
-        await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
-        return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    private static async Task<CapturedProcessResult> RunCaptureWithTimeoutAsync(
-        string executable,
-        IEnumerable<string> arguments,
-        string workingDirectory,
-        int timeoutSeconds,
-        IReadOnlyDictionary<string, string?>? environmentOverrides,
-        CancellationToken cancellationToken)
-    {
-        var resolved = ProcessRunner.ResolveExecutableOnPath(executable);
-        var psi = new ProcessStartInfo
-        {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Utf8NoBom,
-            StandardErrorEncoding = Utf8NoBom,
-        };
-
-        var ext = Path.GetExtension(resolved);
-        if (OperatingSystem.IsWindows() &&
-            (string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase)))
-        {
-            psi.FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/s");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(resolved);
-            foreach (var arg in arguments)
+            if (!string.IsNullOrEmpty(releaseSigning.KeystorePath))
             {
-                psi.ArgumentList.Add(arg);
-            }
-        }
-        else
-        {
-            psi.FileName = resolved;
-            foreach (var arg in arguments)
-            {
-                psi.ArgumentList.Add(arg);
-            }
-        }
-
-        if (environmentOverrides is not null)
-        {
-            foreach (var (key, value) in environmentOverrides)
-            {
-                if (value is null)
+                sanitized = sanitized.Replace(releaseSigning.KeystorePath, "<redacted-keystore>", StringComparison.OrdinalIgnoreCase);
+                var forwardSlashPath = releaseSigning.KeystorePath.Replace('\\', '/');
+                if (!string.Equals(forwardSlashPath, releaseSigning.KeystorePath, StringComparison.Ordinal))
                 {
-                    psi.Environment.Remove(key);
-                }
-                else
-                {
-                    psi.Environment[key] = value;
+                    sanitized = sanitized.Replace(forwardSlashPath, "<redacted-keystore>", StringComparison.OrdinalIgnoreCase);
                 }
             }
         }
 
-        using var process = new Process { StartInfo = psi };
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start process '{Path.GetFileName(executable)}'.");
-        }
-
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-
-        try
-        {
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            try { process.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-            try { process.WaitForExit(5000); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-            var partialOut = stdoutTask.Wait(2000) ? stdoutTask.Result : "<stdout unavailable>";
-            var partialErr = stderrTask.Wait(2000) ? stderrTask.Result : "<stderr unavailable>";
-            throw new TimeoutException(
-                $"Process '{Path.GetFileName(executable)}' timed out after {timeoutSeconds} seconds (process tree killed).\nPartial stdout:\n{partialOut}\nPartial stderr:\n{partialErr}");
-        }
-
-        var stdout = await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-        return new CapturedProcessResult(process.ExitCode, stdout, stderr);
+        return pathRedactor.RedactText(sanitized);
     }
 }

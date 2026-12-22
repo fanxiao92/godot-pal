@@ -16,8 +16,6 @@ namespace Pal.Build.Packaging;
 /// </summary>
 public sealed partial class EmbeddedAssetsGuard : IDisposable
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static readonly string[] AllowedDomainSubdirs =
     [
         "Dialogue",
@@ -147,7 +145,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
 
             var copiedCount = CopyAllowedDomains(stagingDir, stagedAssetsDir);
 
-            WriteBytesAtomically(exportPresetsPath, patchedBytes);
+            PackagingHelper.WriteBytesAtomically(exportPresetsPath, patchedBytes);
             guard._exportPresetsPatched = true;
 
             return new EmbeddedAssetsGuard(
@@ -182,7 +180,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
         {
             try
             {
-                WriteBytesAtomically(_exportPresetsPath, _originalExportPresetsBytes);
+                PackagingHelper.WriteBytesAtomically(_exportPresetsPath, _originalExportPresetsBytes);
                 _exportPresetsPatched = false;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -210,7 +208,10 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
         }
     }
 
-    private static void AssertExportPresetsClean(string repoRoot, string exportPresetsPath)
+    internal static void AssertExportPresetsClean(
+        string repoRoot,
+        string exportPresetsPath,
+        string operationLabel = "--embed-assets")
     {
         if (!File.Exists(exportPresetsPath))
         {
@@ -234,7 +235,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
         if (!string.IsNullOrWhiteSpace(gitRes.StdOut))
         {
             throw new InvalidOperationException(
-                "Refusing to run --embed-assets: src/Pal.Game/export_presets.cfg has uncommitted changes. Commit, stash, or revert local changes to export_presets.cfg first.");
+                $"Refusing to run {operationLabel}: src/Pal.Game/export_presets.cfg has uncommitted changes. Commit, stash, or revert local changes to export_presets.cfg first.");
         }
     }
 
@@ -248,8 +249,8 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardOutputEncoding = Utf8NoBom,
-            StandardErrorEncoding = Utf8NoBom,
+            StandardOutputEncoding = PackagingHelper.Utf8NoBom,
+            StandardErrorEncoding = PackagingHelper.Utf8NoBom,
         };
         psi.ArgumentList.Add("status");
         psi.ArgumentList.Add("--porcelain");
@@ -343,7 +344,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
 
     internal static byte[] PatchExportPresetsBytes(byte[] originalBytes, string targetPresetName)
     {
-        var text = Utf8NoBom.GetString(originalBytes);
+        var text = PackagingHelper.Utf8NoBom.GetString(originalBytes);
         var lineEnding = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal);
         var lines = normalized.Split('\n');
@@ -443,7 +444,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
 
         lines[targetExcludeLineIndex] = $"exclude_filter=\"{string.Join(", ", filtered)}\"";
         var patchedText = string.Join(lineEnding, lines);
-        return Utf8NoBom.GetBytes(patchedText);
+        return PackagingHelper.Utf8NoBom.GetBytes(patchedText);
     }
 
     private static bool IsAssetsExcludeToken(string token)
@@ -452,23 +453,5 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
         return string.Equals(norm, "Assets/*", StringComparison.OrdinalIgnoreCase)
             || string.Equals(norm, "Assets/**", StringComparison.OrdinalIgnoreCase)
             || string.Equals(norm, "Assets", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void WriteBytesAtomically(string targetPath, byte[] bytes)
-    {
-        var dir = Path.GetDirectoryName(targetPath) ?? ".";
-        var tmpPath = Path.Combine(dir, $".{Path.GetFileName(targetPath)}.tmp.{Guid.NewGuid():N}");
-        try
-        {
-            File.WriteAllBytes(tmpPath, bytes);
-            File.Move(tmpPath, targetPath, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(tmpPath))
-            {
-                try { File.Delete(tmpPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
-        }
     }
 }

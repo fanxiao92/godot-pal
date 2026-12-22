@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Pal.Build.Assets;
+using Pal.Build.Packaging;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -778,6 +779,34 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         Assert.Equal("error", doc.RootElement.GetProperty("status").GetString());
     }
 
+    [Fact]
+    public void PackagingHelper_HasFatalExportErrors_IgnoresKnownBenignShutdownAdbNoiseOnly()
+    {
+        const string benignOnly =
+            "Godot Engine v4.7.2.stable.mono\n" +
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
+        Assert.False(PackagingHelper.HasFatalExportErrors(benignOnly));
+
+        const string benignWithAnsi =
+            "\x1B[31mERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\x1B[0m\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
+        Assert.False(PackagingHelper.HasFatalExportErrors(benignWithAnsi));
+
+        const string benignPlusRealError =
+            benignOnly +
+            "ERROR: Failed to export project template.\n";
+        Assert.True(PackagingHelper.HasFatalExportErrors(benignPlusRealError));
+
+        const string otherEditorSettingError =
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/other_setting\".\n";
+        Assert.True(PackagingHelper.HasFatalExportErrors(otherEditorSettingError));
+
+        const string unhandledException =
+            "Unhandled exception. System.InvalidOperationException: boom\n";
+        Assert.True(PackagingHelper.HasFatalExportErrors(unhandledException));
+    }
+
     private static string WriteExportPresetsAndCommitGit(FakeRepoFixture fixture)
     {
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
@@ -978,7 +1007,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             var exePath = Path.Combine(godotDir, "godot-mono");
             var content = string.Join("\n", new[]
             {
-                "#!/usr/bin/env sh",
+                "#!/bin/sh",
                 "printf 'godot %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"",
                 "if [ \"$1\" = \"--version\" ]; then",
                 $"  printf '%s\\n' '{PinnedVersion}'",
@@ -1026,12 +1055,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
                 "fi",
                 "exit 0",
             }) + "\n";
-            FakeRepoFixture.WriteFile(exePath, content);
-            File.SetUnixFileMode(
-                exePath,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            FakeRepoFixture.WriteUnixShellScript(exePath, content);
             return exePath;
         }
     }
@@ -1076,7 +1100,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
 
         var unixContent = string.Join("\n", new[]
         {
-            "#!/usr/bin/env sh",
+            "#!/bin/sh",
             "printf 'dotnet %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"",
             "if [ \"$1\" = \"build\" ]; then",
             "  case \"$*\" in",

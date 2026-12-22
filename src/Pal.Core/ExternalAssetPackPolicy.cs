@@ -271,10 +271,12 @@ public static class ExternalAssetPackPolicy
     }
 
     /// <summary>Builds an optional overlay mount plan for builds whose core modern assets are
-    /// natively embedded in the main pack. A missing or empty directory yields an empty plan instead
-    /// of failing; any canonical external packs present are ordered deterministically
-    /// (<c>pal-assets.pck</c>, <c>pal-audio.pck</c>, then ascending <c>pal-patch-*.pck</c>) with
-    /// <c>Required = false</c> so they can selectively override embedded assets.</summary>
+    /// natively embedded in the main pack. A missing default discovery directory yields an empty
+    /// plan instead of failing, while explicit CLI/env overrides pointing to a missing directory
+    /// fail closed without falling back. Any canonical external packs present are ordered
+    /// deterministically (<c>pal-assets.pck</c>, <c>pal-audio.pck</c>, then ascending
+    /// <c>pal-patch-*.pck</c>) with <c>Required = false</c> so they can selectively override
+    /// embedded assets.</summary>
     public static ExternalAssetPackPlan BuildOverlayMountPlan(
         ExternalAssetPackLocation location,
         bool locationExists,
@@ -284,7 +286,19 @@ public static class ExternalAssetPackPolicy
         ArgumentNullException.ThrowIfNull(topLevelFileNames);
 
         if (!locationExists)
-            return new ExternalAssetPackPlan(location, []);
+        {
+            if (location.Source is ExternalAssetPackSource.ExecutableDirectory
+                or ExternalAssetPackSource.WorktreeLocalDirectory
+                or ExternalAssetPackSource.AndroidExternalPacksDirectory)
+            {
+                return new ExternalAssetPackPlan(location, []);
+            }
+
+            string sourceLabel = DescribeSource(location.Source);
+            throw new InvalidDataException(
+                $"External asset pack overlay directory from {sourceLabel} does not exist: '{location.LocationPath}'. " +
+                "Explicit override is fail-closed and will not fall back.");
+        }
 
         var fileNames = topLevelFileNames
             .Where(name => !string.IsNullOrWhiteSpace(name))

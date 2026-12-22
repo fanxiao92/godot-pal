@@ -41,18 +41,14 @@ public sealed class AndroidDoctorTests
             var redirect = writeToStdOut ? string.Empty : " >&2";
             var javaSh = string.Join(
                 "\n",
-                "#!/usr/bin/env sh",
+                "#!/bin/sh",
                 $"printf '%s\\n' '{versionLine}'{redirect}",
                 $"exit {javaExitCode}") + "\n";
-            var javaPath = Path.Combine(binDir, "java");
-            FakeRepoFixture.WriteFile(javaPath, javaSh);
-            MakeUnixExecutable(javaPath);
+            FakeRepoFixture.WriteUnixShellScript(Path.Combine(binDir, "java"), javaSh);
 
             if (includeJavac)
             {
-                var javacPath = Path.Combine(binDir, "javac");
-                FakeRepoFixture.WriteFile(javacPath, "#!/usr/bin/env sh\nexit 0\n");
-                MakeUnixExecutable(javacPath);
+                FakeRepoFixture.WriteUnixShellScript(Path.Combine(binDir, "javac"), "#!/bin/sh\nexit 0\n");
             }
         }
 
@@ -87,9 +83,7 @@ public sealed class AndroidDoctorTests
             {
                 foreach (var tool in new[] { "aapt2", "zipalign", "apksigner" })
                 {
-                    var toolPath = Path.Combine(btDir, tool);
-                    FakeRepoFixture.WriteFile(toolPath, "#!/usr/bin/env sh\nexit 0\n");
-                    MakeUnixExecutable(toolPath);
+                    FakeRepoFixture.WriteUnixShellScript(Path.Combine(btDir, tool), "#!/bin/sh\nexit 0\n");
                 }
             }
         }
@@ -104,9 +98,7 @@ public sealed class AndroidDoctorTests
             }
             else
             {
-                var adbPath = Path.Combine(ptDir, "adb");
-                FakeRepoFixture.WriteFile(adbPath, "#!/usr/bin/env sh\nexit 0\n");
-                MakeUnixExecutable(adbPath);
+                FakeRepoFixture.WriteUnixShellScript(Path.Combine(ptDir, "adb"), "#!/bin/sh\nexit 0\n");
             }
         }
 
@@ -200,18 +192,6 @@ public sealed class AndroidDoctorTests
         if (!string.IsNullOrWhiteSpace(userProfile))
         {
             Assert.DoesNotContain(userProfile, text, StringComparison.OrdinalIgnoreCase);
-        }
-    }
-
-    private static void MakeUnixExecutable(string path)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(
-                path,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         }
     }
 
