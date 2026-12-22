@@ -59,17 +59,26 @@ public class DesktopSettingsAndAudioMenuTests
             AssertThat(FileAccess.FileExists(path + ".tmp")).IsFalse();
             AssertThat(FileAccess.FileExists(path + ".bak")).IsFalse();
 
-            // Verify exact JSON field names on disk
+            // Verify exact three-section JSON field names on disk
             string rawJson = FileAccess.GetFileAsString(path);
             using (JsonDocument doc = JsonDocument.Parse(rawJson))
             {
                 JsonElement root = doc.RootElement;
-                AssertThat(root.GetProperty("masterVolume").GetDouble()).IsEqualApprox(0.7, 0.001);
-                AssertThat(root.GetProperty("bgmVolume").GetDouble()).IsEqualApprox(0.5, 0.001);
-                AssertThat(root.GetProperty("sfxVolume").GetDouble()).IsEqualApprox(0.4, 0.001);
-                AssertThat(root.GetProperty("musicMuted").GetBoolean()).IsTrue();
-                AssertThat(root.GetProperty("soundMuted").GetBoolean()).IsFalse();
-                AssertThat(root.GetProperty("fullscreen").GetBoolean()).IsTrue();
+                JsonElement common = root.GetProperty("common");
+                AssertThat(common.GetProperty("masterVolume").GetDouble()).IsEqualApprox(0.7, 0.001);
+                AssertThat(common.GetProperty("bgmVolume").GetDouble()).IsEqualApprox(0.5, 0.001);
+                AssertThat(common.GetProperty("sfxVolume").GetDouble()).IsEqualApprox(0.4, 0.001);
+                AssertThat(common.GetProperty("musicMuted").GetBoolean()).IsTrue();
+                AssertThat(common.GetProperty("soundMuted").GetBoolean()).IsFalse();
+
+                JsonElement pc = root.GetProperty("pc");
+                AssertThat(pc.GetProperty("fullscreen").GetBoolean()).IsTrue();
+
+                JsonElement mobile = root.GetProperty("mobile");
+                AssertThat(mobile.GetProperty("touchHudVisibility").GetString()).IsEqual("auto");
+                AssertThat(mobile.GetProperty("touchHudOpacity").GetInt32()).IsEqual(80);
+                AssertThat(mobile.GetProperty("hapticsEnabled").GetBoolean()).IsTrue();
+                AssertThat(mobile.GetProperty("scaleMode").GetString()).IsEqual("fractional");
             }
 
             // Round-trip load matches written values
