@@ -21,6 +21,75 @@ public sealed record LedgerCheckPhaseEvent(
     double ElapsedMs,
     string? Detail = null);
 
+public interface ICapabilityLedgerExporter
+{
+    Task ExportCapabilityLedgerAsync(
+        string repositoryRoot,
+        string outputPath,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default);
+
+    Task ExportAssetConsumptionLedgerAsync(
+        string repositoryRoot,
+        string outputPath,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed class DotnetPalExtractLedgerExporter : ICapabilityLedgerExporter
+{
+    public static DotnetPalExtractLedgerExporter Instance { get; } = new();
+
+    public async Task ExportCapabilityLedgerAsync(
+        string repositoryRoot,
+        string outputPath,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+    {
+        var extractProj = ResolveExtractProjectPath(repositoryRoot);
+        var exitCode = await ProcessRunner.RunStreamingAsync(
+            "dotnet",
+            ["run", "--project", extractProj, "--configuration", "Debug", "--", "export-capability-ledger", "--output", outputPath, "--repo-root", repositoryRoot],
+            repositoryRoot,
+            cancellationToken,
+            logger: logger).ConfigureAwait(false);
+        if (exitCode != 0)
+        {
+            throw new InvalidOperationException($"Pal.Extract export-capability-ledger failed (exit {exitCode}).");
+        }
+    }
+
+    public async Task ExportAssetConsumptionLedgerAsync(
+        string repositoryRoot,
+        string outputPath,
+        ILogger? logger = null,
+        CancellationToken cancellationToken = default)
+    {
+        var extractProj = ResolveExtractProjectPath(repositoryRoot);
+        var exitCode = await ProcessRunner.RunStreamingAsync(
+            "dotnet",
+            ["run", "--project", extractProj, "--configuration", "Debug", "--", "export-asset-consumption-ledger", "--output", outputPath, "--repo-root", repositoryRoot],
+            repositoryRoot,
+            cancellationToken,
+            logger: logger).ConfigureAwait(false);
+        if (exitCode != 0)
+        {
+            throw new InvalidOperationException($"Pal.Extract export-asset-consumption-ledger failed (exit {exitCode}).");
+        }
+    }
+
+    private static string ResolveExtractProjectPath(string repositoryRoot)
+    {
+        var extractProj = Path.Combine(repositoryRoot, "tools", "Pal.Extract", "Pal.Extract.csproj");
+        if (!File.Exists(extractProj))
+        {
+            throw new FileNotFoundException($"Missing Pal.Extract project: {extractProj}", extractProj);
+        }
+
+        return extractProj;
+    }
+}
+
 public static class CapabilityLedgerChecker
 {
     public const string DefaultCapabilityLedgerRel = "docs/generated/capabilities-ledger.md";
@@ -44,15 +113,12 @@ public static class CapabilityLedgerChecker
         CancellationToken cancellationToken = default,
         ILogger? logger = null,
         LogPathRedactor? pathRedactor = null,
-        Action<LedgerCheckPhaseEvent>? onPhase = null)
+        Action<LedgerCheckPhaseEvent>? onPhase = null,
+        ICapabilityLedgerExporter? exporter = null)
     {
         var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repositoryRoot);
-        var extractProj = Path.Combine(root, "tools", "Pal.Extract", "Pal.Extract.csproj");
-        if (!File.Exists(extractProj))
-        {
-            throw new FileNotFoundException($"Missing Pal.Extract project: {extractProj}", extractProj);
-        }
+        var effectiveExporter = exporter ?? DotnetPalExtractLedgerExporter.Instance;
 
         var hasCustomLedgerPath = !string.IsNullOrWhiteSpace(ledgerPath);
         var targetLedgerPath = hasCustomLedgerPath
@@ -72,16 +138,7 @@ public static class CapabilityLedgerChecker
             try
             {
                 writer.WriteLine("==> Generating capability ledger from code truth (Pal.Extract)");
-                var capExit = await ProcessRunner.RunStreamingAsync(
-                    "dotnet",
-                    ["run", "--project", extractProj, "--configuration", "Debug", "--", "export-capability-ledger", "--output", tempOut, "--repo-root", root],
-                    root,
-                    cancellationToken,
-                    logger: logger).ConfigureAwait(false);
-                if (capExit != 0)
-                {
-                    throw new InvalidOperationException($"Pal.Extract export-capability-ledger failed (exit {capExit}).");
-                }
+                await effectiveExporter.ExportCapabilityLedgerAsync(root, tempOut, logger, cancellationToken).ConfigureAwait(false);
 
                 if (!File.Exists(tempOut))
                 {
@@ -103,16 +160,7 @@ public static class CapabilityLedgerChecker
             try
             {
                 writer.WriteLine("==> Verifying Layer B asset consumption registry & ledger (Pal.Extract)");
-                var assetExit = await ProcessRunner.RunStreamingAsync(
-                    "dotnet",
-                    ["run", "--project", extractProj, "--configuration", "Debug", "--", "export-asset-consumption-ledger", "--output", tempAssetOut, "--repo-root", root],
-                    root,
-                    cancellationToken,
-                    logger: logger).ConfigureAwait(false);
-                if (assetExit != 0)
-                {
-                    throw new InvalidOperationException($"Pal.Extract export-asset-consumption-ledger failed (exit {assetExit}).");
-                }
+                await effectiveExporter.ExportAssetConsumptionLedgerAsync(root, tempAssetOut, logger, cancellationToken).ConfigureAwait(false);
 
                 if (!File.Exists(tempAssetOut))
                 {
