@@ -9,6 +9,7 @@ using Pal.Core.Cutscene;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
@@ -29,12 +30,10 @@ public partial class Main
     private PalTitleMenuController? worldTitleMenu;
     private PalTitleMenuOverlay? worldTitleMenuOverlay;
     private bool worldTitleMenuEnabled;
-    private MenuFrameInputLatch pendingTitleInput;
     private uint worldTitleLastTickMs;
 
     private Guid worldRngTransitionId;
     private uint worldRngLastTickMs;
-    private bool pendingWorldRngSkip;
     private int worldLastClearScreenCount;
 
     private bool IsWorldRngPlaying =>
@@ -42,7 +41,6 @@ public partial class Main
 
     private TriggerEndingRequest? worldEndingRequest;
     private uint worldEndingLastTickMs;
-    private bool pendingWorldEndingAnyKey;
 
     /// <summary>Active Route C cutscene player in canonical world mode.</summary>
     public PalCutscenePlayer? WorldCutscenePlayer => worldCutscenePlayer;
@@ -162,13 +160,11 @@ public partial class Main
         worldTitleMenuEnabled = selected.TitleMenu;
         worldLastClearScreenCount = world.ScreenClearRevision;
         worldRngTransitionId = Guid.Empty;
-        pendingWorldRngSkip = false;
         worldEndingRequest = null;
-        pendingWorldEndingAnyKey = false;
         WorldEndingCompleted = false;
         WorldEndingCompletedCount = 0;
         WorldEndingStopped = false;
-        pendingTitleInput.Clear();
+        logicalInput.ClearEdges();
 
         if (selected.TitleMenu)
         {
@@ -231,52 +227,6 @@ public partial class Main
             unchecked((uint)Time.GetTicksMsec()));
     }
 
-    private bool HandleWorldCutsceneOrTitleInput(InputEventKey key)
-    {
-        if (WorldEndingStopped)
-        {
-            if (key.Pressed) GetViewport().SetInputAsHandled();
-            return true;
-        }
-
-        if (worldEndingRequest is not null)
-        {
-            if (key.Pressed)
-            {
-                if (!key.Echo) pendingWorldEndingAnyKey = true;
-                GetViewport().SetInputAsHandled();
-            }
-            return true;
-        }
-
-        if (worldTitleMenu is { Phase: not TitleMenuPhase.Playing })
-        {
-            if (key.Pressed && !key.Echo)
-            {
-                if (key.Keycode is Key.Up or Key.W or Key.Left or Key.A)
-                    pendingTitleInput.Record(ExplorationMenuKey.Up);
-                else if (key.Keycode is Key.Down or Key.S or Key.Right or Key.D)
-                    pendingTitleInput.Record(ExplorationMenuKey.Down);
-                else if (IsConfirmKey(key))
-                    pendingTitleInput.Record(ExplorationMenuKey.Confirm);
-                else if (IsCancelKey(key))
-                    pendingTitleInput.Record(ExplorationMenuKey.Cancel);
-            }
-            if (key.Pressed) GetViewport().SetInputAsHandled();
-            return true;
-        }
-
-        if (IsWorldRngPlaying)
-        {
-            if (key.Pressed && !key.Echo && (IsConfirmKey(key) || IsCancelKey(key)))
-                pendingWorldRngSkip = true;
-            if (key.Pressed) GetViewport().SetInputAsHandled();
-            return true;
-        }
-
-        return false;
-    }
-
     private bool ProcessWorldTitleMenuIfActive()
     {
         if (worldTitleMenu is not { Phase: not TitleMenuPhase.Playing } title)
@@ -286,12 +236,12 @@ public partial class Main
         int deltaMs = Math.Max(0, unchecked((int)(now - worldTitleLastTickMs)));
         worldTitleLastTickMs = now;
 
-        if (pendingTitleInput.ConsumeNext() is { } key)
+        if (logicalInput.ConsumeMenuAction() is { } key)
         {
             switch (key)
             {
-                case ExplorationMenuKey.Up: title.PressUp(); break;
-                case ExplorationMenuKey.Down: title.PressDown(); break;
+                case ExplorationMenuKey.Up or ExplorationMenuKey.Left: title.PressUp(); break;
+                case ExplorationMenuKey.Down or ExplorationMenuKey.Right: title.PressDown(); break;
                 case ExplorationMenuKey.Confirm: title.PressConfirm(); break;
                 case ExplorationMenuKey.Cancel: title.PressCancel(); break;
             }
@@ -445,7 +395,6 @@ public partial class Main
         worldWaveActive = false;
         worldWaveLastTickMs = 0;
         worldRngTransitionId = Guid.Empty;
-        pendingWorldRngSkip = false;
         worldLastClearScreenCount = world.ScreenClearRevision;
         worldCutscenePlayer?.Reset();
         worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world, ActiveLoggerFactory);
@@ -462,15 +411,10 @@ public partial class Main
         WorldRenderPlan = initialPlan;
         WorldLoadFailureTerminal = false;
         WorldLoadFailure = null;
-        pendingDismissWorldLoadFailure = false;
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
         WorldConfirmSelectionIsYes = false;
-        pendingWorldConfirmDecision = null;
-        pendingWorldAnyKey = false;
-        pendingTitleInput.Clear();
-        pendingWorldEndingAnyKey = false;
-        pendingMenuInput.Clear();
+        logicalInput.ReleaseAll();
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
         WorldLostReloadDiagnostics = 0;
@@ -495,7 +439,7 @@ public partial class Main
         {
             worldRngTransitionId = transition.Id;
             worldRngLastTickMs = now;
-            pendingWorldRngSkip = false;
+            logicalInput.ClearEdges();
             ClearHeldExplorationDirections();
             bool running = worldCutscenePlayer.StartRngPlayback(rngSpec, world.CutsceneCanvas, world.NeedToFadeIn,
                 world.NeedToFadeIn ? LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette) : null);
@@ -514,9 +458,10 @@ public partial class Main
             return true;
         }
 
-        if (pendingWorldRngSkip)
+        bool skipRng = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
+        logicalInput.ClearEdges();
+        if (skipRng)
         {
-            pendingWorldRngSkip = false;
             worldCutscenePlayer.StopRngPlayback();
             SyncWorldPaletteColorsFromLut();
             worldRngTransitionId = Guid.Empty;
@@ -572,7 +517,7 @@ public partial class Main
         var session = new EndingSequenceSession(rngId);
         worldEndingRequest = new TriggerEndingRequest(Guid.NewGuid(), new TriggerPosition("host", "0x00A0", 0), session);
         worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
-        pendingWorldEndingAnyKey = false;
+        logicalInput.ClearEdges();
         ClearHeldExplorationDirections();
         worldCutscenePlayer.StartEnding(
             session,
@@ -656,7 +601,10 @@ public partial class Main
     private bool ProcessWorldEndingIfActive()
     {
         if (WorldEndingStopped)
+        {
+            logicalInput.ClearEdges();
             return true;
+        }
 
         if (worldEndingRequest is null)
         {
@@ -672,7 +620,7 @@ public partial class Main
             }
             worldEndingRequest = pending;
             worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
-            pendingWorldEndingAnyKey = false;
+            logicalInput.ClearEdges();
             ClearHeldExplorationDirections();
             worldCutscenePlayer!.StartEnding(
                 pending.Session,
@@ -685,8 +633,7 @@ public partial class Main
         uint now = unchecked((uint)Time.GetTicksMsec());
         int deltaMs = Math.Max(0, unchecked((int)(now - worldEndingLastTickMs)));
         worldEndingLastTickMs = now;
-        bool anyKey = pendingWorldEndingAnyKey;
-        pendingWorldEndingAnyKey = false;
+        bool anyKey = logicalInput.ConsumeAnyKey();
 
         bool completed = worldCutscenePlayer!.AdvanceEnding(deltaMs, anyKey);
         if (!completed)
@@ -709,11 +656,8 @@ public partial class Main
         worldCutsceneManifest = null;
         worldTitleMenu = null;
         worldTitleMenuEnabled = false;
-        pendingTitleInput.Clear();
         worldRngTransitionId = Guid.Empty;
-        pendingWorldRngSkip = false;
         worldLastClearScreenCount = 0;
         worldEndingRequest = null;
-        pendingWorldEndingAnyKey = false;
     }
 }

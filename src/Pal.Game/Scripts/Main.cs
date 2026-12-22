@@ -10,6 +10,7 @@ using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
@@ -25,12 +26,6 @@ namespace Pal.Game;
 
 public partial class Main : Node2D
 {
-    private static readonly string[] DirectionActions =
-        ["exploration_south", "exploration_west", "exploration_north", "exploration_east"];
-    // Matches ExplorationKey order: primary/alternate pairs for each direction action.
-    private static readonly Key[] DirectionKeys =
-        [Key.Down, Key.S, Key.Left, Key.A, Key.Up, Key.W, Key.Right, Key.D];
-
     // Configuration retains its ulong spelling; the original generator uses its low 32 bits.
     // Missing configuration seeds once at startup, outside the deterministic Core generator.
     private static OriginalBattleRandom CreateBattleRandom(ulong? seed)
@@ -51,14 +46,12 @@ public partial class Main : Node2D
     private Guid dynamicBoundDisplay;
 
     private RoleLiveState? roleLiveState;
+    private readonly LogicalInputState logicalInput = new();
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
-    private MenuFrameInputLatch pendingMenuInput;
-    private (Key Physical, ExplorationMenuKey Verb)? heldMenuNavigation;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
     internal Guid shopRequestId;
-    private MenuFrameInputLatch pendingShopInput;
     private GameSceneConfiguration? configuration;
     private bool initializationAttempted;
     private bool exited;
@@ -80,6 +73,8 @@ public partial class Main : Node2D
     protected ILoggerFactory ActiveLoggerFactory => loggerFactory ?? NullLoggerFactory.Instance;
 
     public DynamicEventSession? Dynamic => dynamicSession;
+    /// <summary>Unified pure-.NET logical input state shared across keyboard and touch sources.</summary>
+    public LogicalInputState LogicalInput => logicalInput;
     public PalAudioHost? AudioHost => audioHost;
     public PalAudioHostSnapshot? AudioSnapshot => audioHost?.GetSnapshot();
     /// <summary>Atomic desktop-settings storage (<c>user://settings.json</c> by default), shared by M10-A11 audio and M10-A12 fullscreen.</summary>
@@ -170,52 +165,20 @@ public partial class Main : Node2D
         }
     }
 
-    private static ExplorationMenuKey DirectionMenuKey(int direction) => direction switch
-    {
-        0 => ExplorationMenuKey.Down,
-        1 => ExplorationMenuKey.Left,
-        2 => ExplorationMenuKey.Up,
-        _ => ExplorationMenuKey.Right,
-    };
-
-    private static ExplorationMenuKey? ExtraMenuKey(Key key) => key switch
-    {
-        Key.Kp8 => ExplorationMenuKey.Up,
-        Key.Kp2 => ExplorationMenuKey.Down,
-        Key.Kp4 => ExplorationMenuKey.Left,
-        Key.Kp6 => ExplorationMenuKey.Right,
-        Key.Pageup or Key.Kp9 => ExplorationMenuKey.PageUp,
-        Key.Pagedown or Key.Kp3 => ExplorationMenuKey.PageDown,
-        Key.Home or Key.Kp7 => ExplorationMenuKey.Home,
-        Key.End or Key.Kp1 => ExplorationMenuKey.End,
-        _ => null,
-    };
-
     private static Color[] Palette(PalSceneData scene) => Enumerable.Range(0, 256).Select(i =>
         new Color(scene.Palette.Rgb[i * 3] / 255f, scene.Palette.Rgb[i * 3 + 1] / 255f, scene.Palette.Rgb[i * 3 + 2] / 255f)).ToArray();
-
-    private void QueueMenuNavigation(InputEventKey key, ExplorationMenuKey verb)
-    {
-        if (key.Pressed && !key.Echo)
-        {
-            pendingMenuInput.Record(verb);
-            heldMenuNavigation = (key.Keycode, verb);
-        }
-        GetViewport().SetInputAsHandled();
-    }
 
     public override void _Notification(int what)
     {
         if (what is (int)NotificationApplicationFocusOut or (int)NotificationWMWindowFocusOut)
-            heldMenuNavigation = null;
+            logicalInput.ClearHeldNavigation();
     }
 
     public override void _Input(InputEvent @event)
     {
         if (Failure is not null || exited || @event is not InputEventKey key) return;
-        if (!key.Pressed && heldMenuNavigation?.Physical == key.Keycode) heldMenuNavigation = null;
         // Global F11 borderless fullscreen toggle (M10-A12): works across all modes and never
-        // repurposes Key.Alt (preserved as original kKeyMenu).
+        // repurposes Key.Alt (preserved as original kKeyMenu). Stays in engine shell outside LogicalInputState.
         if (key.Keycode == Key.F11)
         {
             if (key.Pressed)
@@ -228,96 +191,16 @@ public partial class Main : Node2D
 #if DEBUG
         if (presentationRequest is not null)
         {
-            try { HandleBattlePresentationKey(key); }
-            catch (Exception error) { Fail("Battle presentation input failed: " + error.Message); }
+            KeyboardLogicalInputAdapter.Apply(logicalInput, key);
+            if (key.Pressed) GetViewport().SetInputAsHandled();
             return;
         }
 #endif
         if (Exploration is null) return;
         try
         {
-            if (HandlePrivateBattleAnyKey(key)) return;
-            if (HandleWorldInput(key)) return;
-            if (shop is { Mode: ExplorationShopMode.SellList } && ExtraMenuKey(key.Keycode) is { } sellKey
-                && sellKey is ExplorationMenuKey.PageUp or ExplorationMenuKey.PageDown or ExplorationMenuKey.Home or ExplorationMenuKey.End)
-            {
-                if (key.Pressed && !key.Echo) pendingShopInput.Record(sellKey);
-                GetViewport().SetInputAsHandled();
-                return;
-            }
-            if (IsMenuInteractive && ExtraMenuKey(key.Keycode) is { } navigation)
-            {
-                QueueMenuNavigation(key, navigation);
-                return;
-            }
-            for (int i = 0; i < DirectionKeys.Length; i++)
-            {
-                if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-                if (IsShopOpen)
-                {
-                    if (key.Pressed)
-                    {
-                        if (!key.Echo) pendingShopInput.Record(DirectionMenuKey(i / 2));
-                        GetViewport().SetInputAsHandled();
-                    }
-                    else dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (IsMenuScriptRunning)
-                {
-                    if (key.Pressed) GetViewport().SetInputAsHandled();
-                    else dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (IsMenuOpen)
-                {
-                    QueueMenuNavigation(key, DirectionMenuKey(i / 2));
-                    if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (dynamicSession is { } dynamic)
-                {
-                    if (key.Pressed) dynamic.Press((ExplorationKey)i, key.Echo);
-                    else dynamic.Release((ExplorationKey)i);
-                }
-                return;
-            }
-            if (key.Pressed && !key.Echo && IsConfirmKey(key))
-            {
-                if (IsShopOpen)
-                {
-                    pendingShopInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                    return;
-                }
-                if (IsMenuScriptRunning)
-                    return;
-                if (IsMenuOpen)
-                {
-                    pendingMenuInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (dynamicSession is { Phase: DynamicEventPhase.Exploring })
-                {
-                    pendingMenuInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                }
-                return;
-            }
-            if (key.Pressed && !key.Echo && IsCancelKey(key))
-            {
-                if (IsShopOpen)
-                {
-                    pendingShopInput.Record(ExplorationMenuKey.Cancel);
-                    GetViewport().SetInputAsHandled();
-                    return;
-                }
-                if (menu is not null && !IsMenuScriptRunning)
-                {
-                    pendingMenuInput.Record(ExplorationMenuKey.Cancel);
-                    GetViewport().SetInputAsHandled();
-                }
-            }
+            KeyboardLogicalInputAdapter.Apply(logicalInput, key);
+            if (key.Pressed) GetViewport().SetInputAsHandled();
         }
         catch (Exception error) { Fail($"Exploration input failed: {error.Message}"); }
     }
@@ -341,6 +224,15 @@ public partial class Main : Node2D
             if (Failure is not null || exited) return;
             try
             {
+                if (BattlePresentationPendingCheckpoint is not null)
+                {
+                    if (logicalInput.HasEdge(LogicalKey.Confirm))
+                    {
+                        BattlePresentationPendingCheckpoint = null;
+                        presentationCheckpointIndex++;
+                    }
+                    logicalInput.ClearEdges();
+                }
                 if (!BattlePresentationCompleted && BattlePresentationPendingCheckpoint is null)
                 {
                     ProcessBattlePresentation();
@@ -348,6 +240,7 @@ public partial class Main : Node2D
                     StepAudioHost();
                 }
                 HoldBattlePresentationCheckpoint();
+                logicalInput.ClearEdges();
                 UpdateCompleted?.Invoke();
             }
             catch (Exception error) { Fail("Battle presentation update failed: " + error.Message); }
@@ -386,15 +279,9 @@ public partial class Main : Node2D
     private static bool IsHeadlessDisplay() =>
         DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsConfirmKey(InputEventKey key) =>
-        key.Keycode is Key.Enter or Key.Space or Key.KpEnter
-        || (key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right);
-
-    private static bool IsCancelKey(InputEventKey key) =>
-        key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0;
-
     private void ClearHeldExplorationDirections()
     {
+        logicalInput.ClearHeldDirections();
         dynamicSession?.ClearHeldDirections();
     }
 
