@@ -198,7 +198,20 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "test check-ledger",
-                (ctx, token) => CapabilityLedgerChecker.VerifyOrUpdateAsync(ctx.RepoRoot, update, ledgerPath, output: ctx.Io.StdOut, cancellationToken: token),
+                (ctx, token) => CapabilityLedgerChecker.VerifyOrUpdateAsync(
+                    ctx.RepoRoot,
+                    update,
+                    ledgerPath,
+                    output: ctx.Io.StdOut,
+                    cancellationToken: token,
+                    logger: ctx.Io.LoggerFactory.CreateLogger(typeof(CapabilityLedgerChecker).FullName!),
+                    pathRedactor: ctx.Io.PathRedactor,
+                    onPhase: phase => ctx.Steps.Add(new
+                    {
+                        phase = CapabilityLedgerChecker.FormatPhaseName(phase.Phase),
+                        status = phase.Status,
+                        elapsedMs = phase.ElapsedMs,
+                    })),
                 ct);
         });
         testCommand.Subcommands.Add(checkLedgerCommand);
@@ -210,7 +223,12 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
         checkArchCommand.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "test check-arch",
-            (ctx, token) => ArchCheckOrchestrator.RunAsync(ctx.RepoRoot, output: ctx.Io.StdOut, cancellationToken: token),
+            (ctx, token) => ArchCheckOrchestrator.RunAsync(
+                ctx.RepoRoot,
+                output: ctx.Io.StdOut,
+                cancellationToken: token,
+                loggerFactory: ctx.Io.LoggerFactory,
+                pathRedactor: ctx.Io.PathRedactor),
             ct));
         testCommand.Subcommands.Add(checkArchCommand);
     }
