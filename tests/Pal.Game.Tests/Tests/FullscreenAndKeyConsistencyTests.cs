@@ -411,7 +411,7 @@ public class FullscreenAndKeyConsistencyTests
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu.Mode == ExplorationMenuMode.Closed);
 
-            // 3. Battle TargetMenu & MagicMenu: verify both Horizontal & Vertical Arrows + WASD cycle targets/spells
+            // 3. Battle TargetMenu & MagicMenu (#666): arrows (↑↓←→) cycle targets/spells; WASD does not navigate in battle.
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleActive && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
 
@@ -421,13 +421,20 @@ public class FullscreenAndKeyConsistencyTests
             AssertThat(host.Main.WorldBattleSelectedTargetSlot).IsEqual(0);
             AssertThat(host.Main.WorldBattleView!.HudLayer!.TextBuffer.DrawnGlyphCount).IsEqual("目标:1/2".Length);
 
-            foreach (Key navKey in new[] { Key.Right, Key.Left, Key.D, Key.A, Key.Down, Key.Up, Key.S, Key.W })
+            foreach (Key navKey in new[] { Key.Right, Key.Left, Key.Down, Key.Up })
             {
                 int before = host.Main.WorldBattleSelectedTargetSlot;
                 host.Tap(navKey);
                 await host.Wait(() => host.Main.WorldBattleSelectedTargetSlot != before);
             }
             AssertThat(host.Main.WorldBattleSelectedTargetSlot).IsEqual(0);
+            foreach (Key nonNavKey in new[] { Key.W, Key.A, Key.S, Key.D })
+            {
+                int beforeUpdates = host.Updates;
+                host.Tap(nonNavKey);
+                await host.Wait(() => host.Updates > beforeUpdates);
+                AssertThat(host.Main.WorldBattleSelectedTargetSlot).IsEqual(0);
+            }
 
             // Cancel back to AttackMenu -> M -> MagicMenu (2 spells: indices 0 and 1)
             host.Tap(Key.Escape);
@@ -437,13 +444,20 @@ public class FullscreenAndKeyConsistencyTests
             AssertThat(host.Main.WorldBattleMagicChoices.Count).IsEqual(2);
             AssertThat(host.Main.WorldBattleSelectedMagicIndex).IsEqual(0);
 
-            foreach (Key navKey in new[] { Key.Down, Key.Up, Key.S, Key.W, Key.Right, Key.Left, Key.D, Key.A })
+            foreach (Key navKey in new[] { Key.Down, Key.Up, Key.Right, Key.Left })
             {
                 int before = host.Main.WorldBattleSelectedMagicIndex;
                 host.Tap(navKey);
                 await host.Wait(() => host.Main.WorldBattleSelectedMagicIndex != before);
             }
             AssertThat(host.Main.WorldBattleSelectedMagicIndex).IsEqual(0);
+            foreach (Key nonNavKey in new[] { Key.W, Key.A, Key.S, Key.D })
+            {
+                int beforeUpdates = host.Updates;
+                host.Tap(nonNavKey);
+                await host.Wait(() => host.Updates > beforeUpdates);
+                AssertThat(host.Main.WorldBattleSelectedMagicIndex).IsEqual(0);
+            }
             host.AssertHealthy();
         }
         finally

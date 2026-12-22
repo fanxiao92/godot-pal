@@ -201,7 +201,7 @@ public partial class Main : Node2D
 #if DEBUG
         if (presentationRequest is not null)
         {
-            KeyboardLogicalInputAdapter.Apply(logicalInput, key);
+            KeyboardLogicalInputAdapter.Apply(logicalInput, key, battleMode: WorldBattleActive);
             if (key.Pressed) GetViewport().SetInputAsHandled();
             return;
         }
@@ -209,7 +209,7 @@ public partial class Main : Node2D
         if (Exploration is null) return;
         try
         {
-            KeyboardLogicalInputAdapter.Apply(logicalInput, key);
+            KeyboardLogicalInputAdapter.Apply(logicalInput, key, battleMode: WorldBattleActive);
             if (key.Pressed) GetViewport().SetInputAsHandled();
         }
         catch (Exception error) { Fail($"Exploration input failed: {error.Message}"); }

@@ -10,8 +10,14 @@ namespace Pal.Game;
 /// </summary>
 internal static class KeyboardLogicalInputAdapter
 {
-    public static void Apply(LogicalInputState state, InputEventKey key)
+    public static void Apply(LogicalInputState state, InputEventKey key, bool battleMode = false)
     {
+        if (battleMode && key.Keycode is Key.W or Key.S or Key.A or Key.D)
+        {
+            ApplyBattleWasdKey(state, key);
+            return;
+        }
+
         if (TryMapKey(key, out LogicalInputSlot slot, out LogicalKey logicalKey, out LogicalKey? secondaryBattleShortcut))
         {
             if (key.Pressed)
@@ -30,6 +36,49 @@ internal static class KeyboardLogicalInputAdapter
 
         if (key.Pressed && !key.Echo && !IsModifierOrIgnoredKey(key))
             state.RecordUnmappedAnyKey(LogicalInputSource.Keyboard);
+    }
+
+    private static void ApplyBattleWasdKey(LogicalInputState state, InputEventKey key)
+    {
+        // In battle, directional navigation responds only to arrow keys (↑↓←→ / numpad).
+        // W and S are never mapped to battle navigation; A and D map solely to their battle shortcuts
+        // so they never collide with West/East navigation.
+        if (!key.Pressed)
+        {
+            switch (key.Keycode)
+            {
+                case Key.W:
+                    state.Release(LogicalInputSlot.KeyboardAlternate, LogicalKey.Up);
+                    break;
+                case Key.S:
+                    state.Release(LogicalInputSlot.KeyboardAlternate, LogicalKey.Down);
+                    break;
+                case Key.A:
+                    state.Release(LogicalInputSlot.KeyboardAlternate, LogicalKey.Left);
+                    state.Release(LogicalInputSlot.KeyboardPrimary, LogicalKey.BattleAuto);
+                    break;
+                case Key.D:
+                    state.Release(LogicalInputSlot.KeyboardAlternate, LogicalKey.Right);
+                    state.Release(LogicalInputSlot.KeyboardPrimary, LogicalKey.BattleDefend);
+                    break;
+            }
+            return;
+        }
+
+        switch (key.Keycode)
+        {
+            case Key.A:
+                state.Press(LogicalInputSlot.KeyboardPrimary, LogicalKey.BattleAuto, key.Echo);
+                break;
+            case Key.D:
+                state.Press(LogicalInputSlot.KeyboardPrimary, LogicalKey.BattleDefend, key.Echo);
+                break;
+            case Key.W:
+            case Key.S:
+                if (!key.Echo)
+                    state.RecordUnmappedAnyKey(LogicalInputSource.Keyboard);
+                break;
+        }
     }
 
     private static bool TryMapKey(
