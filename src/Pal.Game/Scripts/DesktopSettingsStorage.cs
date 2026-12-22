@@ -1,22 +1,61 @@
 using System;
 using System.IO;
-using System.Text.Json;
 using Godot;
+using Pal.Core.Settings;
 using FileAccess = Godot.FileAccess;
 
 namespace Pal.Game;
 
-/// <summary>Desktop-layer user preferences persisted independently of player save slots
-/// (M10-A11 #339 / Desktop Contract #3; shared with M10-A12 fullscreen toggle).</summary>
-public sealed record DesktopSettings(
-    double MasterVolume = 1.0,
-    double BgmVolume = 1.0,
-    double SfxVolume = 1.0,
-    bool MusicMuted = false,
-    bool SoundMuted = false,
-    bool Fullscreen = false)
+/// <summary>Application-layer user preferences persisted independently of player save slots
+/// (<c>common</c> audio + <c>pc</c> fullscreen + <c>mobile</c> touch/scaling sections in <c>user://settings.json</c>).</summary>
+public sealed record DesktopSettings
 {
+    public double MasterVolume { get; init; } = 1.0;
+    public double BgmVolume { get; init; } = 1.0;
+    public double SfxVolume { get; init; } = 1.0;
+    public bool MusicMuted { get; init; }
+    public bool SoundMuted { get; init; }
+    public bool Fullscreen { get; init; }
+    public MobileSettings Mobile { get; init; } = MobileSettings.Default;
+
+    public DesktopSettings(
+        double MasterVolume = 1.0,
+        double BgmVolume = 1.0,
+        double SfxVolume = 1.0,
+        bool MusicMuted = false,
+        bool SoundMuted = false,
+        bool Fullscreen = false,
+        MobileSettings? Mobile = null)
+    {
+        this.MasterVolume = MasterVolume;
+        this.BgmVolume = BgmVolume;
+        this.SfxVolume = SfxVolume;
+        this.MusicMuted = MusicMuted;
+        this.SoundMuted = SoundMuted;
+        this.Fullscreen = Fullscreen;
+        this.Mobile = Mobile ?? MobileSettings.Default;
+    }
+
     public static DesktopSettings Default { get; } = new();
+
+    public CommonSettings Common => new(MasterVolume, BgmVolume, SfxVolume, MusicMuted, SoundMuted);
+    public PcSettings Pc => new(Fullscreen);
+
+    public AppSettings ToAppSettings() => new AppSettings(Common, Pc, Mobile).Normalize();
+
+    public static DesktopSettings FromAppSettings(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        AppSettings normalized = settings.Normalize();
+        return new DesktopSettings(
+            MasterVolume: normalized.Common.MasterVolume,
+            BgmVolume: normalized.Common.BgmVolume,
+            SfxVolume: normalized.Common.SfxVolume,
+            MusicMuted: normalized.Common.MusicMuted,
+            SoundMuted: normalized.Common.SoundMuted,
+            Fullscreen: normalized.Pc.Fullscreen,
+            Mobile: normalized.Mobile);
+    }
 
     public DesktopSettings Normalize() => new(
         MasterVolume: NormalizeVolume(MasterVolume),
@@ -24,34 +63,32 @@ public sealed record DesktopSettings(
         SfxVolume: NormalizeVolume(SfxVolume),
         MusicMuted: MusicMuted,
         SoundMuted: SoundMuted,
-        Fullscreen: Fullscreen);
+        Fullscreen: Fullscreen,
+        Mobile: (Mobile ?? MobileSettings.Default).Normalize());
 
     public int MasterVolumePercent => VolumeToPercent(MasterVolume);
     public int BgmVolumePercent => VolumeToPercent(BgmVolume);
     public int SfxVolumePercent => VolumeToPercent(SfxVolume);
 
-    public static double NormalizeVolume(double value) =>
-        double.IsNaN(value) || double.IsInfinity(value) ? 1.0 : Math.Clamp(value, 0.0, 1.0);
+    public static double NormalizeVolume(double value) => CommonSettings.NormalizeVolume(value);
 
-    public static int VolumeToPercent(double volume) =>
-        Math.Clamp((int)Math.Round(NormalizeVolume(volume) * 100.0, MidpointRounding.AwayFromZero), 0, 100);
+    public static int VolumeToPercent(double volume) => CommonSettings.VolumeToPercent(volume);
 
-    public static double PercentToVolume(int percent) =>
-        Math.Clamp(percent, 0, 100) / 100.0;
+    public static double PercentToVolume(int percent) => CommonSettings.PercentToVolume(percent);
 }
 
-/// <summary>Outcome of an atomic desktop-settings write: <see cref="Published"/> is true only
+/// <summary>Outcome of an atomic settings write: <see cref="Published"/> is true only
 /// after temp write, byte-equal read-back, backup/rename publish, and published recheck all pass.</summary>
 public sealed record DesktopSettingsWriteResult(bool Published, string? Reason);
 
-/// <summary>M10-A11 (#339): Atomic <c>user://settings.json</c> persistence adapter in <c>Pal.Game</c>,
+/// <summary>Atomic <c>user://settings.json</c> persistence adapter in <c>Pal.Game</c>,
 /// completely decoupled from <c>user://saves/slot*.json</c> and <c>PlayerSaveV2</c>.
 /// Uses <c>temp → verify → backup/rename → verify → cleanup</c> following <see cref="PlayerSaveStorage"/>
 /// so corrupt reads or failed writes preserve previous valid settings and never crash gameplay.</summary>
 public sealed class DesktopSettingsStorage
 {
     public const string DefaultPath = "user://settings.json";
-    public const int MaxFileBytes = 64 * 1024;
+    public const int MaxFileBytes = AppSettingsJson.MaxFileBytes;
 
     public string SettingsPath { get; }
 
@@ -74,7 +111,7 @@ public sealed class DesktopSettingsStorage
 
     public bool Exists() => FileAccess.FileExists(SettingsPath);
 
-    /// <summary>Loads desktop settings from <see cref="SettingsPath"/>, returning
+    /// <summary>Loads settings from <see cref="SettingsPath"/>, returning
     /// <paramref name="fallback"/> (or <see cref="DesktopSettings.Default"/>) when the file is
     /// missing, unreadable, over cap, or corrupt. Never throws on I/O or JSON errors.</summary>
     public DesktopSettings Load(DesktopSettings? fallback = null)
@@ -184,90 +221,19 @@ public sealed class DesktopSettingsStorage
 
     public static byte[] EncodeToUtf8(DesktopSettings settings)
     {
-        DesktopSettings normalized = settings.Normalize();
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-        {
-            writer.WriteStartObject();
-            writer.WriteNumber("masterVolume", Math.Round(normalized.MasterVolume, 4));
-            writer.WriteNumber("bgmVolume", Math.Round(normalized.BgmVolume, 4));
-            writer.WriteNumber("sfxVolume", Math.Round(normalized.SfxVolume, 4));
-            writer.WriteBoolean("musicMuted", normalized.MusicMuted);
-            writer.WriteBoolean("soundMuted", normalized.SoundMuted);
-            writer.WriteBoolean("fullscreen", normalized.Fullscreen);
-            writer.WriteEndObject();
-        }
-        return stream.ToArray();
+        ArgumentNullException.ThrowIfNull(settings);
+        return AppSettingsJson.EncodeToUtf8(settings.ToAppSettings());
     }
 
     public static bool TryDecode(ReadOnlySpan<byte> bytes, out DesktopSettings settings, out string? reason)
     {
-        settings = DesktopSettings.Default;
-        if (bytes.IsEmpty || bytes.Length > MaxFileBytes)
+        if (!AppSettingsJson.TryDecode(bytes, out AppSettings decoded, out reason))
         {
-            reason = bytes.IsEmpty ? "empty-file" : "over-cap";
+            settings = DesktopSettings.Default;
             return false;
         }
 
-        try
-        {
-            using JsonDocument doc = JsonDocument.Parse(bytes.ToArray());
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                reason = "root-not-object";
-                return false;
-            }
-
-            JsonElement root = doc.RootElement;
-            if (!TryReadVolume(root, "masterVolume", 1.0, out double master, out reason)
-                || !TryReadVolume(root, "bgmVolume", 1.0, out double bgm, out reason)
-                || !TryReadVolume(root, "sfxVolume", 1.0, out double sfx, out reason)
-                || !TryReadBool(root, "musicMuted", false, out bool musicMuted, out reason)
-                || !TryReadBool(root, "soundMuted", false, out bool soundMuted, out reason)
-                || !TryReadBool(root, "fullscreen", false, out bool fullscreen, out reason))
-            {
-                return false;
-            }
-
-            settings = new DesktopSettings(master, bgm, sfx, musicMuted, soundMuted, fullscreen).Normalize();
-            reason = null;
-            return true;
-        }
-        catch (JsonException)
-        {
-            reason = "invalid-json";
-            return false;
-        }
-    }
-
-    private static bool TryReadVolume(JsonElement root, string name, double defaultValue, out double value, out string? reason)
-    {
-        value = defaultValue;
-        reason = null;
-        if (!root.TryGetProperty(name, out JsonElement prop))
-            return true;
-        if (prop.ValueKind != JsonValueKind.Number || !prop.TryGetDouble(out double parsed)
-            || double.IsNaN(parsed) || double.IsInfinity(parsed))
-        {
-            reason = $"invalid-{name}";
-            return false;
-        }
-        value = Math.Clamp(parsed, 0.0, 1.0);
-        return true;
-    }
-
-    private static bool TryReadBool(JsonElement root, string name, bool defaultValue, out bool value, out string? reason)
-    {
-        value = defaultValue;
-        reason = null;
-        if (!root.TryGetProperty(name, out JsonElement prop))
-            return true;
-        if (prop.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-        {
-            reason = $"invalid-{name}";
-            return false;
-        }
-        value = prop.GetBoolean();
+        settings = DesktopSettings.FromAppSettings(decoded);
         return true;
     }
 

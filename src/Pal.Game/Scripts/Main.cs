@@ -13,6 +13,7 @@ using Pal.Core.Exploration;
 using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Core.Settings;
 using Pal.Core.State;
 using Pal.Game.Audio;
 using Pal.Game.Battle;
@@ -65,6 +66,7 @@ public partial class Main : Node2D
     private bool appliedFullscreen;
     private Vector2I? savedWindowedPosition;
     private Vector2I? savedWindowedSize;
+    private Window.ContentScaleStretchEnum? previousContentScaleStretch;
     private PlayerSaveStorage? storySaveStorage;
     private GameLoggingHost? ownedLoggingHost;
     private ILoggerFactory? loggerFactory;
@@ -77,10 +79,18 @@ public partial class Main : Node2D
     public LogicalInputState LogicalInput => logicalInput;
     public PalAudioHost? AudioHost => audioHost;
     public PalAudioHostSnapshot? AudioSnapshot => audioHost?.GetSnapshot();
-    /// <summary>Atomic desktop-settings storage (<c>user://settings.json</c> by default), shared by M10-A11 audio and M10-A12 fullscreen.</summary>
+    /// <summary>Resolved runtime platform (Desktop vs Android).</summary>
+    public RuntimePlatform ActivePlatform { get; private set; } = RuntimePlatform.Desktop;
+    /// <summary>True when running in Android mobile platform mode.</summary>
+    public bool IsMobilePlatform => ActivePlatform == RuntimePlatform.Android;
+    /// <summary>Atomic settings storage (<c>user://settings.json</c> by default).</summary>
     public DesktopSettingsStorage? DesktopSettingsStorage => desktopSettingsStorage;
-    /// <summary>Current in-memory desktop settings (audio volumes/mutes + fullscreen).</summary>
+    /// <summary>Current in-memory settings (common audio + pc fullscreen + mobile preferences).</summary>
     public DesktopSettings DesktopSettings => desktopSettings;
+    /// <summary>Three-section application settings view.</summary>
+    public AppSettings AppSettings => desktopSettings.ToAppSettings();
+    /// <summary>Current mobile-section settings.</summary>
+    public MobileSettings MobileSettings => desktopSettings.Mobile;
     /// <summary>Current persisted fullscreen preference hook for M10-A12.</summary>
     public bool Fullscreen => desktopSettings.Fullscreen;
     public string? Failure { get; private set; }
@@ -326,16 +336,55 @@ public partial class Main : Node2D
         }
     }
 
-    /// <summary>Applies and atomically persists updated <see cref="DesktopSettings"/> (audio + fullscreen).</summary>
+    public static RuntimePlatform ResolveRuntimePlatform(RuntimePlatform? platformOverride) =>
+        platformOverride ?? (OS.HasFeature("android") ? RuntimePlatform.Android : RuntimePlatform.Desktop);
+
+    private void ApplyViewportScaleMode()
+    {
+        if (GetWindow() is not { } window || !GodotObject.IsInstanceValid(window))
+            return;
+
+        Window.ContentScaleStretchEnum targetStretch =
+            ActivePlatform == RuntimePlatform.Android && desktopSettings.Mobile.ScaleMode == MobileScaleMode.Fractional
+                ? Window.ContentScaleStretchEnum.Fractional
+                : Window.ContentScaleStretchEnum.Integer;
+
+        if (window.ContentScaleStretch == targetStretch)
+            return;
+
+        previousContentScaleStretch ??= window.ContentScaleStretch;
+        window.ContentScaleStretch = targetStretch;
+    }
+
+    private void RestoreViewportScaleMode()
+    {
+        if (previousContentScaleStretch is not { } previous)
+            return;
+
+        previousContentScaleStretch = null;
+        if (GetWindow() is { } window && GodotObject.IsInstanceValid(window))
+            window.ContentScaleStretch = previous;
+    }
+
+    /// <summary>Applies and atomically persists updated <see cref="DesktopSettings"/> (common audio + pc + mobile).</summary>
     public DesktopSettingsWriteResult UpdateDesktopSettings(DesktopSettings updated)
     {
         ArgumentNullException.ThrowIfNull(updated);
         desktopSettings = updated.Normalize();
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
-        ApplyFullscreenMode(desktopSettings.Fullscreen);
+        ApplyViewportScaleMode();
+        if (!IsMobilePlatform)
+            ApplyFullscreenMode(desktopSettings.Fullscreen);
         return desktopSettingsStorage?.Save(desktopSettings)
             ?? new DesktopSettingsWriteResult(false, "storage-not-initialized");
+    }
+
+    /// <summary>Applies and atomically persists updated <see cref="MobileSettings"/>.</summary>
+    public DesktopSettingsWriteResult UpdateMobileSettings(MobileSettings mobile)
+    {
+        ArgumentNullException.ThrowIfNull(mobile);
+        return UpdateDesktopSettings(desktopSettings with { Mobile = mobile.Normalize() });
     }
 
     private static ExplorationSystemAudioSettings ToMenuAudioSettings(DesktopSettings settings) => new(
@@ -433,6 +482,7 @@ public partial class Main : Node2D
     public override void _ExitTree()
     {
         exited = true;
+        RestoreViewportScaleMode();
         DisconnectRuntime();
         ReleaseAudioHost();
         ReleaseWorld();

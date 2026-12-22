@@ -172,10 +172,13 @@ public partial class Main
             restoreContent.PoisonLevels);
         var random = CreateBattleRandom(selected.BattleSeed);
         var saveStorage = new PlayerSaveStorage(selected.SaveDirectory);
+        ActivePlatform = ResolveRuntimePlatform(selected.PlatformOverride);
         var settingsStorage = new DesktopSettingsStorage(selected.SettingsPath);
         desktopSettingsStorage = settingsStorage;
         desktopSettings = settingsStorage.Load(DesktopSettings.Default);
-        ApplyFullscreenMode(desktopSettings.Fullscreen, forceOnStartup: true);
+        ApplyViewportScaleMode();
+        if (!IsMobilePlatform)
+            ApplyFullscreenMode(desktopSettings.Fullscreen, forceOnStartup: true);
         SelectedLanguage = selected.Language;
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
         ActiveSceneScope? scope = null;

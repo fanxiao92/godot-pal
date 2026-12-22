@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Pal.Core;
+using Pal.Core.Settings;
 using Pal.Game.Resources;
 
 namespace Pal.Game;
@@ -25,7 +26,8 @@ public sealed partial class GameSceneConfiguration
         string language,
         string saveDirectory,
         string settingsPath,
-        ulong? battleSeed)
+        ulong? battleSeed,
+        RuntimePlatform? platformOverride)
     {
         AssetRootUri = assetRootUri;
         TitleMenu = titleMenu;
@@ -33,6 +35,7 @@ public sealed partial class GameSceneConfiguration
         SaveDirectory = saveDirectory;
         SettingsPath = settingsPath;
         BattleSeed = battleSeed;
+        PlatformOverride = platformOverride;
     }
 
     /// <summary>Canonical formal 98柔情版 Intro &amp; Title Menu configuration rooted at <c>res://Assets/Pal</c>.</summary>
@@ -72,6 +75,9 @@ public sealed partial class GameSceneConfiguration
     /// <summary>Optional deterministic RNG seed for battle tests.</summary>
     public ulong? BattleSeed { get; }
 
+    /// <summary>Optional code-level runtime platform selection; null resolves from the host OS.</summary>
+    public RuntimePlatform? PlatformOverride { get; }
+
     /// <summary>Creates a validated <see cref="GameSceneConfiguration"/> rooted at <paramref name="assetRootUri"/>.</summary>
     public static GameSceneConfiguration Create(
         string assetRootUri = DefaultAssetRootUri,
@@ -79,7 +85,8 @@ public sealed partial class GameSceneConfiguration
         string language = "zh-Hans",
         string saveDirectory = "user://saves",
         string settingsPath = DesktopSettingsStorage.DefaultPath,
-        ulong? battleSeed = null)
+        ulong? battleSeed = null,
+        RuntimePlatform? platformOverride = null)
     {
         string normalizedRoot = ValidateAssetRootUri(assetRootUri);
         ValidateCommonOptions(language, saveDirectory, settingsPath);
@@ -89,7 +96,8 @@ public sealed partial class GameSceneConfiguration
             language,
             saveDirectory,
             settingsPath,
-            battleSeed);
+            battleSeed,
+            platformOverride);
     }
 
     private static string ValidateAssetRootUri(string assetRootUri)
