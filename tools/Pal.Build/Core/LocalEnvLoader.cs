@@ -11,6 +11,10 @@ public static partial class LocalEnvLoader
         "PAL_REFERENCE_RUNNER_DIR",
         "PAL_CACHE_DIR",
         "PAL_ASSETS_PACK_DIR",
+        "JAVA_HOME",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "GODOT_TEMPLATES_DIR",
     };
 
     public static void Load(string repoRoot)

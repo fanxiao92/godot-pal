@@ -36,6 +36,9 @@ public sealed class MakefileSmokeTests
         "ASSETS_PCK_DIR",
         "VERSION",
         "PREPARE_ASSETS",
+        "JDK_HOME",
+        "ANDROID_SDK",
+        "TEMPLATES_DIR",
         "ARGS",
     ];
 
@@ -107,6 +110,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("assets-audit", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-inspect", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("package-win64", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("android-doctor", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
@@ -117,6 +121,9 @@ public sealed class MakefileSmokeTests
         Assert.Contains("ORACLE_ACTION", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("VERSION", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PREPARE_ASSETS", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("JDK_HOME", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("ANDROID_SDK", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("TEMPLATES_DIR", result.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -439,6 +446,32 @@ public sealed class MakefileSmokeTests
         Assert.Contains("--out \"/tmp/pkg-out\"", customRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", customRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("--timeout-seconds 900", customRes.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_AndroidDoctor_ExpandsPalCliCommandAndOptionalVariables()
+    {
+        var defaultRes = RunMake("-n", "android-doctor");
+        Assert.Equal(0, defaultRes.ExitCode);
+        Assert.Contains("tools/Pal.Build/Pal.Build.csproj", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- android doctor", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--jdk-home", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--android-sdk", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--templates-dir", defaultRes.StdOut, StringComparison.Ordinal);
+
+        var customRes = RunMake(
+            "-n",
+            "android-doctor",
+            "JDK_HOME=/tmp/jdk-17",
+            "ANDROID_SDK=/tmp/android-sdk",
+            "TEMPLATES_DIR=/tmp/templates",
+            "ARGS=--json");
+        Assert.Equal(0, customRes.ExitCode);
+        Assert.Contains("-- android doctor", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--jdk-home \"/tmp/jdk-17\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--android-sdk \"/tmp/android-sdk\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--templates-dir \"/tmp/templates\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", customRes.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]

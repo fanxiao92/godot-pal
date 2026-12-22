@@ -21,6 +21,9 @@ OUT_DIR ?=
 ASSETS_PCK_DIR ?=
 VERSION ?=
 PREPARE_ASSETS ?=
+JDK_HOME ?=
+ANDROID_SDK ?=
+TEMPLATES_DIR ?=
 ARGS ?=
 
 PAL_BUILD_PROJ := tools/Pal.Build/Pal.Build.csproj
@@ -113,6 +116,24 @@ else
 PREPARE_ASSETS_ARG := --prepare-assets
 endif
 
+ifneq ($(strip $(JDK_HOME)),)
+JDK_HOME_ARG := --jdk-home "$(JDK_HOME)"
+else
+JDK_HOME_ARG :=
+endif
+
+ifneq ($(strip $(ANDROID_SDK)),)
+ANDROID_SDK_ARG := --android-sdk "$(ANDROID_SDK)"
+else
+ANDROID_SDK_ARG :=
+endif
+
+ifneq ($(strip $(TEMPLATES_DIR)),)
+TEMPLATES_DIR_ARG := --templates-dir "$(TEMPLATES_DIR)"
+else
+TEMPLATES_DIR_ARG :=
+endif
+
 UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
 UNIT_PROJ_analyzers := tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj
 UNIT_PROJ_extract := tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj
@@ -123,7 +144,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -161,6 +182,7 @@ help:
 	$(info   make assets-audit             Run pure-.NET raw-asset campaign closure audit against raw archives)
 	$(info   make assets-inspect           Inspect PAL_RAW_DATA_DIR archive inventory with strict path redaction)
 	$(info   make package-win64            Build, audit, and smoke-test Windows x64 pure-engine shell package)
+	$(info   make android-doctor           Read-only check for Android CLI toolchain (JDK 17, SDK 36, Godot templates))
 	$(info )
 	$(info Variables:)
 	$(info   CONFIG=Debug|Release   Build/test configuration (default: Debug))
@@ -182,6 +204,9 @@ help:
 	$(info   ASSETS_PCK_DIR=<dir>   Explicit external pack directory for assets-status / assets-audit)
 	$(info   VERSION=<ver>          Package version tag for package-win64 (default: v0.0.0-dev.<sha>))
 	$(info   PREPARE_ASSETS=1       Auto-prepare offline native assets before package-win64)
+	$(info   JDK_HOME=<dir>         Explicit JDK 17 home for android-doctor)
+	$(info   ANDROID_SDK=<dir>      Explicit Android SDK root for android-doctor)
+	$(info   TEMPLATES_DIR=<dir>    Explicit Godot export templates dir for android-doctor)
 	$(info   ARGS=<extra args>      Pass additional CLI arguments through)
 
 lint:
@@ -270,6 +295,9 @@ assets-inspect:
 
 package-win64:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
+
+android-doctor:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- android doctor $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
 
 ifeq ($(strip $(PROJECT)),)
 unit:
