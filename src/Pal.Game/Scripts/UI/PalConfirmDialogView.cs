@@ -43,6 +43,10 @@ public sealed partial class PalConfirmDialogView : Node2D
     public PalUiLutContext LutContext => lutContext;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
     public int SelectedBlinkSlot => lutContext.SelectedBlinkSlot;
+    /// <summary>Logical 320x200 hit-test rectangle for the left No box.</summary>
+    public Rect2I NoButtonRect => new(NoBoxX, BoxY, 56, 30);
+    /// <summary>Logical 320x200 hit-test rectangle for the right Yes box.</summary>
+    public Rect2I YesButtonRect => new(YesBoxX, BoxY, 56, 30);
 
     public PalConfirmDialogView(PalUiLutContext sharedLutContext)
     {

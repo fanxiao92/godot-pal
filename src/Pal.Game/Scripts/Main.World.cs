@@ -268,11 +268,21 @@ public partial class Main
             AddChild(compositor);
             if (display is not null) AddChild(display);
             AddChild(confirmView);
+            if (IsMobilePlatform)
+            {
+                var explorationHud = new PalMobileExplorationHud(logicalInput, uiLut, dynamicFont);
+                explorationHud.ApplySettings(desktopSettings.Mobile);
+                mobileExplorationHud = explorationHud;
+                AddChild(explorationHud);
+            }
             string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
                 ? selected.AudioManifest
                 : null;
             InitializeAudioHost(world.Audio, audioManifestUri);
             InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
+            InitializeMobileDirectTouchOverlay();
+            SyncMobileExplorationHud();
+            SyncMobileDirectTouchOverlay();
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -286,8 +296,10 @@ public partial class Main
             ReleaseWorldCampaign();
             ReleaseWorldCutsceneAndTitle();
             ReleaseAudioHost();
+            FreeMobileDirectTouchOverlay();
             FreeWorldMenuView();
             FreeWorldConfirmDialogView();
+            FreeMobileExplorationHud();
             worldEquipMenu = null;
             worldEquipmentObjects = null;
             if (display is not null && GodotObject.IsInstanceValid(display))
@@ -464,6 +476,12 @@ public partial class Main
 
     private bool? ConsumeConfirmDialogAction()
     {
+        if (pendingDirectConfirmDecision is bool directDecision)
+        {
+            pendingDirectConfirmDecision = null;
+            logicalInput.ClearEdges();
+            return directDecision;
+        }
         LogicalKey? action = logicalInput.ConsumeFirstEdge(
             [LogicalKey.Down, LogicalKey.Right, LogicalKey.Up, LogicalKey.Left, LogicalKey.Cancel, LogicalKey.Confirm]);
         switch (action)
@@ -489,6 +507,7 @@ public partial class Main
         // 1. Closable load-failure terminal: freezes gameplay until explicitly dismissed.
         if (WorldLoadFailureTerminal)
         {
+            ApplyDirectTouchToLoadFailure();
             bool dismiss = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
             logicalInput.ClearEdges();
             if (dismiss)
@@ -542,7 +561,8 @@ public partial class Main
             return;
         }
 
-        // 2b. Active dialogue display (world trigger or menu script) owns frame edge input.
+        // 2b. Active dialogue/cutscene/confirm direct touch & frame edge input.
+        ApplyDirectTouchToDialogueOrCutscene();
         FeedActiveDialogueInput();
 
         // 3. Apply parked 0x000A confirm dialog decision at the real update boundary
@@ -1427,7 +1447,12 @@ public partial class Main
                     // A fresh edge resets the repeat delay even if release + re-press
                     // both arrived between updates. Never carry a hold into a new layer.
                     ulong now = Time.GetTicksMsec();
-                    if (menu.PendingSave is null && menu.PendingLoad is null
+                    if (ApplyDirectTouchToMenu())
+                    {
+                        menu.UpdateNavigationRepeat(null, now);
+                        logicalInput.ClearHeldNavigation();
+                    }
+                    else if (menu.PendingSave is null && menu.PendingLoad is null
                         && logicalInput.ConsumeMenuAction() is { } key)
                     {
                         menu.UpdateNavigationRepeat(null, now);
@@ -2117,8 +2142,10 @@ public partial class Main
             worldRendererSubscribed = false;
         }
         UnbindWorldDialogueDisplay();
+        FreeMobileDirectTouchOverlay();
         FreeWorldMenuView();
         FreeWorldConfirmDialogView();
+        FreeMobileExplorationHud();
         ClearWorldMenuScript();
         worldEquipMenu = null;
         worldEquipmentObjects = null;
@@ -2166,5 +2193,53 @@ public partial class Main
         desktopSettings = DesktopSettings.Default;
         lastAppliedMenuSettingsRevision = 0;
         WorldRenderPlan = null;
+    }
+
+    private bool IsPureExplorationMode() =>
+        dynamicSession is { Phase: DynamicEventPhase.Exploring, World.EnteringScene: false }
+        && !WorldLoadFailureTerminal
+        && worldTitleMenu is not { Phase: not TitleMenuPhase.Playing }
+        && !WorldEndingActive
+        && !WorldEndingStopped
+        && worldLostReloadRequest is null
+        && !WorldBattleActive
+        && !IsShopOpen
+        && !IsMenuOpen
+        && worldSceneFadeIn is null
+        && Display is not { IsActive: true }
+        && !WorldConfirmDialogActive
+        && !IsWorldRngPlaying
+        && !IsWaitingForWorldAnyKey();
+
+    private void SyncMobileExplorationHud()
+    {
+        if (mobileExplorationHud is null)
+            return;
+
+        if (!IsPureExplorationMode())
+        {
+            mobileExplorationHud.SyncState(false, null, 0, 0);
+            return;
+        }
+
+        SearchTargetCandidate? target = dynamicSession!.PeekSearchTarget();
+        int cameraX = WorldRenderPlan?.CameraX ?? dynamicSession.World.ViewportX;
+        int cameraY = WorldRenderPlan?.CameraY ?? dynamicSession.World.ViewportY;
+        mobileExplorationHud.BindFont(dynamicFont);
+        mobileExplorationHud.SyncState(true, target, cameraX, cameraY);
+    }
+
+    private void FreeMobileExplorationHud()
+    {
+        if (mobileExplorationHud is null)
+            return;
+        var hud = mobileExplorationHud;
+        mobileExplorationHud = null;
+        if (GodotObject.IsInstanceValid(hud))
+        {
+            hud.ReleaseAllOwnedTouchSlots();
+            hud.GetParent()?.RemoveChild(hud);
+            hud.Free();
+        }
     }
 }

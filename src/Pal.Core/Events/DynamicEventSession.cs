@@ -40,6 +40,24 @@ public sealed class DynamicEventObject(SceneObject initial)
 
 public enum DynamicEventPhase { Exploring, Trigger, Returning }
 
+/// <summary>Semantic action label for a searchable exploration event object (TriggerMode 1..3).</summary>
+public enum ExplorationInteractKind
+{
+    Talk = 0,
+    Open = 1,
+    Investigate = 2,
+}
+
+/// <summary>Read-only snapshot of the currently searchable event object within PAL_Search range.</summary>
+public sealed record SearchTargetCandidate(
+    int ObjectId,
+    int WorldX,
+    int WorldY,
+    int Layer,
+    int TriggerMode,
+    int SpriteHeight,
+    ExplorationInteractKind InteractKind);
+
 public sealed record DynamicEventTriggerRequest(Guid Id, string FileId, string EntryId, int Caller, int SourceAddress);
 
 /// <summary>The mutable world a dynamic-scene trigger script mutates (script.c/scene.c/play.c
@@ -1589,6 +1607,45 @@ public sealed class DynamicEventSession
     public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring
         || PendingAutoTransition is not null || PendingAutoLostReload is not null
         || PendingAutoEnding is not null || PendingAutoShopRequest is not null;
+
+    /// <summary>Side-effect-free query returning the currently searchable <c>TriggerMode</c> 1..3
+    /// event object in front of the leader (with a non-zero <c>TriggerEntry</c>), or <see langword="null"/>
+    /// when not exploring or when only step-on (<c>TriggerMode &gt;= 4</c>) / non-triggerable objects are nearby.</summary>
+    public SearchTargetCandidate? PeekSearchTarget()
+    {
+        if (Phase != DynamicEventPhase.Exploring)
+            return null;
+
+        if (exploration.FindSearchTarget() is not { } hit)
+            return null;
+
+        var obj = world.Find(hit.ObjectId);
+        if (obj is null || obj.State <= 0 || obj.TriggerEntry == 0 || obj.TriggerMode is < 1 or >= 4)
+            return null;
+
+        int spriteHeight = ResolveObjectSpriteHeight(obj);
+        bool isDirectionalNpc = obj.Initial.SpriteFrames >= 3;
+        ExplorationInteractKind kind = events.ClassifyTriggerInteractKind(obj.TriggerEntry, isDirectionalNpc);
+        return new SearchTargetCandidate(obj.Id, obj.X, obj.Y, obj.Layer, obj.TriggerMode, spriteHeight, kind);
+    }
+
+    private static int ResolveObjectSpriteHeight(DynamicEventObject obj)
+    {
+        if (obj.Sprite is not { } sprite)
+            return 24;
+        int current = obj.CurrentFrame;
+        if (obj.Initial.SpriteFrames == 3)
+        {
+            if (current == 2) current = 0;
+            if (current == 3) current = 2;
+        }
+        int frameIndex = obj.Direction * obj.Initial.SpriteFrames + current;
+        if (sprite.Frames.TryGetValue(frameIndex, out var frame))
+            return frame.Height;
+        if (sprite.Frames.TryGetValue(0, out var fallback))
+            return fallback.Height;
+        return 24;
+    }
 
     /// <summary>Multi-scene world constructor: binds an existing campaign DynamicEventWorld (e.g. from CreateNewGame).</summary>
     public DynamicEventSession(DynamicEventWorld world, StaticSceneRules rules, TriggerEventCollection events,

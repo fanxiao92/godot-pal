@@ -50,6 +50,7 @@ public partial class Main : Node2D
     private readonly LogicalInputState logicalInput = new();
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
+    private PalMobileExplorationHud? mobileExplorationHud;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
     internal Guid shopRequestId;
@@ -139,6 +140,8 @@ public partial class Main : Node2D
     public PalDialogueDisplay? Display { get; private set; }
     public ExplorationMenuSession? Menu => menu;
     public PalMenuView? MenuView => menuView;
+    /// <summary>Android exploration touch HUD (null on Desktop platforms).</summary>
+    public PalMobileExplorationHud? MobileExplorationHud => mobileExplorationHud;
     public ExplorationShopSession? Shop => shop;
     public PalShopView? ShopView => shopView;
     public RoleLiveState? RoleLiveState => roleLiveState;
@@ -186,7 +189,21 @@ public partial class Main : Node2D
 
     public override void _Input(InputEvent @event)
     {
-        if (Failure is not null || exited || @event is not InputEventKey key) return;
+        if (Failure is not null || exited) return;
+        if (IsMobilePlatform)
+        {
+            if (TouchInputGuard.IsEmulatedMouse(@event))
+                return;
+            if (HandleMobileDirectTouchEvent(@event))
+                return;
+            if (mobileExplorationHud is not null && @event is InputEventScreenTouch or InputEventScreenDrag)
+            {
+                if (mobileExplorationHud.HandleInput(@event))
+                    GetViewport().SetInputAsHandled();
+                return;
+            }
+        }
+        if (@event is not InputEventKey key) return;
         // Global F11 borderless fullscreen toggle (M10-A12): works across all modes and never
         // repurposes Key.Alt (preserved as original kKeyMenu). Stays in engine shell outside LogicalInputState.
         if (key.Keycode == Key.F11)
@@ -263,6 +280,8 @@ public partial class Main : Node2D
             if (worldManifest is not null)
             {
                 ProcessWorldScene();
+                SyncMobileExplorationHud();
+                SyncMobileDirectTouchOverlay();
                 PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec()));
                 StepAudioHost();
                 UpdateCompleted?.Invoke();
@@ -373,6 +392,8 @@ public partial class Main : Node2D
         desktopSettings = updated.Normalize();
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
+        mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
+        mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         ApplyViewportScaleMode();
         if (!IsMobilePlatform)
             ApplyFullscreenMode(desktopSettings.Fullscreen);
