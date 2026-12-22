@@ -994,6 +994,135 @@ public sealed class ExplorationMenuSession
         }
     }
 
+    /// <summary>Direct-selection helper for touch UI: selects main-menu entry <paramref name="index"/>
+    /// and optionally confirms it, preserving all mode/parking invariants.</summary>
+    public bool SelectMainEntry(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.MainMenu || index < 0 || index >= Entries.Count)
+            return false;
+        SelectedEntry = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: switches status page to <paramref name="memberIndex"/>.</summary>
+    public bool SelectStatusMember(int memberIndex)
+    {
+        if (Mode != ExplorationMenuMode.Status || memberIndex < 0 || memberIndex >= Party.Count)
+            return false;
+        StatusMemberIndex = memberIndex;
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects equipable inventory row <paramref name="index"/>
+    /// and optionally confirms it (disabled rows select without confirming).</summary>
+    public bool SelectEquipItem(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.EquipItems)
+            return false;
+        var stock = EquipItemsView();
+        if (index < 0 || index >= stock.Count)
+            return false;
+        SelectedEquipItem = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects equip role <paramref name="index"/>
+    /// and optionally confirms it (ineligible roles select without equipping).</summary>
+    public bool SelectEquipRole(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.EquipRoles || index < 0 || index >= Party.Count)
+            return false;
+        SelectedEquipRole = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects usable inventory row <paramref name="index"/>
+    /// and optionally confirms it (disabled rows select without confirming).</summary>
+    public bool SelectItem(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.Items)
+            return false;
+        var rows = UseRows();
+        if (index < 0 || index >= rows.Count)
+            return false;
+        SelectedEquipItem = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects item target <paramref name="index"/>
+    /// and optionally confirms it.</summary>
+    public bool SelectItemTarget(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.ItemTargets || index < 0 || index >= Party.Count)
+            return false;
+        SelectedUseRole = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects magic caster <paramref name="index"/>
+    /// and optionally confirms it (dead casters select without entering the list).</summary>
+    public bool SelectMagicCaster(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.MagicCasters || index < 0 || index >= Party.Count)
+            return false;
+        SelectedMagicCaster = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects magic row <paramref name="index"/>
+    /// and optionally confirms it (disabled magics select without casting).</summary>
+    public bool SelectMagic(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.MagicList)
+            return false;
+        var rows = MagicRows();
+        if (index < 0 || index >= rows.Count)
+            return false;
+        SelectedMagic = rows[index].ObjectId;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects magic target <paramref name="index"/>
+    /// and optionally confirms it.</summary>
+    public bool SelectMagicTarget(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.MagicTargets || index < 0 || index >= Party.Count)
+            return false;
+        SelectedMagicTarget = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects system-menu row <paramref name="index"/>
+    /// and optionally confirms/activates it.</summary>
+    public bool SelectSystemItem(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.SystemItems || index < 0 || index >= SystemItemCount)
+            return false;
+        SelectedSystemItem = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects save/load slot <paramref name="slot"/> (1..5)
+    /// and optionally confirms it.</summary>
+    public bool SelectSaveSlot(int slot, bool confirm = true)
+    {
+        if (Mode != ExplorationMenuMode.SystemMenu || PendingSave is not null || PendingLoad is not null
+            || slot < SaveSlotBounds.FirstSlot || slot > SaveSlotBounds.LastSlot)
+            return false;
+        SelectedSaveSlot = slot;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
     /// <summary>The current member's read-only status projection from the live owners. Equipment
     /// and poison object names resolve now; a missing word rejects instead of showing a placeholder.</summary>
     public ExplorationMenuStatusView StatusView()

@@ -116,6 +116,8 @@ public sealed class ExplorationShopSession
     /// <summary>The store row of the open buy flow (lprgStore[wStoreNum]); 0 outside it.</summary>
     private int openedStoreId;
     public IReadOnlyDictionary<int, BattleShopStoreBinding> Stores { get; }
+    /// <summary>True when a valid store row is bound to this shop session and the Buy tab can be activated.</summary>
+    public bool CanSwitchToBuy => openedStoreId > 0 && stores.ContainsKey(openedStoreId);
 
     /// <summary>script.c 0x0026: opens PAL_BuyMenu over the authored store row at a fresh cursor.</summary>
     public void OpenBuy(int storeId)
@@ -133,7 +135,70 @@ public sealed class ExplorationShopSession
     public void OpenSell()
     {
         if (Mode != ExplorationShopMode.Closed) throw new InvalidOperationException("A shop menu is already open.");
+        openedStoreId = 0;
         EnterSellList();
+    }
+
+    /// <summary>Direct-selection helper for touch UI: switches an open shop to Buy mode when a store is bound.</summary>
+    public bool SwitchToBuy()
+    {
+        if (Mode is not (ExplorationShopMode.BuyList or ExplorationShopMode.SellList) || !CanSwitchToBuy)
+            return false;
+        if (Mode == ExplorationShopMode.BuyList)
+            return true;
+        int count = BuyRows().Count;
+        if (SelectedBuyItem >= count) SelectedBuyItem = Math.Max(0, count - 1);
+        Mode = ExplorationShopMode.BuyList;
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: switches an open shop to Sell mode.</summary>
+    public bool SwitchToSell()
+    {
+        if (Mode is not (ExplorationShopMode.BuyList or ExplorationShopMode.SellList))
+            return false;
+        if (Mode == ExplorationShopMode.SellList)
+            return true;
+        EnterSellList();
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects buy row <paramref name="index"/>
+    /// and optionally opens confirmation if affordable.</summary>
+    public bool SelectBuyItem(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationShopMode.BuyList)
+            return false;
+        var rows = BuyRows();
+        if (index < 0 || index >= rows.Count)
+            return false;
+        SelectedBuyItem = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects sell row <paramref name="index"/>
+    /// and optionally opens confirmation if sellable and stocked.</summary>
+    public bool SelectSellItem(int index, bool confirm = true)
+    {
+        if (Mode != ExplorationShopMode.SellList)
+            return false;
+        var rows = SellRows();
+        if (index < 0 || index >= rows.Count)
+            return false;
+        SelectedSellItem = index;
+        if (confirm) Press(ExplorationMenuKey.Confirm);
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: confirms (Yes) or cancels (No) the active buy/sell confirmation.</summary>
+    public bool ConfirmTransaction(bool confirm)
+    {
+        if (Mode is not (ExplorationShopMode.BuyConfirm or ExplorationShopMode.SellConfirm))
+            return false;
+        ConfirmIndex = confirm ? 1 : 0;
+        Press(ExplorationMenuKey.Confirm);
+        return true;
     }
 
     public void Press(ExplorationMenuKey key)

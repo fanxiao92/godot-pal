@@ -62,6 +62,62 @@ public partial class PalTitleMenuOverlay : Node2D
     public PalUiLutContext LutContext => lutContext;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
 
+    /// <summary>Logical 320x200 hit-test rectangle for a Title Main Menu option.</summary>
+    public Rect2I GetMainMenuOptionRect(TitleMenuOption option) => option switch
+    {
+        TitleMenuOption.NewGame => new Rect2I(MainMenuTextX - 12, MainMenuNewGameY - 4, 88, 18),
+        TitleMenuOption.LoadGame => new Rect2I(MainMenuTextX - 12, MainMenuLoadGameY - 4, 88, 18),
+        _ => throw new ArgumentOutOfRangeException(nameof(option), option, "Unsupported title menu option."),
+    };
+
+    /// <summary>Logical 320x200 hit-test rectangle for a 1-based Load Save slot (1..5).</summary>
+    public Rect2I GetLoadSlotRect(int slot)
+    {
+        if (slot < 1 || slot > PalTitleMenuController.SlotCount)
+            throw new ArgumentOutOfRangeException(nameof(slot), slot, "Load slot must be in 1..5.");
+        int boxY = LoadSlotFirstY + (slot - 1) * LoadSlotPitchY;
+        return new Rect2I(LoadSlotBoxX, boxY, 116, 34);
+    }
+
+    /// <summary>Hit-tests a logical 320x200 touch point against the visible Title Main Menu options.</summary>
+    public bool TryHitTestMainOption(Vector2 point, out TitleMenuOption option)
+    {
+        if (IsMainMenuVisible)
+        {
+            if (GetMainMenuOptionRect(TitleMenuOption.NewGame).HasPoint(new Vector2I((int)point.X, (int)point.Y)))
+            {
+                option = TitleMenuOption.NewGame;
+                return true;
+            }
+            if (GetMainMenuOptionRect(TitleMenuOption.LoadGame).HasPoint(new Vector2I((int)point.X, (int)point.Y)))
+            {
+                option = TitleMenuOption.LoadGame;
+                return true;
+            }
+        }
+        option = default;
+        return false;
+    }
+
+    /// <summary>Hit-tests a logical 320x200 touch point against the visible 5-slot Load Save list.</summary>
+    public bool TryHitTestLoadSlot(Vector2 point, out int slot)
+    {
+        if (IsLoadSlotMenuVisible)
+        {
+            var pt = new Vector2I((int)point.X, (int)point.Y);
+            for (int candidate = 1; candidate <= PalTitleMenuController.SlotCount; candidate++)
+            {
+                if (GetLoadSlotRect(candidate).HasPoint(pt))
+                {
+                    slot = candidate;
+                    return true;
+                }
+            }
+        }
+        slot = 0;
+        return false;
+    }
+
     public PalTitleMenuOverlay(PalUiLutContext sharedLutContext)
     {
         ArgumentNullException.ThrowIfNull(sharedLutContext);

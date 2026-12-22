@@ -219,6 +219,8 @@ public partial class Main : Node2D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
+                if (HandleMobileDirectTouchEvent(@event))
+                    return;
                 if (mobileExplorationHud is not null && mobileExplorationHud.HandleInput(@event))
                     GetViewport().SetInputAsHandled();
                 return;
@@ -316,6 +318,7 @@ public partial class Main : Node2D
                 }
                 ProcessWorldScene();
                 SyncMobileExplorationHud();
+                SyncMobileDirectTouchOverlay();
                 SyncMobileSettingsPanel();
                 PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec()));
                 StepAudioHost();
@@ -428,6 +431,7 @@ public partial class Main : Node2D
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
         mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
+        mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         mobileSettingsPanel?.ApplySettings(desktopSettings);
         ApplyViewportScaleMode();
         if (!IsMobilePlatform)
