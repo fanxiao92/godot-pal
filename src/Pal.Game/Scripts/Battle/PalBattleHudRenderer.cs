@@ -32,6 +32,8 @@ public partial class PalBattleHudLayer : Node2D
 
     public const int PoisonMonoColorIndex = 0x3E;
     public const int DeadMonoColorIndex = 0x16;
+    public const int DisabledIconMonoColorIndex = 0x10;
+    public const int DisabledIconColorShift = -4;
     public const byte NormalTextPaletteIndex = 0x4F;
     public const byte HighlightTextPaletteIndex = 0x2F;
 
@@ -39,6 +41,7 @@ public partial class PalBattleHudLayer : Node2D
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer defaultSliceLayer;
     private readonly PalIndexedDrawLayer dimmedSliceLayer;
+    private readonly PalIndexedDrawLayer disabledSliceLayer;
     private readonly PalIndexedDrawLayer[] poisonFaceLayers = new PalIndexedDrawLayer[3];
     private readonly PalIndexedDrawLayer deadFaceLayer;
     private readonly PalIndexedTextBuffer textBuffer;
@@ -48,6 +51,9 @@ public partial class PalBattleHudLayer : Node2D
 
     public IReadOnlyList<PalUiBoxDrawPlan> ActiveBoxPlans => activeBoxPlans;
     public IReadOnlyList<BattleTargetArrowDraw> ActiveTargetArrows => activeTargetArrows;
+    public int ActiveCommandIconCount { get; private set; }
+    public int NormalCommandIconCount { get; private set; }
+    public int DisabledCommandIconCount { get; private set; }
     public int PoisonFaceCount { get; private set; }
     public int DeadFaceCount { get; private set; }
     public int LevelUpArrowCount { get; private set; }
@@ -83,6 +89,14 @@ public partial class PalBattleHudLayer : Node2D
             Material = lutContext.CreateMaterial(colorShift: -2),
         };
         AddChild(dimmedSliceLayer);
+
+        disabledSliceLayer = new PalIndexedDrawLayer
+        {
+            Name = "BattleHudDisabledSlices",
+            TextureFilter = TextureFilterEnum.Nearest,
+            Material = lutContext.CreateMaterial(colorShift: DisabledIconColorShift, monoColorIndex: DisabledIconMonoColorIndex),
+        };
+        AddChild(disabledSliceLayer);
 
         for (int i = 0; i < poisonFaceLayers.Length; i++)
         {
@@ -149,6 +163,9 @@ public partial class PalBattleHudLayer : Node2D
     {
         activeBoxPlans.Clear();
         activeTargetArrows.Clear();
+        ActiveCommandIconCount = 0;
+        NormalCommandIconCount = 0;
+        DisabledCommandIconCount = 0;
         PoisonFaceCount = 0;
         DeadFaceCount = 0;
         LevelUpArrowCount = 0;
@@ -156,6 +173,7 @@ public partial class PalBattleHudLayer : Node2D
         boxLayer.Clear();
         defaultSliceLayer.Clear();
         dimmedSliceLayer.Clear();
+        disabledSliceLayer.Clear();
         foreach (var layer in poisonFaceLayers) layer.Clear();
         deadFaceLayer.Clear();
         textBuffer.Clear();
@@ -178,6 +196,9 @@ public partial class PalBattleHudLayer : Node2D
 
         activeBoxPlans.Clear();
         activeTargetArrows.Clear();
+        ActiveCommandIconCount = 0;
+        NormalCommandIconCount = 0;
+        DisabledCommandIconCount = 0;
         PoisonFaceCount = 0;
         DeadFaceCount = 0;
         LevelUpArrowCount = 0;
@@ -185,6 +206,7 @@ public partial class PalBattleHudLayer : Node2D
 
         var defaultSlices = new List<(Texture2D Texture, Vector2 Position)>();
         var dimmedSlices = new List<(Texture2D Texture, Vector2 Position)>();
+        var disabledSlices = new List<(Texture2D Texture, Vector2 Position)>();
         foreach (var layer in poisonFaceLayers) layer.Clear();
         var deadFaces = new List<(Texture2D Texture, Vector2 Position)>();
         textBuffer.Clear();
@@ -226,7 +248,7 @@ public partial class PalBattleHudLayer : Node2D
         else if (layout is not null && uiSheet is not null)
         {
             if (layout.CommandMenuVisible)
-                EmitCommandIcons(layout, uiSheet, defaultSlices, dimmedSlices);
+                EmitCommandIcons(layout, uiSheet, defaultSlices, dimmedSlices, disabledSlices);
 
             foreach (var box in layout.StatusBoxes)
             {
@@ -280,15 +302,17 @@ public partial class PalBattleHudLayer : Node2D
         boxLayer.SetPlans(activeBoxPlans);
         defaultSliceLayer.SetCommands(defaultSlices.ToArray());
         dimmedSliceLayer.SetCommands(dimmedSlices.ToArray());
+        disabledSliceLayer.SetCommands(disabledSlices.ToArray());
         deadFaceLayer.SetCommands(deadFaces.ToArray());
         textBuffer.Commit();
     }
 
-    private static void EmitCommandIcons(
+    private void EmitCommandIcons(
         BattleHudLayoutSnapshot layout,
         PalUiSpriteSheet uiSheet,
         List<(Texture2D, Vector2)> defaultSlices,
-        List<(Texture2D, Vector2)> dimmedSlices)
+        List<(Texture2D, Vector2)> dimmedSlices,
+        List<(Texture2D, Vector2)> disabledSlices)
     {
         foreach (var quad in layout.Quadrants)
         {
@@ -301,10 +325,21 @@ public partial class PalBattleHudLayer : Node2D
                 _ => throw new InvalidDataException($"Unexpected battle quadrant: {quad.Command}"),
             };
             var slice = uiSheet.GetSlice(spriteId);
-            if (quad.IsEnabled && quad.IsHighlighted)
-                defaultSlices.Add((slice.Texture, pos));
-            else
-                dimmedSlices.Add((slice.Texture, pos));
+            switch (quad.State)
+            {
+                case BattleHudQuadrantState.Active:
+                    defaultSlices.Add((slice.Texture, pos));
+                    ActiveCommandIconCount++;
+                    break;
+                case BattleHudQuadrantState.Normal:
+                    dimmedSlices.Add((slice.Texture, pos));
+                    NormalCommandIconCount++;
+                    break;
+                default:
+                    disabledSlices.Add((slice.Texture, pos));
+                    DisabledCommandIconCount++;
+                    break;
+            }
         }
     }
 

@@ -96,6 +96,7 @@ public partial class PalStoryBattleView : Node2D
     private StoryBattlePresentation mode;
     private int highlightedSlot;
     private int highlightedAlly;
+    private bool cooperativeMagicAvailable = true;
     public string? CommandMenuLabel { get; private set; }
     private StoryPlayerAttackSnapshot? playerPresentation;
     private StoryPlayerFleeSnapshot? fleePresentation;
@@ -354,10 +355,12 @@ public partial class PalStoryBattleView : Node2D
         StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null,
         uint hudTickMs = 0,
         StoryBattleSettlementPage? settlementPage = null,
-        IReadOnlyList<StoryBattleActorPose>? actionPoses = null, BattleStealResult? loot = null)
+        IReadOnlyList<StoryBattleActorPose>? actionPoses = null, BattleStealResult? loot = null,
+        bool cooperativeMagicAvailable = true)
     {
         this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
+        this.cooperativeMagicAvailable = cooperativeMagicAvailable;
         SyncPlayers(combat);
         SyncEnemies(combat);
         if (enemyIdle.Count < combat.Enemies.Count) enemyIdle = EnemyIdle;
@@ -665,7 +668,10 @@ public partial class PalStoryBattleView : Node2D
             AutoBattle: shown.AutoBattle,
             SubmenuText: submenuText,
             FeedbackText: feedbackText,
-            SettlementText: mode == StoryBattlePresentation.Settlement ? SettlementLine : null));
+            SettlementText: mode == StoryBattlePresentation.Settlement ? SettlementLine : null)
+        {
+            CooperativeMagicAvailable = cooperativeMagicAvailable,
+        });
     }
 
     private void ApplySinglePlayerSpellOrCastOverrides(ref int pf, ref Vector2 player, ref int playerShift)
