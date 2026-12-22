@@ -4,6 +4,7 @@ using Godot;
 using Pal.Core.Events;
 using Pal.Core.Input;
 using Pal.Core.Settings;
+using Pal.Game.Mobile;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
@@ -261,6 +262,7 @@ public sealed partial class PalMobileExplorationHud : Node2D
             if (!menuButtonFinger.HasValue && DefaultMenuButtonRect.HasPoint(pos))
             {
                 menuButtonFinger = finger;
+                TouchInputGuard.TryVibrateTap(mobileSettings.HapticsEnabled);
                 logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Cancel);
                 textDirty = true;
                 RebuildTextBufferIfDirty();
@@ -272,6 +274,7 @@ public sealed partial class PalMobileExplorationHud : Node2D
                 (DefaultInteractButtonRect.HasPoint(pos) || (overheadBubbleRect is { } bubble && bubble.HasPoint(pos))))
             {
                 interactButtonFinger = finger;
+                TouchInputGuard.TryVibrateTap(mobileSettings.HapticsEnabled);
                 logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Confirm);
                 textDirty = true;
                 RebuildTextBufferIfDirty();

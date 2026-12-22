@@ -2277,6 +2277,8 @@ public partial class Main
         mobileSettingsPanel.SetPanelOpen(true);
 
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        pendingMobileBattleHudActions.Clear();
+        ClearHeldExplorationDirections();
         logicalInput.ReleaseSource(LogicalInputSource.Touch);
         logicalInput.ClearEdges();
         SyncSimulationHardPauseState();
@@ -2291,7 +2293,8 @@ public partial class Main
         mobileSettingsPanel?.SetPanelOpen(false);
         logicalInput.ClearEdges();
         SyncSimulationHardPauseState();
-        SyncMobileExplorationHud();
+        if (!IsSimulationHardPaused)
+            SyncMobileExplorationHud();
     }
 
     private void OnMobileSettingsPanelChanged(DesktopSettings updated)
@@ -2305,7 +2308,9 @@ public partial class Main
         Display?.SetSimulationPaused(paused);
         worldCutscenePlayer?.SetVideoPaused(paused);
 
-        if (wasSimulationHardPaused && !paused)
+        if (!wasSimulationHardPaused && paused)
+            hardPauseStartedMs = unchecked((uint)Time.GetTicksMsec());
+        else if (wasSimulationHardPaused && !paused)
             ResetSimulationClocksAfterResume();
 
         wasSimulationHardPaused = paused;
@@ -2314,6 +2319,11 @@ public partial class Main
     private void ResetSimulationClocksAfterResume()
     {
         uint now = unchecked((uint)Time.GetTicksMsec());
+        uint pausedDuration = hardPauseStartedMs != 0
+            ? unchecked((uint)Math.Max(0, unchecked((int)(now - hardPauseStartedMs))))
+            : 0u;
+        hardPauseStartedMs = 0;
+
         worldTitleLastTickMs = now;
         worldRngLastTickMs = now;
         worldEndingLastTickMs = now;
@@ -2324,6 +2334,38 @@ public partial class Main
         if (worldAutoTransition is not null) worldAutoTransition.LastTickMs = now;
         if (worldMenuTransition is not null) worldMenuTransition.LastTickMs = now;
         if (worldBattleCursor?.Driver is not null) worldBattleCursor.Driver.LastTickMs = now;
+        shakeClock.Reset();
+
+        if (pausedDuration > 0)
+        {
+            if (worldTransitionDeadline > 1)
+                worldTransitionDeadline = unchecked(worldTransitionDeadline + pausedDuration);
+            if (worldAutoTransitionDeadline > 1)
+                worldAutoTransitionDeadline = unchecked(worldAutoTransitionDeadline + pausedDuration);
+            if (worldMenuTransitionDeadline > 1)
+                worldMenuTransitionDeadline = unchecked(worldMenuTransitionDeadline + pausedDuration);
+
+            if (worldBattleRequest is not null)
+            {
+                worldBattleOuterClock = worldBattleOuterClock.ShiftBy(pausedDuration);
+                worldBattlePoseClock = worldBattlePoseClock.ShiftBy(pausedDuration);
+                worldBattleNow = unchecked(worldBattleNow + pausedDuration);
+                if (worldBattleSettlementShownAt != 0)
+                    worldBattleSettlementShownAt = unchecked(worldBattleSettlementShownAt + pausedDuration);
+                if (worldBattleCursor is not null)
+                {
+                    if (worldBattleCursor.Deadline > 1)
+                        worldBattleCursor.Deadline = unchecked(worldBattleCursor.Deadline + pausedDuration);
+                    worldBattleCursor.RngLastTick = now;
+                    worldBattleCursor.RedLastTick = now;
+                }
+            }
+        }
+        else if (worldBattleCursor is not null)
+        {
+            worldBattleCursor.RngLastTick = now;
+            worldBattleCursor.RedLastTick = now;
+        }
     }
 
     private void SyncMobileSettingsPanel()
@@ -2363,6 +2405,8 @@ public partial class Main
         mobileExitConfirmDialog.SetOpen(true);
 
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        pendingMobileBattleHudActions.Clear();
+        ClearHeldExplorationDirections();
         logicalInput.ReleaseSource(LogicalInputSource.Touch);
         logicalInput.ClearEdges();
         SyncSimulationHardPauseState();
@@ -2403,6 +2447,7 @@ public partial class Main
         if (shouldSuspend)
         {
             mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+            pendingMobileBattleHudActions.Clear();
             logicalInput.ReleaseAll();
             dynamicSession?.ClearHeldDirections();
             audioHost?.SetLifecycleSuspended(true);
@@ -2451,9 +2496,8 @@ public partial class Main
     private void FreeMobileSettingsPanel()
     {
         isMobileSettingsOpen = false;
-        isExitConfirmOpen = false;
-        isLifecycleSuspended = false;
         wasSimulationHardPaused = false;
+        hardPauseStartedMs = 0;
         LastMobileSettingsWriteResult = null;
 
         if (mobileSettingsPanel is null)

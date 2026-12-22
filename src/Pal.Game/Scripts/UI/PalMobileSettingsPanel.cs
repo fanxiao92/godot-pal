@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using Godot;
 using Pal.Core.Settings;
+using Pal.Game.Mobile;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
@@ -338,11 +339,8 @@ public sealed partial class PalMobileSettingsPanel : Node2D
 
     private void TriggerHapticsIfEnabled()
     {
-        if (!settings.Mobile.HapticsEnabled)
-            return;
-        HapticTriggerCount++;
-        if (OS.HasFeature("android") && !DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase))
-            Input.VibrateHandheld(15);
+        if (TouchInputGuard.TryVibrateTap(settings.Mobile.HapticsEnabled))
+            HapticTriggerCount++;
     }
 
     private void RebuildTextBufferIfDirty()

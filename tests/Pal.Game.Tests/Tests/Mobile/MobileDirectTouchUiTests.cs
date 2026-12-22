@@ -386,4 +386,61 @@ public sealed class MobileDirectTouchUiTests
         await host.WaitFor(() => host.Main.Shop!.Mode == ExplorationShopMode.Closed, "shop closed by BACK tap");
         host.AssertHealthy();
     }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Android_direct_touch_overlay_hides_virtual_buttons_when_hidden_while_preserving_direct_screen_tap()
+    {
+        const string dialogueScript = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithCommandsJson(dialogueScript)
+            .WithEventObject1Trigger(1)
+            .Build();
+
+        string root = $"user://mobile-665-hidden-{Guid.NewGuid():N}";
+        string disk = ProjectSettings.GlobalizePath(root);
+        Directory.CreateDirectory(disk);
+        try
+        {
+            using var host = new WorldBoundaryHost(fixture.CreateConfiguration(
+                language: "en",
+                saveDirectory: $"{root}/saves",
+                settingsPath: $"{root}/settings.json",
+                platformOverride: RuntimePlatform.Android));
+            await host.AwaitUpdates(1);
+            await host.WaitFor(
+                () => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring } && host.Main.ActiveWorldTransition is null,
+                "android startup");
+
+            host.Main.LogicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
+            await host.WaitFor(() => host.Main.Display is { IsActive: true }
+                && host.Main.Display.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance, "dialogue ready");
+
+            var overlay = host.Main.MobileDirectTouchOverlay!;
+            AssertThat(overlay.Visible).IsTrue();
+            AssertThat(overlay.HasTopActionButton).IsTrue();
+
+            // Switching TouchHudVisibility -> Hidden must hide virtual button strip immediately
+            host.Main.UpdateMobileSettings(host.Main.MobileSettings with { TouchHudVisibility = TouchHudVisibility.Hidden });
+            await host.AwaitUpdates(2);
+            AssertThat(overlay.Visible).IsFalse();
+            AssertThat(overlay.HasTopActionButton).IsFalse();
+
+            // Direct screen tap must still advance and close dialogue
+            SceneRunnerInput.TapTouch(host.Main, new Vector2(160, 100));
+            await host.WaitFor(() => host.Main.Display is not { IsActive: true }, "dialogue advanced while overlay hidden");
+            host.AssertHealthy();
+        }
+        finally
+        {
+            if (Directory.Exists(disk))
+                Directory.Delete(disk, recursive: true);
+        }
+    }
 }

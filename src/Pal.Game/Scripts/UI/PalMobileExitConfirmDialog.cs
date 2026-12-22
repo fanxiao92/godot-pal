@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Godot;
+using Pal.Game.Mobile;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
@@ -140,13 +141,8 @@ public sealed partial class PalMobileExitConfirmDialog : Node2D
         return true;
     }
 
-    private void TriggerHapticsIfEnabled()
-    {
-        if (!hapticsEnabled)
-            return;
-        if (OS.HasFeature("android") && !DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase))
-            Input.VibrateHandheld(15);
-    }
+    private void TriggerHapticsIfEnabled() =>
+        TouchInputGuard.TryVibrateTap(hapticsEnabled);
 
     private void RebuildTextBufferIfDirty()
     {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using Godot;
 using Pal.Core.Battle;
+using Pal.Game.Mobile;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
@@ -19,8 +20,6 @@ public sealed partial class PalMobileBattleHud : Node2D
     public const byte HighlightTextColorIndex = 0x2F;
     public const byte DisabledTextColorIndex = 0x16;
     public const byte WarningTextColorIndex = 0x1B;
-
-    private static readonly HudRect SettingsGearReservedRect = new(303, 2, 16, 16);
 
     private static readonly Color PanelBg = new(0.08f, 0.10f, 0.16f, 0.88f);
     private static readonly Color PanelBorder = new(0.84f, 0.76f, 0.52f, 0.95f);
@@ -135,29 +134,29 @@ public sealed partial class PalMobileBattleHud : Node2D
         RebuildSnapshotAndText();
     }
 
-    public override void _Input(InputEvent @event)
+    /// <summary>Processes native touch events for the battle HUD. Routed from <see cref="Main._Input"/>
+    /// strictly after modal dialogs, hard-pause gates, and direct-touch modals.</summary>
+    public bool HandleInput(InputEvent @event)
     {
-        if (!Visible || !isActive || CurrentSnapshot is null)
-            return;
+        ArgumentNullException.ThrowIfNull(@event);
 
-        if (@event is InputEventMouse mouse)
+        if (TouchInputGuard.IsEmulatedMouse(@event))
         {
-            if (mouse.Device == InputEvent.DeviceIdEmulation)
-                IgnoredEmulatedMouseCount++;
-            return;
+            IgnoredEmulatedMouseCount++;
+            return false;
         }
 
-        if (@event is not InputEventScreenTouch touch || !touch.Pressed || touch.Canceled)
-            return;
+        if (!Visible || !isActive || CurrentSnapshot is null)
+            return false;
 
-        Vector2 local = GetGlobalTransformWithCanvas().AffineInverse() * touch.Position;
+        if (@event is not InputEventScreenTouch touch || !touch.Pressed || touch.Canceled)
+            return false;
+
+        Vector2 local = IsInsideTree()
+            ? GetGlobalTransformWithCanvas().AffineInverse() * touch.Position
+            : touch.Position;
         int lx = (int)MathF.Floor(local.X);
         int ly = (int)MathF.Floor(local.Y);
-
-        // Never intercept the top-right settings gear reserved for #668.
-        if (lx >= SettingsGearReservedRect.X && lx < SettingsGearReservedRect.Right
-            && ly >= SettingsGearReservedRect.Y && ly < SettingsGearReservedRect.Bottom)
-            return;
 
         var modeBefore = controller.Mode;
         int selectedBefore = controller.SelectedTargetSlot;
@@ -185,12 +184,12 @@ public sealed partial class PalMobileBattleHud : Node2D
         if (stateChanged)
         {
             HandledTouchTapCount++;
-            if (hapticsEnabled && OS.HasFeature("android"))
-                Input.VibrateHandheld(12);
-            GetViewport().SetInputAsHandled();
+            TouchInputGuard.TryVibrateTap(hapticsEnabled, 12);
             if (action.Kind != MobileBattleHudActionKind.None)
                 ActionRequested?.Invoke(action);
         }
+
+        return stateChanged;
     }
 
     private void RebuildSnapshotAndText()

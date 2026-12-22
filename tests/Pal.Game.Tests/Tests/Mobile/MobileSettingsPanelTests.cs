@@ -496,6 +496,72 @@ public sealed class MobileSettingsPanelTests
         }
     }
 
+    [TestCase(Timeout = 20000)]
+    public async Task Holding_keyboard_direction_opening_settings_or_exit_confirm_releasing_while_paused_does_not_stick_after_resume()
+    {
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 10, SpriteFrames = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 512, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
+            .Build();
+        string root = $"user://mobile-668-kbd-antistuck-{fixture.Guid}";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+        try
+        {
+            var config = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: $"{root}/settings.json",
+                platformOverride: RuntimePlatform.Android);
+
+            using var host = new WorldBoundaryHost(config);
+            await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "hud ready");
+
+            var panel = host.Main.MobileSettingsPanel!;
+            var exitDialog = host.Main.MobileExitConfirmDialog!;
+
+            // 1. Settings panel: hold keyboard Right -> open settings -> release Right while paused -> close settings -> MUST NOT keep moving
+            var startPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
+            host.SendRaw(Key.Right, pressed: true);
+            await host.WaitFor(() => host.Main.Exploration!.Leader.X > startPos.X, "leader walks East via keyboard");
+
+            TapPoint(host.Main.GetViewport(), panel.GearButtonRect.GetCenter());
+            await host.WaitFor(() => panel.IsPanelOpen, "settings opened while keyboard held");
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+
+            host.SendRaw(Key.Right, pressed: false);
+            await host.AwaitUpdates(2);
+
+            var posAfterSettings = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
+            TapPoint(host.Main.GetViewport(), panel.CloseButtonRect.GetCenter());
+            await host.WaitFor(() => !panel.IsPanelOpen, "settings closed");
+            await host.AwaitUpdates(6);
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+            AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y)).IsEqual(posAfterSettings);
+
+            // 2. Exit confirm: hold keyboard Right -> trigger Android back -> release Right while paused -> tap No -> MUST NOT keep moving
+            host.SendRaw(Key.Right, pressed: true);
+            await host.WaitFor(() => host.Main.Exploration!.Leader.X > posAfterSettings.X, "leader walks East again via keyboard");
+
+            host.Main.Notification((int)Node.NotificationWMGoBackRequest);
+            await host.WaitFor(() => exitDialog.IsOpen, "exit confirm opened while keyboard held");
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+
+            host.SendRaw(Key.Right, pressed: false);
+            await host.AwaitUpdates(2);
+
+            var posAfterExitConfirm = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
+            TapPoint(host.Main.GetViewport(), exitDialog.NoButtonRect.GetCenter());
+            await host.WaitFor(() => !exitDialog.IsOpen, "exit confirm closed");
+            await host.AwaitUpdates(6);
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+            AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y)).IsEqual(posAfterExitConfirm);
+        }
+        finally
+        {
+            CleanupUserDirectory(root);
+        }
+    }
+
     private static void TapPoint(Viewport viewport, Vector2 point)
     {
         SceneRunnerInput.SendTouch(viewport, fingerIndex: 0, point, pressed: true);

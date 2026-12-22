@@ -2,6 +2,8 @@ using System;
 using Godot;
 using Pal.Core.Input;
 using Pal.Core.Menu;
+using Pal.Core.Settings;
+using Pal.Game.Battle;
 using Pal.Game.Cutscene;
 using Pal.Game.Mobile;
 
@@ -70,6 +72,15 @@ public partial class Main
         return true;
     }
 
+    private bool IsBattleDirectTouchInteractive() =>
+        WorldBattleActive && (
+            WorldBattleMode == StoryBattlePresentation.Settlement
+            || (WorldBattleMode == StoryBattlePresentation.HookDialogue && worldBattleCursor is { } cursor && (
+                cursor.ChoicePending
+                || cursor.Display is not null
+                || cursor.Transition is { Kind: "waitForAnyKey" or "showCollectedItem" }
+                || cursor.Transition?.RngPlayback is not null)));
+
     private bool IsDirectTouchModalActive() =>
         WorldLoadFailureTerminal
         || worldTitleMenu is { Phase: not TitleMenuPhase.Playing }
@@ -80,6 +91,7 @@ public partial class Main
         || Display is { IsActive: true }
         || IsWorldRngPlaying
         || IsWaitingForWorldAnyKey()
+        || IsBattleDirectTouchInteractive()
         || IsMenuInteractive;
 
     private Vector2? ConsumePendingDirectTouchTap()
@@ -312,6 +324,12 @@ public partial class Main
         if (mobileDirectTouchOverlay is null || !GodotObject.IsInstanceValid(mobileDirectTouchOverlay))
             return;
 
+        if (desktopSettings.Mobile.TouchHudVisibility == TouchHudVisibility.Hidden)
+        {
+            mobileDirectTouchOverlay.HideOverlay();
+            return;
+        }
+
         mobileDirectTouchOverlay.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
 
         bool english = string.Equals(SelectedLanguage, "en", StringComparison.OrdinalIgnoreCase);
@@ -377,7 +395,7 @@ public partial class Main
             return;
         }
 
-        if (Display is { IsActive: true } || IsWorldRngPlaying || IsWaitingForWorldAnyKey())
+        if (Display is { IsActive: true } || IsWorldRngPlaying || IsWaitingForWorldAnyKey() || IsBattleDirectTouchInteractive())
         {
             mobileDirectTouchOverlay.Present(showTopAction: true, topActionLabel: skipLabel);
             return;

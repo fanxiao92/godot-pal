@@ -158,7 +158,8 @@ public partial class Main
             return !running;
         }
         bool skipBattleRng = logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Confirm)
-            || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel);
+            || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel)
+            || (IsMobilePlatform && ConsumePendingDirectTouchTap() is not null);
         logicalInput.ClearEdges();
         if (skipBattleRng)
         {
@@ -522,6 +523,7 @@ public partial class Main
                     SyncWorldConfirmView();
                 }
                 worldConfirmDialogView?.UpdateBlinkClock(now);
+                ApplyDirectTouchToDialogueOrCutscene();
                 if (ConsumeConfirmDialogAction() is not bool decision) return true;
                 cursor.ChoicePending = false;
                 worldConfirmDialogView?.HideDialog();
@@ -550,6 +552,7 @@ public partial class Main
                 }
                 else
                 {
+                    ApplyDirectTouchToDialogueOrCutscene();
                     FeedActiveDialogueInput();
                 }
                 // Ordinary dialogue keeps the battle's outer idle updates visible while its
@@ -589,7 +592,11 @@ public partial class Main
                 }
                 else if (transition.Kind == "showCollectedItem")
                 {
-                    if (cursor.Deadline != 0) FeedActiveDialogueInput();
+                    if (cursor.Deadline != 0)
+                    {
+                        ApplyDirectTouchToDialogueOrCutscene();
+                        FeedActiveDialogueInput();
+                    }
                     if (!StepCollectedItem(transition.Parameter, now, ref cursor.Deadline)) return true;
                     Display!.SetProcess(false);
                 }
@@ -602,7 +609,8 @@ public partial class Main
                         return true;
                     }
                     bool anyKey = logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Confirm)
-                        || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel);
+                        || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel)
+                        || (IsMobilePlatform && ConsumePendingDirectTouchTap() is not null);
                     logicalInput.ClearEdges();
                     if (!anyKey) return true;
                 }

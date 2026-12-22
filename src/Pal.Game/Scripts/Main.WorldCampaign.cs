@@ -37,6 +37,7 @@ public partial class Main
     private CheckedBattleVisualTeam? worldBattleTeam => worldBattleView?.ActiveTeam;
     private PalStoryBattleView? worldBattleView;
     private PalMobileBattleHud? mobileBattleHud;
+    private readonly Queue<MobileBattleHudAction> pendingMobileBattleHudActions = new();
     private StoryEnemyIdleState[]? worldBattleEnemyIdle => worldBattleView?.EnemyIdle;
     private StoryBattlePoseClock worldBattlePoseClock;
     private StoryBattlePoseClock worldBattleOuterClock;
@@ -462,6 +463,7 @@ public partial class Main
 
         var lifecycle = worldBattleRequest.Session;
         ConsumeBattleEvents(worldBattleRequest, worldBattleCursor!, worldBattleAudio);
+        DrainPendingMobileBattleHudActions();
         if (WorldBattleMode != StoryBattlePresentation.Feedback)
         {
             var nextOuter = worldBattleOuterClock.Advance(now);
@@ -990,10 +992,12 @@ public partial class Main
             }
 
             case StoryBattlePresentation.Settlement:
+                bool settlementTap = IsMobilePlatform && ConsumePendingDirectTouchTap() is not null;
+                bool advanceSettlement = confirm || settlementTap;
                 bool bossRewards = worldBattleRequest.IsBoss && worldBattleSettlementPages![worldBattleSettlementStage] is StoryBattleSettlementPage.Rewards;
-                if (confirm || unchecked(now - worldBattleSettlementShownAt) >= (bossRewards ? 5500u : 3000u))
+                if (advanceSettlement || unchecked(now - worldBattleSettlementShownAt) >= (bossRewards ? 5500u : 3000u))
                 {
-                    MainLog.WorldBattleSettlementPageAdvanced(logger, worldBattleSettlementStage, confirm,
+                    MainLog.WorldBattleSettlementPageAdvanced(logger, worldBattleSettlementStage, advanceSettlement,
                         worldBattleSettlementShownAt, previousTick, now);
                     worldBattleSettlementStage++;
                     if (worldBattleSettlementStage < worldBattleSettlementPages!.Count)
@@ -1110,6 +1114,23 @@ public partial class Main
     }
 
     private void HandleMobileBattleHudAction(MobileBattleHudAction action)
+    {
+        if (worldBattleRequest is null) return;
+        pendingMobileBattleHudActions.Enqueue(action);
+    }
+
+    private void DrainPendingMobileBattleHudActions()
+    {
+        while (pendingMobileBattleHudActions.Count > 0)
+        {
+            var action = pendingMobileBattleHudActions.Dequeue();
+            if (worldBattleRequest is null)
+                break;
+            ExecuteMobileBattleHudAction(action);
+        }
+    }
+
+    private void ExecuteMobileBattleHudAction(MobileBattleHudAction action)
     {
         if (worldBattleRequest is null) return;
         switch (action.Kind)
@@ -1891,6 +1912,7 @@ public partial class Main
 
     private void FreeMobileBattleHud()
     {
+        pendingMobileBattleHudActions.Clear();
         if (mobileBattleHud is not null && GodotObject.IsInstanceValid(mobileBattleHud))
         {
             mobileBattleHud.ActionRequested -= HandleMobileBattleHudAction;
@@ -1914,6 +1936,8 @@ public partial class Main
 
     private void ClearWorldBattleState()
     {
+        pendingMobileBattleHudActions.Clear();
+        pendingDirectTouchTap = null;
         worldBattleAudio = null;
         worldBattleCursor?.Cutscenes?.Dispose();
         worldBattleCursor = null;

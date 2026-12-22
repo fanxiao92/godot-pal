@@ -19,6 +19,7 @@ using Pal.Game.Audio;
 using Pal.Game.Battle;
 using Pal.Game.Dialogue;
 using Pal.Game.Logging;
+using Pal.Game.Mobile;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using Pal.Game.UI;
@@ -59,6 +60,7 @@ public partial class Main : Node2D
     private bool isAppPaused;
     private bool hasAppFocus = true;
     private bool wasSimulationHardPaused;
+    private uint hardPauseStartedMs;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
     internal Guid shopRequestId;
@@ -279,6 +281,11 @@ public partial class Main : Node2D
                 }
                 if (HandleMobileDirectTouchEvent(@event))
                     return;
+                if (mobileBattleHud is not null && mobileBattleHud.HandleInput(@event))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
                 if (mobileExplorationHud is not null && mobileExplorationHud.HandleInput(@event))
                     GetViewport().SetInputAsHandled();
                 return;
@@ -298,7 +305,10 @@ public partial class Main : Node2D
         }
         if (IsSimulationHardPaused)
         {
-            if (key.Pressed) GetViewport().SetInputAsHandled();
+            if (key.Pressed)
+                GetViewport().SetInputAsHandled();
+            else
+                KeyboardLogicalInputAdapter.Apply(logicalInput, key, battleMode: WorldBattleActive);
             return;
         }
 #if DEBUG
@@ -496,6 +506,10 @@ public partial class Main : Node2D
         mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         mobileSettingsPanel?.ApplySettings(desktopSettings);
         mobileExitConfirmDialog?.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+        if (IsMobilePlatform)
+            SyncMobileDirectTouchOverlay();
+        if (WorldBattleActive && WorldBattleMode is { } battleMode && worldBattleView is not null)
+            PresentWorldBattleFrame(battleMode);
         ApplyViewportScaleMode();
         if (!IsMobilePlatform)
             ApplyFullscreenMode(desktopSettings.Fullscreen);
