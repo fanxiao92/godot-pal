@@ -1,4 +1,4 @@
-using System.Text;
+using Pal.Build.Arch;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -6,51 +6,74 @@ namespace Pal.Build.Tests;
 
 public sealed class CapabilityLedgerAndArchTests
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     [Fact]
-    public void CheckLedger_SyncedRepoPasses_AndIsolatedCopyUpdateAndDriftDetected()
+    public void CheckLedger_RealCliSmoke_SyncedRepoPassesWithoutModifyingWorkspaceLedgers()
     {
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
-        using var fixture = new FakeRepoFixture(createMinimalRepo: false);
+        var workspaceCapPath = Path.Combine(realRepo, CapabilityLedgerChecker.DefaultCapabilityLedgerRel.Replace('/', Path.DirectorySeparatorChar));
+        var workspaceAssetPath = Path.Combine(realRepo, CapabilityLedgerChecker.DefaultAssetLedgerRel.Replace('/', Path.DirectorySeparatorChar));
+        var capBefore = CaptureFileState(workspaceCapPath);
+        var assetBefore = CaptureFileState(workspaceAssetPath);
 
-        var syncedOut = fixture.CreateArtifactDir("ledger-synced");
-        var syncedRes = PalCliProcessRunner.RunCli(
+        using var fixture = new FakeRepoFixture(createMinimalRepo: false);
+        var syncedOut = fixture.CreateArtifactDir("ledger-smoke-pass");
+
+        var res = PalCliProcessRunner.RunCli(
             ["test", "check-ledger", "--repo-root", realRepo, "--out", syncedOut],
             realRepo,
             timeout: TimeSpan.FromSeconds(120));
-        Assert.Equal(0, syncedRes.ExitCode);
-        Assert.Contains("PASS capability-ledger:", syncedRes.StdOut, StringComparison.Ordinal);
 
-        var freshLedger = Path.Combine(fixture.RootDir, "fresh-capabilities-ledger.md");
-        var updateOut = fixture.CreateArtifactDir("ledger-update");
-        var updateRes = PalCliProcessRunner.RunCli(
-            ["test", "check-ledger", "--update", "--ledger-path", freshLedger, "--repo-root", realRepo, "--out", updateOut],
-            realRepo,
-            timeout: TimeSpan.FromSeconds(120));
-        Assert.Equal(0, updateRes.ExitCode);
-        Assert.True(File.Exists(freshLedger));
+        Assert.Equal(0, res.ExitCode);
+        Assert.Contains("PASS capability-ledger:", res.StdOut, StringComparison.Ordinal);
+        Assert.Contains("PASS asset-consumption-ledger:", res.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("[ledger]", res.StdOut, StringComparison.Ordinal);
 
-        var verifyOut = fixture.CreateArtifactDir("ledger-verify");
-        var verifyRes = PalCliProcessRunner.RunCli(
-            ["test", "check-ledger", "--ledger-path", freshLedger, "--repo-root", realRepo, "--out", verifyOut],
-            realRepo,
-            timeout: TimeSpan.FromSeconds(120));
-        Assert.Equal(0, verifyRes.ExitCode);
-        Assert.Contains("PASS capability-ledger:", verifyRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("[ledger] phase=export-capability-ledger status=passed", res.StdErr, StringComparison.Ordinal);
+        Assert.Contains("[ledger] phase=export-asset-consumption-ledger status=passed", res.StdErr, StringComparison.Ordinal);
+        Assert.Contains("[ledger] phase=compare status=passed", res.StdErr, StringComparison.Ordinal);
+        Assert.Contains("[ledger] phase=fixture-cleanup status=passed", res.StdErr, StringComparison.Ordinal);
 
-        var tamperedLedger = Path.Combine(fixture.RootDir, "tampered-capabilities-ledger.md");
-        var origText = File.ReadAllText(freshLedger, Utf8NoBom);
-        File.WriteAllText(tamperedLedger, origText + "\n<!-- tampered -->\n", Utf8NoBom);
+        AssertFileStateUnchanged(workspaceCapPath, capBefore);
+        AssertFileStateUnchanged(workspaceAssetPath, assetBefore);
+    }
 
-        var driftOut = fixture.CreateArtifactDir("ledger-drift");
-        var driftRes = PalCliProcessRunner.RunCli(
-            ["test", "check-ledger", "--ledger-path", tamperedLedger, "--repo-root", realRepo, "--out", driftOut],
-            realRepo,
-            timeout: TimeSpan.FromSeconds(120));
-        Assert.Equal(1, driftRes.ExitCode);
-        var combined = driftRes.StdOut + "\n" + driftRes.StdErr;
-        Assert.Contains("check-ledger --update", combined, StringComparison.Ordinal);
+    [Fact]
+    public void CheckLedger_RealCliSmoke_FailureExitCodeAndRepairGuidanceOnStdErr()
+    {
+        using var fixture = FakeRepoFixture.CreateFakeLedgerRepo();
+        var driftedLedger = Path.Combine(fixture.RootDir, "drifted-capabilities-ledger.md");
+        FakeRepoFixture.WriteFile(driftedLedger, "# Drifted Ledger\n");
+        var failOut = fixture.CreateArtifactDir("ledger-smoke-fail");
+
+        var res = PalCliProcessRunner.RunCli(
+            ["test", "check-ledger", "--ledger-path", driftedLedger, "--repo-root", fixture.RepoDir, "--out", failOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: fixture.CreateIsolatedEnv());
+
+        Assert.Equal(1, res.ExitCode);
+        Assert.DoesNotContain("PASS capability-ledger:", res.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("check-ledger --update", res.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("[ledger]", res.StdOut, StringComparison.Ordinal);
+
+        Assert.Contains("Capability ledger drift detected", res.StdErr, StringComparison.Ordinal);
+        Assert.Contains("check-ledger --update", res.StdErr, StringComparison.Ordinal);
+        Assert.Contains("[ledger] phase=compare status=failed", res.StdErr, StringComparison.Ordinal);
+        Assert.Contains("[ledger] phase=fixture-cleanup status=passed", res.StdErr, StringComparison.Ordinal);
+
+        Assert.False(File.Exists(Path.Combine(fixture.RepoDir, CapabilityLedgerChecker.DefaultCapabilityLedgerRel.Replace('/', Path.DirectorySeparatorChar))));
+        Assert.False(File.Exists(Path.Combine(fixture.RepoDir, CapabilityLedgerChecker.DefaultAssetLedgerRel.Replace('/', Path.DirectorySeparatorChar))));
+    }
+
+    private static (bool Exists, byte[]? Bytes) CaptureFileState(string path)
+        => File.Exists(path) ? (true, File.ReadAllBytes(path)) : (false, null);
+
+    private static void AssertFileStateUnchanged(string path, (bool Exists, byte[]? Bytes) before)
+    {
+        Assert.Equal(before.Exists, File.Exists(path));
+        if (before.Exists)
+        {
+            Assert.Equal(before.Bytes, File.ReadAllBytes(path));
+        }
     }
 
     [Fact]

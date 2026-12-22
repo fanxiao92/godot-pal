@@ -79,4 +79,31 @@ public sealed class AssetConsumptionRegistryTests
         Assert.Contains("slice.battle-fx.confused-hit", md1, StringComparison.Ordinal);
         Assert.DoesNotContain("C:\\", md1, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Registry_rejects_missing_baseline_archive_and_unregistered_archive_drift()
+    {
+        string root = FindRepoRoot();
+        string missingArchive = Win95AssetBaseline.RegisteredRawArchives[0].FileName;
+
+        var drifted = AssetConsumptionRegistry.Entries
+            .Where(e => !(string.Equals(e.Domain, "Archive", StringComparison.Ordinal)
+                && string.Equals(e.ArchiveOrCategory, missingArchive, StringComparison.OrdinalIgnoreCase)))
+            .Append(new AssetConsumptionEntry(
+                Id: "archive.unregistered-drift.mkf",
+                Domain: "Archive",
+                ArchiveOrCategory: "unregistered-drift.mkf",
+                DetailRange: "IndexPoolMkf",
+                Status: AssetConsumptionStatus.Consumed,
+                SourceAnchorPath: "tools/Pal.Extract/Win95AssetBaseline.cs",
+                SourceAnchorSymbol: "RegisteredRawArchives",
+                TrackingIssue: null,
+                Rationale: "Synthetic drift test"))
+            .ToList();
+
+        var errors = AssetConsumptionRegistry.Validate(root, drifted);
+
+        Assert.Contains(errors, e => e.Contains(missingArchive, StringComparison.OrdinalIgnoreCase) && e.Contains("missing from AssetConsumptionRegistry", StringComparison.Ordinal));
+        Assert.Contains(errors, e => e.Contains("unregistered-drift.mkf", StringComparison.OrdinalIgnoreCase) && e.Contains("not registered in Win95AssetBaseline", StringComparison.Ordinal));
+    }
 }

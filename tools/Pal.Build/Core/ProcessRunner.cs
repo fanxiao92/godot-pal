@@ -1,7 +1,22 @@
 using System.Diagnostics;
 using System.Text;
+using Microsoft.Extensions.Logging;
 
 namespace Pal.Build.Core;
+
+public enum ProcessExecutionPhase
+{
+    ProcessStart,
+    ProcessExit,
+    OutputDrain,
+}
+
+public sealed record ProcessPhaseEvent(
+    ProcessExecutionPhase Phase,
+    string ExecutableName,
+    double ElapsedMs,
+    int? ExitCode = null,
+    bool OutputRedirected = false);
 
 public sealed record CapturedProcessResult(int ExitCode, string StdOut, string StdErr);
 
@@ -14,72 +29,58 @@ public static class ProcessRunner
         IEnumerable<string> arguments,
         string workingDirectory,
         CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        ILogger? logger = null,
+        Action<ProcessPhaseEvent>? onPhase = null)
     {
         var resolved = ResolveExecutableOnPath(executable);
+        var executableName = FormatSafeExecutableName(executable, resolved);
         var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
 
         using var process = new Process { StartInfo = psi };
+        EmitPhase(ProcessExecutionPhase.ProcessStart, executableName, 0, exitCode: null, outputRedirected: false, logger, onPhase);
+        var exitSw = Stopwatch.StartNew();
         if (!process.Start())
         {
-            throw new InvalidOperationException($"Failed to start process '{executable}'.");
+            throw new InvalidOperationException($"Failed to start process '{executableName}'.");
         }
 
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        exitSw.Stop();
+        EmitPhase(ProcessExecutionPhase.ProcessExit, executableName, exitSw.Elapsed.TotalMilliseconds, process.ExitCode, outputRedirected: false, logger, onPhase);
         return process.ExitCode;
     }
 
-    public static async Task<int> RunRedirectingOutputToStdErrAsync(
+    public static Task<int> RunRedirectingOutputToStdErrAsync(
         string executable,
         IEnumerable<string> arguments,
         string workingDirectory,
         CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string?>? environmentOverrides = null,
-        TextWriter? stderr = null)
+        TextWriter? stderr = null,
+        ILogger? logger = null,
+        Action<ProcessPhaseEvent>? onPhase = null)
     {
         var effectiveStderr = stderr ?? TextWriter.Null;
-        var resolved = ResolveExecutableOnPath(executable);
-        var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
-        psi.RedirectStandardOutput = true;
-        psi.RedirectStandardError = true;
-        psi.StandardOutputEncoding = Utf8NoBom;
-        psi.StandardErrorEncoding = Utf8NoBom;
-
-        using var process = new Process { StartInfo = psi };
         var stderrLock = new object();
-
-        process.OutputDataReceived += (_, e) =>
+        void WriteLineToStderr(string line)
         {
-            if (e.Data is not null)
+            lock (stderrLock)
             {
-                lock (stderrLock)
-                {
-                    effectiveStderr.WriteLine(e.Data);
-                }
+                effectiveStderr.WriteLine(line);
             }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                lock (stderrLock)
-                {
-                    effectiveStderr.WriteLine(e.Data);
-                }
-            }
-        };
-
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start process '{executable}'.");
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        process.WaitForExit();
-        return process.ExitCode;
+        return RunRedirectedCoreAsync(
+            executable,
+            arguments,
+            workingDirectory,
+            environmentOverrides,
+            WriteLineToStderr,
+            WriteLineToStderr,
+            cancellationToken,
+            logger,
+            onPhase);
     }
 
     public static async Task<CapturedProcessResult> RunCaptureAsync(
@@ -87,45 +88,24 @@ public static class ProcessRunner
         IEnumerable<string> arguments,
         string workingDirectory,
         CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        ILogger? logger = null,
+        Action<ProcessPhaseEvent>? onPhase = null)
     {
-        var resolved = ResolveExecutableOnPath(executable);
-        var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
-        psi.RedirectStandardOutput = true;
-        psi.RedirectStandardError = true;
-        psi.StandardOutputEncoding = Utf8NoBom;
-        psi.StandardErrorEncoding = Utf8NoBom;
-
-        using var process = new Process { StartInfo = psi };
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
+        var exitCode = await RunRedirectedCoreAsync(
+            executable,
+            arguments,
+            workingDirectory,
+            environmentOverrides,
+            line => stdout.AppendLine(line),
+            line => stderr.AppendLine(line),
+            cancellationToken,
+            logger,
+            onPhase).ConfigureAwait(false);
 
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                stdout.AppendLine(e.Data);
-            }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                stderr.AppendLine(e.Data);
-            }
-        };
-
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start process '{executable}'.");
-        }
-
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        process.WaitForExit();
-        return new CapturedProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
+        return new CapturedProcessResult(exitCode, stdout.ToString(), stderr.ToString());
     }
 
     public static async Task<CapturedProcessResult> RunStreamingAndCaptureAsync(
@@ -135,11 +115,60 @@ public static class ProcessRunner
         CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string?>? environmentOverrides = null,
         TextWriter? stdout = null,
-        TextWriter? stderr = null)
+        TextWriter? stderr = null,
+        ILogger? logger = null,
+        Action<ProcessPhaseEvent>? onPhase = null)
     {
         var effectiveStdout = stdout ?? TextWriter.Null;
         var effectiveStderr = stderr ?? TextWriter.Null;
+        var combined = new StringBuilder();
+        var stderrBuffer = new StringBuilder();
+        var sync = new object();
+
+        var exitCode = await RunRedirectedCoreAsync(
+            executable,
+            arguments,
+            workingDirectory,
+            environmentOverrides,
+            line =>
+            {
+                lock (sync)
+                {
+                    combined.AppendLine(line);
+                }
+
+                effectiveStdout.WriteLine(line);
+            },
+            line =>
+            {
+                lock (sync)
+                {
+                    combined.AppendLine(line);
+                    stderrBuffer.AppendLine(line);
+                }
+
+                effectiveStderr.WriteLine(line);
+            },
+            cancellationToken,
+            logger,
+            onPhase).ConfigureAwait(false);
+
+        return new CapturedProcessResult(exitCode, combined.ToString(), stderrBuffer.ToString());
+    }
+
+    private static async Task<int> RunRedirectedCoreAsync(
+        string executable,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environmentOverrides,
+        Action<string> onOutputLine,
+        Action<string> onErrorLine,
+        CancellationToken cancellationToken,
+        ILogger? logger,
+        Action<ProcessPhaseEvent>? onPhase)
+    {
         var resolved = ResolveExecutableOnPath(executable);
+        var executableName = FormatSafeExecutableName(executable, resolved);
         var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
@@ -147,47 +176,95 @@ public static class ProcessRunner
         psi.StandardErrorEncoding = Utf8NoBom;
 
         using var process = new Process { StartInfo = psi };
-        var combined = new StringBuilder();
-        var stderrBuffer = new StringBuilder();
-        var sync = new object();
-
         process.OutputDataReceived += (_, e) =>
         {
             if (e.Data is not null)
             {
-                lock (sync)
-                {
-                    combined.AppendLine(e.Data);
-                }
-
-                effectiveStdout.WriteLine(e.Data);
+                onOutputLine(e.Data);
             }
         };
         process.ErrorDataReceived += (_, e) =>
         {
             if (e.Data is not null)
             {
-                lock (sync)
-                {
-                    combined.AppendLine(e.Data);
-                    stderrBuffer.AppendLine(e.Data);
-                }
-
-                effectiveStderr.WriteLine(e.Data);
+                onErrorLine(e.Data);
             }
         };
 
+        EmitPhase(ProcessExecutionPhase.ProcessStart, executableName, 0, exitCode: null, outputRedirected: true, logger, onPhase);
+        var exitSw = Stopwatch.StartNew();
         if (!process.Start())
         {
-            throw new InvalidOperationException($"Failed to start process '{executable}'.");
+            throw new InvalidOperationException($"Failed to start process '{executableName}'.");
         }
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        exitSw.Stop();
+        EmitPhase(ProcessExecutionPhase.ProcessExit, executableName, exitSw.Elapsed.TotalMilliseconds, process.ExitCode, outputRedirected: true, logger, onPhase);
+
+        var drainSw = Stopwatch.StartNew();
         process.WaitForExit();
-        return new CapturedProcessResult(process.ExitCode, combined.ToString(), stderrBuffer.ToString());
+        drainSw.Stop();
+        EmitPhase(ProcessExecutionPhase.OutputDrain, executableName, drainSw.Elapsed.TotalMilliseconds, process.ExitCode, outputRedirected: true, logger, onPhase);
+
+        return process.ExitCode;
+    }
+
+    private static string FormatSafeExecutableName(string rawExecutable, string resolvedExecutable)
+    {
+        var name = Path.GetFileName(resolvedExecutable);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = Path.GetFileName(rawExecutable);
+        }
+
+        return string.IsNullOrWhiteSpace(name) ? "<unknown>" : name;
+    }
+
+    private static void EmitPhase(
+        ProcessExecutionPhase phase,
+        string executableName,
+        double elapsedMs,
+        int? exitCode,
+        bool outputRedirected,
+        ILogger? logger,
+        Action<ProcessPhaseEvent>? onPhase)
+    {
+        var roundedMs = Math.Round(elapsedMs, 1);
+        var phaseEvent = new ProcessPhaseEvent(phase, executableName, roundedMs, exitCode, outputRedirected);
+        onPhase?.Invoke(phaseEvent);
+
+        if (logger is null)
+        {
+            return;
+        }
+
+        switch (phase)
+        {
+            case ProcessExecutionPhase.ProcessStart:
+                logger.LogInformation(
+                    "[process] phase=process-start executable={Executable} redirected={Redirected}",
+                    executableName,
+                    outputRedirected);
+                break;
+            case ProcessExecutionPhase.ProcessExit:
+                logger.LogInformation(
+                    "[process] phase=process-exit executable={Executable} exitCode={ExitCode} elapsedMs={ElapsedMs:0.0}",
+                    executableName,
+                    exitCode,
+                    roundedMs);
+                break;
+            case ProcessExecutionPhase.OutputDrain:
+                logger.LogInformation(
+                    "[process] phase=output-drain executable={Executable} exitCode={ExitCode} elapsedMs={ElapsedMs:0.0}",
+                    executableName,
+                    exitCode,
+                    roundedMs);
+                break;
+        }
     }
 
     private static ProcessStartInfo CreateStartInfo(
