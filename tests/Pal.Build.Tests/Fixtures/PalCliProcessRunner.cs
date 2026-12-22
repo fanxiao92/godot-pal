@@ -60,39 +60,10 @@ public static class PalCliProcessRunner
         string fileName,
         IEnumerable<string> arguments,
         string workingDirectory,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null,
         TimeSpan? timeout = null)
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName,
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-        };
-
-        foreach (var arg in arguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
-        if (environmentOverrides is not null)
-        {
-            foreach (var (key, value) in environmentOverrides)
-            {
-                if (value is null)
-                {
-                    psi.Environment.Remove(key);
-                }
-                else
-                {
-                    psi.Environment[key] = value;
-                }
-            }
-        }
+        var psi = CreateProcessStartInfo(fileName, arguments, workingDirectory, environmentOverrides);
 
         using var process = new Process { StartInfo = psi };
         var stdout = new StringBuilder();
@@ -138,6 +109,46 @@ public static class PalCliProcessRunner
 
         process.WaitForExit();
         return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString());
+    }
+
+    public static ProcessStartInfo CreateProcessStartInfo(
+        string fileName,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+
+        foreach (var arg in arguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        if (environmentOverrides is not null)
+        {
+            foreach (var (key, value) in environmentOverrides)
+            {
+                if (value is null)
+                {
+                    psi.Environment.Remove(key);
+                }
+                else
+                {
+                    psi.Environment[key] = value;
+                }
+            }
+        }
+
+        return psi;
     }
 
     private static string GetRealDotnetPath()
