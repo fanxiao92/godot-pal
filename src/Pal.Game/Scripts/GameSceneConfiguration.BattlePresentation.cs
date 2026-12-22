@@ -15,7 +15,7 @@ public sealed partial class GameSceneConfiguration
     public GameSceneConfiguration WithBattleExportDirectory(string directory)
     {
         string validated = Battle.BattleSetupExporter.ValidateDirectory(directory);
-        return new GameSceneConfiguration(AssetRootUri, TitleMenu, Language, SaveDirectory, SettingsPath, BattleSeed)
+        return new GameSceneConfiguration(AssetRootUri, TitleMenu, Language, SaveDirectory, SettingsPath, BattleSeed, PlatformOverride)
         {
             BattleExportDirectory = validated,
             BattlePresentation = BattlePresentation,
@@ -59,7 +59,8 @@ public sealed partial class GameSceneConfiguration
             language: language,
             saveDirectory: "user://saves",
             settingsPath: DesktopSettingsStorage.DefaultPath,
-            battleSeed: null)
+            battleSeed: null,
+            platformOverride: null)
         {
             BattlePresentation = native
                 ? new BattlePresentationSelection(null, null, selection.PlanPath, resolvedMetadata)
