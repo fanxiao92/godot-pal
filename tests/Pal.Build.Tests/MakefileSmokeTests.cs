@@ -5,10 +5,72 @@ namespace Pal.Build.Tests;
 
 public sealed class MakefileSmokeTests
 {
+    private static readonly string[] IsolatedMakeEnvironmentVariables =
+    [
+        // GNU Make sub-make propagation variables
+        "MAKEFLAGS",
+        "MAKEOVERRIDES",
+        "MFLAGS",
+        "MAKELEVEL",
+        "GNUMAKEFLAGS",
+
+        // Root Makefile ?= selection and override variables
+        "DOTNET",
+        "CONFIG",
+        "PROJECT",
+        "FILTER",
+        "BASE",
+        "GODOT_PATH",
+        "PLATFORM",
+        "DESTINATION",
+        "CATEGORY",
+        "SCENARIO",
+        "PANEL",
+        "PHASE",
+        "FROM",
+        "FORMAT",
+        "OUT",
+        "ORACLE_ACTION",
+        "ONLY",
+        "OUT_DIR",
+        "ASSETS_PCK_DIR",
+        "VERSION",
+        "PREPARE_ASSETS",
+        "ARGS",
+    ];
+
+    private static IEnumerable<KeyValuePair<string, string?>> BuildIsolatedMakeEnvironment(
+        IEnumerable<KeyValuePair<string, string?>>? outerEnvironment = null)
+    {
+        if (outerEnvironment is not null)
+        {
+            foreach (var pair in outerEnvironment)
+            {
+                yield return pair;
+            }
+        }
+
+        foreach (var variable in IsolatedMakeEnvironmentVariables)
+        {
+            yield return new KeyValuePair<string, string?>(variable, null);
+        }
+    }
+
     private static ProcessRunResult RunMake(params string[] args)
     {
+        return RunMakeWithOuterEnvironment(outerEnvironment: null, args);
+    }
+
+    private static ProcessRunResult RunMakeWithOuterEnvironment(
+        IEnumerable<KeyValuePair<string, string?>>? outerEnvironment,
+        params string[] args)
+    {
         var repoRoot = PalCliProcessRunner.FindRepositoryRoot();
-        return PalCliProcessRunner.RunProcess("make", args, repoRoot);
+        return PalCliProcessRunner.RunProcess(
+            "make",
+            args,
+            repoRoot,
+            BuildIsolatedMakeEnvironment(outerEnvironment));
     }
 
     [Fact]
@@ -143,6 +205,71 @@ public sealed class MakefileSmokeTests
         Assert.DoesNotContain("Pal.Extract.IntegrationTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--filter \"FullyQualifiedName~Lint\"", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--no-build", scopedResult.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_OuterProjectAndMakeOverrides_DoNotPolluteDefaultUnitAndIntegrationTargets()
+    {
+        KeyValuePair<string, string?>[] outerMakeEnv =
+        [
+            new("PROJECT", "build"),
+            new("FILTER", "FullyQualifiedName~OuterContamination"),
+            new("ARGS", "--outer-contaminated-arg"),
+            new("CONFIG", "Release"),
+            new("MAKEFLAGS", "w -- PROJECT=build FILTER=FullyQualifiedName~OuterContamination"),
+            new("MAKEOVERRIDES", "PROJECT=build FILTER=FullyQualifiedName~OuterContamination"),
+            new("MFLAGS", "-w"),
+            new("MAKELEVEL", "1"),
+            new("GNUMAKEFLAGS", " -- PROJECT=build"),
+            new("PAL_SMOKE_USER_ENV_PRESERVED", "keep-me"),
+        ];
+
+        var defaultUnit = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "unit");
+        Assert.Equal(0, defaultUnit.ExitCode);
+        Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--configuration Debug", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("OuterContamination", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--outer-contaminated-arg", defaultUnit.StdOut, StringComparison.Ordinal);
+
+        var defaultIntegration = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "integration");
+        Assert.Equal(0, defaultIntegration.ExitCode);
+        Assert.Contains("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", defaultIntegration.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj", defaultIntegration.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", defaultIntegration.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--configuration Debug", defaultIntegration.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("OuterContamination", defaultIntegration.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--outer-contaminated-arg", defaultIntegration.StdOut, StringComparison.Ordinal);
+
+        var explicitUnit = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "unit", "PROJECT=core", "FILTER=FullyQualifiedName~ExplicitUnit");
+        Assert.Equal(0, explicitUnit.ExitCode);
+        Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", explicitUnit.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", explicitUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--filter \"FullyQualifiedName~ExplicitUnit\"", explicitUnit.StdOut, StringComparison.Ordinal);
+
+        var explicitIntegration = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "integration", "PROJECT=build", "FILTER=FullyQualifiedName~ExplicitInt");
+        Assert.Equal(0, explicitIntegration.ExitCode);
+        Assert.Contains("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", explicitIntegration.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", explicitIntegration.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--filter \"FullyQualifiedName~ExplicitInt\"", explicitIntegration.StdOut, StringComparison.Ordinal);
+
+        var psi = PalCliProcessRunner.CreateProcessStartInfo(
+            "make",
+            ["-n", "unit"],
+            PalCliProcessRunner.FindRepositoryRoot(),
+            BuildIsolatedMakeEnvironment(outerMakeEnv));
+        Assert.False(psi.Environment.ContainsKey("PROJECT"));
+        Assert.False(psi.Environment.ContainsKey("MAKEFLAGS"));
+        Assert.False(psi.Environment.ContainsKey("MAKEOVERRIDES"));
+        Assert.False(psi.Environment.ContainsKey("MFLAGS"));
+        Assert.False(psi.Environment.ContainsKey("MAKELEVEL"));
+        Assert.False(psi.Environment.ContainsKey("GNUMAKEFLAGS"));
+        Assert.False(psi.Environment.ContainsKey("FILTER"));
+        Assert.Equal("keep-me", psi.Environment["PAL_SMOKE_USER_ENV_PRESERVED"]);
+        Assert.True(psi.Environment.ContainsKey("PATH"));
     }
 
     [Fact]
