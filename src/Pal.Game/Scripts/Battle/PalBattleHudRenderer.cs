@@ -54,6 +54,7 @@ public partial class PalBattleHudLayer : Node2D
     public int ActiveCommandIconCount { get; private set; }
     public int NormalCommandIconCount { get; private set; }
     public int DisabledCommandIconCount { get; private set; }
+    public int RenderedStatusBoxCount { get; private set; }
     public int PoisonFaceCount { get; private set; }
     public int DeadFaceCount { get; private set; }
     public int LevelUpArrowCount { get; private set; }
@@ -166,6 +167,7 @@ public partial class PalBattleHudLayer : Node2D
         ActiveCommandIconCount = 0;
         NormalCommandIconCount = 0;
         DisabledCommandIconCount = 0;
+        RenderedStatusBoxCount = 0;
         PoisonFaceCount = 0;
         DeadFaceCount = 0;
         LevelUpArrowCount = 0;
@@ -190,7 +192,8 @@ public partial class PalBattleHudLayer : Node2D
         uint blinkTickMs = 0,
         IReadOnlyDictionary<int, string>? words = null,
         StoryBattleSettlementPage? settlementPage = null,
-        PalUiBoxDrawPlan? feedbackBox = null)
+        PalUiBoxDrawPlan? feedbackBox = null,
+        bool hideClassicStatusAndCross = false)
     {
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(blinkTickMs));
 
@@ -199,6 +202,7 @@ public partial class PalBattleHudLayer : Node2D
         ActiveCommandIconCount = 0;
         NormalCommandIconCount = 0;
         DisabledCommandIconCount = 0;
+        RenderedStatusBoxCount = 0;
         PoisonFaceCount = 0;
         DeadFaceCount = 0;
         LevelUpArrowCount = 0;
@@ -247,18 +251,22 @@ public partial class PalBattleHudLayer : Node2D
         }
         else if (layout is not null && uiSheet is not null)
         {
-            if (layout.CommandMenuVisible)
-                EmitCommandIcons(layout, uiSheet, defaultSlices, dimmedSlices, disabledSlices);
-
-            foreach (var box in layout.StatusBoxes)
+            if (!hideClassicStatusAndCross)
             {
-                EmitStatusBox(box, uiSheet, indexedNumbers, defaultSlices, deadFaces);
-                if (!box.IsDead && font is not null && words is not null)
-                    DrawStatusWords(box, font, words);
-            }
+                if (layout.CommandMenuVisible)
+                    EmitCommandIcons(layout, uiSheet, defaultSlices, dimmedSlices, disabledSlices);
 
-            if (layout.SubmenuBanner is { } submenu)
-                EmitNineSliceBanner(submenu, uiSheet, font, HighlightTextPaletteIndex);
+                foreach (var box in layout.StatusBoxes)
+                {
+                    EmitStatusBox(box, uiSheet, indexedNumbers, defaultSlices, deadFaces);
+                    RenderedStatusBoxCount++;
+                    if (!box.IsDead && font is not null && words is not null)
+                        DrawStatusWords(box, font, words);
+                }
+
+                if (layout.SubmenuBanner is { } submenu)
+                    EmitNineSliceBanner(submenu, uiSheet, font, HighlightTextPaletteIndex);
+            }
 
             if (layout.FeedbackBanner is { } feedback)
             {

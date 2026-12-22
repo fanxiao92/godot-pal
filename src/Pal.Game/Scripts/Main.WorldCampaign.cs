@@ -36,6 +36,7 @@ public partial class Main
     private CheckedBattleVisualProfile? worldBattleVisual;
     private CheckedBattleVisualTeam? worldBattleTeam => worldBattleView?.ActiveTeam;
     private PalStoryBattleView? worldBattleView;
+    private PalMobileBattleHud? mobileBattleHud;
     private StoryEnemyIdleState[]? worldBattleEnemyIdle => worldBattleView?.EnemyIdle;
     private StoryBattlePoseClock worldBattlePoseClock;
     private StoryBattlePoseClock worldBattleOuterClock;
@@ -99,6 +100,8 @@ public partial class Main
     public StoryBattlePresentation? WorldBattleMode { get; private set; }
     /// <summary>Active battle view node during a 0x0007 world battle.</summary>
     public PalStoryBattleView? WorldBattleView => worldBattleView;
+    /// <summary>Active Android dual-mode battle touch HUD during a 0x0007 world battle (null on Desktop).</summary>
+    public PalMobileBattleHud? MobileBattleHud => mobileBattleHud;
     /// <summary>True when auto-battle is currently enabled in the active world battle.</summary>
     public bool WorldBattleAutoBattle => worldBattleRequest?.Session.Current.AutoBattle ?? false;
     /// <summary>Available battle-usable learned magic object IDs in the open MagicMenu.</summary>
@@ -1090,9 +1093,106 @@ public partial class Main
         Display?.SetProcess(false);
         if (worldCompositor is not null) worldCompositor.Visible = true;
         AddChild(view);
+        if (IsMobilePlatform && view.Compositor is not null)
+        {
+            FreeMobileBattleHud();
+            mobileBattleHud = new PalMobileBattleHud(view.Compositor.Palette);
+            mobileBattleHud.ActionRequested += HandleMobileBattleHudAction;
+            AddChild(mobileBattleHud);
+        }
+        bool hideClassic = IsMobilePlatform && mobileBattleHud is not null && MobileSettings.TouchHudVisibility != Core.Settings.TouchHudVisibility.Hidden;
         view.Present(pending.Session.Current, WorldBattleMode.Value, view.EnemyIdle, highlightedEnemySlot: worldBattleTargetSlot,
             baseScreenWave: worldBattleBaseScreenWave, wavePhase: worldBattleWavePhase, hudTickMs: now,
-            cooperativeMagicAvailable: pending.Session.QueryDirectIntent().CanCooperate);
+            cooperativeMagicAvailable: pending.Session.QueryDirectIntent().CanCooperate,
+            hideClassicHud: hideClassic);
+        SyncMobileBattleHud(WorldBattleMode.Value);
+    }
+
+    private void HandleMobileBattleHudAction(MobileBattleHudAction action)
+    {
+        if (worldBattleRequest is null) return;
+        switch (action.Kind)
+        {
+            case MobileBattleHudActionKind.SubmitAttack:
+                SubmitWorldBattleAttack(action.TargetSlot);
+                break;
+            case MobileBattleHudActionKind.SubmitMagic:
+                SubmitWorldBattleMagic(action.ObjectId, action.TargetSlot);
+                break;
+            case MobileBattleHudActionKind.SubmitCooperativeMagic:
+                SubmitWorldBattleCooperativeMagic(action.TargetSlot);
+                break;
+            case MobileBattleHudActionKind.SubmitItem:
+                SubmitWorldBattleItem(action.ObjectId, action.TargetSlot, action.IsThrow);
+                break;
+            case MobileBattleHudActionKind.SubmitDefend:
+                SubmitWorldBattleDefend();
+                break;
+            case MobileBattleHudActionKind.SubmitFlee:
+                SubmitWorldBattleFlee();
+                break;
+            case MobileBattleHudActionKind.SetAutoBattle:
+                SetWorldBattleAutoBattle(action.AutoBattleEnabled);
+                break;
+            case MobileBattleHudActionKind.CancelSelection:
+                CancelWorldBattleSelection();
+                break;
+        }
+    }
+
+    private void SyncMobileBattleHud(StoryBattlePresentation activeMode)
+    {
+        if (mobileBattleHud is null || worldBattleRequest is null || worldBattleView is null)
+            return;
+
+        bool visible = IsMobilePlatform
+            && MobileSettings.TouchHudVisibility != Core.Settings.TouchHudVisibility.Hidden
+            && activeMode is not (StoryBattlePresentation.Settlement or StoryBattlePresentation.HookDialogue);
+
+        var catalog = QueryWorldBattleDirectIntent();
+        var combat = WorldBattleCombat;
+        var partyCards = new MobileBattlePartyCard[combat.Players.Count];
+        for (int i = 0; i < combat.Players.Count; i++)
+        {
+            var member = combat.Players[i];
+            int nameWord = worldCampaign is not null ? worldCampaign.ResolveRoleNameWord(member.RoleId) : 0;
+            string name = nameWord > 0 && worldCampaign!.Words.TryGetValue(nameWord, out string? w) && !string.IsNullOrWhiteSpace(w)
+                ? w : $"P{i + 1}";
+            var statuses = new List<BattleStatus>();
+            for (int s = 0; s < member.Statuses.Count && s <= (int)BattleStatus.DualAttack; s++)
+            {
+                if (member.Statuses[s] > 0)
+                    statuses.Add((BattleStatus)s);
+            }
+            partyCards[i] = new MobileBattlePartyCard(
+                PartyIndex: member.PartyIndex,
+                RoleId: member.RoleId,
+                Name: name,
+                Hp: member.Hp,
+                MaxHp: member.MaxHp,
+                Mp: member.Mp,
+                MaxMp: member.MaxMp,
+                IsSelecting: combat.SelectingPlayerIndex == i && !combat.AutoBattle,
+                IsDefending: member.IsDefending,
+                IsPoisoned: member.PoisonColor.HasValue,
+                IsDead: member.Hp <= 0,
+                ActiveStatuses: statuses);
+        }
+
+        string ResolveBattleWord(int id) =>
+            worldCampaign is not null && worldCampaign.Words.TryGetValue(id, out string? word) && !string.IsNullOrWhiteSpace(word)
+                ? word : $"#{id}";
+
+        mobileBattleHud.Present(
+            catalog,
+            partyCards,
+            worldBattleView.EnemyTargetHotzones,
+            worldBattleView.AllyTargetHotzones,
+            ResolveBattleWord,
+            dynamicFont,
+            MobileSettings.TouchHudOpacity,
+            MobileSettings.HapticsEnabled,
+            visible);
     }
 
     // =========================================================================
@@ -1353,15 +1453,37 @@ public partial class Main
             },
             _ => BattleHudCommand.Attack,
         };
+        bool hideClassic = IsMobilePlatform
+            && mobileBattleHud is not null
+            && MobileSettings.TouchHudVisibility != Core.Settings.TouchHudVisibility.Hidden
+            && activeMode is not (StoryBattlePresentation.Settlement or StoryBattlePresentation.HookDialogue);
+
+        var presentedMode = activeMode;
+        int highlightedEnemy = worldBattleTargetSlot;
+        int highlightedAlly = worldBattleAllySlot;
+        if (hideClassic && mobileBattleHud?.CurrentSnapshot?.TargetSelection is { IsAllTargets: false } mobileTarget)
+        {
+            if (mobileTarget.TargetsAlly)
+            {
+                presentedMode = StoryBattlePresentation.AllyTargetMenu;
+                highlightedAlly = mobileTarget.SelectedTargetSlot;
+            }
+            else
+            {
+                presentedMode = StoryBattlePresentation.TargetMenu;
+                highlightedEnemy = mobileTarget.SelectedTargetSlot;
+            }
+        }
+
         worldBattleView!.Present(
             combat,
-            activeMode,
+            presentedMode,
             worldBattleEnemyIdle!,
             enemyPresentation: enemySnap,
             playerPresentation: playerSnap,
             numberDigits: worldBattleNumbers.At(worldBattleNow),
             feedbackWord: resolvedFeedbackWord,
-            highlightedEnemySlot: worldBattleTargetSlot,
+            highlightedEnemySlot: highlightedEnemy,
             fleePresentation: fleeSnap,
             escapePresentation: escapeSnap,
             spellPresentation: activeMode == StoryBattlePresentation.Feedback ? worldBattleAction?.Spell : null,
@@ -1370,10 +1492,12 @@ public partial class Main
             baseScreenWave: worldBattleBaseScreenWave,
             wavePhase: worldBattleWavePhase,
             commandMenuLabel: BuildWorldBattleCommandMenuLabel(activeMode),
-            highlightedAllySlot: worldBattleAllySlot,
+            highlightedAllySlot: highlightedAlly,
             activeCommand: activeHudCmd,
             enemyFriendlyFirePresentation: enemyFriendlyFireSnap, hudTickMs: worldBattleNow,
-            cooperativeMagicAvailable: worldBattleRequest?.Session.QueryDirectIntent().CanCooperate ?? false);
+            cooperativeMagicAvailable: worldBattleRequest?.Session.QueryDirectIntent().CanCooperate ?? false,
+            hideClassicHud: hideClassic);
+        SyncMobileBattleHud(activeMode);
     }
 
     private BattleMagicVisualSpec? ResolveWorldMagicVisual(BattleSession lifecycle, int magicObjectId)
@@ -1764,8 +1888,20 @@ public partial class Main
         }
     }
 
+    private void FreeMobileBattleHud()
+    {
+        if (mobileBattleHud is not null && GodotObject.IsInstanceValid(mobileBattleHud))
+        {
+            mobileBattleHud.ActionRequested -= HandleMobileBattleHudAction;
+            mobileBattleHud.GetParent()?.RemoveChild(mobileBattleHud);
+            mobileBattleHud.Free();
+        }
+        mobileBattleHud = null;
+    }
+
     private void FreeWorldBattleView()
     {
+        FreeMobileBattleHud();
         if (worldBattleView is not null && GodotObject.IsInstanceValid(worldBattleView))
         {
             worldBattleView.GetParent()?.RemoveChild(worldBattleView);
