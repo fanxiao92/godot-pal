@@ -104,6 +104,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("solve-battle", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("oracle", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("sync-skills", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("assets-stage", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-prepare", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-pack", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-status", result.StdOut, StringComparison.Ordinal);
@@ -387,6 +388,17 @@ public sealed class MakefileSmokeTests
     [Fact]
     public void MakeDryRun_AssetsTargets_ExpandPalCliSubcommandsAndOptionalVariables()
     {
+        var stageDefault = RunMake("-n", "assets-stage");
+        Assert.Equal(0, stageDefault.ExitCode);
+        Assert.Contains("tools/Pal.Build/Pal.Build.csproj", stageDefault.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- assets stage", stageDefault.StdOut, StringComparison.Ordinal);
+
+        var stageCustom = RunMake("-n", "assets-stage", "GODOT_PATH=/tmp/godot-bin", "ARGS=--json");
+        Assert.Equal(0, stageCustom.ExitCode);
+        Assert.Contains("-- assets stage", stageCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", stageCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", stageCustom.StdOut, StringComparison.Ordinal);
+
         var prepareDefault = RunMake("-n", "assets-prepare");
         Assert.Equal(0, prepareDefault.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", prepareDefault.StdOut, StringComparison.Ordinal);

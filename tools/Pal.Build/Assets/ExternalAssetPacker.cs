@@ -126,7 +126,6 @@ public static class ExternalAssetPacker
         PalCliIo? io = null)
     {
         var effectiveIo = io ?? PalCliIo.Null;
-        var logger = effectiveIo.LoggerFactory.CreateLogger(typeof(ExternalAssetPacker).FullName!);
         var onlyNorm = string.IsNullOrWhiteSpace(only) ? "all" : only.Trim().ToLowerInvariant();
         if (onlyNorm is not ("assets" or "audio" or "all"))
         {
@@ -137,24 +136,12 @@ public static class ExternalAssetPacker
             ? RepoRootResolver.ResolvePathUnderRoot(repoRoot, outDir)
             : Path.GetFullPath(Path.Combine(repoRoot, ExternalAssetPackInspector.ExternalWorktreeLocalPackRelDir));
 
-        T3StagingInfo stagingInfo;
-        using (PalLockManager.AcquireEngineLock(repoRoot, "assets-pack-stage"))
-        {
-            stagingInfo = await AssetStagingPipeline.InitializeStagingAsync(
-                repoRoot,
-                godotPath,
-                runResourceLint: true,
-                cancellationToken,
-                effectiveIo).ConfigureAwait(false);
-        }
-
-        logger.LogInformation("Running mandatory raw-asset full closure audit on internal staging before writing .pck: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
-        await AssetStagingPipeline.RunAssetsAuditAsync(
+        var stagingInfo = await AssetStagingPipeline.StageCanonicalAssetsAsync(
             repoRoot,
-            assetsPckDir: null,
-            preparedDir: stagingInfo.StagingDir,
-            artifactsDir: artifactsDir,
-            asJson: false,
+            godotPath,
+            artifactsDir,
+            engineLockOwner: "assets-pack-stage",
+            runResourceLint: true,
             cancellationToken: cancellationToken,
             io: effectiveIo).ConfigureAwait(false);
 

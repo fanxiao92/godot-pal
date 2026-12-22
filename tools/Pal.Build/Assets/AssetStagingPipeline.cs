@@ -75,6 +75,7 @@ public static class AssetStagingPipeline
         var subByName = subdomainPlan.ToDictionary(s => s.Name, StringComparer.Ordinal);
 
         Directory.CreateDirectory(stagingDir);
+        InvalidateClosureAuditStamp(stagingDir);
 
         var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(godotPath, repoRoot, cancellationToken).ConfigureAwait(false);
         var extractProj = Path.Combine(repoRoot, "tools", "Pal.Extract", "Pal.Extract.csproj");
@@ -327,7 +328,7 @@ public static class AssetStagingPipeline
             {
                 ["rawHash"] = info.RawHash,
                 ["prepareSignature"] = info.PrepareSignature,
-                ["assetRootUri"] = "res://Assets",
+                ["assetRootUri"] = ExternalAssetPackInspector.CanonicalAssetRootUri,
                 ["subdomains"] = subdomainHashes,
                 ["createdAtUtc"] = DateTime.UtcNow.ToString("O"),
             };
@@ -351,6 +352,67 @@ public static class AssetStagingPipeline
             try { if (Directory.Exists(transientAssetsDir)) Directory.Delete(transientAssetsDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    public static async Task<T3StagingInfo> StageCanonicalAssetsAsync(
+        string repoRoot,
+        string? godotPath,
+        string? artifactsDir,
+        string engineLockOwner,
+        bool runResourceLint = true,
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
+    {
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.LoggerFactory.CreateLogger(typeof(AssetStagingPipeline).FullName!);
+
+        T3StagingInfo stagingInfo;
+        using (PalLockManager.AcquireEngineLock(repoRoot, engineLockOwner))
+        {
+            stagingInfo = await InitializeStagingAsync(
+                repoRoot,
+                godotPath,
+                runResourceLint,
+                cancellationToken,
+                effectiveIo).ConfigureAwait(false);
+        }
+
+        var rawDir = ExternalAssetPackInspector.GetRawDataDirectory();
+        var rawFileHashes = ExternalAssetPackInspector.GetRawArchiveMap(rawDir);
+        var aviFingerprint = ExternalAssetPackInspector.GetCutsceneAviFingerprint(rawDir);
+        var subdomainPlan = ExternalAssetPackInspector.GetSubdomainPlan(rawFileHashes, aviFingerprint);
+        var planHash = ExternalAssetPackInspector.ComputeSubdomainPlanHash(subdomainPlan);
+
+        logger.LogInformation("Running mandatory raw-asset full closure audit on staging: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
+        try
+        {
+            await RunAssetsAuditAsync(
+                repoRoot,
+                assetsPckDir: null,
+                preparedDir: stagingInfo.StagingDir,
+                artifactsDir: artifactsDir,
+                asJson: false,
+                cancellationToken: cancellationToken,
+                io: effectiveIo).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (!string.IsNullOrWhiteSpace(stagingInfo.StagingDir))
+            {
+                using var invalidateLock = PalLockManager.AcquireCacheWriteLock("t3-staging-audit");
+                InvalidateClosureAuditStamp(stagingInfo.StagingDir);
+            }
+
+            throw;
+        }
+
+        if (!string.IsNullOrWhiteSpace(stagingInfo.StagingDir))
+        {
+            using var auditLock = PalLockManager.AcquireCacheWriteLock("t3-staging-audit");
+            WriteClosureAuditStamp(stagingInfo, planHash);
+        }
+
+        return stagingInfo;
     }
 
     public static async Task RunAssetsAuditAsync(
@@ -522,39 +584,8 @@ public static class AssetStagingPipeline
         }
     }
 
-    private static bool TestSubdomainCacheHit(string stagingDir, T3SubdomainSpec subdomain)
-    {
-        var stampPath = Path.Combine(stagingDir, ".stamps", $"{subdomain.Name}.json");
-        if (!File.Exists(stampPath))
-        {
-            return false;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(stampPath, Encoding.UTF8));
-            if (!doc.RootElement.TryGetProperty("hash", out var hashProp)
-                || !string.Equals(hashProp.GetString(), subdomain.Hash, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-        catch
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrWhiteSpace(subdomain.MarkerRelPath))
-        {
-            var markerFull = Path.Combine(stagingDir, subdomain.MarkerRelPath);
-            if (!File.Exists(markerFull) && !Directory.Exists(markerFull))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    private static bool TestSubdomainCacheHit(string stagingDir, T3SubdomainSpec subdomain) =>
+        ExternalAssetPackInspector.IsSubdomainStaged(stagingDir, subdomain);
 
     private static string? ReadCutsceneVideoStatus(string stagingDir)
     {
@@ -608,6 +639,35 @@ public static class AssetStagingPipeline
         var tmpPath = $"{stampPath}.tmp.{Guid.NewGuid():N}";
         File.WriteAllText(tmpPath, JsonSerializer.Serialize(payload, IndentedJson) + "\n", Utf8NoBom);
         File.Move(tmpPath, stampPath, overwrite: true);
+    }
+
+    private static void WriteClosureAuditStamp(T3StagingInfo stagingInfo, string planHash)
+    {
+        var stampPath = Path.Combine(stagingInfo.StagingDir!, ExternalAssetPackInspector.ClosureAuditStampRelPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(stampPath)!);
+
+        var payload = new Dictionary<string, object?>
+        {
+            ["rawHash"] = stagingInfo.RawHash,
+            ["prepareSignature"] = stagingInfo.PrepareSignature,
+            ["assetRootUri"] = ExternalAssetPackInspector.CanonicalAssetRootUri,
+            ["planHash"] = planHash,
+            ["passed"] = true,
+            ["auditedAtUtc"] = DateTime.UtcNow.ToString("O"),
+        };
+
+        var tmpPath = $"{stampPath}.tmp.{Guid.NewGuid():N}";
+        File.WriteAllText(tmpPath, JsonSerializer.Serialize(payload, IndentedJson) + "\n", Utf8NoBom);
+        File.Move(tmpPath, stampPath, overwrite: true);
+    }
+
+    private static void InvalidateClosureAuditStamp(string stagingDir)
+    {
+        var stampPath = Path.Combine(stagingDir, ExternalAssetPackInspector.ClosureAuditStampRelPath);
+        if (File.Exists(stampPath))
+        {
+            try { File.Delete(stampPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private static void PublishSubdomainDirectory(string sourceDir, string targetDir)

@@ -487,6 +487,392 @@ public sealed class AssetsPipelineAndStatusTests
         Assert.Equal("res://Assets/Packs", ExternalAssetPackInspector.ExternalPackManifestUriPrefix);
     }
 
+    [Fact]
+    public void AssetsStage_Full12DomainPipeline_StagesIncrementally_WritesAuditMarker_HitsCache_AndRebuildsDirtySubdomain()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (gameDir, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
+        });
+
+        // 1. Cold run: stages all 12 domains, cleans transient src/Pal.Game/Assets, runs closure audit, writes audit marker.
+        var first = PalCliProcessRunner.RunCli(
+            ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            env,
+            timeout: TimeSpan.FromSeconds(120));
+
+        Assert.True(first.ExitCode == 0, first.StdOut + "\n" + first.StdErr);
+        Assert.Contains("closureAudit=PASSED", first.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain(rawDir, first.StdOut, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(cacheDir, first.StdOut, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(gameDir, "Assets")), "Transient src/Pal.Game/Assets must be cleaned up.");
+
+        var stagingManifestPath = Directory.EnumerateFiles(Path.Combine(cacheDir, "staging"), "cache-manifest.json", SearchOption.AllDirectories).Single();
+        var stagingDir = Path.GetDirectoryName(stagingManifestPath)!;
+        using (var manifestDoc = JsonDocument.Parse(File.ReadAllText(stagingManifestPath, Encoding.UTF8)))
+        {
+            Assert.Equal("res://Assets", manifestDoc.RootElement.GetProperty("assetRootUri").GetString());
+        }
+
+        var auditStampPath = Path.Combine(stagingDir, ".stamps", "closure-audit.json");
+        Assert.True(File.Exists(auditStampPath), "Expected closure audit ready marker at .stamps/closure-audit.json.");
+        using (var auditDoc = JsonDocument.Parse(File.ReadAllText(auditStampPath, Encoding.UTF8)))
+        {
+            Assert.True(auditDoc.RootElement.GetProperty("passed").GetBoolean());
+            Assert.Equal("res://Assets", auditDoc.RootElement.GetProperty("assetRootUri").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(auditDoc.RootElement.GetProperty("planHash").GetString()));
+        }
+
+        // 2. Warm run: cache hit (zero Godot invocations), still runs closure audit.
+        File.Delete(fixture.CallsLogPath);
+        var second = PalCliProcessRunner.RunCli(
+            ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            env,
+            timeout: TimeSpan.FromSeconds(30));
+
+        Assert.True(second.ExitCode == 0, second.StdOut + "\n" + second.StdErr);
+        Assert.Contains("staging=staging-hit", second.StdOut, StringComparison.Ordinal);
+        var secondCalls = fixture.ReadCalls();
+        Assert.DoesNotContain(secondCalls, line => line.StartsWith("godot ", StringComparison.Ordinal));
+        Assert.Contains(secondCalls, line => line.Contains("audit-campaign-closure", StringComparison.Ordinal));
+
+        // 3. Partial invalidation: tamper with dialogue subdomain stamp hash -> only dialogue rebuilds.
+        var dialogueStampPath = Path.Combine(stagingDir, ".stamps", "dialogue.json");
+        File.WriteAllText(dialogueStampPath, """{"name":"dialogue","hash":"stale-legacy-hash"}""", Utf8NoBom);
+        File.Delete(fixture.CallsLogPath);
+
+        var third = PalCliProcessRunner.RunCli(
+            ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.True(third.ExitCode == 0, third.StdOut + "\n" + third.StdErr);
+        Assert.Contains("staged(1 rebuilt)", third.StdOut, StringComparison.Ordinal);
+        var thirdGodotCalls = fixture.ReadCalls().Where(line => line.StartsWith("godot ", StringComparison.Ordinal)).ToList();
+        Assert.Single(thirdGodotCalls);
+        Assert.Contains("PrepareDialogue.tscn", thirdGodotCalls[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AssetsStage_AuditFailure_FailsClosed_AndInvalidatesAuditMarker()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (gameDir, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
+        var envPass = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
+        });
+
+        // First stage succeeds and creates closure-audit.json.
+        var initial = PalCliProcessRunner.RunCli(
+            ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            envPass,
+            timeout: TimeSpan.FromSeconds(120));
+        Assert.True(initial.ExitCode == 0, initial.StdOut + "\n" + initial.StdErr);
+
+        var stagingManifestPath = Directory.EnumerateFiles(Path.Combine(cacheDir, "staging"), "cache-manifest.json", SearchOption.AllDirectories).Single();
+        var stagingDir = Path.GetDirectoryName(stagingManifestPath)!;
+        var auditStampPath = Path.Combine(stagingDir, ".stamps", "closure-audit.json");
+        Assert.True(File.Exists(auditStampPath));
+
+        // Now invalidate dialogue and make closure audit fail -> must fail closed and remove stale audit marker.
+        File.WriteAllText(Path.Combine(stagingDir, ".stamps", "dialogue.json"), """{"name":"dialogue","hash":"stale-hash"}""", Utf8NoBom);
+        var envFail = new Dictionary<string, string?>(envPass, StringComparer.OrdinalIgnoreCase)
+        {
+            ["PAL_TEST_FAIL_AUDIT"] = "1",
+        };
+        var outDir = fixture.CreateArtifactDir("stage-audit-fail");
+        var failed = PalCliProcessRunner.RunCli(
+            ["assets", "stage", "--godot-path", fakeGodotPath, "--out", outDir, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            envFail,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.True(
+            failed.ExitCode == 1,
+            $"Expected exit 1, got {failed.ExitCode}.\nSTDOUT:\n{failed.StdOut}\nSTDERR:\n{failed.StdErr}\nCALLS:\n{string.Join("\n", fixture.ReadCalls())}");
+        Assert.False(File.Exists(auditStampPath), "Stale closure-audit.json must be removed when rebuild or audit fails.");
+        Assert.False(Directory.Exists(Path.Combine(gameDir, "Assets")), "Transient src/Pal.Game/Assets must be cleaned up even on failure.");
+        var summaryPath = Path.Combine(outDir, "run-summary.json");
+        Assert.True(File.Exists(summaryPath));
+        using var summaryDoc = JsonDocument.Parse(File.ReadAllText(summaryPath, Encoding.UTF8));
+        Assert.Equal("error", summaryDoc.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void AssetsPack_CanonicalPipeline_ReusesStagedIntermediate_AndWorksOutOfTheBoxOnColdCache()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (gameDir, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
+        });
+
+        // 1. Cold cache: `assets pack` triggers stage + closure audit + pack out-of-the-box.
+        var coldPackOut = Path.Combine(fixture.RootDir, "packs-cold");
+        var coldPack = PalCliProcessRunner.RunCli(
+            ["assets", "pack", "--out-dir", coldPackOut, "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            env,
+            timeout: TimeSpan.FromSeconds(120));
+
+        Assert.True(coldPack.ExitCode == 0, coldPack.StdOut + "\n" + coldPack.StdErr);
+        Assert.True(File.Exists(Path.Combine(coldPackOut, "pal-assets.pck")));
+        Assert.True(File.Exists(Path.Combine(coldPackOut, "pal-audio.pck")));
+        Assert.False(Directory.Exists(Path.Combine(gameDir, "Assets")), "Transient src/Pal.Game/Assets must be cleaned up.");
+
+        var stagingManifestPath = Directory.EnumerateFiles(Path.Combine(cacheDir, "staging"), "cache-manifest.json", SearchOption.AllDirectories).Single();
+        var stagingDir = Path.GetDirectoryName(stagingManifestPath)!;
+        Assert.True(File.Exists(Path.Combine(stagingDir, ".stamps", "closure-audit.json")));
+
+        // 2. Warm cache: `assets pack` reuses staged intermediate (zero Prepare*.tscn calls), runs PackExternalAssets.tscn.
+        File.Delete(fixture.CallsLogPath);
+        var warmPackOut = Path.Combine(fixture.RootDir, "packs-warm");
+        var warmPack = PalCliProcessRunner.RunCli(
+            ["assets", "pack", "--out-dir", warmPackOut, "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.True(warmPack.ExitCode == 0, warmPack.StdOut + "\n" + warmPack.StdErr);
+        Assert.Contains("staging=staging-hit", warmPack.StdOut, StringComparison.Ordinal);
+        var warmGodotCalls = fixture.ReadCalls().Where(line => line.StartsWith("godot ", StringComparison.Ordinal)).ToList();
+        Assert.Single(warmGodotCalls);
+        Assert.Contains("PackExternalAssets.tscn", warmGodotCalls[0], StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(warmPackOut, "pal-assets.pck")));
+        Assert.True(File.Exists(Path.Combine(warmPackOut, "pal-audio.pck")));
+    }
+
+    private static (string GameDir, string RawDir, string CacheDir, string FakeGodotPath) SetupFakeStagingToolchain(FakeRepoFixture fixture)
+    {
+        var gameDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        Directory.CreateDirectory(gameDir);
+        FakeRepoFixture.WriteFile(Path.Combine(gameDir, "Pal.Game.csproj"), "<Project />\n");
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tools", "Pal.Extract", "Pal.Extract.csproj"), "<Project />\n");
+
+        var rawDir = Path.Combine(fixture.RootDir, "raw-stage-secret");
+        Directory.CreateDirectory(rawDir);
+        foreach (var archive in new[]
+        {
+            "sss.mkf", "data.mkf", "map.mkf", "gop.mkf", "mgo.mkf",
+            "pat.mkf", "rgm.mkf", "m_chs.slf", "m_eng.slf", "mus.mkf", "sounds.mkf",
+        })
+        {
+            File.WriteAllBytes(Path.Combine(rawDir, archive), Encoding.UTF8.GetBytes("raw-" + archive));
+        }
+
+        var cacheDir = Path.Combine(fixture.RootDir, "cache-stage-secret");
+
+        var fakeDotnetWin = """
+            @echo off
+            setlocal enabledelayedexpansion
+            >> "%PAL_TEST_CALLS_LOG%" echo dotnet %*
+            set CMD=
+            set OUT=
+            :loop
+            if "%~1"=="" goto done
+            if "%~1"=="extract-dialogue" set CMD=extract
+            if "%~1"=="export-events" set CMD=extract
+            if "%~1"=="extract-world" set CMD=extract
+            if "%~1"=="export-audio" set CMD=extract
+            if "%~1"=="export-cutscenes" set CMD=extract
+            if "%~1"=="export-battle-images" set CMD=extract
+            if "%~1"=="export-campaign-data" set CMD=campaign
+            if "%~1"=="audit-campaign-closure" set CMD=audit
+            if "%~1"=="--output" (
+                set OUT=%~2
+                shift
+                shift
+                goto loop
+            )
+            shift
+            goto loop
+            :done
+            if "!CMD!"=="extract" if not "!OUT!"=="" (
+                mkdir "!OUT!" 2>nul
+                > "!OUT!\marker.txt" echo ok
+            )
+            if "!CMD!"=="campaign" if not "!OUT!"=="" (
+                mkdir "!OUT!" 2>nul
+                > "!OUT!\campaign-data.json" echo {}
+            )
+            if "!CMD!"=="audit" (
+                if "!PAL_TEST_FAIL_AUDIT!"=="1" goto fail_audit
+                if not "!OUT!"=="" > "!OUT!" echo {"passed":true}
+                echo Layer A closure audit passed.
+                exit /b 0
+            )
+            exit /b 0
+            :fail_audit
+            echo Layer A closure audit failed: missing resource. 1>&2
+            exit /b 1
+            """;
+        var fakeDotnetUnix = """
+            #!/usr/bin/env sh
+            printf 'dotnet %s\n' "$*" >> "$PAL_TEST_CALLS_LOG"
+            cmd=""
+            out=""
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    extract-dialogue|export-events|extract-world|export-audio|export-cutscenes|export-battle-images) cmd="extract" ;;
+                    export-campaign-data) cmd="campaign" ;;
+                    audit-campaign-closure) cmd="audit" ;;
+                    --output) out="$2"; shift 2; continue ;;
+                esac
+                shift
+            done
+            if [ "$cmd" = "extract" ] && [ -n "$out" ]; then
+                mkdir -p "$out"
+                echo ok > "$out/marker.txt"
+            elif [ "$cmd" = "campaign" ] && [ -n "$out" ]; then
+                mkdir -p "$out"
+                echo '{}' > "$out/campaign-data.json"
+            elif [ "$cmd" = "audit" ]; then
+                if [ "${PAL_TEST_FAIL_AUDIT:-}" = "1" ]; then
+                    echo "Layer A closure audit failed: missing resource." >&2
+                    exit 1
+                fi
+                if [ -n "$out" ]; then
+                    echo '{"passed":true}' > "$out"
+                fi
+                echo "Layer A closure audit passed."
+            fi
+            exit 0
+            """;
+        fixture.WriteFakeExecutable("dotnet", fakeDotnetWin, fakeDotnetUnix);
+
+        var fakeGodotWin = """
+            @echo off
+            setlocal enabledelayedexpansion
+            if "%~1"=="--version" (
+                echo 4.7.2.stable.mono.official.ed1daf0bf
+                exit /b 0
+            )
+            >> "%PAL_TEST_CALLS_LOG%" echo godot %*
+            set OUT=
+            set SCENE=
+            :loop
+            if "%~1"=="" goto done
+            if "%~1"=="res://Editor/PrepareDialogue.tscn" set SCENE=dialogue
+            if "%~1"=="res://Editor/PrepareWorld.tscn" set SCENE=world
+            if "%~1"=="res://Editor/PrepareAudio.tscn" set SCENE=audio
+            if "%~1"=="res://Editor/PrepareCutscenes.tscn" set SCENE=cutscenes
+            if "%~1"=="res://Editor/PrepareFireEffects.tscn" set SCENE=fire
+            if "%~1"=="res://Editor/PrepareItemBitmaps.tscn" set SCENE=ball
+            if "%~1"=="res://Editor/PrepareCampaignData.tscn" set SCENE=campaign
+            if "%~1"=="res://Editor/PackExternalAssets.tscn" set SCENE=pack
+            if "%~1"=="--prepare-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--world-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--audio-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--cutscene-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--fire-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--effect-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--ui-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--f-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--abc-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--ball-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--campaign-output" ( set OUT=%~2& shift& shift& goto loop )
+            if "%~1"=="--out-dir" ( set OUT=%~2& shift& shift& goto loop )
+            shift
+            goto loop
+            :done
+            if "!SCENE!"=="dialogue" (
+                mkdir "!OUT!\Dialogue" 2>nul
+                > "!OUT!\Dialogue\Font.tres" echo [gd_resource]
+                echo PAL_PREPARE_DIALOGUE_NATIVE
+            )
+            if "!SCENE!"=="world" (
+                mkdir "!OUT!" 2>nul
+                > "!OUT!\WorldManifest.tres" echo [gd_resource]
+                echo PAL_PREPARE_WORLD_NATIVE
+            )
+            if "!SCENE!"=="audio" (
+                mkdir "!OUT!" 2>nul
+                > "!OUT!\PalAudioManifest.tres" echo [gd_resource]
+                echo PAL_PREPARE_AUDIO:bgm=1;sfx=1;
+            )
+            if "!SCENE!"=="cutscenes" (
+                mkdir "!OUT!" 2>nul
+                > "!OUT!\PalCutsceneManifest.tres" echo [gd_resource]
+                echo PAL_PREPARE_CUTSCENES:rng=1;fbp=1;mgo=1;
+            )
+            if "!SCENE!"=="fire" (
+                mkdir "!OUT!\Sprites" 2>nul
+                > "!OUT!\Sprites\9.res" echo ok
+                > "!OUT!\Sprites\10.res" echo ok
+                echo PAL_PREPARE_FIRE_EFFECTS:1
+            )
+            if "!SCENE!"=="ball" (
+                mkdir "!OUT!\Sprites" 2>nul
+                > "!OUT!\Sprites\1.res" echo ok
+                echo PAL_PREPARE_ITEM_BITMAPS:1
+            )
+            if "!SCENE!"=="campaign" (
+                mkdir "!OUT!" 2>nul
+                > "!OUT!\PalCampaignData.tres" echo [gd_resource]
+                echo PAL_PREPARE_CAMPAIGN_DATA:PalCampaignData.tres
+            )
+            if "!SCENE!"=="pack" (
+                mkdir "!OUT!" 2>nul
+                > "!OUT!\pal-assets.pck" echo GDPC
+                > "!OUT!\pal-audio.pck" echo GDPC
+                echo PAL_PACK_EXTERNAL_ASSETS:ok
+            )
+            exit /b 0
+            """;
+        var fakeGodotUnix = """
+            #!/usr/bin/env sh
+            if [ "$1" = "--version" ]; then
+                echo "4.7.2.stable.mono.official.ed1daf0bf"
+                exit 0
+            fi
+            printf 'godot %s\n' "$*" >> "$PAL_TEST_CALLS_LOG"
+            scene=""
+            out=""
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    res://Editor/PrepareDialogue.tscn) scene="dialogue" ;;
+                    res://Editor/PrepareWorld.tscn) scene="world" ;;
+                    res://Editor/PrepareAudio.tscn) scene="audio" ;;
+                    res://Editor/PrepareCutscenes.tscn) scene="cutscenes" ;;
+                    res://Editor/PrepareFireEffects.tscn) scene="fire" ;;
+                    res://Editor/PrepareItemBitmaps.tscn) scene="ball" ;;
+                    res://Editor/PrepareCampaignData.tscn) scene="campaign" ;;
+                    res://Editor/PackExternalAssets.tscn) scene="pack" ;;
+                    --*-output|--out-dir) out="$2"; shift 2; continue ;;
+                esac
+                shift
+            done
+            case "$scene" in
+                dialogue) mkdir -p "$out/Dialogue"; echo "[gd_resource]" > "$out/Dialogue/Font.tres"; echo "PAL_PREPARE_DIALOGUE_NATIVE" ;;
+                world) mkdir -p "$out"; echo "[gd_resource]" > "$out/WorldManifest.tres"; echo "PAL_PREPARE_WORLD_NATIVE" ;;
+                audio) mkdir -p "$out"; echo "[gd_resource]" > "$out/PalAudioManifest.tres"; echo "PAL_PREPARE_AUDIO:bgm=1;sfx=1;" ;;
+                cutscenes) mkdir -p "$out"; echo "[gd_resource]" > "$out/PalCutsceneManifest.tres"; echo "PAL_PREPARE_CUTSCENES:rng=1;fbp=1;mgo=1;" ;;
+                fire) mkdir -p "$out/Sprites"; echo ok > "$out/Sprites/9.res"; echo ok > "$out/Sprites/10.res"; echo "PAL_PREPARE_FIRE_EFFECTS:1" ;;
+                ball) mkdir -p "$out/Sprites"; echo ok > "$out/Sprites/1.res"; echo "PAL_PREPARE_ITEM_BITMAPS:1" ;;
+                campaign) mkdir -p "$out"; echo "[gd_resource]" > "$out/PalCampaignData.tres"; echo "PAL_PREPARE_CAMPAIGN_DATA:PalCampaignData.tres" ;;
+                pack) mkdir -p "$out"; echo "GDPC" > "$out/pal-assets.pck"; echo "GDPC" > "$out/pal-audio.pck"; echo "PAL_PACK_EXTERNAL_ASSETS:ok" ;;
+            esac
+            exit 0
+            """;
+        fixture.WriteFakeExecutable("fake-godot", fakeGodotWin, fakeGodotUnix);
+        var fakeGodotPath = Path.Combine(fixture.BinDir, OperatingSystem.IsWindows() ? "fake-godot.cmd" : "fake-godot");
+        return (gameDir, rawDir, cacheDir, fakeGodotPath);
+    }
+
     private static void WriteSyntheticGdpc(string pckPath, string entryUri, string entryText)
     {
         var pathBytes = Encoding.UTF8.GetBytes(entryUri + "\0");
