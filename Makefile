@@ -20,6 +20,8 @@ ONLY ?= all
 OUT_DIR ?=
 ASSETS_PCK_DIR ?=
 VERSION ?=
+VERSION_CODE ?=
+SIGNING ?= debug
 PREPARE_ASSETS ?=
 EMBED_ASSETS ?=
 JDK_HOME ?=
@@ -111,6 +113,14 @@ else
 VERSION_ARG :=
 endif
 
+ifneq ($(strip $(VERSION_CODE)),)
+VERSION_CODE_ARG := --version-code "$(VERSION_CODE)"
+else
+VERSION_CODE_ARG :=
+endif
+
+SIGNING_ARG := --signing $(SIGNING)
+
 ifeq ($(filter 1 true TRUE yes YES,$(strip $(PREPARE_ASSETS))),)
 PREPARE_ASSETS_ARG :=
 else
@@ -151,7 +161,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 android-doctor
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -190,6 +200,7 @@ help:
 	$(info   make assets-audit             Run pure-.NET raw-asset campaign closure audit against raw archives)
 	$(info   make assets-inspect           Inspect PAL_RAW_DATA_DIR archive inventory with strict path redaction)
 	$(info   make package-win64            Build, audit, and smoke-test Windows x64 shell or local embedded package (EMBED_ASSETS=1))
+	$(info   make package-android          Build and audit Android arm64-v8a shell or local embedded APK (EMBED_ASSETS=1, SIGNING=debug|release))
 	$(info   make android-doctor           Read-only check for Android CLI toolchain (JDK 17, SDK 36, Godot templates))
 	$(info )
 	$(info Variables:)
@@ -210,9 +221,11 @@ help:
 	$(info   ONLY=assets|audio|all  Pack subset for assets-pack (default: all))
 	$(info   OUT_DIR=<dir>          Output directory for assets-pack / package-win64)
 	$(info   ASSETS_PCK_DIR=<dir>   Explicit external pack directory for assets-status / assets-audit)
-	$(info   VERSION=<ver>          Package version tag for package-win64 (default: v0.0.0-dev.<sha>))
+	$(info   VERSION=<ver>          Package version tag for package-win64 / package-android (default: v0.0.0-dev.<sha>))
+	$(info   VERSION_CODE=<int>     Explicit Android versionCode for package-android (default: UTC monotonic positive int))
+	$(info   SIGNING=debug|release  Android signing mode for package-android (default: debug; release fails closed))
 	$(info   PREPARE_ASSETS=1       Auto-prepare offline native assets before package-win64 (shell mode only))
-	$(info   EMBED_ASSETS=1         Embed pre-staged 12-domain modern assets into local-only package-win64 (DO NOT DISTRIBUTE))
+	$(info   EMBED_ASSETS=1         Embed pre-staged 12-domain modern assets into local-only package-win64 / package-android (DO NOT DISTRIBUTE))
 	$(info   JDK_HOME=<dir>         Explicit JDK 17 home for android-doctor)
 	$(info   ANDROID_SDK=<dir>      Explicit Android SDK root for android-doctor)
 	$(info   TEMPLATES_DIR=<dir>    Explicit Godot export templates dir for android-doctor)
@@ -307,6 +320,9 @@ assets-inspect:
 
 package-win64:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
+
+package-android:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package android $(VERSION_ARG) $(VERSION_CODE_ARG) $(SIGNING_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
 
 android-doctor:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- android doctor $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)

@@ -159,6 +159,45 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     [Fact]
+    public void AndroidExportPresetInvariants_Enforced()
+    {
+        var realExportPresets = File.ReadAllText(
+            Path.Combine(PalCliProcessRunner.FindRepositoryRoot(), "src", "Pal.Game", "export_presets.cfg"));
+
+        // 1. Real repo export_presets.cfg passes all invariants.
+        ResetFixture();
+        Put("src/Pal.Game/export_presets.cfg", realExportPresets);
+        Assert.DoesNotContain("[hygiene:export-presets]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // 2. Non-empty release keystore is rejected.
+        ResetFixture();
+        Put("src/Pal.Game/export_presets.cfg", realExportPresets.Replace("keystore/release=\"\"", "keystore/release=\"release.keystore\"", StringComparison.Ordinal));
+        Assert.Contains("[hygiene:export-presets]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // 3. Enabled Android permission is rejected.
+        ResetFixture();
+        Put("src/Pal.Game/export_presets.cfg", realExportPresets + "\npermissions/internet=true\n");
+        Assert.Contains("[hygiene:export-presets]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // 4. Enabling desktop texture format or disabling arm64-v8a is rejected.
+        ResetFixture();
+        Put("src/Pal.Game/export_presets.cfg", realExportPresets.Replace("architectures/arm64-v8a=true", "architectures/arm64-v8a=false", StringComparison.Ordinal));
+        Assert.Contains("[hygiene:export-presets]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // 5. Dropping Assets/* from Android preset exclude_filter is rejected.
+        ResetFixture();
+        var androidMarker = "name=\"Android\"";
+        var androidIdx = realExportPresets.IndexOf(androidMarker, StringComparison.Ordinal);
+        Assert.True(androidIdx >= 0, "Expected Android preset in src/Pal.Game/export_presets.cfg.");
+        var androidExcludedRemoved = realExportPresets[..androidIdx] + realExportPresets[androidIdx..].Replace(
+            "exclude_filter=\"Assets/*, Editor/*, Samples/*, gdunit4_testadapter_v5/*\"",
+            "exclude_filter=\"Editor/*, Samples/*, gdunit4_testadapter_v5/*\"",
+            StringComparison.Ordinal);
+        Put("src/Pal.Game/export_presets.cfg", androidExcludedRemoved);
+        Assert.Contains("[hygiene:export-presets]", Combined(RunHygiene()), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RetiredDirectoriesAndRetiredLiterals_Rejected()
     {
         foreach (var retiredDir in new[] { "samples", "src/Pal.Game/Samples", "src/Pal.Core/Legacy", "tests/Pal.Game.Tests/Tests/Fixtures" })

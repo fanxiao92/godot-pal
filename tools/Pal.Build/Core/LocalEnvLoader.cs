@@ -15,6 +15,9 @@ public static partial class LocalEnvLoader
         "ANDROID_HOME",
         "ANDROID_SDK_ROOT",
         "GODOT_TEMPLATES_DIR",
+        "PAL_ANDROID_KEYSTORE_PATH",
+        "PAL_ANDROID_KEYSTORE_USER",
+        "PAL_ANDROID_KEYSTORE_PASSWORD",
     };
 
     public static void Load(string repoRoot)
