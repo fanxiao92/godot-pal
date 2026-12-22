@@ -13,7 +13,7 @@ public sealed class CapabilityLedgerDiagnosticsTests
     [Fact]
     public void CheckLedgerCli_ComparePath_EmitsRedactedPhaseDiagnosticsToStderr_WithoutPollutingStdout()
     {
-        using var fixture = CreateFakeLedgerRepoFixture();
+        using var fixture = FakeRepoFixture.CreateFakeLedgerRepo();
         var outDir = fixture.CreateArtifactDir("diag-compare");
 
         var result = PalCliProcessRunner.RunCli(
@@ -57,7 +57,7 @@ public sealed class CapabilityLedgerDiagnosticsTests
     [Fact]
     public void CheckLedgerCli_UpdateAndDriftFailure_ReportUpdateFailedCompareAndCleanupPhases()
     {
-        using var fixture = CreateFakeLedgerRepoFixture();
+        using var fixture = FakeRepoFixture.CreateFakeLedgerRepo();
         var isolatedLedger = Path.Combine(fixture.RootDir, "isolated-ledger.md");
         var updateOut = fixture.CreateArtifactDir("diag-update");
 
@@ -83,54 +83,5 @@ public sealed class CapabilityLedgerDiagnosticsTests
         Assert.Contains("[ledger] phase=compare status=failed", driftRes.StdErr, StringComparison.Ordinal);
         Assert.Contains("[ledger] phase=fixture-cleanup status=passed", driftRes.StdErr, StringComparison.Ordinal);
         Assert.DoesNotContain(fixture.RepoDir, driftRes.StdErr, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static FakeRepoFixture CreateFakeLedgerRepoFixture()
-    {
-        var fixture = new FakeRepoFixture(createMinimalRepo: true);
-        FakeRepoFixture.WriteFile(
-            Path.Combine(fixture.RepoDir, "tools", "Pal.Extract", "Pal.Extract.csproj"),
-            "<Project />\n");
-
-        var winScript = string.Join(
-            "\r\n",
-            "@echo off",
-            "setlocal enabledelayedexpansion",
-            "set OUT_FILE=",
-            ":loop",
-            "if \"%~1\"==\"\" goto done",
-            "if \"%~1\"==\"--output\" (",
-            "  set OUT_FILE=%~2",
-            "  shift",
-            "  shift",
-            "  goto loop",
-            ")",
-            "shift",
-            "goto loop",
-            ":done",
-            "if not \"%OUT_FILE%\"==\"\" (",
-            "  > \"%OUT_FILE%\" echo # Fake Ledger",
-            ")",
-            "exit /b 0") + "\r\n";
-
-        var unixScript = string.Join(
-            "\n",
-            "#!/usr/bin/env sh",
-            "OUT_FILE=\"\"",
-            "while [ $# -gt 0 ]; do",
-            "  if [ \"$1\" = \"--output\" ]; then",
-            "    OUT_FILE=\"$2\"",
-            "    shift 2",
-            "    continue",
-            "  fi",
-            "  shift",
-            "done",
-            "if [ -n \"$OUT_FILE\" ]; then",
-            "  printf '# Fake Ledger\\n' > \"$OUT_FILE\"",
-            "fi",
-            "exit 0") + "\n";
-
-        fixture.WriteFakeExecutable("dotnet", winScript, unixScript);
-        return fixture;
     }
 }
