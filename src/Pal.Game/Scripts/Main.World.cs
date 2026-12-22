@@ -274,6 +274,14 @@ public partial class Main
                 explorationHud.ApplySettings(desktopSettings.Mobile);
                 mobileExplorationHud = explorationHud;
                 AddChild(explorationHud);
+
+                var settingsPanel = new PalMobileSettingsPanel(uiLut, dynamicFont);
+                settingsPanel.ApplySettings(desktopSettings);
+                settingsPanel.OpenRequested += OpenMobileSettingsPanel;
+                settingsPanel.CloseRequested += CloseMobileSettingsPanel;
+                settingsPanel.SettingsChanged += OnMobileSettingsPanelChanged;
+                mobileSettingsPanel = settingsPanel;
+                AddChild(settingsPanel);
             }
             string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
                 ? selected.AudioManifest
@@ -281,6 +289,7 @@ public partial class Main
             InitializeAudioHost(world.Audio, audioManifestUri);
             InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
             SyncMobileExplorationHud();
+            SyncMobileSettingsPanel();
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -297,6 +306,7 @@ public partial class Main
             FreeWorldMenuView();
             FreeWorldConfirmDialogView();
             FreeMobileExplorationHud();
+            FreeMobileSettingsPanel();
             worldEquipMenu = null;
             worldEquipmentObjects = null;
             if (display is not null && GodotObject.IsInstanceValid(display))
@@ -2129,6 +2139,7 @@ public partial class Main
         FreeWorldMenuView();
         FreeWorldConfirmDialogView();
         FreeMobileExplorationHud();
+        FreeMobileSettingsPanel();
         ClearWorldMenuScript();
         worldEquipMenu = null;
         worldEquipmentObjects = null;
@@ -2210,6 +2221,113 @@ public partial class Main
         int cameraY = WorldRenderPlan?.CameraY ?? dynamicSession.World.ViewportY;
         mobileExplorationHud.BindFont(dynamicFont);
         mobileExplorationHud.SyncState(true, target, cameraX, cameraY);
+    }
+
+    private static bool IsFadeTransition(WorldTransitionDriver? driver) =>
+        driver is { Session.IsCompleted: false }
+        && driver.Session.Spec.Kind is ScreenTransitionKind.FadeOut
+            or ScreenTransitionKind.FadeIn
+            or ScreenTransitionKind.FadeScene
+            or ScreenTransitionKind.SceneFade
+            or ScreenTransitionKind.FadeToScene;
+
+    /// <summary>True while a scene-transition fade frame is active (shared guard for #668 settings gear and #669 system back).</summary>
+    public bool IsSceneTransitionFadeActive =>
+        worldSceneFadeIn is { Session.IsCompleted: false }
+        || dynamicSession?.World.PendingSceneChange is not null
+        || IsFadeTransition(worldTriggerTransition)
+        || IsFadeTransition(worldAutoTransition)
+        || IsFadeTransition(worldMenuTransition);
+
+    private void OpenMobileSettingsPanel()
+    {
+        if (!IsMobilePlatform || mobileSettingsPanel is null || isMobileSettingsOpen || IsSceneTransitionFadeActive)
+            return;
+
+        isMobileSettingsOpen = true;
+        mobileSettingsPanel.BindFont(dynamicFont);
+        mobileSettingsPanel.ApplySettings(desktopSettings);
+        mobileSettingsPanel.SetPanelOpen(true);
+
+        mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        logicalInput.ReleaseSource(LogicalInputSource.Touch);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+    }
+
+    private void CloseMobileSettingsPanel()
+    {
+        if (!isMobileSettingsOpen)
+            return;
+
+        isMobileSettingsOpen = false;
+        mobileSettingsPanel?.SetPanelOpen(false);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+        SyncMobileExplorationHud();
+    }
+
+    private void OnMobileSettingsPanelChanged(DesktopSettings updated)
+    {
+        LastMobileSettingsWriteResult = UpdateDesktopSettings(updated);
+    }
+
+    private void SyncSimulationHardPauseState()
+    {
+        bool paused = IsSimulationHardPaused;
+        Display?.SetSimulationPaused(paused);
+        worldCutscenePlayer?.SetVideoPaused(paused);
+
+        if (wasSimulationHardPaused && !paused)
+            ResetSimulationClocksAfterResume();
+
+        wasSimulationHardPaused = paused;
+    }
+
+    private void ResetSimulationClocksAfterResume()
+    {
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        worldTitleLastTickMs = now;
+        worldRngLastTickMs = now;
+        worldEndingLastTickMs = now;
+        worldWaveLastTickMs = now;
+        worldFadeToRedLastTickMs = now;
+        if (worldSceneFadeIn is not null) worldSceneFadeIn.LastTickMs = now;
+        if (worldTriggerTransition is not null) worldTriggerTransition.LastTickMs = now;
+        if (worldAutoTransition is not null) worldAutoTransition.LastTickMs = now;
+        if (worldMenuTransition is not null) worldMenuTransition.LastTickMs = now;
+        if (worldBattleCursor?.Driver is not null) worldBattleCursor.Driver.LastTickMs = now;
+    }
+
+    private void SyncMobileSettingsPanel()
+    {
+        if (mobileSettingsPanel is null)
+            return;
+
+        mobileSettingsPanel.BindFont(dynamicFont);
+        mobileSettingsPanel.SetGearButtonEnabled(!IsSceneTransitionFadeActive);
+    }
+
+    private void FreeMobileSettingsPanel()
+    {
+        isMobileSettingsOpen = false;
+        isExitConfirmOpen = false;
+        isLifecycleSuspended = false;
+        wasSimulationHardPaused = false;
+        LastMobileSettingsWriteResult = null;
+
+        if (mobileSettingsPanel is null)
+            return;
+        var panel = mobileSettingsPanel;
+        mobileSettingsPanel = null;
+        panel.OpenRequested -= OpenMobileSettingsPanel;
+        panel.CloseRequested -= CloseMobileSettingsPanel;
+        panel.SettingsChanged -= OnMobileSettingsPanelChanged;
+        if (GodotObject.IsInstanceValid(panel))
+        {
+            panel.GetParent()?.RemoveChild(panel);
+            panel.Free();
+        }
     }
 
     private void FreeMobileExplorationHud()
