@@ -41,8 +41,14 @@ public partial class PalDialogueDisplay : Control
     private bool _advancePressed;
     private bool _acceleratePressed;
     private bool _simulationPaused;
+    private bool _skipNextFrameDelta;
 
-    public void SetSimulationPaused(bool paused) => _simulationPaused = paused;
+    public void SetSimulationPaused(bool paused)
+    {
+        if (_simulationPaused && !paused)
+            _skipNextFrameDelta = true;
+        _simulationPaused = paused;
+    }
     private int _lastPaletteRotation;
     private string _box = "upper";
     private (Texture2D Texture, Vector2 Position)[]? collectedItemLayers;
@@ -265,6 +271,11 @@ public partial class PalDialogueDisplay : Control
     public override void _Process(double delta)
     {
         if (_simulationPaused) return;
+        if (_skipNextFrameDelta)
+        {
+            _skipNextFrameDelta = false;
+            delta = 0.0;
+        }
         if (_session is null || _session.Current.Phase == DialogueDisplayPhase.Completed) return;
         if (failed) return;
         try

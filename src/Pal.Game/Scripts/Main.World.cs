@@ -282,6 +282,13 @@ public partial class Main
                 settingsPanel.SettingsChanged += OnMobileSettingsPanelChanged;
                 mobileSettingsPanel = settingsPanel;
                 AddChild(settingsPanel);
+
+                var exitConfirm = new PalMobileExitConfirmDialog(uiLut, dynamicFont);
+                exitConfirm.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+                exitConfirm.YesRequested += ConfirmMobileExit;
+                exitConfirm.NoRequested += CloseMobileExitConfirmDialog;
+                mobileExitConfirmDialog = exitConfirm;
+                AddChild(exitConfirm);
             }
             string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
                 ? selected.AudioManifest
@@ -292,6 +299,7 @@ public partial class Main
             SyncMobileExplorationHud();
             SyncMobileDirectTouchOverlay();
             SyncMobileSettingsPanel();
+            SyncMobileExitConfirmDialog();
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -310,6 +318,7 @@ public partial class Main
             FreeWorldConfirmDialogView();
             FreeMobileExplorationHud();
             FreeMobileSettingsPanel();
+            FreeMobileExitConfirmDialog();
             worldEquipMenu = null;
             worldEquipmentObjects = null;
             if (display is not null && GodotObject.IsInstanceValid(display))
@@ -2157,6 +2166,7 @@ public partial class Main
         FreeWorldConfirmDialogView();
         FreeMobileExplorationHud();
         FreeMobileSettingsPanel();
+        FreeMobileExitConfirmDialog();
         ClearWorldMenuScript();
         worldEquipMenu = null;
         worldEquipmentObjects = null;
@@ -2323,6 +2333,119 @@ public partial class Main
 
         mobileSettingsPanel.BindFont(dynamicFont);
         mobileSettingsPanel.SetGearButtonEnabled(!IsSceneTransitionFadeActive);
+    }
+
+    private void HandleAndroidGoBackRequest()
+    {
+        if (!IsMobilePlatform || worldManifest is null || mobileExitConfirmDialog is null)
+            return;
+
+        if (isLifecycleSuspended || IsSceneTransitionFadeActive)
+            return;
+
+        if (isExitConfirmOpen)
+        {
+            CloseMobileExitConfirmDialog();
+            return;
+        }
+
+        OpenMobileExitConfirmDialog();
+    }
+
+    private void OpenMobileExitConfirmDialog()
+    {
+        if (!IsMobilePlatform || mobileExitConfirmDialog is null || isExitConfirmOpen || IsSceneTransitionFadeActive)
+            return;
+
+        isExitConfirmOpen = true;
+        mobileExitConfirmDialog.BindFont(dynamicFont);
+        mobileExitConfirmDialog.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+        mobileExitConfirmDialog.SetOpen(true);
+
+        mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        logicalInput.ReleaseSource(LogicalInputSource.Touch);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+    }
+
+    private void CloseMobileExitConfirmDialog()
+    {
+        if (!isExitConfirmOpen)
+            return;
+
+        isExitConfirmOpen = false;
+        mobileExitConfirmDialog?.SetOpen(false);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+        if (!IsSimulationHardPaused)
+            SyncMobileExplorationHud();
+    }
+
+    private void ConfirmMobileExit()
+    {
+        if (!isExitConfirmOpen)
+            return;
+
+        MainLog.QuitRequestedFromMenu(logger, "android-back-exit-confirm");
+        QuitRequested?.Invoke();
+    }
+
+    private void SyncLifecycleSuspensionState()
+    {
+        if (!IsMobilePlatform)
+            return;
+
+        bool shouldSuspend = isAppPaused || !hasAppFocus;
+        if (isLifecycleSuspended == shouldSuspend)
+            return;
+
+        isLifecycleSuspended = shouldSuspend;
+        if (shouldSuspend)
+        {
+            mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+            logicalInput.ReleaseAll();
+            dynamicSession?.ClearHeldDirections();
+            audioHost?.SetLifecycleSuspended(true);
+            SyncSimulationHardPauseState();
+        }
+        else
+        {
+            audioLastTickMs = unchecked((uint)Time.GetTicksMsec());
+            audioHost?.SetLifecycleSuspended(false);
+            SyncSimulationHardPauseState();
+            if (!IsSimulationHardPaused)
+                SyncMobileExplorationHud();
+        }
+    }
+
+    private void SyncMobileExitConfirmDialog()
+    {
+        if (mobileExitConfirmDialog is null)
+            return;
+
+        mobileExitConfirmDialog.BindFont(dynamicFont);
+        mobileExitConfirmDialog.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+    }
+
+    private void FreeMobileExitConfirmDialog()
+    {
+        isExitConfirmOpen = false;
+        isLifecycleSuspended = false;
+        isAppPaused = false;
+        hasAppFocus = true;
+        audioHost?.SetLifecycleSuspended(false);
+
+        if (mobileExitConfirmDialog is null)
+            return;
+        var dialog = mobileExitConfirmDialog;
+        mobileExitConfirmDialog = null;
+        dialog.YesRequested -= ConfirmMobileExit;
+        dialog.NoRequested -= CloseMobileExitConfirmDialog;
+        if (GodotObject.IsInstanceValid(dialog))
+        {
+            dialog.GetParent()?.RemoveChild(dialog);
+            dialog.Free();
+        }
     }
 
     private void FreeMobileSettingsPanel()

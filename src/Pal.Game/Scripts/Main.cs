@@ -52,9 +52,12 @@ public partial class Main : Node2D
     private PalMenuView? menuView;
     private PalMobileExplorationHud? mobileExplorationHud;
     private PalMobileSettingsPanel? mobileSettingsPanel;
+    private PalMobileExitConfirmDialog? mobileExitConfirmDialog;
     private bool isMobileSettingsOpen;
     private bool isExitConfirmOpen;
     private bool isLifecycleSuspended;
+    private bool isAppPaused;
+    private bool hasAppFocus = true;
     private bool wasSimulationHardPaused;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
@@ -149,8 +152,18 @@ public partial class Main : Node2D
     public PalMobileExplorationHud? MobileExplorationHud => mobileExplorationHud;
     /// <summary>Android shell-level gear button &amp; centered 6-row settings panel (null on Desktop platforms).</summary>
     public PalMobileSettingsPanel? MobileSettingsPanel => mobileSettingsPanel;
+    /// <summary>Android system back-gesture exit confirmation modal (null on Desktop platforms).</summary>
+    public PalMobileExitConfirmDialog? MobileExitConfirmDialog => mobileExitConfirmDialog;
     /// <summary>True while the Android Mobile Settings Panel is open.</summary>
     public bool IsMobileSettingsOpen => isMobileSettingsOpen;
+    /// <summary>True while the Android system back exit confirmation modal is open.</summary>
+    public bool IsExitConfirmOpen => isExitConfirmOpen;
+    /// <summary>True while Android foreground/background/focus lifecycle suspension is active.</summary>
+    public bool IsLifecycleSuspended => isLifecycleSuspended;
+    /// <summary>True while Android application pause notification is active.</summary>
+    public bool IsAppPaused => isAppPaused;
+    /// <summary>True while Android application window/activity holds focus.</summary>
+    public bool HasAppFocus => hasAppFocus;
     /// <summary>Shared simulation hard-pause gate (reused by #668 settings panel and #669 exit confirm / lifecycle suspend).</summary>
     public bool IsSimulationHardPaused => isLifecycleSuspended || isMobileSettingsOpen || isExitConfirmOpen;
     /// <summary>Last atomic write result emitted by the mobile settings panel, if any.</summary>
@@ -166,6 +179,8 @@ public partial class Main : Node2D
         if (initializationAttempted || exited || Failure is not null) return;
         EnsureLoggingInitialized();
         initializationAttempted = true;
+        if (GetTree() is { } tree)
+            tree.QuitOnGoBack = false;
         string mode = "unconfigured";
         string? assetsRoot = null;
         try
@@ -196,8 +211,41 @@ public partial class Main : Node2D
 
     public override void _Notification(int what)
     {
-        if (what is (int)NotificationApplicationFocusOut or (int)NotificationWMWindowFocusOut)
-            logicalInput.ClearHeldNavigation();
+        if (!IsMobilePlatform)
+        {
+            if (what is (int)NotificationApplicationFocusOut or (int)NotificationWMWindowFocusOut)
+                logicalInput.ClearHeldNavigation();
+            return;
+        }
+
+        if (Failure is not null || exited)
+            return;
+
+        switch (what)
+        {
+            case (int)NotificationWMGoBackRequest:
+                HandleAndroidGoBackRequest();
+                break;
+            case (int)NotificationApplicationPaused:
+                isAppPaused = true;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationApplicationResumed:
+                isAppPaused = false;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationApplicationFocusOut:
+                hasAppFocus = false;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationApplicationFocusIn:
+                hasAppFocus = true;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationWMWindowFocusOut:
+                logicalInput.ClearHeldNavigation();
+                break;
+        }
     }
 
     public override void _Input(InputEvent @event)
@@ -209,6 +257,16 @@ public partial class Main : Node2D
                 return;
             if (@event is InputEventScreenTouch or InputEventScreenDrag)
             {
+                if (isLifecycleSuspended)
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (mobileExitConfirmDialog is not null && mobileExitConfirmDialog.HandleInput(@event))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
                 if (mobileSettingsPanel is not null && mobileSettingsPanel.HandleInput(@event))
                 {
                     GetViewport().SetInputAsHandled();
@@ -311,8 +369,11 @@ public partial class Main : Node2D
                 if (IsSimulationHardPaused)
                 {
                     SyncMobileSettingsPanel();
-                    // Keep audio live while modal settings panel is open for real-time volume/mute preview.
-                    StepAudioHost();
+                    SyncMobileExitConfirmDialog();
+                    // Keep audio live while modal settings panel / exit confirm is open (real-time volume/mute preview),
+                    // but freeze audio ticks while system lifecycle suspend is active (#669).
+                    if (!isLifecycleSuspended)
+                        StepAudioHost();
                     UpdateCompleted?.Invoke();
                     return;
                 }
@@ -320,6 +381,7 @@ public partial class Main : Node2D
                 SyncMobileExplorationHud();
                 SyncMobileDirectTouchOverlay();
                 SyncMobileSettingsPanel();
+                SyncMobileExitConfirmDialog();
                 PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec()));
                 StepAudioHost();
                 UpdateCompleted?.Invoke();
@@ -433,6 +495,7 @@ public partial class Main : Node2D
         mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
         mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         mobileSettingsPanel?.ApplySettings(desktopSettings);
+        mobileExitConfirmDialog?.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
         ApplyViewportScaleMode();
         if (!IsMobilePlatform)
             ApplyFullscreenMode(desktopSettings.Fullscreen);
