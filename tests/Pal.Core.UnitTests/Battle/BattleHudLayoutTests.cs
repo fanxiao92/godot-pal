@@ -225,4 +225,41 @@ public sealed class BattleHudLayoutTests
         Assert.Equal("会心", feedbackLayout.FeedbackBanner!.Text);
         AssertNoOverlapsAndInBounds(feedbackLayout);
     }
+
+    [Fact]
+    public void Cooperative_quadrant_supports_three_states_and_falls_back_when_unavailable()
+    {
+        var players = new[]
+        {
+            MakePlayer(0, 0, "李逍遥", 150, 200, 60, 80, isSelecting: true),
+            MakePlayer(1, 1, "赵灵儿", 150, 200, 60, 80),
+        };
+
+        var disabledLayout = BattleHudLayout.Compute(new BattleHudInput(
+            BattleHudMode.AttackMenu, players, SelectingPlayerIndex: 0,
+            ActiveCommand: BattleHudCommand.CooperativeMagic, AutoBattle: false, null, null, null)
+        {
+            CooperativeMagicAvailable = false,
+        });
+
+        var coopDisabled = disabledLayout.Quadrants.Single(q => q.Command == BattleHudCommand.CooperativeMagic);
+        Assert.False(coopDisabled.IsEnabled);
+        Assert.False(coopDisabled.IsHighlighted);
+        Assert.Equal(BattleHudQuadrantState.Disabled, coopDisabled.State);
+        Assert.Equal(BattleHudQuadrantState.Active, disabledLayout.Quadrants.Single(q => q.Command == BattleHudCommand.Attack).State);
+        Assert.Equal(BattleHudQuadrantState.Normal, disabledLayout.Quadrants.Single(q => q.Command == BattleHudCommand.Misc).State);
+
+        var activeLayout = BattleHudLayout.Compute(new BattleHudInput(
+            BattleHudMode.AttackMenu, players, SelectingPlayerIndex: 0,
+            ActiveCommand: BattleHudCommand.CooperativeMagic, AutoBattle: false, null, null, null)
+        {
+            CooperativeMagicAvailable = true,
+        });
+
+        var coopActive = activeLayout.Quadrants.Single(q => q.Command == BattleHudCommand.CooperativeMagic);
+        Assert.True(coopActive.IsEnabled);
+        Assert.True(coopActive.IsHighlighted);
+        Assert.Equal(BattleHudQuadrantState.Active, coopActive.State);
+        Assert.Equal(BattleHudQuadrantState.Normal, activeLayout.Quadrants.Single(q => q.Command == BattleHudCommand.Attack).State);
+    }
 }
