@@ -346,6 +346,28 @@ public sealed class PalTitleMenuController
         }
     }
 
+    /// <summary>Direct-selection helper for touch UI: selects and confirms a MainMenu option.</summary>
+    public bool SelectAndConfirmMainOption(TitleMenuOption option)
+    {
+        if (Phase != TitleMenuPhase.MainMenu || activeVideoStage != TitleVideoStage.None)
+            return false;
+        SelectedOption = option;
+        PressConfirm();
+        return true;
+    }
+
+    /// <summary>Direct-selection helper for touch UI: selects and confirms a 1-based LoadSlotSelect slot.</summary>
+    public bool SelectAndConfirmLoadSlot(int slot)
+    {
+        if (Phase != TitleMenuPhase.LoadSlotSelect || activeVideoStage != TitleVideoStage.None
+            || slot < 1 || slot > SlotCount)
+            return false;
+        SelectedLoadSlot = slot;
+        LastLoadError = null;
+        PressConfirm();
+        return true;
+    }
+
     public TitleMenuSnapshot GetSnapshot() => new(
         Phase: Phase,
         SelectedOption: SelectedOption,

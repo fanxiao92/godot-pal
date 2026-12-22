@@ -273,6 +273,8 @@ public partial class Main
                 : null;
             InitializeAudioHost(world.Audio, audioManifestUri);
             InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
+            InitializeMobileDirectTouchOverlay();
+            SyncMobileDirectTouchOverlay();
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -286,6 +288,7 @@ public partial class Main
             ReleaseWorldCampaign();
             ReleaseWorldCutsceneAndTitle();
             ReleaseAudioHost();
+            FreeMobileDirectTouchOverlay();
             FreeWorldMenuView();
             FreeWorldConfirmDialogView();
             worldEquipMenu = null;
@@ -464,6 +467,12 @@ public partial class Main
 
     private bool? ConsumeConfirmDialogAction()
     {
+        if (pendingDirectConfirmDecision is bool directDecision)
+        {
+            pendingDirectConfirmDecision = null;
+            logicalInput.ClearEdges();
+            return directDecision;
+        }
         LogicalKey? action = logicalInput.ConsumeFirstEdge(
             [LogicalKey.Down, LogicalKey.Right, LogicalKey.Up, LogicalKey.Left, LogicalKey.Cancel, LogicalKey.Confirm]);
         switch (action)
@@ -489,6 +498,7 @@ public partial class Main
         // 1. Closable load-failure terminal: freezes gameplay until explicitly dismissed.
         if (WorldLoadFailureTerminal)
         {
+            ApplyDirectTouchToLoadFailure();
             bool dismiss = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
             logicalInput.ClearEdges();
             if (dismiss)
@@ -542,7 +552,8 @@ public partial class Main
             return;
         }
 
-        // 2b. Active dialogue display (world trigger or menu script) owns frame edge input.
+        // 2b. Active dialogue/cutscene/confirm direct touch & frame edge input.
+        ApplyDirectTouchToDialogueOrCutscene();
         FeedActiveDialogueInput();
 
         // 3. Apply parked 0x000A confirm dialog decision at the real update boundary
@@ -1427,7 +1438,12 @@ public partial class Main
                     // A fresh edge resets the repeat delay even if release + re-press
                     // both arrived between updates. Never carry a hold into a new layer.
                     ulong now = Time.GetTicksMsec();
-                    if (menu.PendingSave is null && menu.PendingLoad is null
+                    if (ApplyDirectTouchToMenu())
+                    {
+                        menu.UpdateNavigationRepeat(null, now);
+                        logicalInput.ClearHeldNavigation();
+                    }
+                    else if (menu.PendingSave is null && menu.PendingLoad is null
                         && logicalInput.ConsumeMenuAction() is { } key)
                     {
                         menu.UpdateNavigationRepeat(null, now);
@@ -2117,6 +2133,7 @@ public partial class Main
             worldRendererSubscribed = false;
         }
         UnbindWorldDialogueDisplay();
+        FreeMobileDirectTouchOverlay();
         FreeWorldMenuView();
         FreeWorldConfirmDialogView();
         ClearWorldMenuScript();

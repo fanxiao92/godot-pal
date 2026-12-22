@@ -288,7 +288,8 @@ public partial class Main
         {
             if (shop is { Mode: not ExplorationShopMode.Closed })
             {
-                var action = logicalInput.ConsumeMenuAction();
+                ApplyDirectTouchToShop();
+                var action = shop.Mode != ExplorationShopMode.Closed ? logicalInput.ConsumeMenuAction() : null;
                 if (shop.Mode != ExplorationShopMode.SellList
                     && action is ExplorationMenuKey.PageUp or ExplorationMenuKey.PageDown or ExplorationMenuKey.Home or ExplorationMenuKey.End)
                     action = null;

@@ -26,6 +26,7 @@ public sealed partial class PalShopView : Node2D
     private readonly TextureRect textRect;
 
     private readonly List<PalUiBoxDrawPlan> activeBoxPlans = new();
+    private readonly List<(int Index, Rect2I Rect)> visibleRowRects = new();
     private readonly Dictionary<int, ImageTexture> ballRg8Cache = new();
 
     private ExplorationShopSession? shop;
@@ -41,6 +42,30 @@ public sealed partial class PalShopView : Node2D
     public int SelectedBlinkSlot { get; private set; }
     public PalUiLutContext LutContext => lutContext;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
+    /// <summary>Logical 320x200 hit-test rectangles for currently visible shop rows.</summary>
+    public IReadOnlyList<(int Index, Rect2I Rect)> VisibleRowRects => visibleRowRects;
+    /// <summary>Total row count of the currently presented buy or sell list.</summary>
+    public int LastTotalRowCount { get; private set; }
+    /// <summary>Logical 320x200 hit-test rectangle for the No confirm box.</summary>
+    public Rect2I ConfirmNoRect => new(92, 118, 60, 26);
+    /// <summary>Logical 320x200 hit-test rectangle for the Yes confirm box.</summary>
+    public Rect2I ConfirmYesRect => new(166, 118, 60, 26);
+
+    /// <summary>Hit-tests a logical 320x200 touch point against the visible shop rows.</summary>
+    public bool TryHitTestVisibleRow(Vector2 point, out int index)
+    {
+        var pt = new Vector2I((int)point.X, (int)point.Y);
+        for (int i = 0; i < visibleRowRects.Count; i++)
+        {
+            if (visibleRowRects[i].Rect.HasPoint(pt))
+            {
+                index = visibleRowRects[i].Index;
+                return true;
+            }
+        }
+        index = -1;
+        return false;
+    }
 
     /// <summary>The selected row's presented BALL bitmap (object id, bitmap word, frame size);
     /// null while no row is selected or the binding carries empty-chunk word 0.</summary>
@@ -108,6 +133,8 @@ public sealed partial class PalShopView : Node2D
         lutContext.SetSelectedBlinkSlot(SelectedBlinkSlot);
 
         activeBoxPlans.Clear();
+        visibleRowRects.Clear();
+        LastTotalRowCount = 0;
         RenderedCursorFrame = null;
         HasItemPreviewBox70 = false;
         RenderedNumberDigitCount = 0;
@@ -178,6 +205,7 @@ public sealed partial class PalShopView : Node2D
         // 1. Buy/Sell list box (gpSpriteUI 9..17) + cursor 69
         activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I(100, 8), rows: 9, columns: 12, style: 1));
 
+        LastTotalRowCount = lines.Length;
         int firstVisible = Math.Max(0, selectedIndex - 4);
         int visibleCount = Math.Min(9, Math.Max(0, lines.Length - firstVisible));
         for (int v = 0; v < visibleCount; v++)
@@ -185,6 +213,7 @@ public sealed partial class PalShopView : Node2D
             int idx = firstVisible + v;
             bool isSel = idx == selectedIndex;
             int y = 16 + v * 16;
+            visibleRowRects.Add((idx, new Rect2I(100, y, 192, 16)));
             if (isSel)
             {
                 RenderedCursorFrame = PalUiSpriteSheet.CursorActive;

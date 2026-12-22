@@ -186,7 +186,9 @@ public partial class Main : Node2D
 
     public override void _Input(InputEvent @event)
     {
-        if (Failure is not null || exited || @event is not InputEventKey key) return;
+        if (Failure is not null || exited) return;
+        if (HandleMobileDirectTouchEvent(@event)) return;
+        if (@event is not InputEventKey key) return;
         // Global F11 borderless fullscreen toggle (M10-A12): works across all modes and never
         // repurposes Key.Alt (preserved as original kKeyMenu). Stays in engine shell outside LogicalInputState.
         if (key.Keycode == Key.F11)
@@ -263,6 +265,7 @@ public partial class Main : Node2D
             if (worldManifest is not null)
             {
                 ProcessWorldScene();
+                SyncMobileDirectTouchOverlay();
                 PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec()));
                 StepAudioHost();
                 UpdateCompleted?.Invoke();
@@ -373,6 +376,7 @@ public partial class Main : Node2D
         desktopSettings = updated.Normalize();
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
+        mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         ApplyViewportScaleMode();
         if (!IsMobilePlatform)
             ApplyFullscreenMode(desktopSettings.Fullscreen);

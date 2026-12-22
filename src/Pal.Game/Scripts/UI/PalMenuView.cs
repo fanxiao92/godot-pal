@@ -45,6 +45,7 @@ public sealed partial class PalMenuView : Node2D
     private readonly TextureRect textRect;
 
     private readonly List<PalUiBoxDrawPlan> activeBoxPlans = new();
+    private readonly List<(int Index, Rect2I Rect)> interactiveItemRects = new();
     private readonly Dictionary<int, ImageTexture> ballRg8Cache = new();
     private readonly Dictionary<int, ImageTexture> portraitRg8Cache = new();
 
@@ -75,6 +76,26 @@ public sealed partial class PalMenuView : Node2D
     public int SelectedBlinkSlot { get; private set; }
     public PalUiLutContext LutContext => lutContext;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
+    /// <summary>Logical 320x200 hit-test rectangles for currently visible interactive entries/rows/slots.</summary>
+    public IReadOnlyList<(int Index, Rect2I Rect)> InteractiveItemRects => interactiveItemRects;
+    /// <summary>Total item/magic row count for the last presented paginated list (0 outside grid lists).</summary>
+    public int LastTotalItemCount { get; private set; }
+
+    /// <summary>Hit-tests a logical 320x200 touch point against the currently presented interactive entries.</summary>
+    public bool TryHitTestInteractiveItem(Vector2 point, out int index)
+    {
+        var pt = new Vector2I((int)point.X, (int)point.Y);
+        for (int i = 0; i < interactiveItemRects.Count; i++)
+        {
+            if (interactiveItemRects[i].Rect.HasPoint(pt))
+            {
+                index = interactiveItemRects[i].Index;
+                return true;
+            }
+        }
+        index = -1;
+        return false;
+    }
 
     /// <summary>The selected item row's presented BALL bitmap (object id, bitmap word, frame size);
     /// null while no item row is selected or the binding carries empty-chunk word 0.</summary>
@@ -199,6 +220,8 @@ public sealed partial class PalMenuView : Node2D
         lutContext.SetSelectedBlinkSlot(SelectedBlinkSlot);
 
         activeBoxPlans.Clear();
+        interactiveItemRects.Clear();
+        LastTotalItemCount = 0;
         ActiveFullscreenFbpId = null;
         RenderedCursorFrame = null;
         HasItemPreviewBox70 = false;
@@ -240,6 +263,7 @@ public sealed partial class PalMenuView : Node2D
                 {
                     bool selected = i == menu.SelectedEntry;
                     int y = 48 + i * 18;
+                    interactiveItemRects.Add((i, new Rect2I(6, y, 72, 18)));
                     if (selected)
                         EmitCursor(PalUiSpriteSheet.CursorActive, 10, y + 4, slices);
                     textBuffer.DrawText(font, entryLabels[i], 20, y, selected ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
@@ -374,6 +398,7 @@ public sealed partial class PalMenuView : Node2D
                 {
                     var role = selection.Roles[i];
                     int y = 108 + i * 18;
+                    interactiveItemRects.Add((i, new Rect2I(2, y, 98, 18)));
                     if (i == selected)
                         EmitCursor(role.Eligible ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, 4, y + 4, slices);
                     textBuffer.DrawText(font, role.Name, 15, y, MenuRowColor(role.Eligible, i == selected));
@@ -432,6 +457,7 @@ public sealed partial class PalMenuView : Node2D
                     bool isSel = i == selected;
                     bool alive = rows[i].Alive;
                     int y = 24 + i * 18;
+                    interactiveItemRects.Add((i, new Rect2I(8, y, 128, 18)));
                     if (isSel)
                         EmitCursor(alive ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, 14, y + 4, slices);
                     textBuffer.DrawText(font, rows[i].Name, 26, y, isSel && alive ? HighlightTextPaletteIndex : (alive ? NormalTextPaletteIndex : DisabledTextPaletteIndex));
@@ -455,10 +481,12 @@ public sealed partial class PalMenuView : Node2D
                 ValidateTexts(font, textsToValidate);
                 var sheet = RequireUiSpriteSheet();
                 activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I(10, 42), lines - 1, 16, 1, 0));
+                LastTotalItemCount = rows.Count;
                 for (int i = first; i < end; i++)
                 {
                     int x = 35 + (i - first) % columns * 87;
                     int y = 54 + (i - first) / columns * 18;
+                    interactiveItemRects.Add((i, new Rect2I(x - 7, y, 85, 18)));
                     var row = rows[i];
                     textBuffer.DrawText(font, row.Name, x, y, MenuRowColor(row.Enabled, i == selected));
                     if (i == selected)
@@ -504,6 +532,7 @@ public sealed partial class PalMenuView : Node2D
                 {
                     bool isSel = i == menu.SelectedSystemItem;
                     int y = 16 + i * 18;
+                    interactiveItemRects.Add((i, new Rect2I(40, y, 240, 18)));
                     if (isSel)
                         EmitCursor(PalUiSpriteSheet.CursorActive, 48, y + 4, slices);
                     textBuffer.DrawText(font, systemItemLines[i], 60, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
@@ -524,6 +553,7 @@ public sealed partial class PalMenuView : Node2D
                     int slotNum = PlayerSaveContract.FirstSlot + i;
                     bool isSel = slotNum == menu.SelectedSaveSlot;
                     int y = 12 + i * 34;
+                    interactiveItemRects.Add((slotNum, new Rect2I(100, y, 160, 26)));
                     EmitSingleLine(new Rect2I(100, y, 160, 26));
                     if (isSel)
                         EmitCursor(PalUiSpriteSheet.CursorActive, 108, y + 8, slices);
@@ -593,12 +623,14 @@ public sealed partial class PalMenuView : Node2D
         int end = Math.Min(rows.Count, first + lines * columns);
         for (int i = first; i < end; i++) texts.Add(project(rows[i]).Name);
         ValidateTexts(font, texts);
+        LastTotalItemCount = rows.Count;
         activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(RequireUiSpriteSheet(), new Vector2I(2, 0), lines - 1, 17, 1, 0));
         for (int i = first; i < end; i++)
         {
             var row = project(rows[i]);
             int x = 15 + (i - first) % columns * 100;
             int y = 12 + (i - first) / columns * 18;
+            interactiveItemRects.Add((i, new Rect2I(x - 3, y, 98, 18)));
             byte color = row.Equipped ? (byte)0xC8 : MenuRowColor(row.Enabled, i == selected);
             textBuffer.DrawText(font, row.Name, x, y, color);
             if (!row.Equipped) EmitDigits(row.Amount, 2, x + 81, y + 5, PalUiSpriteSheet.CyanDigitsStart, slices);
@@ -630,6 +662,7 @@ public sealed partial class PalMenuView : Node2D
         for (int i = 0; i < names.Length; i++)
         {
             int y = 16 + 20 * i;
+            interactiveItemRects.Add((i, new Rect2I(112, y, 86, 20)));
             if (i == selected) EmitCursor(PalUiSpriteSheet.CursorActive, 114, y + 4, slices);
             textBuffer.DrawText(font, names[i], 125, y, MenuRowColor(true, i == selected));
         }
