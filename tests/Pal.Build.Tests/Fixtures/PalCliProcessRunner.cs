@@ -3,7 +3,18 @@ using System.Text;
 
 namespace Pal.Build.Tests.Fixtures;
 
-public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr);
+public sealed record ProcessRunTimings(
+    TimeSpan ProcessExitDuration,
+    TimeSpan OutputDrainDuration,
+    TimeSpan TotalDuration)
+{
+    public static ProcessRunTimings Empty { get; } = new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
+}
+
+public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr)
+{
+    public ProcessRunTimings Timings { get; init; } = ProcessRunTimings.Empty;
+}
 
 public static class PalCliProcessRunner
 {
@@ -84,6 +95,8 @@ public static class PalCliProcessRunner
             }
         };
 
+        var totalSw = Stopwatch.StartNew();
+        var exitSw = Stopwatch.StartNew();
         if (!process.Start())
         {
             throw new InvalidOperationException($"Failed to start process '{fileName}'.");
@@ -107,8 +120,16 @@ public static class PalCliProcessRunner
             throw new TimeoutException($"Process '{fileName}' timed out after {effectiveTimeout.TotalSeconds:0.#}s.");
         }
 
+        exitSw.Stop();
+        var drainSw = Stopwatch.StartNew();
         process.WaitForExit();
-        return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString());
+        drainSw.Stop();
+        totalSw.Stop();
+
+        return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString())
+        {
+            Timings = new ProcessRunTimings(exitSw.Elapsed, drainSw.Elapsed, totalSw.Elapsed),
+        };
     }
 
     public static ProcessStartInfo CreateProcessStartInfo(
