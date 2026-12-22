@@ -8,10 +8,14 @@ namespace Pal.Build.Commands;
 public sealed class ArchAndAffectedCommandModule : IPalCommandModule
 {
     private readonly IAffectedTargetRunner _affectedRunner;
+    private readonly ICapabilityLedgerExporter _ledgerExporter;
 
-    public ArchAndAffectedCommandModule(IAffectedTargetRunner? affectedRunner = null)
+    public ArchAndAffectedCommandModule(
+        IAffectedTargetRunner? affectedRunner = null,
+        ICapabilityLedgerExporter? ledgerExporter = null)
     {
         _affectedRunner = affectedRunner ?? new DefaultAffectedTargetRunner();
+        _ledgerExporter = ledgerExporter ?? DotnetPalExtractLedgerExporter.Instance;
     }
 
     public void Register(RootCommand rootCommand, PalGlobalOptions globalOptions, PalCommandExecutor executor)
@@ -177,7 +181,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
         testCommand.Subcommands.Add(checkMapCommand);
     }
 
-    private static void RegisterCheckLedgerCommand(Command testCommand, PalCommandExecutor executor)
+    private void RegisterCheckLedgerCommand(Command testCommand, PalCommandExecutor executor)
     {
         var updateOption = new Option<bool>("--update")
         {
@@ -211,7 +215,8 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
                         phase = CapabilityLedgerChecker.FormatPhaseName(phase.Phase),
                         status = phase.Status,
                         elapsedMs = phase.ElapsedMs,
-                    })),
+                    }),
+                    exporter: _ledgerExporter),
                 ct);
         });
         testCommand.Subcommands.Add(checkLedgerCommand);
