@@ -13,8 +13,9 @@ public sealed class AssetsCommandModule : IPalCommandModule
 
     public void Register(RootCommand rootCommand, PalGlobalOptions globalOptions, PalCommandExecutor executor)
     {
-        var assetsCommand = new Command("assets", "Prepare, pack, audit, inspect, and check offline native PAL assets.");
+        var assetsCommand = new Command("assets", "Stage, prepare, pack, audit, inspect, and check offline native PAL assets.");
 
+        RegisterStage(assetsCommand, executor);
         RegisterPrepare(assetsCommand, executor);
         RegisterPack(assetsCommand, executor);
         RegisterStatus(assetsCommand, globalOptions, executor);
@@ -22,6 +23,46 @@ public sealed class AssetsCommandModule : IPalCommandModule
         RegisterInspect(assetsCommand, globalOptions, executor);
 
         rootCommand.Subcommands.Add(assetsCommand);
+    }
+
+    private static void RegisterStage(Command assetsCommand, PalCommandExecutor executor)
+    {
+        var godotPathOption = new Option<string?>("--godot-path")
+        {
+            Description = "Explicit Godot executable path (overrides GODOT_BIN / PAL_TEST_GODOT).",
+        };
+
+        var cmd = new Command("stage", "Stage and closure-audit 12-domain modern assets into the shared local cache.");
+        cmd.Options.Add(godotPathOption);
+
+        cmd.SetAction((parseResult, ct) =>
+        {
+            var godotPath = parseResult.GetValue(godotPathOption);
+
+            return executor.ExecuteAsync(
+                parseResult,
+                "assets stage",
+                async (ctx, token) =>
+                {
+                    var stagingInfo = await AssetStagingPipeline.StageCanonicalAssetsAsync(
+                        ctx.RepoRoot,
+                        godotPath,
+                        ctx.ArtifactsDir,
+                        engineLockOwner: "assets-stage",
+                        runResourceLint: true,
+                        cancellationToken: token,
+                        io: ctx.Io).ConfigureAwait(false);
+
+                    var stageText = stagingInfo.PreparedNow
+                        ? $"staged({stagingInfo.RebuiltSubdomains?.Length ?? 0} rebuilt)"
+                        : "staging-hit";
+                    ctx.Io.StdOut.WriteLine(
+                        $"Canonical assets staged: signature={stagingInfo.PrepareSignature} staging={stageText} closureAudit=PASSED cutsceneVideos={stagingInfo.CutsceneVideosStatus} (private paths omitted)");
+                },
+                ct);
+        });
+
+        assetsCommand.Subcommands.Add(cmd);
     }
 
     private static void RegisterPrepare(Command assetsCommand, PalCommandExecutor executor)
@@ -103,25 +144,12 @@ public sealed class AssetsCommandModule : IPalCommandModule
                         return;
                     }
 
-                    T3StagingInfo stagingInfo;
-                    using (PalLockManager.AcquireEngineLock(ctx.RepoRoot, "assets-prepare"))
-                    {
-                        stagingInfo = await AssetStagingPipeline.InitializeStagingAsync(
-                            ctx.RepoRoot,
-                            godotPath,
-                            runResourceLint: true,
-                            token,
-                            ctx.Io).ConfigureAwait(false);
-                    }
-
-                    var logger = ctx.Io.CreateLogger<AssetsCommandModule>();
-                    logger.LogInformation("Running mandatory raw-asset full closure audit on staging: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
-                    await AssetStagingPipeline.RunAssetsAuditAsync(
+                    var stagingInfo = await AssetStagingPipeline.StageCanonicalAssetsAsync(
                         ctx.RepoRoot,
-                        assetsPckDir: null,
-                        preparedDir: stagingInfo.StagingDir,
-                        artifactsDir: ctx.ArtifactsDir,
-                        asJson: false,
+                        godotPath,
+                        ctx.ArtifactsDir,
+                        engineLockOwner: "assets-prepare",
+                        runResourceLint: true,
                         cancellationToken: token,
                         io: ctx.Io).ConfigureAwait(false);
 

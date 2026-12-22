@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Pal.Build.Core;
 
@@ -44,8 +45,17 @@ public sealed record T3SubdomainSpec(
     string MarkerRelPath,
     string Hash);
 
+public sealed record StagingReadinessResult(
+    bool IsReady,
+    T3StagingInfo StagingInfo,
+    string[] MissingOrStaleSubdomains,
+    bool ClosureAuditReady,
+    string? Reason);
+
 public static partial class ExternalAssetPackInspector
 {
+    public const string CanonicalAssetRootUri = "res://Assets";
+    public const string ClosureAuditStampRelPath = ".stamps/closure-audit.json";
     public const string ExternalAssetsPackFileName = "pal-assets.pck";
     public const string ExternalAudioPackFileName = "pal-audio.pck";
     public const string ExternalPatchPackPrefix = "pal-patch-";
@@ -188,7 +198,7 @@ public static partial class ExternalAssetPackInspector
             var parts = new List<string>
             {
                 $"name={name}",
-                "root=res://Assets",
+                $"root={CanonicalAssetRootUri}",
                 $"params={paramsText}",
             };
 
@@ -227,6 +237,14 @@ public static partial class ExternalAssetPackInspector
             new T3SubdomainSpec("campaign-data", "CampaignData", "CampaignData/PalCampaignData.tres",
                 ComputeHash("campaign-data", ["sss.mkf", "data.mkf", "m_chs.slf", "m_eng.slf", "word.dat"], "export-campaign-data")),
         ];
+    }
+
+    public static string ComputeSubdomainPlanHash(IReadOnlyList<T3SubdomainSpec> subdomainPlan)
+    {
+        var lines = subdomainPlan
+            .OrderBy(s => s.Name, StringComparer.Ordinal)
+            .Select(s => $"{s.Name}={s.Hash}");
+        return ComputeStringSha256Short(string.Join('\n', lines));
     }
 
     public static T3StagingInfo GetStagingInfo(bool requireRawData)
@@ -274,6 +292,217 @@ public static partial class ExternalAssetPackInspector
             StagingHit: File.Exists(stagingManifest),
             GoldensHit: File.Exists(goldenManifest),
             GoldenManifest: goldenManifest);
+    }
+
+    public static bool IsSubdomainStaged(string stagingDir, T3SubdomainSpec subdomain)
+    {
+        var stampPath = Path.Combine(stagingDir, ".stamps", $"{subdomain.Name}.json");
+        if (!File.Exists(stampPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(stampPath, Encoding.UTF8));
+            if (!doc.RootElement.TryGetProperty("hash", out var hashProp)
+                || !string.Equals(hashProp.GetString(), subdomain.Hash, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(subdomain.MarkerRelPath))
+        {
+            var markerFull = Path.Combine(stagingDir, subdomain.MarkerRelPath);
+            if (!File.Exists(markerFull) && !Directory.Exists(markerFull))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static StagingReadinessResult InspectStagingReadiness(bool requireRawData = true)
+    {
+        var info = GetStagingInfo(requireRawData);
+        if (!info.Configured || string.IsNullOrWhiteSpace(info.StagingDir))
+        {
+            return new StagingReadinessResult(
+                IsReady: false,
+                StagingInfo: info,
+                MissingOrStaleSubdomains: [],
+                ClosureAuditReady: false,
+                Reason: "PAL_RAW_DATA_DIR is not configured or does not exist.");
+        }
+
+        var rawDir = GetRawDataDirectory();
+        var rawFileHashes = GetRawArchiveMap(rawDir);
+        var aviFingerprint = GetCutsceneAviFingerprint(rawDir);
+        var subdomainPlan = GetSubdomainPlan(rawFileHashes, aviFingerprint);
+        var planHash = ComputeSubdomainPlanHash(subdomainPlan);
+        var stagingDir = info.StagingDir;
+
+        var manifestPath = Path.Combine(stagingDir, "cache-manifest.json");
+        if (!Directory.Exists(stagingDir) || !File.Exists(manifestPath))
+        {
+            return new StagingReadinessResult(
+                IsReady: false,
+                StagingInfo: info,
+                MissingOrStaleSubdomains: subdomainPlan.Select(s => s.Name).ToArray(),
+                ClosureAuditReady: false,
+                Reason: "Staged 12-domain modern assets are missing for the current PAL_RAW_DATA_DIR.");
+        }
+
+        if (!IsCacheManifestValid(manifestPath, info.RawHash!, info.PrepareSignature!))
+        {
+            return new StagingReadinessResult(
+                IsReady: false,
+                StagingInfo: info,
+                MissingOrStaleSubdomains: subdomainPlan.Select(s => s.Name).ToArray(),
+                ClosureAuditReady: false,
+                Reason: $"Staged cache-manifest.json is stale or uses an incompatible asset root (expected '{CanonicalAssetRootUri}').");
+        }
+
+        var missingOrStale = subdomainPlan
+            .Where(sub => !IsSubdomainStaged(stagingDir, sub))
+            .Select(sub => sub.Name)
+            .ToArray();
+
+        var closureAuditReady = IsClosureAuditStampValid(
+            Path.Combine(stagingDir, ClosureAuditStampRelPath),
+            info.RawHash!,
+            info.PrepareSignature!,
+            planHash);
+
+        if (missingOrStale.Length > 0)
+        {
+            return new StagingReadinessResult(
+                IsReady: false,
+                StagingInfo: info,
+                MissingOrStaleSubdomains: missingOrStale,
+                ClosureAuditReady: closureAuditReady,
+                Reason: $"Staged subdomain(s) missing or stale: {string.Join(", ", missingOrStale)}.");
+        }
+
+        if (!closureAuditReady)
+        {
+            return new StagingReadinessResult(
+                IsReady: false,
+                StagingInfo: info,
+                MissingOrStaleSubdomains: [],
+                ClosureAuditReady: false,
+                Reason: "Staged assets have not passed raw-asset closure audit for the current subdomain plan.");
+        }
+
+        return new StagingReadinessResult(
+            IsReady: true,
+            StagingInfo: info,
+            MissingOrStaleSubdomains: [],
+            ClosureAuditReady: true,
+            Reason: null);
+    }
+
+    public static T3StagingInfo ValidateStagingReadyOrThrow()
+    {
+        var readiness = InspectStagingReadiness(requireRawData: true);
+        if (!readiness.IsReady)
+        {
+            throw new InvalidOperationException(
+                $"{readiness.Reason} Run `make assets-stage` first to stage and audit the 12-domain modern assets (private paths omitted).");
+        }
+
+        return readiness.StagingInfo;
+    }
+
+    private static bool IsCacheManifestValid(string manifestPath, string expectedRawHash, string expectedPrepareSignature)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("rawHash", out var rawHashProp)
+                || !string.Equals(rawHashProp.GetString(), expectedRawHash, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("prepareSignature", out var sigProp)
+                || !string.Equals(sigProp.GetString(), expectedPrepareSignature, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("assetRootUri", out var rootUriProp)
+                || !string.Equals(rootUriProp.GetString(), CanonicalAssetRootUri, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsClosureAuditStampValid(
+        string auditStampPath,
+        string expectedRawHash,
+        string expectedPrepareSignature,
+        string expectedPlanHash)
+    {
+        if (!File.Exists(auditStampPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(auditStampPath, Encoding.UTF8));
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("passed", out var passedProp)
+                || passedProp.ValueKind != JsonValueKind.True)
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("rawHash", out var rawHashProp)
+                || !string.Equals(rawHashProp.GetString(), expectedRawHash, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("prepareSignature", out var sigProp)
+                || !string.Equals(sigProp.GetString(), expectedPrepareSignature, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("assetRootUri", out var rootUriProp)
+                || !string.Equals(rootUriProp.GetString(), CanonicalAssetRootUri, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (!root.TryGetProperty("planHash", out var planHashProp)
+                || !string.Equals(planHashProp.GetString(), expectedPlanHash, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
     }
 
     public static ExternalPackManifestInfo ReadPackManifest(string packPath, string manifestUri)

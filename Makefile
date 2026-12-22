@@ -144,7 +144,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 android-doctor
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -176,6 +176,7 @@ help:
 	$(info   make solve-battle             Validate arguments and run offline battle solver CLI)
 	$(info   make oracle                   Run out-of-repo Reference Oracle comparison/sync/review (ORACLE_ACTION=...))
 	$(info   make sync-skills              Idempotently bridge .claude/skills -> .agents/skills)
+	$(info   make assets-stage             Stage and closure-audit 12-domain modern assets into shared local cache)
 	$(info   make assets-prepare           Prepare 12-domain offline native assets (with raw-asset closure audit) or single domain)
 	$(info   make assets-pack              Build canonical external .pck asset packs (ONLY=assets|audio|all))
 	$(info   make assets-status            Validate external .pck packs and report readiness status)
@@ -277,6 +278,9 @@ oracle:
 
 sync-skills:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- sync-skills $(ARGS)
+
+assets-stage:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets stage $(GODOT_PATH_ARG) $(ARGS)
 
 assets-prepare:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets prepare $(GODOT_PATH_ARG) $(ARGS)
