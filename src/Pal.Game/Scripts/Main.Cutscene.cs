@@ -236,6 +236,7 @@ public partial class Main
         int deltaMs = Math.Max(0, unchecked((int)(now - worldTitleLastTickMs)));
         worldTitleLastTickMs = now;
 
+        ApplyDirectTouchToTitleMenu(title);
         if (logicalInput.ConsumeMenuAction() is { } key)
         {
             switch (key)
@@ -633,6 +634,7 @@ public partial class Main
         uint now = unchecked((uint)Time.GetTicksMsec());
         int deltaMs = Math.Max(0, unchecked((int)(now - worldEndingLastTickMs)));
         worldEndingLastTickMs = now;
+        ApplyDirectTouchToEnding();
         bool anyKey = logicalInput.ConsumeAnyKey();
 
         bool completed = worldCutscenePlayer!.AdvanceEnding(deltaMs, anyKey);

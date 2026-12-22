@@ -17,6 +17,18 @@ internal static class SceneRunnerInput
         runner.Scene()?.GetViewport().PushInput(input);
     }
 
+    internal static void SendTouch(Node target, Vector2 position, bool pressed = true, int index = 0, bool canceled = false) =>
+        SendTouch(target.GetViewport(), index, position, pressed, canceled);
+
+    internal static void TapTouch(Node target, Vector2 position, int index = 0)
+    {
+        SendTouch(target, position, pressed: true, index: index, canceled: false);
+        SendTouch(target, position, pressed: false, index: index, canceled: false);
+    }
+
+    internal static void SendEmulatedMouseClick(Node target, Vector2 position) =>
+        SendEmulatedMouseButton(target.GetViewport(), position, pressed: true, MouseButton.Left);
+
     internal static void SendTouch(ISceneRunner runner, int fingerIndex, Vector2 position, bool pressed, bool canceled = false) =>
         SendTouch(runner.Scene()?.GetViewport(), fingerIndex, position, pressed, canceled);
 

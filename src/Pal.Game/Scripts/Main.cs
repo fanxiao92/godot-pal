@@ -190,11 +190,13 @@ public partial class Main : Node2D
     public override void _Input(InputEvent @event)
     {
         if (Failure is not null || exited) return;
-        if (IsMobilePlatform && mobileExplorationHud is not null)
+        if (IsMobilePlatform)
         {
             if (TouchInputGuard.IsEmulatedMouse(@event))
                 return;
-            if (@event is InputEventScreenTouch or InputEventScreenDrag)
+            if (HandleMobileDirectTouchEvent(@event))
+                return;
+            if (mobileExplorationHud is not null && @event is InputEventScreenTouch or InputEventScreenDrag)
             {
                 if (mobileExplorationHud.HandleInput(@event))
                     GetViewport().SetInputAsHandled();
@@ -279,6 +281,7 @@ public partial class Main : Node2D
             {
                 ProcessWorldScene();
                 SyncMobileExplorationHud();
+                SyncMobileDirectTouchOverlay();
                 PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec()));
                 StepAudioHost();
                 UpdateCompleted?.Invoke();
@@ -390,6 +393,7 @@ public partial class Main : Node2D
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
         mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
+        mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         ApplyViewportScaleMode();
         if (!IsMobilePlatform)
             ApplyFullscreenMode(desktopSettings.Fullscreen);
