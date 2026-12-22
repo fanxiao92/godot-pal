@@ -51,6 +51,11 @@ public partial class Main : Node2D
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
     private PalMobileExplorationHud? mobileExplorationHud;
+    private PalMobileSettingsPanel? mobileSettingsPanel;
+    private bool isMobileSettingsOpen;
+    private bool isExitConfirmOpen;
+    private bool isLifecycleSuspended;
+    private bool wasSimulationHardPaused;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
     internal Guid shopRequestId;
@@ -142,6 +147,14 @@ public partial class Main : Node2D
     public PalMenuView? MenuView => menuView;
     /// <summary>Android exploration touch HUD (null on Desktop platforms).</summary>
     public PalMobileExplorationHud? MobileExplorationHud => mobileExplorationHud;
+    /// <summary>Android shell-level gear button &amp; centered 6-row settings panel (null on Desktop platforms).</summary>
+    public PalMobileSettingsPanel? MobileSettingsPanel => mobileSettingsPanel;
+    /// <summary>True while the Android Mobile Settings Panel is open.</summary>
+    public bool IsMobileSettingsOpen => isMobileSettingsOpen;
+    /// <summary>Shared simulation hard-pause gate (reused by #668 settings panel and #669 exit confirm / lifecycle suspend).</summary>
+    public bool IsSimulationHardPaused => isLifecycleSuspended || isMobileSettingsOpen || isExitConfirmOpen;
+    /// <summary>Last atomic write result emitted by the mobile settings panel, if any.</summary>
+    public DesktopSettingsWriteResult? LastMobileSettingsWriteResult { get; private set; }
     public ExplorationShopSession? Shop => shop;
     public PalShopView? ShopView => shopView;
     public RoleLiveState? RoleLiveState => roleLiveState;
@@ -194,11 +207,21 @@ public partial class Main : Node2D
         {
             if (TouchInputGuard.IsEmulatedMouse(@event))
                 return;
-            if (HandleMobileDirectTouchEvent(@event))
-                return;
-            if (mobileExplorationHud is not null && @event is InputEventScreenTouch or InputEventScreenDrag)
+            if (@event is InputEventScreenTouch or InputEventScreenDrag)
             {
-                if (mobileExplorationHud.HandleInput(@event))
+                if (mobileSettingsPanel is not null && mobileSettingsPanel.HandleInput(@event))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (IsSimulationHardPaused)
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (HandleMobileDirectTouchEvent(@event))
+                    return;
+                if (mobileExplorationHud is not null && mobileExplorationHud.HandleInput(@event))
                     GetViewport().SetInputAsHandled();
                 return;
             }
@@ -213,6 +236,11 @@ public partial class Main : Node2D
                 if (!key.Echo) ToggleFullscreen();
                 GetViewport().SetInputAsHandled();
             }
+            return;
+        }
+        if (IsSimulationHardPaused)
+        {
+            if (key.Pressed) GetViewport().SetInputAsHandled();
             return;
         }
 #if DEBUG
@@ -279,9 +307,19 @@ public partial class Main : Node2D
         {
             if (worldManifest is not null)
             {
+                SyncSimulationHardPauseState();
+                if (IsSimulationHardPaused)
+                {
+                    SyncMobileSettingsPanel();
+                    // Keep audio live while modal settings panel is open for real-time volume/mute preview.
+                    StepAudioHost();
+                    UpdateCompleted?.Invoke();
+                    return;
+                }
                 ProcessWorldScene();
                 SyncMobileExplorationHud();
                 SyncMobileDirectTouchOverlay();
+                SyncMobileSettingsPanel();
                 PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec()));
                 StepAudioHost();
                 UpdateCompleted?.Invoke();
@@ -394,6 +432,7 @@ public partial class Main : Node2D
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
         mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
         mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
+        mobileSettingsPanel?.ApplySettings(desktopSettings);
         ApplyViewportScaleMode();
         if (!IsMobilePlatform)
             ApplyFullscreenMode(desktopSettings.Fullscreen);
