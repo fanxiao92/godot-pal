@@ -313,8 +313,10 @@ public sealed partial class ClassicBattleSession
     private bool CanContribute(int index) => CanCastMagic(index) && !IsPlayerDying(index)
         && playerStatuses[index][StatusPuppet] == 0;
 
-    private bool CanCooperate(int caster) => !thisTurnCoop && cooperativeMagic[caster] != 0 && CanContribute(caster)
-        && Enumerable.Range(0, players.Length).Any(i => i != caster && CanContribute(i));
+    public bool CanCooperate(int partyIndex) =>
+        partyIndex >= 0 && partyIndex < players.Length
+        && !thisTurnCoop && cooperativeMagic[partyIndex] != 0 && CanContribute(partyIndex)
+        && Enumerable.Range(0, players.Length).Any(i => i != partyIndex && CanContribute(i));
 
     /// <summary>Commits a cooperative magic action (合体技, fight.c:3856-4050) for the selecting party member.</summary>
     public void SelectCooperativeMagic(int partyIndex, int targetSlot = -1)

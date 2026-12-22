@@ -47,19 +47,19 @@ public partial class Main
         if (!IsMobilePlatform)
             return false;
 
-        // Ignore emulated mouse events synthesized from touch to prevent double-triggering.
-        if (TouchInputGuard.IsEmulatedMouse(@event))
-            return true;
-
-        if (TouchInputGuard.TryGetTouchCancel(@event, out InputEventScreenTouch canceled))
+        if (@event is InputEventScreenTouch { Canceled: true } canceled)
         {
-            logicalInput.ReleaseTouchSlot(canceled.Index);
             if (pendingDirectTouchTap is { } queued && queued.FingerIndex == canceled.Index)
                 pendingDirectTouchTap = null;
-            return true;
+            if (IsDirectTouchModalActive())
+            {
+                logicalInput.ReleaseTouchSlot(canceled.Index);
+                return true;
+            }
+            return false;
         }
 
-        if (!TouchInputGuard.TryGetTouchPress(@event, out InputEventScreenTouch press))
+        if (@event is not InputEventScreenTouch { Pressed: true, Canceled: false } press)
             return false;
 
         if (!IsDirectTouchModalActive())

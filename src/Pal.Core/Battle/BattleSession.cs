@@ -82,6 +82,194 @@ public sealed class BattleSession
     public string EventHash => execution.EventHash;
     public BattlePause? PendingPause => execution.PendingPause;
     public BattleCommandCatalog QueryCommands(int partyIndex) => execution.QueryCommands(partyIndex);
+    public bool CanCooperate(int partyIndex) => execution.CanCooperate(partyIndex);
+    public BattleDirectIntentCatalog QueryDirectIntent(int? partyIndex = null)
+    {
+        int? resolved = partyIndex ?? Current.SelectingPlayerIndex;
+        return resolved is int idx
+            ? execution.QueryDirectIntent(idx)
+            : BattleDirectIntentCatalog.Empty with { IsAutoBattle = Current.AutoBattle };
+    }
+
+    public BattleDirectIntentResult TrySubmitCommand(BattleCommand command)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        if (Result is not null)
+            return new(BattleDirectIntentStatus.Finished, "Battle has already finished.");
+        if (PendingPause is not null)
+            return new(BattleDirectIntentStatus.Paused, "A presentation receipt or choice is pending.");
+        if (Current.Phase != ClassicBattlePhase.Selecting || Current.SelectingPlayerIndex is not int selecting)
+            return new(BattleDirectIntentStatus.NotSelecting, "Battle is not currently selecting a command.");
+        if (command.PartyIndex != selecting)
+            return new(BattleDirectIntentStatus.WrongPartyMember, $"Expected selecting party index {selecting}, got {command.PartyIndex}.");
+
+        BattleDirectIntentCatalog catalog = execution.QueryDirectIntent(selecting);
+        if (!catalog.IsSelecting)
+            return new(BattleDirectIntentStatus.NotSelecting, "Battle is not currently selecting a command.");
+
+        BattleCommand normalized = command;
+        switch (command.Kind)
+        {
+            case BattleCommandKind.AttackAll:
+                if (!catalog.CanAttackAll)
+                    return new(BattleDirectIntentStatus.CommandUnavailable, "Party member cannot attack all enemies.");
+                normalized = new(BattleCommandKind.AttackAll, selecting);
+                break;
+
+            case BattleCommandKind.Attack:
+                if (catalog.CanAttackAll)
+                    return new(BattleDirectIntentStatus.CommandUnavailable, "Party member uses AttackAll.");
+                if (!catalog.ValidAttackTargetSlots.Contains(command.TargetSlot))
+                    return new(BattleDirectIntentStatus.InvalidTarget, $"Enemy slot {command.TargetSlot} is not a valid living target.");
+                normalized = new(BattleCommandKind.Attack, selecting, command.TargetSlot);
+                break;
+
+            case BattleCommandKind.Magic:
+            {
+                if (!catalog.CanCastMagic)
+                    return new(BattleDirectIntentStatus.Silenced, "Party member cannot cast magic.");
+                var magic = catalog.Magics.FirstOrDefault(m => m.MagicObjectId == command.ObjectId);
+                if (magic is null)
+                    return new(BattleDirectIntentStatus.CommandUnavailable, $"Magic {command.ObjectId} is not available in battle.");
+                if (!magic.HasEnoughMp)
+                    return new(BattleDirectIntentStatus.InsufficientMp, $"Insufficient MP for magic {command.ObjectId} (requires {magic.CostMp}).");
+                if (!TryNormalizeTarget(magic.Target, magic.ValidTargetSlots, command.TargetSlot, out int targetSlot))
+                    return new(BattleDirectIntentStatus.InvalidTarget, $"Target slot {command.TargetSlot} is not valid for magic {command.ObjectId}.");
+                normalized = new(BattleCommandKind.Magic, selecting, targetSlot, command.ObjectId);
+                break;
+            }
+
+            case BattleCommandKind.CooperativeMagic:
+            {
+                if (!catalog.CanCooperate || catalog.CooperativeMagic is not { } coop)
+                    return new(BattleDirectIntentStatus.CooperativeUnavailable, "Cooperative magic is not available.");
+                if (!TryNormalizeTarget(coop.Target, coop.ValidTargetSlots, command.TargetSlot, out int targetSlot))
+                    return new(BattleDirectIntentStatus.InvalidTarget, $"Target slot {command.TargetSlot} is not valid for cooperative magic.");
+                normalized = new(BattleCommandKind.CooperativeMagic, selecting, targetSlot, 0);
+                break;
+            }
+
+            case BattleCommandKind.UseItem:
+            case BattleCommandKind.ThrowItem:
+            {
+                var list = command.Kind == BattleCommandKind.ThrowItem ? catalog.ThrowableItems : catalog.UsableItems;
+                var item = list.FirstOrDefault(i => i.ItemObjectId == command.ObjectId);
+                if (item is null || item.AvailableAmount <= 0)
+                    return new(BattleDirectIntentStatus.ItemUnavailable, $"Item {command.ObjectId} is not available.");
+                if (!TryNormalizeTarget(item.Target, item.ValidTargetSlots, command.TargetSlot, out int targetSlot))
+                    return new(BattleDirectIntentStatus.InvalidTarget, $"Target slot {command.TargetSlot} is not valid for item {command.ObjectId}.");
+                normalized = new(command.Kind, selecting, targetSlot, command.ObjectId);
+                break;
+            }
+
+            case BattleCommandKind.Defend:
+                normalized = new(BattleCommandKind.Defend, selecting);
+                break;
+
+            case BattleCommandKind.Flee:
+                normalized = new(BattleCommandKind.Flee, selecting);
+                break;
+
+            default:
+                return new(BattleDirectIntentStatus.CommandUnavailable, $"Unsupported battle command kind '{command.Kind}'.");
+        }
+
+        Select(normalized);
+        return new(BattleDirectIntentStatus.Accepted);
+    }
+
+    public BattleDirectIntentResult TrySubmitAttack(int partyIndex, int enemySlot = -1)
+    {
+        if (Result is not null)
+            return new(BattleDirectIntentStatus.Finished, "Battle has already finished.");
+        if (PendingPause is not null)
+            return new(BattleDirectIntentStatus.Paused, "A presentation receipt or choice is pending.");
+        if (Current.Phase != ClassicBattlePhase.Selecting || Current.SelectingPlayerIndex is not int selecting)
+            return new(BattleDirectIntentStatus.NotSelecting, "Battle is not currently selecting a command.");
+        if (partyIndex != selecting)
+            return new(BattleDirectIntentStatus.WrongPartyMember, $"Expected selecting party index {selecting}, got {partyIndex}.");
+
+        BattleDirectIntentCatalog catalog = execution.QueryDirectIntent(selecting);
+        BattleCommand command = catalog.CanAttackAll
+            ? new(BattleCommandKind.AttackAll, selecting)
+            : new(BattleCommandKind.Attack, selecting, enemySlot);
+        return TrySubmitCommand(command);
+    }
+
+    public BattleDirectIntentResult TrySubmitMagic(int partyIndex, int magicObjectId, int targetSlot = -1) =>
+        TrySubmitCommand(new(BattleCommandKind.Magic, partyIndex, targetSlot, magicObjectId));
+
+    public BattleDirectIntentResult TrySubmitCooperativeMagic(int partyIndex, int targetSlot = -1) =>
+        TrySubmitCommand(new(BattleCommandKind.CooperativeMagic, partyIndex, targetSlot, 0));
+
+    public BattleDirectIntentResult TrySubmitItem(int partyIndex, int itemObjectId, int targetSlot = -1, bool isThrow = false) =>
+        TrySubmitCommand(new(isThrow ? BattleCommandKind.ThrowItem : BattleCommandKind.UseItem, partyIndex, targetSlot, itemObjectId));
+
+    public BattleDirectIntentResult TrySubmitDefend(int partyIndex) =>
+        TrySubmitCommand(new(BattleCommandKind.Defend, partyIndex));
+
+    public BattleDirectIntentResult TrySubmitFlee(int partyIndex) =>
+        TrySubmitCommand(new(BattleCommandKind.Flee, partyIndex));
+
+    public BattleDirectIntentResult TrySetAutoBattle(bool enabled)
+    {
+        if (Result is not null)
+            return new(BattleDirectIntentStatus.Finished, "Battle has already finished.");
+        if (!enabled)
+        {
+            if (PendingPause is { Category: not BattlePauseCategory.RoundBoundary })
+                return new(BattleDirectIntentStatus.Paused, "A non-round-boundary presentation pause is pending.");
+            DisableAutoBattle();
+            return new(BattleDirectIntentStatus.Accepted);
+        }
+
+        if (PendingPause is not null)
+            return new(BattleDirectIntentStatus.Paused, "A presentation receipt or choice is pending.");
+        if (Current.Phase != ClassicBattlePhase.Selecting)
+            return new(BattleDirectIntentStatus.NotSelecting, "Auto-battle can only be enabled while selecting.");
+        SelectAutoBattle();
+        return new(BattleDirectIntentStatus.Accepted);
+    }
+
+    public BattleDirectIntentResult TryCancelSelection()
+    {
+        if (Result is not null)
+            return new(BattleDirectIntentStatus.Finished, "Battle has already finished.");
+        if (PendingPause is not null)
+            return new(BattleDirectIntentStatus.Paused, "A presentation receipt or choice is pending.");
+        if (Current.Phase != ClassicBattlePhase.Selecting || Current.SelectingPlayerIndex is null)
+            return new(BattleDirectIntentStatus.NotSelecting, "Battle is not currently selecting a command.");
+        return CancelSelection()
+            ? new(BattleDirectIntentStatus.Accepted)
+            : new(BattleDirectIntentStatus.NothingToCancel, "No earlier party member selection to cancel.");
+    }
+
+    private static bool TryNormalizeTarget(
+        BattleCommandTarget target,
+        IReadOnlyList<int> validTargetSlots,
+        int requestedSlot,
+        out int normalizedSlot)
+    {
+        if (target is BattleCommandTarget.AllEnemies or BattleCommandTarget.AllAllies or BattleCommandTarget.None)
+        {
+            if (requestedSlot != -1)
+            {
+                normalizedSlot = -1;
+                return false;
+            }
+            normalizedSlot = -1;
+            return true;
+        }
+
+        if (!validTargetSlots.Contains(requestedSlot))
+        {
+            normalizedSlot = -1;
+            return false;
+        }
+
+        normalizedSlot = requestedSlot;
+        return true;
+    }
 
     public void Select(BattleCommand command)
     {

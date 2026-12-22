@@ -70,6 +70,13 @@ public sealed record BattleHudPlayerInput(
     public byte? PoisonColor { get; init; }
 }
 
+public enum BattleHudQuadrantState
+{
+    Active = 0,
+    Normal = 1,
+    Disabled = 2,
+}
+
 public sealed record BattleHudInput(
     BattleHudMode Mode,
     IReadOnlyList<BattleHudPlayerInput> Players,
@@ -78,7 +85,10 @@ public sealed record BattleHudInput(
     bool AutoBattle,
     string? SubmenuText,
     string? FeedbackText,
-    string? SettlementText);
+    string? SettlementText)
+{
+    public bool CooperativeMagicAvailable { get; init; } = true;
+}
 
 public sealed record BattleHudQuadrantLayout(
     BattleHudCommand Command,
@@ -86,7 +96,13 @@ public sealed record BattleHudQuadrantLayout(
     string ShortLabel,
     string FallbackAscii,
     bool IsHighlighted,
-    bool IsEnabled);
+    bool IsEnabled)
+{
+    public BattleHudQuadrantState State =>
+        !IsEnabled ? BattleHudQuadrantState.Disabled
+        : IsHighlighted ? BattleHudQuadrantState.Active
+        : BattleHudQuadrantState.Normal;
+}
 
 public sealed record BattleHudStatusBoxLayout(
     int PartyIndex,
@@ -182,8 +198,15 @@ public static class BattleHudLayout
             bool selectingSilenced = input.SelectingPlayerIndex is int selIdx
                 && selIdx >= 0 && selIdx < input.Players.Count
                 && input.Players[selIdx].IsSilenced;
+            bool magicEnabled = !selectingSilenced;
+            bool coopEnabled = input.CooperativeMagicAvailable;
             BattleHudCommand highlighted = input.AutoBattle || input.ActiveCommand == BattleHudCommand.Item
                 ? BattleHudCommand.Misc : input.ActiveCommand;
+            if ((highlighted == BattleHudCommand.Magic && !magicEnabled)
+                || (highlighted == BattleHudCommand.CooperativeMagic && !coopEnabled))
+            {
+                highlighted = BattleHudCommand.Attack;
+            }
 
             quadrants =
             [
@@ -199,15 +222,15 @@ public static class BattleHudLayout
                     new HudRect(2, 158, 26, 18),
                     ShortLabel: "仙",
                     FallbackAscii: "MAG",
-                    IsHighlighted: highlighted == BattleHudCommand.Magic,
-                    IsEnabled: !selectingSilenced),
+                    IsHighlighted: highlighted == BattleHudCommand.Magic && magicEnabled,
+                    IsEnabled: magicEnabled),
                 new BattleHudQuadrantLayout(
                     BattleHudCommand.CooperativeMagic,
                     new HudRect(56, 158, 26, 18),
                     ShortLabel: "合",
                     FallbackAscii: "COOP",
-                    IsHighlighted: highlighted == BattleHudCommand.CooperativeMagic,
-                    IsEnabled: true),
+                    IsHighlighted: highlighted == BattleHudCommand.CooperativeMagic && coopEnabled,
+                    IsEnabled: coopEnabled),
                 new BattleHudQuadrantLayout(
                     BattleHudCommand.Misc,
                     new HudRect(29, 176, 26, 18),
