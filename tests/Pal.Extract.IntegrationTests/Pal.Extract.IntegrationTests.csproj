@@ -17,6 +17,7 @@
     <Compile Include="../Pal.Extract.Tests/Fixtures/Yj2TestData.cs" Link="Fixtures/Yj2TestData.cs" />
     <Compile Include="../Pal.Extract.UnitTests/Fixtures/BattleProjectionFixture.cs" Link="Fixtures/BattleProjectionFixture.cs" />
     <Compile Include="../Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs" Link="Fixtures/GdpcTestFixture.cs" />
+    <Compile Include="../Pal.Extract.UnitTests/Fixtures/ApkTestFixture.cs" Link="Fixtures/ApkTestFixture.cs" />
   </ItemGroup>
   <!-- Run the built CLI, not dotnet run, so builds cannot hide its output/exit code. -->
   <Target Name="CopyCliForProcessTests" AfterTargets="Build">
