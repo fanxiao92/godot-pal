@@ -620,6 +620,19 @@ public static partial class AndroidPackager
 
         Directory.CreateDirectory(androidBuildDir);
         ZipFile.ExtractToDirectory(sourceZipPath, androidBuildDir, overwriteFiles: true);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var gradlewPath = Path.Combine(androidBuildDir, "gradlew");
+            if (File.Exists(gradlewPath))
+            {
+                File.SetUnixFileMode(
+                    gradlewPath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            }
+        }
     }
 
     private static Dictionary<string, string?> BuildAndroidExportEnv(
