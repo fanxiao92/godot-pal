@@ -21,6 +21,7 @@ OUT_DIR ?=
 ASSETS_PCK_DIR ?=
 VERSION ?=
 PREPARE_ASSETS ?=
+EMBED_ASSETS ?=
 JDK_HOME ?=
 ANDROID_SDK ?=
 TEMPLATES_DIR ?=
@@ -116,6 +117,12 @@ else
 PREPARE_ASSETS_ARG := --prepare-assets
 endif
 
+ifeq ($(filter 1 true TRUE yes YES,$(strip $(EMBED_ASSETS))),)
+EMBED_ASSETS_ARG :=
+else
+EMBED_ASSETS_ARG := --embed-assets
+endif
+
 ifneq ($(strip $(JDK_HOME)),)
 JDK_HOME_ARG := --jdk-home "$(JDK_HOME)"
 else
@@ -182,7 +189,7 @@ help:
 	$(info   make assets-status            Validate external .pck packs and report readiness status)
 	$(info   make assets-audit             Run pure-.NET raw-asset campaign closure audit against raw archives)
 	$(info   make assets-inspect           Inspect PAL_RAW_DATA_DIR archive inventory with strict path redaction)
-	$(info   make package-win64            Build, audit, and smoke-test Windows x64 pure-engine shell package)
+	$(info   make package-win64            Build, audit, and smoke-test Windows x64 shell or local embedded package (EMBED_ASSETS=1))
 	$(info   make android-doctor           Read-only check for Android CLI toolchain (JDK 17, SDK 36, Godot templates))
 	$(info )
 	$(info Variables:)
@@ -204,7 +211,8 @@ help:
 	$(info   OUT_DIR=<dir>          Output directory for assets-pack / package-win64)
 	$(info   ASSETS_PCK_DIR=<dir>   Explicit external pack directory for assets-status / assets-audit)
 	$(info   VERSION=<ver>          Package version tag for package-win64 (default: v0.0.0-dev.<sha>))
-	$(info   PREPARE_ASSETS=1       Auto-prepare offline native assets before package-win64)
+	$(info   PREPARE_ASSETS=1       Auto-prepare offline native assets before package-win64 (shell mode only))
+	$(info   EMBED_ASSETS=1         Embed pre-staged 12-domain modern assets into local-only package-win64 (DO NOT DISTRIBUTE))
 	$(info   JDK_HOME=<dir>         Explicit JDK 17 home for android-doctor)
 	$(info   ANDROID_SDK=<dir>      Explicit Android SDK root for android-doctor)
 	$(info   TEMPLATES_DIR=<dir>    Explicit Godot export templates dir for android-doctor)
@@ -298,7 +306,7 @@ assets-inspect:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets inspect $(ARGS)
 
 package-win64:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
 
 android-doctor:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- android doctor $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)

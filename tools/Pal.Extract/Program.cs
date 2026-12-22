@@ -416,7 +416,7 @@ if (args.Length is 5 or 7 or 9 && args[0] == "audit-campaign-closure")
     }
 }
 
-if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
+if (args.Length is 7 or 9 or 11 && args[0] == "audit-shell-package")
 {
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     for (int i = 1; i < args.Length; i += 2)
@@ -425,23 +425,28 @@ if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
             || !options.TryAdd(args[i], args[i + 1])) break;
     }
     int expectedCount = (args.Length - 1) / 2;
+    Win64PackageAuditMode auditMode = Win64PackageAuditMode.Shell;
+    bool modeValid = !options.TryGetValue("--mode", out var modeText)
+        || ShellPackageAuditor.TryParseMode(modeText, out auditMode);
     if (options.Count == expectedCount
+        && modeValid
         && options.TryGetValue("--export-dir", out var exportDir)
         && options.TryGetValue("--zip", out var zipPath)
         && options.TryGetValue("--top-level", out var topLevelDir)
-        && options.Keys.All(k => k is "--export-dir" or "--zip" or "--top-level" or "--manifest-out"))
+        && options.Keys.All(k => k is "--export-dir" or "--zip" or "--top-level" or "--manifest-out" or "--mode"))
     {
+        string prefix = auditMode == Win64PackageAuditMode.Embedded ? "Embedded Package Audit" : "Shell Package Audit";
         try
         {
             options.TryGetValue("--manifest-out", out var manifestOut);
-            ShellPackageAuditResult result = ShellPackageAuditor.AuditFiles(exportDir, zipPath, topLevelDir, manifestOut);
+            ShellPackageAuditResult result = ShellPackageAuditor.AuditFiles(exportDir, zipPath, topLevelDir, manifestOut, auditMode);
             if (result.Passed)
             {
                 int pckEntries = result.PckManifest?.Entries.Count ?? 0;
-                stdout.WriteLine($"Shell Package Audit: PASS (pckBytes={result.PckByteLength}, pckEntries={pckEntries}, zipEntries={result.ZipEntries.Count})");
+                stdout.WriteLine($"{prefix}: PASS (pckBytes={result.PckByteLength}, pckEntries={pckEntries}, zipEntries={result.ZipEntries.Count})");
                 return 0;
             }
-            stderr.WriteLine($"Shell Package Audit: FAIL ({result.Violations.Count} violation(s)):");
+            stderr.WriteLine($"{prefix}: FAIL ({result.Violations.Count} violation(s)):");
             foreach (string violation in result.Violations)
                 stderr.WriteLine($" - {violation}");
             return 1;
@@ -529,7 +534,7 @@ stdout.WriteLine("""
            pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids default|all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
            pal-extract export-asset-baseline
            pal-extract audit-campaign-closure --raw <raw-directory> (--prepared <prepared-directory> | --pck-dir <packs-directory>) [--templates <templates-directory>] [--output <report.json>]
-           pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--manifest-out <pck-manifest.txt>]
+           pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--mode <shell|embedded>] [--manifest-out <pck-manifest.txt>]
            pal-extract audit-apk --apk <file.apk> --mode <shell|embedded> [--manifest-out <apk-manifest.txt>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
            pal-extract export-asset-consumption-ledger --output <markdown-file> [--repo-root <directory>]

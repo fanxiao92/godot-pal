@@ -187,6 +187,109 @@ public sealed class ShellPackageAuditorTests
         Assert.Contains(result.Violations, v => v.Contains("does not match audited export Pal.Game.pck size", StringComparison.OrdinalIgnoreCase));
     }
 
+    private static readonly string[] EmbeddedExportFiles =
+    [
+        "Pal.Game.exe",
+        "Pal.Game.console.exe",
+        "Pal.Game.pck",
+        "README-LOCAL-EMBEDDED.txt",
+        "data_Pal.Game_windows_x86_64/Pal.Game.dll",
+        "data_Pal.Game_windows_x86_64/Pal.Core.dll",
+        "data_Pal.Game_windows_x86_64/GodotSharp.dll",
+    ];
+
+    private static readonly string[] CompleteEmbeddedPckPaths =
+    [
+        .. CleanPckPaths,
+        "res://Assets/Dialogue/Dialogue/Font.tres",
+        "res://Assets/World/WorldManifest.tres",
+        "res://Assets/Audio/PalAudioManifest.tres",
+        "res://Assets/Audio/Bgm/bgm_01.ogg",
+        "res://Assets/Cutscenes/PalCutsceneManifest.tres",
+        "res://Assets/CampaignData/PalCampaignData.tres",
+        "res://Assets/UiSprite/Sprites/9.res",
+        "res://Assets/EffectSprite/Sprites/10.res",
+        "res://Assets/FireEffects/Sprites/0.res",
+        "res://Assets/FighterSprites/Sprites/0.res",
+        "res://Assets/EnemySprites/Sprites/0.res",
+        "res://Assets/ItemBitmaps/Sprites/0.res",
+    ];
+
+    [Fact]
+    public void Embedded_package_with_complete_core_assets_and_large_pck_passes_and_formats_redacted_manifest()
+    {
+        using var pck = BuildGdpcStream(formatVersion: 3, CompleteEmbeddedPckPaths);
+        long simulatedLargePckLength = ShellPackageAuditor.MaxShellPckBytes + 1024 * 1024;
+        using var zip = BuildZipStream(TopDir, EmbeddedExportFiles, pckBytes: pck.ToArray());
+
+        // Use exact pck.Length so zip entry size matches pckByteLength; verify no 10 MB cap violation in embedded mode.
+        ShellPackageAuditResult result = ShellPackageAuditor.Audit(
+            EmbeddedExportFiles, pck, pck.Length, zip, TopDir, Win64PackageAuditMode.Embedded);
+
+        Assert.True(result.Passed, string.Join("; ", result.Violations));
+        Assert.Equal(Win64PackageAuditMode.Embedded, result.Mode);
+        Assert.Empty(result.Violations);
+
+        string manifestText = ShellPackageAuditor.FormatPckManifest(result);
+        Assert.Contains("Mode: embedded", manifestText);
+        Assert.Contains("Status: PASSED", manifestText);
+        Assert.Contains("MaxAllowedBytes: unbounded", manifestText);
+        Assert.Contains("res://Assets/World/WorldManifest.tres", manifestText);
+        Assert.DoesNotContain(":\\", manifestText);
+
+        // Also verify oversized pckByteLength (>= 10 MB) does not trigger the shell 10 MB cap violation.
+        pck.Position = 0;
+        zip.Position = 0;
+        ShellPackageAuditResult largeResult = ShellPackageAuditor.Audit(
+            EmbeddedExportFiles, pck, simulatedLargePckLength, zip, TopDir, Win64PackageAuditMode.Embedded);
+        Assert.DoesNotContain(largeResult.Violations, v => v.Contains("10 MB", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("res://Assets/World/WorldManifest.tres")]
+    [InlineData("res://Assets/CampaignData/PalCampaignData.tres")]
+    [InlineData("res://Assets/Audio/PalAudioManifest.tres")]
+    [InlineData("res://Assets/UiSprite/Sprites/9.res")]
+    [InlineData("res://Assets/FireEffects/Sprites/0.res")]
+    public void Embedded_package_missing_core_modern_asset_fails_closed(string missingPath)
+    {
+        string[] incomplete = CompleteEmbeddedPckPaths
+            .Where(p => !string.Equals(p, missingPath, StringComparison.Ordinal))
+            .ToArray();
+        using var pck = BuildGdpcStream(formatVersion: 3, incomplete);
+        using var zip = BuildZipStream(TopDir, EmbeddedExportFiles, pckBytes: pck.ToArray());
+
+        ShellPackageAuditResult result = ShellPackageAuditor.Audit(
+            EmbeddedExportFiles, pck, pck.Length, zip, TopDir, Win64PackageAuditMode.Embedded);
+
+        Assert.False(result.Passed);
+        Assert.Contains(result.Violations, v => v.Contains("missing required core modern asset", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData("res://Assets/SSS.MKF")]
+    [InlineData("res://Assets/Dialogue/m_chs.slf")]
+    [InlineData("res://Assets/M.MSG")]
+    [InlineData("res://Assets/word.dat")]
+    [InlineData("res://Assets/CutsceneVideos/1.avi")]
+    [InlineData("res://Editor/PackExternalAssets.tscn")]
+    [InlineData("res://Samples/AuthoredBattle/sample.tres")]
+    [InlineData("res://Assets/.stamps/world.json")]
+    [InlineData("res://Assets/.gdignore")]
+    [InlineData("res://Assets/cache-manifest.json")]
+    public void Embedded_package_with_forbidden_raw_archive_or_metadata_fails_closed(string forbiddenPath)
+    {
+        string[] pckPaths = [.. CompleteEmbeddedPckPaths, forbiddenPath];
+        using var pck = BuildGdpcStream(formatVersion: 3, pckPaths);
+        using var zip = BuildZipStream(TopDir, EmbeddedExportFiles, pckBytes: pck.ToArray());
+
+        ShellPackageAuditResult result = ShellPackageAuditor.Audit(
+            EmbeddedExportFiles, pck, pck.Length, zip, TopDir, Win64PackageAuditMode.Embedded);
+
+        Assert.False(result.Passed);
+        Assert.Contains(result.Violations, v => v.Contains(forbiddenPath, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static MemoryStream BuildGdpcStream(uint formatVersion, IReadOnlyList<string> paths, uint packFlags = 0u) =>
         GdpcTestFixture.BuildStream(formatVersion, paths, packFlags);
 

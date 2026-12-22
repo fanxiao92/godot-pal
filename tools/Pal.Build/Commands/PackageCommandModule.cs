@@ -22,7 +22,11 @@ public sealed class PackageCommandModule : IPalCommandModule
         };
         var prepareAssetsOption = new Option<bool>("--prepare-assets")
         {
-            Description = "Optionally auto-prepare offline native assets before packaging.",
+            Description = "Optionally auto-prepare offline native assets before packaging (shell mode only).",
+        };
+        var embedAssetsOption = new Option<bool>("--embed-assets")
+        {
+            Description = "Build a private local-only Win64 package with 12-domain modern assets embedded (requires `make assets-stage`; DO NOT DISTRIBUTE).",
         };
         var timeoutSecondsOption = new Option<int>("--timeout-seconds")
         {
@@ -30,11 +34,12 @@ public sealed class PackageCommandModule : IPalCommandModule
             DefaultValueFactory = _ => 600,
         };
 
-        var win64Command = new Command("win64", "Build, audit, and smoke-test Windows x64 pure-engine shell package.");
+        var win64Command = new Command("win64", "Build, audit, and smoke-test Windows x64 pure-engine shell or local embedded package.");
         win64Command.Options.Add(versionOption);
         win64Command.Options.Add(godotPathOption);
         win64Command.Options.Add(templatesDirOption);
         win64Command.Options.Add(prepareAssetsOption);
+        win64Command.Options.Add(embedAssetsOption);
         win64Command.Options.Add(timeoutSecondsOption);
 
         win64Command.SetAction((parseResult, ct) =>
@@ -43,6 +48,7 @@ public sealed class PackageCommandModule : IPalCommandModule
             var godotPath = parseResult.GetValue(godotPathOption);
             var templatesDir = parseResult.GetValue(templatesDirOption);
             var prepareAssets = parseResult.GetValue(prepareAssetsOption);
+            var embedAssets = parseResult.GetValue(embedAssetsOption);
             var timeoutSeconds = parseResult.GetValue(timeoutSecondsOption);
 
             return executor.ExecuteAsync(
@@ -56,7 +62,8 @@ public sealed class PackageCommandModule : IPalCommandModule
                         GodotPath: godotPath,
                         TemplatesDir: templatesDir,
                         PrepareAssets: prepareAssets,
-                        TimeoutSeconds: timeoutSeconds),
+                        TimeoutSeconds: timeoutSeconds,
+                        EmbedAssets: embedAssets),
                     token,
                     ctx.Io),
                 ct,

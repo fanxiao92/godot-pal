@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Pal.Build.Assets;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -65,6 +66,24 @@ public sealed class FakeConsoleExeFixture : IDisposable
                     return 2;
                 }
                 Console.WriteLine("4.7.2.stable.mono.official.ed1daf0bf");
+                return 0;
+            }
+
+            if (args.Length == 3 && args[0] == "--headless" && args[1] == "--quit-after")
+            {
+                if (mode == "fail-embedded-exit")
+                {
+                    Console.WriteLine("PAL_WORLD_MANIFEST_LOADED:res://Assets/World/WorldManifest.tres; scene=1; map=1; language=zh-CN");
+                    Console.WriteLine("PAL_GAME_READY:Core ready");
+                    return 1;
+                }
+                if (mode == "fail-embedded-marker")
+                {
+                    Console.WriteLine("booted without marker");
+                    return 0;
+                }
+                Console.WriteLine("PAL_WORLD_MANIFEST_LOADED:res://Assets/World/WorldManifest.tres; scene=1; map=1; language=zh-CN");
+                Console.WriteLine("PAL_GAME_READY:Core ready");
                 return 0;
             }
 
@@ -470,6 +489,409 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         Assert.Equal("passed", doc.RootElement.GetProperty("status").GetString());
     }
 
+    [Fact]
+    public void PackageWin64_EmbedAssets_HappyPath_StagesExportsAuditsHashesWarnsAndPassesDirectBootSmoke()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
+        var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-embed-happy");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
+            ["PAL_FAKE_SMOKE_MODE"] = "embedded-pass",
+            ["PAL_ASSETS_PACK_DIR"] = Path.Combine(fixture.RootDir, "should-be-stripped"),
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--embed-assets",
+                "--version", "v1.2.3-rc.1",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.True(result.ExitCode == 0, $"Expected exit 0, got {result.ExitCode}.\nSTDOUT:\n{result.StdOut}\nSTDERR:\n{result.StdErr}");
+
+        var calls = fixture.ReadCalls();
+        Assert.Contains(calls, c => c == "EXPORT_ASSETS_EXISTS=1");
+        Assert.Contains(calls, c => c == "EXPORT_ASSETS_STAMPS_EXISTS=0");
+        Assert.Contains(calls, c => c == "EXPORT_PRESETS_HAS_ASSETS_EXCLUDE=0");
+        Assert.Contains(calls, c => c.Contains("audit-shell-package", StringComparison.Ordinal) && c.Contains("--mode embedded", StringComparison.Ordinal));
+
+        // Atomic cleanup after export
+        Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+        Assert.Equal(originalPresetsBytes, File.ReadAllBytes(exportPresetsPath));
+
+        // Distinct local-only output naming & private warning
+        var zipFileName = "godot-pal-v1.2.3-rc.1-win-x64-local-embedded.zip";
+        var zipPath = Path.Combine(outDir, zipFileName);
+        var manifestPath = Path.Combine(outDir, "pck-manifest.txt");
+        var shaPath = Path.Combine(outDir, "SHA256SUMS.txt");
+        var summaryPath = Path.Combine(outDir, "run-summary.json");
+
+        Assert.True(File.Exists(zipPath), $"Missing zip: {zipPath}");
+        Assert.True(File.Exists(manifestPath), $"Missing manifest: {manifestPath}");
+        Assert.True(File.Exists(shaPath), $"Missing SHA256SUMS.txt: {shaPath}");
+        Assert.True(File.Exists(summaryPath), $"Missing run-summary.json: {summaryPath}");
+        Assert.Contains("DO NOT DISTRIBUTE", result.StdOut, StringComparison.OrdinalIgnoreCase);
+
+        var expectedSha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(zipPath))).ToLowerInvariant();
+        Assert.Equal($"{expectedSha}  {zipFileName}\n", File.ReadAllText(shaPath, Utf8NoBom));
+
+        using (var archive = ZipFile.OpenRead(zipPath))
+        {
+            var readmeEntry = archive.GetEntry("godot-pal-v1.2.3-rc.1-win-x64-local-embedded/README-LOCAL-EMBEDDED.txt");
+            Assert.NotNull(readmeEntry);
+            using var ms = new MemoryStream();
+            using (var s = readmeEntry!.Open())
+            {
+                s.CopyTo(ms);
+            }
+
+            var readmeBytes = ms.ToArray();
+            Assert.False(readmeBytes.Length >= 3 && readmeBytes[0] == 0xEF && readmeBytes[1] == 0xBB && readmeBytes[2] == 0xBF);
+            var readmeText = Utf8NoBom.GetString(readmeBytes);
+            Assert.Contains("DO NOT DISTRIBUTE", readmeText, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("严禁上传、共享或二次分发", readmeText, StringComparison.Ordinal);
+        }
+
+        var summaryRaw = File.ReadAllText(summaryPath, Utf8NoBom);
+        Assert.DoesNotContain(fixture.RootDir, summaryRaw, StringComparison.OrdinalIgnoreCase);
+        using var doc = JsonDocument.Parse(summaryRaw);
+        Assert.Equal("passed", doc.RootElement.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void PackageWin64_EmbedAssets_MissingStaging_FailsClosedWithoutImplicitExtraction()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        WriteExportPresetsAndCommitGit(fixture);
+        var (rawDir, cacheDir, stagingDir) = CreateFullyStagedFixture(fixture);
+        Directory.Delete(stagingDir, recursive: true);
+
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-embed-missing-staging");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--embed-assets",
+                "--version", "v1.0.0-nostage",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("make assets-stage", result.StdErr, StringComparison.Ordinal);
+        Assert.DoesNotContain(fixture.ReadCalls(), c => c.StartsWith("godot ", StringComparison.Ordinal));
+        Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+    }
+
+    [Fact]
+    public void PackageWin64_EmbedAssets_WithPrepareAssets_FailsClosed()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-embed-conflict");
+        var env = fixture.CreateIsolatedEnv();
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--embed-assets",
+                "--prepare-assets",
+                "--version", "v1.0.0-conflict",
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("make assets-stage", result.StdErr, StringComparison.Ordinal);
+        Assert.Empty(fixture.ReadCalls());
+    }
+
+    [Fact]
+    public void PackageWin64_EmbedAssets_DirtyExportPresets_FailsClosed()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
+        File.AppendAllText(exportPresetsPath, "; uncommitted dirty line\n", Utf8NoBom);
+        var dirtyBytes = File.ReadAllBytes(exportPresetsPath);
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-embed-dirty");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--embed-assets",
+                "--version", "v1.0.0-dirty",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("export_presets.cfg", result.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("uncommitted", result.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(fixture.ReadCalls(), c => c.StartsWith("godot ", StringComparison.Ordinal));
+        Assert.Equal(dirtyBytes, File.ReadAllBytes(exportPresetsPath));
+    }
+
+    [Fact]
+    public void PackageWin64_EmbedAssets_ExportFailure_RestoresAssetsAndExportPresetsAtomically()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
+        var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-embed-export-err");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
+            ["PAL_FAKE_EXPORT_ERROR"] = "1",
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--embed-assets",
+                "--version", "v1.0.0-err",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Godot headless export failed", result.StdErr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+        Assert.Equal(originalPresetsBytes, File.ReadAllBytes(exportPresetsPath));
+    }
+
+    [Theory]
+    [InlineData("fail-embedded-exit")]
+    [InlineData("fail-embedded-marker")]
+    public void PackageWin64_EmbedAssets_DirectBootSmokeFailure_FailsClosedWithErrorSummary(string smokeMode)
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
+        var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir($"pkg-embed-{smokeMode}");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
+            ["PAL_FAKE_SMOKE_MODE"] = smokeMode,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--embed-assets",
+                "--version", "v1.0.0-smoke",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Embedded smoke 1 failed", result.StdErr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+        Assert.Equal(originalPresetsBytes, File.ReadAllBytes(exportPresetsPath));
+
+        var summaryPath = Path.Combine(outDir, "run-summary.json");
+        Assert.True(File.Exists(summaryPath));
+        using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Utf8NoBom));
+        Assert.Equal("error", doc.RootElement.GetProperty("status").GetString());
+    }
+
+    private static string WriteExportPresetsAndCommitGit(FakeRepoFixture fixture)
+    {
+        var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
+        const string content = """
+            [preset.0]
+
+            name="Windows Desktop"
+            platform="Windows Desktop"
+            export_filter="all_resources"
+            exclude_filter="Assets/*, Editor/*, Samples/*, gdunit4_testadapter_v5/*"
+            """;
+        FakeRepoFixture.WriteFile(exportPresetsPath, content + "\n");
+
+        void RunGit(params string[] args)
+        {
+            var r = PalCliProcessRunner.RunProcess("git", args, fixture.RepoDir, timeout: TimeSpan.FromSeconds(30));
+            if (r.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({r.ExitCode}): {r.StdErr}");
+            }
+        }
+
+        RunGit("init");
+        RunGit("config", "user.email", "test@example.com");
+        RunGit("config", "user.name", "Test User");
+        RunGit("add", ".");
+        RunGit("commit", "-m", "initial");
+        return exportPresetsPath;
+    }
+
+    private static (string RawDir, string CacheDir, string StagingDir) CreateFullyStagedFixture(FakeRepoFixture fixture)
+    {
+        var rawDir = Path.Combine(fixture.RootDir, "secret-raw-win64");
+        var cacheDir = Path.Combine(fixture.RootDir, "secret-cache-win64");
+        Directory.CreateDirectory(rawDir);
+        foreach (var archive in ExternalAssetPackInspector.CoreRawArchives)
+        {
+            File.WriteAllBytes(Path.Combine(rawDir, archive), Encoding.UTF8.GetBytes("raw-" + archive));
+        }
+
+        var rawHashes = ExternalAssetPackInspector.GetRawArchiveMap(rawDir);
+        var aviFingerprint = ExternalAssetPackInspector.GetCutsceneAviFingerprint(rawDir);
+        var plan = ExternalAssetPackInspector.GetSubdomainPlan(rawHashes, aviFingerprint);
+        var planHash = ExternalAssetPackInspector.ComputeSubdomainPlanHash(plan);
+        var rawHash = ExternalAssetPackInspector.GetRawDataHash(rawDir);
+        var prepareSignature = $"raw:sha256-{rawHash}";
+
+        var stagingDir = Path.Combine(cacheDir, "staging", rawHash);
+        var stampsDir = Path.Combine(stagingDir, ".stamps");
+        Directory.CreateDirectory(stampsDir);
+
+        var subdomainHashes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var sub in plan)
+        {
+            subdomainHashes[sub.Name] = sub.Hash;
+            File.WriteAllText(
+                Path.Combine(stampsDir, $"{sub.Name}.json"),
+                JsonSerializer.Serialize(new Dictionary<string, object?>
+                {
+                    ["name"] = sub.Name,
+                    ["subdir"] = sub.Subdir,
+                    ["hash"] = sub.Hash,
+                    ["updatedAtUtc"] = DateTime.UtcNow.ToString("O"),
+                }) + "\n",
+                Utf8NoBom);
+
+            if (!string.IsNullOrWhiteSpace(sub.MarkerRelPath))
+            {
+                var markerPath = Path.Combine(stagingDir, sub.MarkerRelPath);
+                if (Path.HasExtension(markerPath))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
+                    File.WriteAllText(markerPath, "[gd_resource]\n", Utf8NoBom);
+                }
+                else
+                {
+                    Directory.CreateDirectory(markerPath);
+                    File.WriteAllText(Path.Combine(markerPath, "0.res"), "[gd_resource]\n", Utf8NoBom);
+                }
+            }
+            else
+            {
+                Directory.CreateDirectory(Path.Combine(stagingDir, sub.Subdir));
+            }
+        }
+
+        File.WriteAllText(
+            Path.Combine(stagingDir, "cache-manifest.json"),
+            JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["rawHash"] = rawHash,
+                ["prepareSignature"] = prepareSignature,
+                ["assetRootUri"] = ExternalAssetPackInspector.CanonicalAssetRootUri,
+                ["subdomains"] = subdomainHashes,
+                ["createdAtUtc"] = DateTime.UtcNow.ToString("O"),
+            }) + "\n",
+            Utf8NoBom);
+
+        File.WriteAllText(
+            Path.Combine(stagingDir, ExternalAssetPackInspector.ClosureAuditStampRelPath),
+            JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["rawHash"] = rawHash,
+                ["prepareSignature"] = prepareSignature,
+                ["assetRootUri"] = ExternalAssetPackInspector.CanonicalAssetRootUri,
+                ["planHash"] = planHash,
+                ["passed"] = true,
+                ["auditedAtUtc"] = DateTime.UtcNow.ToString("O"),
+            }) + "\n",
+            Utf8NoBom);
+
+        return (rawDir, cacheDir, stagingDir);
+    }
+
     private static void SetupFakeRepoProjects(FakeRepoFixture fixture)
     {
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Pal.Game.csproj"), "<Project />\n");
@@ -516,6 +938,24 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_MSBUILD_SERVER=%DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER%",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_NODEREUSE=%MSBUILDDISABLENODEREUSE%",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_SHARED=%UseSharedCompilation%",
+                "  if exist \"!PROJ_DIR!\\Assets\\World\\WorldManifest.tres\" (",
+                "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=1",
+                "  ) else (",
+                "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=0",
+                "  )",
+                "  if exist \"!PROJ_DIR!\\Assets\\.stamps\" (",
+                "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_STAMPS_EXISTS=1",
+                "  ) else (",
+                "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_STAMPS_EXISTS=0",
+                "  )",
+                "  if exist \"!PROJ_DIR!\\export_presets.cfg\" (",
+                "    findstr /C:\"Assets/*\" \"!PROJ_DIR!\\export_presets.cfg\" >nul",
+                "    if !errorlevel! equ 0 (",
+                "      >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_PRESETS_HAS_ASSETS_EXCLUDE=1",
+                "    ) else (",
+                "      >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_PRESETS_HAS_ASSETS_EXCLUDE=0",
+                "    )",
+                "  )",
                 "  if \"%PAL_FAKE_EXPORT_ERROR%\"==\"1\" (",
                 "    echo ERROR: Simulated headless export failure",
                 "    exit /b 0",
@@ -555,6 +995,23 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
                 "  printf 'EXPORT_MSBUILD_SERVER=%s\\n' \"${DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
                 "  printf 'EXPORT_NODEREUSE=%s\\n' \"${MSBUILDDISABLENODEREUSE:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
                 "  printf 'EXPORT_SHARED=%s\\n' \"${UseSharedCompilation:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
+                "  if [ -f \"$PROJ_DIR/Assets/World/WorldManifest.tres\" ]; then",
+                "    printf 'EXPORT_ASSETS_EXISTS=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  else",
+                "    printf 'EXPORT_ASSETS_EXISTS=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  fi",
+                "  if [ -d \"$PROJ_DIR/Assets/.stamps\" ]; then",
+                "    printf 'EXPORT_ASSETS_STAMPS_EXISTS=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  else",
+                "    printf 'EXPORT_ASSETS_STAMPS_EXISTS=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  fi",
+                "  if [ -f \"$PROJ_DIR/export_presets.cfg\" ]; then",
+                "    if grep -q 'Assets/\\*' \"$PROJ_DIR/export_presets.cfg\"; then",
+                "      printf 'EXPORT_PRESETS_HAS_ASSETS_EXCLUDE=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "    else",
+                "      printf 'EXPORT_PRESETS_HAS_ASSETS_EXCLUDE=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "    fi",
+                "  fi",
                 "  if [ \"${PAL_FAKE_EXPORT_ERROR:-}\" = \"1\" ]; then",
                 "    printf 'ERROR: Simulated headless export failure\\n'",
                 "    exit 0",
