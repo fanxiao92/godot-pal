@@ -14,7 +14,7 @@ public sealed class LogPathRedactorTests
             homeRoot: @"C:\Users\alice",
             caseInsensitive: true);
 
-        Assert.Equal("res://Assets/Pal/World/manifest.tres", redactor.Redact("res://Assets/Pal/World/manifest.tres"));
+        Assert.Equal("res://Assets/World/manifest.tres", redactor.Redact("res://Assets/World/manifest.tres"));
         Assert.Equal("user://appsettings.logger.json", redactor.Redact("user://appsettings.logger.json"));
         Assert.Equal("USER://logs/godot.log", redactor.Redact("USER://logs/godot.log"));
     }
@@ -94,14 +94,14 @@ public sealed class LogPathRedactorTests
         const string input =
             "Loaded 'F:\\Repos\\godot-pal\\src\\Pal.Core\\Logging\\LogPathRedactor.cs' and " +
             "pack D:/Private/Pal98/pal-assets.pck for C:\\Users\\alice\\AppData\\Local\\Godot " +
-            "(res://Assets/Pal/World/manifest.tres, user://appsettings.logger.json, F:\\Repos\\godot-pal-wt\\other.cs).";
+            "(res://Assets/World/manifest.tres, user://appsettings.logger.json, F:\\Repos\\godot-pal-wt\\other.cs).";
 
         var redacted = redactor.RedactText(input);
 
         Assert.Contains("'<worktree>/src/Pal.Core/Logging/LogPathRedactor.cs'", redacted, StringComparison.Ordinal);
         Assert.Contains("<external-assets>/pal-assets.pck", redacted, StringComparison.Ordinal);
         Assert.Contains("<home>/AppData/Local/Godot", redacted, StringComparison.Ordinal);
-        Assert.Contains("res://Assets/Pal/World/manifest.tres", redacted, StringComparison.Ordinal);
+        Assert.Contains("res://Assets/World/manifest.tres", redacted, StringComparison.Ordinal);
         Assert.Contains("user://appsettings.logger.json", redacted, StringComparison.Ordinal);
         Assert.Contains(@"F:\Repos\godot-pal-wt\other.cs", redacted, StringComparison.Ordinal);
         Assert.DoesNotContain(@"C:\Users\alice", redacted, StringComparison.OrdinalIgnoreCase);

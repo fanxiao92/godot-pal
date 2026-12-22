@@ -6,7 +6,7 @@ date: 2026-12-12
 # ADR-0017：外部 `.pck` 单一真相源与无版权最小合成测试替身架构
 
 - **现状文档**：外部双 `.pck` 单一真相源与 12 域打包管线现状见 [外部 `.pck` 与三层资产闭环](../design/assets-and-pck.md)
-- **关联规格**：[M15 父规格 #453](https://github.com/fanxiao92/godot-pal/issues/453)（实施子票 [#454](https://github.com/fanxiao92/godot-pal/issues/454)、[#455](https://github.com/fanxiao92/godot-pal/issues/455)、[#456](https://github.com/fanxiao92/godot-pal/issues/456)、[#457](https://github.com/fanxiao92/godot-pal/issues/457)、[#458](https://github.com/fanxiao92/godot-pal/issues/458)）
+- **关联规格**：[M15 父规格 #453](https://github.com/fanxiao92/godot-pal/issues/453)（实施子票 [#454](https://github.com/fanxiao92/godot-pal/issues/454)、[#455](https://github.com/fanxiao92/godot-pal/issues/455)、[#456](https://github.com/fanxiao92/godot-pal/issues/456)、[#457](https://github.com/fanxiao92/godot-pal/issues/457)、[#458](https://github.com/fanxiao92/godot-pal/issues/458)），以及 [Android 打包与资产虚拟根收口规格 #678](https://github.com/fanxiao92/godot-pal/issues/678)（[#679](https://github.com/fanxiao92/godot-pal/issues/679) 将现代资产虚拟根统一收口至 `res://Assets`）
 - **演进关系**：统一收口早期外置资产包瘦身、散文件准备切片与测试替身的多轨演进（承接并取代历史阶段性方案，不恢复已归档旧 ADR），并与 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md)（多 worktree 并发护栏锁）、[ADR-0015](0015-route-c-layered-ui-and-four-class-bitmap-font.md)（路线 C UI 渲染与零回退字库）及 [ADR-0016](0016-three-layer-asset-closure-guardrails.md)（三层防遗漏资产闭环护栏）共同构成当前唯一权威架构基线。
 
 ## 背景
@@ -25,9 +25,9 @@ date: 2026-12-12
 
 ## 决策
 
-### 1. 统一虚拟根 `res://Assets/Pal` 与 12 域白名单
+### 1. 统一虚拟根 `res://Assets` 与 12 域白名单
 
-- 外部资产包内全部原生资源统一位于 `res://Assets/Pal/`，原生包清单位于 `res://Assets/Pal/Packs/pal-{assets,audio}.manifest.tres`，移除 `FormatVersion` 历史版本字段与兼容分支。
+- 外部资产包内全部原生资源统一位于 `res://Assets/`，原生包清单位于 `res://Assets/Packs/pal-{assets,audio}.manifest.tres`，移除 `FormatVersion` 历史版本字段与兼容分支（不保留旧虚拟根双轨兼容，子域缓存签名纳入虚拟根标识以自动淘汰旧中间态）。
 - `PackExternalAssets` 强制执行 12 域白名单（`pal-assets.pck` 含 `World`、`Dialogue`、`Cutscenes`、`CampaignData`、`UiSprite`、`EffectSprite`、`FireEffects`、`FighterSprites`、`EnemySprites`、`ItemBitmaps` 及条件域 `CutsceneVideos`；`pal-audio.pck` 含 `Audio`），拒绝任何非白名单目录或 `*.import` 残留（fail-closed）。
 
 ### 2. 单一离线准备与打包管线
@@ -40,7 +40,7 @@ date: 2026-12-12
 ### 3. 生产客户端单一入口与三层 `.pck` 发现
 
 - `GameStartup` 成为生产客户端唯一命令行入口，仅接受 `--assets-pck-dir <dir>`；传入任意其他未知参数立刻 fail-closed。编译期护栏 `PAL0013` 禁止 `Pal.Game` 运行时在 `GameStartup` 与 `Editor` 之外调用 `OS.GetCmdlineArgs()`、`OS.GetCmdlineUserArgs()` 或 `Environment.GetCommandLineArgs()`。
-- `GameSceneConfiguration` 收敛为单一必填 `AssetRootUri`（默认 `res://Assets/Pal`）及其 12 域派生只读属性，彻底移除旧 `FromArguments` 与分散 URI 开关。
+- `GameSceneConfiguration` 收敛为单一必填 `AssetRootUri`（默认 `res://Assets`）及其 12 域派生只读属性，彻底移除旧 `FromArguments` 与分散 URI 开关。
 - `ExternalAssetPackPolicy` 统一全部入口（导出客户端、Godot 编辑器/开发运行、T3 E2E、实料 Soak）的三层 `.pck` 发现优先级（显式覆盖严格 fail-closed，绝不跨层静默回退）：
   1. CLI `--assets-pck-dir <dir>`
   2. 环境变量 `PAL_ASSETS_PACK_DIR`
@@ -57,7 +57,7 @@ date: 2026-12-12
 - 静态护栏锁死防回流：
   - `Pal.Analyzers`：`PAL0013` 锁死命令行读取；清零已退役的 `PAL0011`、`PAL0001` Legacy 子规则与 `PAL0008` 退役白名单项；
   - `UnitBoundaryChecker`：移除根目录 `samples` 白名单；
-  - `RepoHygieneChecker`：永久封禁退役目录、退役 `Prepare-*.ps1` 脚本及退役契约字面量；
+  - `RepoHygieneChecker`：永久封禁退役目录、退役 `Prepare-*.ps1` 脚本及退役契约字面量（含已退役的旧虚拟根路径字面量）；
   - 层 B `AssetConsumptionRegistry`：禁止任何 `Consumed` 锚点指向 `Legacy/`、`Samples/` 或 `Editor/`，维持 7 个正式 UI 视图零豁免；
   - 导出壳纵深防御：`export_presets.cfg` 与 `ShellPackageAuditor` 持续保留 `Assets`/`Samples`/`Editor` 禁入约束。
 

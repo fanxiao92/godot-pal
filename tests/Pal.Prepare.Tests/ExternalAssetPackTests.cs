@@ -4,7 +4,7 @@ using Xunit;
 namespace Pal.Prepare.Tests;
 
 /// <summary>Synthetic fixture tests for <c>Pal.Build assets pack</c>
-/// and <c>res://Editor/PackExternalAssets.tscn</c>: verifies canonical <c>res://Assets/Pal/...</c>
+/// and <c>res://Editor/PackExternalAssets.tscn</c>: verifies canonical <c>res://Assets/...</c>
 /// domain split (<c>pal-assets.pck</c> / <c>pal-audio.pck</c>), versionless native <c>.tres</c>
 /// manifest embedding, metadata exclusion (<c>.gdignore</c>/<c>.stamps</c>/<c>cache-manifest.json</c>),
 /// and fail-closed rejection of <c>*.import</c> residue and non-allowlisted directories.
@@ -45,9 +45,9 @@ public sealed class ExternalAssetPackTests : IDisposable
         Assert.Empty(Directory.GetFiles(OutDir, "*.tmp.*.pck"));
 
         string[] assetsEntries = ReadGdpcEntries(assetsPck);
-        Assert.Contains("res://Assets/Pal/Packs/pal-assets.manifest.tres", assetsEntries);
-        Assert.Contains("res://Assets/Pal/World/WorldManifest.tres", assetsEntries);
-        Assert.Contains("res://Assets/Pal/Dialogue/Font.tres", assetsEntries);
+        Assert.Contains("res://Assets/Packs/pal-assets.manifest.tres", assetsEntries);
+        Assert.Contains("res://Assets/World/WorldManifest.tres", assetsEntries);
+        Assert.Contains("res://Assets/Dialogue/Font.tres", assetsEntries);
 
         Assert.DoesNotContain(assetsEntries, e => e.Contains("/Audio/", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(assetsEntries, e => e.EndsWith(".gdignore", StringComparison.OrdinalIgnoreCase));
@@ -58,9 +58,9 @@ public sealed class ExternalAssetPackTests : IDisposable
         Assert.DoesNotContain(assetsEntries, e => e.Contains(".import", StringComparison.OrdinalIgnoreCase));
 
         string[] audioEntries = ReadGdpcEntries(audioPck);
-        Assert.Contains("res://Assets/Pal/Packs/pal-audio.manifest.tres", audioEntries);
-        Assert.Contains("res://Assets/Pal/Audio/PalAudioManifest.tres", audioEntries);
-        Assert.Contains("res://Assets/Pal/Audio/Bgm/bgm_0001.res", audioEntries);
+        Assert.Contains("res://Assets/Packs/pal-audio.manifest.tres", audioEntries);
+        Assert.Contains("res://Assets/Audio/PalAudioManifest.tres", audioEntries);
+        Assert.Contains("res://Assets/Audio/Bgm/bgm_0001.res", audioEntries);
 
         Assert.DoesNotContain(audioEntries, e => e.Contains("/World/", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(audioEntries, e => e.Contains("/Dialogue/", StringComparison.OrdinalIgnoreCase));
@@ -91,8 +91,8 @@ func _init() -> void:
 		printerr("failed to load audio pck")
 		quit(1)
 		return
-	var a_res := ResourceLoader.load("res://Assets/Pal/Packs/pal-assets.manifest.tres", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
-	var u_res := ResourceLoader.load("res://Assets/Pal/Packs/pal-audio.manifest.tres", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+	var a_res := ResourceLoader.load("res://Assets/Packs/pal-assets.manifest.tres", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+	var u_res := ResourceLoader.load("res://Assets/Packs/pal-audio.manifest.tres", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
 	if a_res == null or u_res == null:
 		printerr("failed to load manifest resources")
 		quit(1)

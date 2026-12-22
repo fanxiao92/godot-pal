@@ -96,6 +96,8 @@ public static class RepoHygieneChecker
         "tests/Pal.Game.Tests/Tests/Fixtures",
     ];
 
+    private const string RetiredAssetRootLiteral = "res://Assets/" + "Pal";
+
     private static readonly string[] RetiredLiterals =
     [
         "Assets/" + "T3Real",
@@ -104,11 +106,12 @@ public static class RepoHygieneChecker
         "--story-" + "profile",
         "--dynamic-" + "profile",
         "--world-" + "manifest",
+        RetiredAssetRootLiteral,
     ];
 
     private static readonly Regex RetiredLiteralRegex = new(
         string.Join('|', RetiredLiterals.Select(Regex.Escape)),
-        RegexOptions.Compiled);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly HashSet<string> GodotProjectExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -379,6 +382,12 @@ public static class RepoHygieneChecker
             if (privMatch.Success)
             {
                 failures.Add($"[hygiene:private-path] {relDoc} contains machine-specific user path '{privMatch.Value}'");
+            }
+
+            if (!ArchiveDocExemptRegex.IsMatch(relDoc) &&
+                rawText.Contains(RetiredAssetRootLiteral, StringComparison.OrdinalIgnoreCase))
+            {
+                failures.Add($"[hygiene:retired-literal] {relDoc} references retired virtual asset root literal '{RetiredAssetRootLiteral}'");
             }
 
             var text = StripFencedCodeBlocks(rawText);
@@ -1072,7 +1081,7 @@ public static class RepoHygieneChecker
             var litText = File.ReadAllText(litFile, Encoding.UTF8);
             foreach (Match lm in RetiredLiteralRegex.Matches(litText))
             {
-                failures.Add($"[hygiene:retired-literal] {relLit} references retired M15 contract literal '{lm.Value}'");
+                failures.Add($"[hygiene:retired-literal] {relLit} references retired contract literal '{lm.Value}'");
                 break;
             }
         }

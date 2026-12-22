@@ -178,5 +178,6 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
         if (Directory.Exists(root)) Directory.Delete(root, true);
         if (File.Exists(output)) File.Delete(output);
         if (Directory.Exists(output)) Directory.Delete(output, true);
+        PrepareProcessRunner.PruneEmptyPrepareParents(Project);
     }
 }

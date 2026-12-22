@@ -64,7 +64,7 @@ public sealed class ShellPackageAuditorTests
     }
 
     [Theory]
-    [InlineData("res://Assets/Pal/World/Map-1.tres")]
+    [InlineData("res://Assets/World/Map-1.tres")]
     [InlineData("res://Samples/AuthoredBattle/sample.tres")]
     [InlineData("res://Editor/PackExternalAssets.tscn")]
     [InlineData("res://data/SSS.MKF")]
@@ -88,7 +88,7 @@ public sealed class ShellPackageAuditorTests
     }
 
     [Theory]
-    [InlineData("Assets/Pal/World/Map-1.tres")]
+    [InlineData("Assets/World/Map-1.tres")]
     [InlineData("Samples/test.tres")]
     [InlineData("Editor/tool.gd")]
     [InlineData("extra/data.mkf")]

@@ -15,7 +15,7 @@ using static GdUnit4.Assertions;
 namespace Pal.Game.Tests;
 
 /// <summary>Game integration tests verifying real PckPacker + ProjectSettings.LoadResourcePack
-/// mounting under <c>res://Assets/Pal/...</c>, versionless <see cref="PalAssetPackManifest"/>
+/// mounting under <c>res://Assets/...</c>, versionless <see cref="PalAssetPackManifest"/>
 /// validation, ascending <c>pal-patch-*.pck</c> ordering, single-CLI <c>--assets-pck-dir</c>
 /// fail-closed gating, and headless fail-closed exit (never blocking on OS.Alert).</summary>
 [TestSuite, RequireGodotRuntime]
@@ -94,7 +94,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         var pair = campaign.BuildPckPair(staging.DirectoryPath);
         var files = ReadPack(pair.AssetsPackPath);
-        string uri = "res://Assets/Pal/" + relative;
+        string uri = "res://Assets/" + relative;
         AssertThat(files.Remove(uri)).IsTrue();
         Repack(pair.AssetsPackPath, files);
 
@@ -131,7 +131,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-mount");
         // Optional patch without manifest -> allowed
-        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Pal/Packs/patch01-marker.txt", "p1");
+        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Packs/patch01-marker.txt", "p1");
         // Optional patch with valid versionless manifest -> allowed
         staging.WritePack(
             "pal-patch-02-valid.pck",
@@ -153,7 +153,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         var pair = campaign.BuildPckPair(staging.DirectoryPath);
         var files = ReadPack(pair.AssetsPackPath);
-        const string uri = "res://Assets/Pal/World/GlobalEventObjects.tres";
+        const string uri = "res://Assets/World/GlobalEventObjects.tres";
         files[uri] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(files[uri])
             .Replace(campaign.SourceIdentity, new string('b', 64), StringComparison.Ordinal));
         Repack(pair.AssetsPackPath, files);
@@ -339,7 +339,7 @@ public class ExternalAssetPackMountTests
         try { ExternalAssetPackMounter.Mount(fresh.DirectoryPath, null, false, null); }
         catch (InvalidDataException error) { overlap = error; }
         AssertThat(overlap).IsNotNull();
-        AssertThat(overlap!.Message).Contains("res://Assets/Pal");
+        AssertThat(overlap!.Message).Contains("res://Assets");
         AssertThat(overlap.Message).Contains("before mounting");
         AssertThat(ResourceLoader.Exists(GameSceneConfiguration.Default.WorldManifest)).IsFalse();
 

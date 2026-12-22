@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Pal.Build.Assets;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -20,11 +21,11 @@ public sealed class AssetsPipelineAndStatusTests
 
         WriteSyntheticGdpc(
             Path.Combine(packDir, "pal-assets.pck"),
-            "res://Assets/Pal/Packs/pal-assets.manifest.tres",
+            "res://Assets/Packs/pal-assets.manifest.tres",
             "PackKind = \"assets\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n");
         WriteSyntheticGdpc(
             Path.Combine(packDir, "pal-audio.pck"),
-            "res://Assets/Pal/Packs/pal-audio.manifest.tres",
+            "res://Assets/Packs/pal-audio.manifest.tres",
             "PackKind = \"audio\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n");
 
         var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
@@ -76,18 +77,18 @@ public sealed class AssetsPipelineAndStatusTests
                 File.WriteAllBytes(Path.Combine(packDir, "pal-assets.pck"), Encoding.ASCII.GetBytes("NOPE" + new string('\0', 120)));
                 WriteSyntheticGdpc(
                     Path.Combine(packDir, "pal-audio.pck"),
-                    "res://Assets/Pal/Packs/pal-audio.manifest.tres",
+                    "res://Assets/Packs/pal-audio.manifest.tres",
                     "PackKind = \"audio\"\nPrepareSignature = \"sig-1\"\n");
             }
             else if (kind == "wrong-kind")
             {
                 WriteSyntheticGdpc(
                     Path.Combine(packDir, "pal-assets.pck"),
-                    "res://Assets/Pal/Packs/pal-assets.manifest.tres",
+                    "res://Assets/Packs/pal-assets.manifest.tres",
                     "PackKind = \"audio\"\nPrepareSignature = \"sig-1\"\n");
                 WriteSyntheticGdpc(
                     Path.Combine(packDir, "pal-audio.pck"),
-                    "res://Assets/Pal/Packs/pal-audio.manifest.tres",
+                    "res://Assets/Packs/pal-audio.manifest.tres",
                     "PackKind = \"audio\"\nPrepareSignature = \"sig-1\"\n");
             }
         }
@@ -154,11 +155,11 @@ public sealed class AssetsPipelineAndStatusTests
         Directory.CreateDirectory(packDir);
         WriteSyntheticGdpc(
             Path.Combine(packDir, "pal-assets.pck"),
-            "res://Assets/Pal/Packs/pal-assets.manifest.tres",
+            "res://Assets/Packs/pal-assets.manifest.tres",
             "PackKind = \"assets\"\nPrepareSignature = \"raw:sha256-abcdef0123456789\"\n");
         WriteSyntheticGdpc(
             Path.Combine(packDir, "pal-audio.pck"),
-            "res://Assets/Pal/Packs/pal-audio.manifest.tres",
+            "res://Assets/Packs/pal-audio.manifest.tres",
             "PackKind = \"audio\"\nPrepareSignature = \"raw:sha256-abcdef0123456789\"\n");
 
         // Fake dotnet that locates --output <file> and writes audit JSON.
@@ -433,7 +434,13 @@ public sealed class AssetsPipelineAndStatusTests
 
         Assert.True(first.ExitCode == 0, first.StdOut + "\n" + first.StdErr);
         Assert.Contains("audit-campaign-closure", string.Join("\n", fixture.ReadCalls()), StringComparison.Ordinal);
-        Assert.False(Directory.Exists(Path.Combine(gameDir, "Assets", "Pal")), "Transient src/Pal.Game/Assets/Pal must be cleaned up.");
+        Assert.False(Directory.Exists(Path.Combine(gameDir, "Assets")), "Transient src/Pal.Game/Assets must be cleaned up.");
+
+        var stagingManifestPath = Directory.EnumerateFiles(Path.Combine(cacheDir, "staging"), "cache-manifest.json", SearchOption.AllDirectories).Single();
+        using (var manifestDoc = JsonDocument.Parse(File.ReadAllText(stagingManifestPath, Encoding.UTF8)))
+        {
+            Assert.Equal("res://Assets", manifestDoc.RootElement.GetProperty("assetRootUri").GetString());
+        }
 
         // Second run: cache hit (zero new Godot invocations, still runs Layer A audit).
         File.Delete(fixture.CallsLogPath);
@@ -447,6 +454,37 @@ public sealed class AssetsPipelineAndStatusTests
         var secondCalls = fixture.ReadCalls();
         Assert.DoesNotContain(secondCalls, line => line.StartsWith("godot ", StringComparison.Ordinal));
         Assert.Contains(secondCalls, line => line.Contains("audit-campaign-closure", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SubdomainPlan_IncludesCanonicalVirtualRootInCacheSignature()
+    {
+        var rawHashes = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["data.mkf"] = "data.mkf|10|aaa",
+            ["m_chs.slf"] = "m_chs.slf|10|bbb",
+            ["m_eng.slf"] = "m_eng.slf|10|ccc",
+            ["rgm.mkf"] = "rgm.mkf|10|ddd",
+        };
+
+        var plan = ExternalAssetPackInspector.GetSubdomainPlan(rawHashes);
+        var dialogue = Assert.Single(plan, s => s.Name == "dialogue");
+
+        var expectedCanonicalPayload = string.Join('\n',
+        [
+            "name=dialogue",
+            "root=res://Assets",
+            "params=extract-dialogue-all-portraits",
+            "data.mkf|10|aaa",
+            "m_chs.slf|10|bbb",
+            "m_eng.slf|10|ccc",
+            "rgm.mkf|10|ddd",
+        ]);
+        var expectedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(expectedCanonicalPayload)))
+            .ToLowerInvariant()[..16];
+
+        Assert.Equal(expectedHash, dialogue.Hash);
+        Assert.Equal("res://Assets/Packs", ExternalAssetPackInspector.ExternalPackManifestUriPrefix);
     }
 
     private static void WriteSyntheticGdpc(string pckPath, string entryUri, string entryText)

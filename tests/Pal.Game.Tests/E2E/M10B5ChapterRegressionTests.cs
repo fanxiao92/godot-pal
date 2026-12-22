@@ -18,7 +18,7 @@ using static GdUnit4.Assertions;
 namespace Pal.Game.Tests.E2E;
 
 /// <summary>M10-B5 (#346) real-GPU full-campaign C1-C8 chapter regression suite on prepared
-/// canonical external <c>.pck</c> native assets (<c>res://Assets/Pal/...</c>).
+/// canonical external <c>.pck</c> native assets (<c>res://Assets/...</c>).
 /// Excluded from normal headless CI (<c>TestCategory!=RealAssets&amp;TestCategory!=E2E</c>) and
 /// executed serially by the coordinator on real GPU.</summary>
 [TestSuite, RequireGodotRuntime]

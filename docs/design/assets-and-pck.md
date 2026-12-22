@@ -6,7 +6,7 @@
 
 为彻底消除散文件缓存、旧版本兼容分支与版权泄漏风险，仓库将运行期与测试期资产收敛为**双轨正交**结构：
 
-- **生产与实机 E2E 轨道（正式外部资产包）**：由 `make assets-pack` 从用户本地正版 98 柔情版原始归档离线转换生成的只读双包——`pal-assets.pck` 与 `pal-audio.pck`，统一挂载至虚拟根 `res://Assets/Pal`（原生清单位于 `res://Assets/Pal/Packs/pal-{assets,audio}.manifest.tres`）。默认输出至 `.artifacts/asset-packs/`，永不入库、永不上传。
+- **生产与实机 E2E 轨道（正式外部资产包）**：由 `make assets-pack` 从用户本地正版 98 柔情版原始归档离线转换生成的只读双包——`pal-assets.pck` 与 `pal-audio.pck`，统一挂载至虚拟根 `res://Assets`（原生清单位于 `res://Assets/Packs/pal-{assets,audio}.manifest.tres`）。默认输出至 `.artifacts/asset-packs/`，永不入库、永不上传。
 - **离线无版权 CI 轨道（最小合成测试替身）**：`tests/Pal.Game.Tests` 中的 `SyntheticCampaignFixture` 纯代码合成覆盖全部 11 个必选资源域与完整 71 帧 `UiSprite` 契约的零版权数据集，并可复用生产打包器产出临时双 `.pck`，使 `ci prepare` 与 `ci game` 在无任何真实素材条件下走完与生产一致的加载与渲染路径。
 
 ## 2. 12 域离线打包管线与启动硬校验
@@ -25,7 +25,7 @@
    - CLI `--assets-pck-dir <dir>`（生产 `GameStartup` 唯一合法命令行参数，由 `PAL0013` 编译期锁死）
    - 环境变量 `PAL_ASSETS_PACK_DIR`
    - 默认目录：导出客户端为可执行文件同级目录；开发与测试环境为 `<worktree>/.artifacts/asset-packs`
-3. **启动 11 域硬校验与生产零回退**：`Main._Ready` 无条件核验 `res://Assets/Pal` 下全部 11 个必选资源域；缺失任一域、清单或签名异常立刻以统一诊断失败退出并给出 `make assets-pack` 修复指引，生产代码不存在静默占位回退。
+3. **启动 11 域硬校验与生产零回退**：`Main._Ready` 无条件核验 `res://Assets` 下全部 11 个必选资源域；缺失任一域、清单或签名异常立刻以统一诊断失败退出并给出 `make assets-pack` 修复指引，生产代码不存在静默占位回退。
 
 ## 3. 三层防遗漏资产闭环护栏
 

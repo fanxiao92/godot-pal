@@ -251,8 +251,8 @@ public sealed class TestOrchestrationTests
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "e2e-gpu.runsettings"), E2ERunSettingsXml);
 
         var packDir = Path.Combine(fixture.RootDir, "packs");
-        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-assets.pck"), "res://Assets/Pal/Packs/pal-assets.manifest.tres", "assets", "raw:sha256-abcdef0123456789");
-        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-audio.pck"), "res://Assets/Pal/Packs/pal-audio.manifest.tres", "audio", "raw:sha256-abcdef0123456789");
+        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-assets.pck"), "res://Assets/Packs/pal-assets.manifest.tres", "assets", "raw:sha256-abcdef0123456789");
+        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-audio.pck"), "res://Assets/Packs/pal-audio.manifest.tres", "audio", "raw:sha256-abcdef0123456789");
 
         var yamlPath = Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "E2E", "Scenarios", "mini-budget.yaml");
         FakeRepoFixture.WriteFile(yamlPath, """

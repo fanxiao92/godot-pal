@@ -49,7 +49,7 @@ public static partial class ExternalAssetPackInspector
     public const string ExternalAssetsPackFileName = "pal-assets.pck";
     public const string ExternalAudioPackFileName = "pal-audio.pck";
     public const string ExternalPatchPackPrefix = "pal-patch-";
-    public const string ExternalPackManifestUriPrefix = "res://Assets/Pal/Packs";
+    public const string ExternalPackManifestUriPrefix = "res://Assets/Packs";
     public const string ExternalWorktreeLocalPackRelDir = ".artifacts/asset-packs";
 
     public static readonly string[] CoreRawArchives =
@@ -188,7 +188,7 @@ public static partial class ExternalAssetPackInspector
             var parts = new List<string>
             {
                 $"name={name}",
-                "root=res://Assets/Pal",
+                "root=res://Assets",
                 $"params={paramsText}",
             };
 
@@ -605,8 +605,8 @@ public static partial class ExternalAssetPackInspector
             CacheKey: $"pck:{validated.PrepareSignature}",
             GoldensDir: goldensDir,
             GoldensHit: File.Exists(goldenManifest),
-            AudioManifestUri: "res://Assets/Pal/Audio/PalAudioManifest.tres",
-            CutsceneManifestUri: "res://Assets/Pal/Cutscenes/PalCutsceneManifest.tres",
-            CampaignDataUri: "res://Assets/Pal/CampaignData/PalCampaignData.tres");
+            AudioManifestUri: "res://Assets/Audio/PalAudioManifest.tres",
+            CutsceneManifestUri: "res://Assets/Cutscenes/PalCutsceneManifest.tres",
+            CampaignDataUri: "res://Assets/CampaignData/PalCampaignData.tres");
     }
 }

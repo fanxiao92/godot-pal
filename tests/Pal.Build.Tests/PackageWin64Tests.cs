@@ -88,7 +88,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
             {
                 if (mode == "fail-smoke2-exit")
                 {
-                    Console.Error.WriteLine("Startup failed (mode=launch, assets-root=res://Assets/Pal): Unsupported launch arguments. Only --assets-pck-dir <dir> is accepted.");
+                    Console.Error.WriteLine("Startup failed (mode=launch, assets-root=res://Assets): Unsupported launch arguments. Only --assets-pck-dir <dir> is accepted.");
                     return 0;
                 }
                 if (mode == "fail-smoke2-missing-assets")
@@ -106,7 +106,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
                     Console.Error.WriteLine("generic failure");
                     return 1;
                 }
-                Console.Error.WriteLine("Startup failed (mode=launch, assets-root=res://Assets/Pal): Unsupported launch arguments. Only --assets-pck-dir <dir> is accepted.");
+                Console.Error.WriteLine("Startup failed (mode=launch, assets-root=res://Assets): Unsupported launch arguments. Only --assets-pck-dir <dir> is accepted.");
                 return 1;
             }
 

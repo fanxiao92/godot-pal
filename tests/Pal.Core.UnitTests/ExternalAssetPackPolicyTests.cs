@@ -165,17 +165,17 @@ public class ExternalAssetPackPolicyTests
         Assert.Equal("pal-assets.pck", plan.Packs[0].PackFileName);
         Assert.True(plan.Packs[0].Required);
         Assert.Equal("assets", plan.Packs[0].ExpectedPackKind);
-        Assert.Equal("res://Assets/Pal/Packs/pal-assets.manifest.tres", plan.Packs[0].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-assets.manifest.tres", plan.Packs[0].ManifestUri);
 
         Assert.Equal("pal-audio.pck", plan.Packs[1].PackFileName);
         Assert.True(plan.Packs[1].Required);
         Assert.Equal("audio", plan.Packs[1].ExpectedPackKind);
-        Assert.Equal("res://Assets/Pal/Packs/pal-audio.manifest.tres", plan.Packs[1].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-audio.manifest.tres", plan.Packs[1].ManifestUri);
 
         Assert.Equal("pal-patch-01-base.pck", plan.Packs[2].PackFileName);
         Assert.False(plan.Packs[2].Required);
         Assert.Equal("patch", plan.Packs[2].ExpectedPackKind);
-        Assert.Equal("res://Assets/Pal/Packs/pal-patch-01-base.manifest.tres", plan.Packs[2].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-patch-01-base.manifest.tres", plan.Packs[2].ManifestUri);
 
         Assert.Equal("pal-patch-02-dialogue.pck", plan.Packs[3].PackFileName);
         Assert.Equal("pal-patch-10-hotfix.pck", plan.Packs[4].PackFileName);
@@ -186,7 +186,7 @@ public class ExternalAssetPackPolicyTests
     {
         var requiredEntry = new ExternalAssetPackEntry(
             "pal-assets.pck",
-            "res://Assets/Pal/Packs/pal-assets.manifest.tres",
+            "res://Assets/Packs/pal-assets.manifest.tres",
             Required: true,
             ExpectedPackKind: "assets");
 
@@ -222,7 +222,7 @@ public class ExternalAssetPackPolicyTests
     {
         var patchEntry = new ExternalAssetPackEntry(
             "pal-patch-01.pck",
-            "res://Assets/Pal/Packs/pal-patch-01.manifest.tres",
+            "res://Assets/Packs/pal-patch-01.manifest.tres",
             Required: false,
             ExpectedPackKind: "patch");
 

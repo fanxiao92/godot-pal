@@ -12,7 +12,7 @@
   ──▶ Pal.Extract (解析数据/脚本/图像/音频)
   ──▶ Godot Headless 导入 (12 域原生资源)
   ──▶ 实料准备全量闭环审计 (CampaignClosureAuditor)
-  ──▶ 外部只读双包: pal-assets.pck + pal-audio.pck (虚拟根 res://Assets/Pal)
+  ──▶ 外部只读双包: pal-assets.pck + pal-audio.pck (虚拟根 res://Assets)
 
 ====================== 硬边界（运行时零 MKF 依赖）======================
 
@@ -22,7 +22,7 @@
                     Pal.Core (纯 .NET 确定性规则 / 事件 VM / 战斗 / 音频合成)
 ```
 
-运行时只通过单一虚拟根 `res://Assets/Pal` 消费打包后的原生资源，游戏代码中不包含任何原始 MKF 解析逻辑。无版权自动化测试则通过纯代码合成的 `SyntheticCampaignFixture` 复现与生产一致的 11 必选域契约，实现离线 CI 与实机资产的正交解耦。
+运行时只通过单一虚拟根 `res://Assets` 消费打包后的原生资源，游戏代码中不包含任何原始 MKF 解析逻辑。无版权自动化测试则通过纯代码合成的 `SyntheticCampaignFixture` 复现与生产一致的 11 必选域契约，实现离线 CI 与实机资产的正交解耦。
 
 ## 2. Codemap
 
@@ -40,7 +40,7 @@
 以下是单读局部代码不易察觉、但全仓强制执行的架构不变量：
 
 1. **纯核心零引擎依赖**：`Pal.Core`、`Pal.BattleSolver` 及其纯 .NET 单元测试项目严禁引用 `GodotSharp` 或任何具体日志实现包（仅允许 `Microsoft.Extensions.Logging.Abstractions`），由 `UnitBoundaryChecker` 在 CI 机械校验。
-2. **生产零原始 MKF 与零静默回退**：生产客户端只能从外部只读双 `.pck`（`res://Assets/Pal`）启动；`Main` 启动时硬校验全部 11 个必选资源域，缺字、缺包或清单异常一律 fail-closed，绝不静默回退至系统字体、占位纹理或旧格式分支。
+2. **生产零原始 MKF 与零静默回退**：生产客户端只能从外部只读双 `.pck`（`res://Assets`）启动；`Main` 启动时硬校验全部 11 个必选资源域，缺字、缺包或清单异常一律 fail-closed，绝不静默回退至系统字体、占位纹理或旧格式分支。
 3. **单一入口与确定性战斗边界**：生产客户端仅 `GameStartup` 读取命令行参数且只接受 `--assets-pck-dir`（由 `PAL0013` 编译期锁死）；战斗核心仅消费显式构造的 `BattleSetup` 与规范固定数据（`BattleDataRepository`），战斗表现层与核心状态机解耦。
 4. **版权与参考源隔离**：仓库永不提交任何原版/派生素材、外部 `.pck` 或导出战斗快照；`reference/sdlpal/` 仅作只读规格参考，永不编译、永不进入构建或 CI 链路。
 5. **非自包含与可复现执行**：本地引擎执行禁止 Godot `_sc_`/`._sc_` 自包含模式，确保多 worktree 间 `user://` 与着色器缓存严格隔离。

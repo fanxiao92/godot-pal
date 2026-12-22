@@ -193,7 +193,7 @@ internal static class GameProjectMount
             || relativeDir.Equals("obj", StringComparison.OrdinalIgnoreCase)
             || relativeDir.Equals(".godot", StringComparison.OrdinalIgnoreCase)
             || relativeDir.Equals("gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase)
-            || relativeDir.Equals("Assets/Pal", StringComparison.OrdinalIgnoreCase);
+            || relativeDir.Equals("Assets", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void TrackCreatedParents(string stopRoot, string targetDir, HashSet<string> createdParents)

@@ -46,7 +46,7 @@ public sealed class AuditShellPackageCliTests : IDisposable
     [Fact]
     public async Task Audit_shell_package_cli_exits_1_when_pck_contains_forbidden_asset()
     {
-        WriteCleanShellExport(exportDir, pckPaths: ["res://project.binary", "res://Assets/Pal/World/Map-1.tres"]);
+        WriteCleanShellExport(exportDir, pckPaths: ["res://project.binary", "res://Assets/World/Map-1.tres"]);
         ZipFile.CreateFromDirectory(Path.Combine(root, "staging"), zipPath, CompressionLevel.Fastest, includeBaseDirectory: false);
 
         var result = await CliProcess.Run(
@@ -59,7 +59,7 @@ public sealed class AuditShellPackageCliTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Shell Package Audit: FAIL", result.Stderr);
-        Assert.Contains("res://Assets/Pal/World/Map-1.tres", result.Stderr);
+        Assert.Contains("res://Assets/World/Map-1.tres", result.Stderr);
     }
 
     [Fact]

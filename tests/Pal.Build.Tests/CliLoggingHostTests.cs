@@ -182,7 +182,7 @@ public sealed class CliLoggingHostTests : IDisposable
         Assert.Equal("<external-assets>/DATA.MKF", redactor.Redact(@"D:\Private\Pal95\DATA.MKF"));
         Assert.Equal("<home>/AppData/Local/Godot", redactor.Redact(@"C:\Users\dev\AppData\Local\Godot"));
         Assert.Equal("user://appsettings.logger.json", redactor.Redact("user://appsettings.logger.json"));
-        Assert.Equal("res://Assets/Pal/World/Map-1.tres", redactor.Redact("res://Assets/Pal/World/Map-1.tres"));
+        Assert.Equal("res://Assets/World/Map-1.tres", redactor.Redact("res://Assets/World/Map-1.tres"));
     }
 
     [Fact]

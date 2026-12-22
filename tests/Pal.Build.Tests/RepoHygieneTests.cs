@@ -176,6 +176,7 @@ public sealed class RepoHygieneTests : IDisposable
             "--story-" + "profile",
             "--dynamic-" + "profile",
             "--world-" + "manifest",
+            "res://Assets/" + "Pal",
         ];
 
         foreach (var lit in retiredLiterals)
@@ -188,6 +189,10 @@ public sealed class RepoHygieneTests : IDisposable
 
         ResetFixture();
         Put(".agents/skills/sample/SKILL.md", "# Sample\nUse " + "Assets/" + "T3Real\n");
+        Assert.Contains("[hygiene:retired-literal]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("docs/design/guide.md", "# Guide\n\n## Section One\n\nLegacy root `" + "res://Assets/" + "Pal`.\n");
         Assert.Contains("[hygiene:retired-literal]", Combined(RunHygiene()), StringComparison.Ordinal);
     }
 

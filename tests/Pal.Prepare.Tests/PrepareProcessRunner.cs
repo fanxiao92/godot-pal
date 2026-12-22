@@ -30,6 +30,34 @@ internal static class PrepareProcessRunner
         return RunWithEnv(dotnet, environment, [PalCliDllPath, .. args]);
     }
 
+    private static readonly object PruneLock = new();
+
+    internal static void PruneEmptyPrepareParents(string gameProjectRoot)
+    {
+        lock (PruneLock)
+        {
+            string assetsDir = Path.Combine(gameProjectRoot, "Assets");
+            string prepareTestsDir = Path.Combine(assetsDir, "PrepareTests");
+            TryDeleteEmptyDirectory(prepareTestsDir);
+            TryDeleteEmptyDirectory(assetsDir);
+        }
+    }
+
+    private static void TryDeleteEmptyDirectory(string dir)
+    {
+        if (!Directory.Exists(dir))
+            return;
+        try
+        {
+            if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                Directory.Delete(dir, recursive: false);
+        }
+        catch (IOException)
+        {
+            // Another concurrent test still owns a sibling directory inside PrepareTests.
+        }
+    }
+
     internal static Task<Result> Run(string file, params string[] args) =>
         RunWithEnv(file, environment: null, args);
 

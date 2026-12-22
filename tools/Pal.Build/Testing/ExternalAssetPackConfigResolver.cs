@@ -23,7 +23,7 @@ public static partial class ExternalAssetPackConfigResolver
     private const string AssetsPackFileName = "pal-assets.pck";
     private const string AudioPackFileName = "pal-audio.pck";
     private const string PatchPackPrefix = "pal-patch-";
-    private const string ManifestUriPrefix = "res://Assets/Pal/Packs";
+    private const string ManifestUriPrefix = "res://Assets/Packs";
     private const string WorktreeLocalPackRelDir = ".artifacts/asset-packs";
 
     [GeneratedRegex(@"raw:sha256-([0-9a-fA-F]+)", RegexOptions.CultureInvariant)]
@@ -96,9 +96,9 @@ public static partial class ExternalAssetPackConfigResolver
             CacheKey: $"pck:{prepareSignature}",
             GoldensDir: goldensDir,
             GoldensHit: File.Exists(goldenManifest),
-            AudioManifestUri: "res://Assets/Pal/Audio/PalAudioManifest.tres",
-            CutsceneManifestUri: "res://Assets/Pal/Cutscenes/PalCutsceneManifest.tres",
-            CampaignDataUri: "res://Assets/Pal/CampaignData/PalCampaignData.tres");
+            AudioManifestUri: "res://Assets/Audio/PalAudioManifest.tres",
+            CutsceneManifestUri: "res://Assets/Cutscenes/PalCutsceneManifest.tres",
+            CampaignDataUri: "res://Assets/CampaignData/PalCampaignData.tres");
     }
 
     public static ExternalAssetPackManifest ReadManifest(string packPath, string manifestUri)

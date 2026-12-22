@@ -13,7 +13,7 @@ date: 2026-12-07
 
 在早期散文件资产缓存阶段（约 2.66 GB / 21 万+ 文件及频繁 Godot 资源导入），旧前门与各资源准备脚本通过单一全局排他锁和“本机存在任意 Godot 进程即中止”的硬阻断，避免导入缓存损坏与进程互踩。
 
-随着外部原生资产包（`pal-assets.pck` + `pal-audio.pck`，虚拟根 `res://Assets/Pal`）成为唯一实料真相源，全量只读资产包体积已降至约 77 MB，彻底剥离散文件缓存与目录链接依赖。此时“无条件全局串行”成为多 git worktree 并行开发与验证的主要吞吐量瓶颈：
+随着外部原生资产包（`pal-assets.pck` + `pal-audio.pck`，虚拟根 `res://Assets`）成为唯一实料真相源，全量只读资产包体积已降至约 77 MB，彻底剥离散文件缓存与目录链接依赖。此时“无条件全局串行”成为多 git worktree 并行开发与验证的主要吞吐量瓶颈：
 
 1. 不同 worktree 的工程文件与 `.artifacts/` 产物天然隔离，却仍被全局单锁和脚本内联全局进程检测强行串行化；
 2. 即使放开全局单锁，不同 worktree 的同名 Godot 工程默认仍共用操作系统 `user://`（日志、默认存档槽、桌面设置、分段检查点临时存档）与着色器缓存，贸然并发会产生静默串扰；
@@ -31,7 +31,7 @@ date: 2026-12-07
 ### 2. 每 worktree 独立只读全量 `.pck` 直接挂载
 
 - **统一三层 `.pck` 发现**：`make e2e`（`Pal.Build test e2e --gpu`）、`GameStartup` 与实料测试统一采用 `ExternalAssetPackPolicy` 三层优先级：`--assets-pck-dir <dir>` → `PAL_ASSETS_PACK_DIR` → 默认目录（导出端为可执行文件同级目录，开发/测试端为 `<worktree>/.artifacts/asset-packs`）。
-- **零散文件缓存依赖**：前门与运行器直接校验 GDPC 容器与 `res://Assets/Pal/Packs/pal-{assets,audio}.manifest.tres` 原生清单，经 Godot 原生 `ProjectSettings.LoadResourcePack(..., replaceFiles: true)` 挂载只读双 `.pck`，彻底移除散文件缓存回退与 worktree 目录链接写依赖。
+- **零散文件缓存依赖**：前门与运行器直接校验 GDPC 容器与 `res://Assets/Packs/pal-{assets,audio}.manifest.tres` 原生清单，经 Godot 原生 `ProjectSettings.LoadResourcePack(..., replaceFiles: true)` 挂载只读双 `.pck`，彻底移除散文件缓存回退与 worktree 目录链接写依赖。
 - **严格 fail-closed**：目标目录不存在、缺任一必需基础包、或清单/签名不合法时，前门与运行器双端立刻 fail-closed 并输出 `make assets-pack` 修复指引，绝不静默回退。
 
 ### 3. 分级全局护栏锁与固定加锁序

@@ -35,7 +35,7 @@ public sealed record ExternalAssetPackManifestSnapshot(
 /// versionless manifest validation, and OS.Alert failure gating (ADR-0017).</summary>
 public static class ExternalAssetPackPolicy
 {
-    public const string CanonicalAssetRootUri = "res://Assets/Pal";
+    public const string CanonicalAssetRootUri = "res://Assets";
     public const string AssetsPackFileName = "pal-assets.pck";
     public const string AudioPackFileName = "pal-audio.pck";
     public const string PatchPackPrefix = "pal-patch-";
