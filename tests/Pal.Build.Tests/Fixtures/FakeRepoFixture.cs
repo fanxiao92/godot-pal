@@ -142,6 +142,55 @@ public sealed class FakeRepoFixture : IDisposable
         return File.ReadAllLines(CallsLogPath, Utf8NoBom);
     }
 
+    public static FakeRepoFixture CreateFakeLedgerRepo(string fakeLedgerContent = "# Fake Ledger")
+    {
+        var fixture = new FakeRepoFixture(createMinimalRepo: true);
+        WriteFile(
+            Path.Combine(fixture.RepoDir, "tools", "Pal.Extract", "Pal.Extract.csproj"),
+            "<Project />\n");
+
+        var winScript = string.Join(
+            "\r\n",
+            "@echo off",
+            "setlocal enabledelayedexpansion",
+            "set OUT_FILE=",
+            ":loop",
+            "if \"%~1\"==\"\" goto done",
+            "if \"%~1\"==\"--output\" (",
+            "  set OUT_FILE=%~2",
+            "  shift",
+            "  shift",
+            "  goto loop",
+            ")",
+            "shift",
+            "goto loop",
+            ":done",
+            "if not \"%OUT_FILE%\"==\"\" (",
+            $"  > \"%OUT_FILE%\" echo {fakeLedgerContent}",
+            ")",
+            "exit /b 0") + "\r\n";
+
+        var unixScript = string.Join(
+            "\n",
+            "#!/usr/bin/env sh",
+            "OUT_FILE=\"\"",
+            "while [ $# -gt 0 ]; do",
+            "  if [ \"$1\" = \"--output\" ]; then",
+            "    OUT_FILE=\"$2\"",
+            "    shift 2",
+            "    continue",
+            "  fi",
+            "  shift",
+            "done",
+            "if [ -n \"$OUT_FILE\" ]; then",
+            $"  printf '{fakeLedgerContent}\\n' > \"$OUT_FILE\"",
+            "fi",
+            "exit 0") + "\n";
+
+        fixture.WriteFakeExecutable("dotnet", winScript, unixScript);
+        return fixture;
+    }
+
     public static void WriteFile(string path, string content)
     {
         var dir = Path.GetDirectoryName(path);
