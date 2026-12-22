@@ -97,6 +97,7 @@ public partial class PalStoryBattleView : Node2D
     private int highlightedSlot;
     private int highlightedAlly;
     private bool cooperativeMagicAvailable = true;
+    private bool hideClassicHud;
     public string? CommandMenuLabel { get; private set; }
     private StoryPlayerAttackSnapshot? playerPresentation;
     private StoryPlayerFleeSnapshot? fleePresentation;
@@ -356,11 +357,13 @@ public partial class PalStoryBattleView : Node2D
         uint hudTickMs = 0,
         StoryBattleSettlementPage? settlementPage = null,
         IReadOnlyList<StoryBattleActorPose>? actionPoses = null, BattleStealResult? loot = null,
-        bool cooperativeMagicAvailable = true)
+        bool cooperativeMagicAvailable = true,
+        bool hideClassicHud = false)
     {
         this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
         this.cooperativeMagicAvailable = cooperativeMagicAvailable;
+        this.hideClassicHud = hideClassicHud;
         SyncPlayers(combat);
         SyncEnemies(combat);
         if (enemyIdle.Count < combat.Enemies.Count) enemyIdle = EnemyIdle;
@@ -458,6 +461,8 @@ public partial class PalStoryBattleView : Node2D
     public string? SettlementLine { get; private set; }
     public StoryBattleDrawSnapshot DrawSnapshot { get; private set; }
     public BattleHudLayoutSnapshot? HudLayout { get; private set; }
+    public IReadOnlyList<MobileBattleActorHotzone> EnemyTargetHotzones { get; private set; } = Array.Empty<MobileBattleActorHotzone>();
+    public IReadOnlyList<MobileBattleActorHotzone> AllyTargetHotzones { get; private set; } = Array.Empty<MobileBattleActorHotzone>();
 
     private void BuildDrawSnapshot(IReadOnlyList<StoryBattleActorPose>? actionPoses)
     {
@@ -566,6 +571,54 @@ public partial class PalStoryBattleView : Node2D
             EnemyFriendlyFire = enemyFriendlyFirePresentation,
         };
         HudLayout = BuildHudLayout(DrawSnapshot);
+        BuildTargetHotzones(DrawSnapshot);
+    }
+
+    private void BuildTargetHotzones(StoryBattleDrawSnapshot shown)
+    {
+        const int minWidth = 32;
+        const int minHeight = 36;
+
+        var enemies = new List<MobileBattleActorHotzone>(combat.Enemies.Count);
+        for (int i = 0; i < combat.Enemies.Count; i++)
+        {
+            Vector2 pos = i < shown.PartyEnemies.Count
+                ? shown.PartyEnemies[i].Position
+                : (i < team.EnemySlots.Count ? team.EnemySlots[i].EnemyPosition : shown.EnemyPosition);
+            int frame = i < shown.PartyEnemies.Count ? shown.PartyEnemies[i].Frame : shown.EnemyFrame;
+            int width = 36;
+            int height = 40;
+            if (indexedEnemyFrames.TryGetValue((i, frame), out var tex) || indexedEnemyFrames.TryGetValue((i, 0), out tex))
+            {
+                width = Math.Max(minWidth, tex.GetWidth());
+                height = Math.Max(minHeight, tex.GetHeight());
+            }
+            int x = Math.Clamp((int)MathF.Round(pos.X) - width / 2, 0, Math.Max(0, LogicalWidth - width));
+            int y = Math.Clamp((int)MathF.Round(pos.Y) - height, 24, Math.Max(24, LogicalHeight - height));
+            enemies.Add(new MobileBattleActorHotzone(i, new HudRect(x, y, width, height)));
+        }
+        EnemyTargetHotzones = enemies;
+
+        var allies = new List<MobileBattleActorHotzone>(combat.Players.Count);
+        var origins = visual.PlayerOrigins(combat.Players.Count);
+        for (int i = 0; i < combat.Players.Count; i++)
+        {
+            Vector2 pos = i < shown.PartyPlayers.Count
+                ? shown.PartyPlayers[i].Position
+                : (i < origins.Count ? origins[i] : shown.PlayerPosition);
+            int frame = i < shown.PartyPlayers.Count ? shown.PartyPlayers[i].Frame : shown.PlayerFrame;
+            int width = 36;
+            int height = 44;
+            if (indexedPlayerFrames.TryGetValue((i, frame), out var tex) || indexedPlayerFrames.TryGetValue((i, 0), out tex))
+            {
+                width = Math.Max(minWidth, tex.GetWidth());
+                height = Math.Max(minHeight, tex.GetHeight());
+            }
+            int x = Math.Clamp((int)MathF.Round(pos.X) - width / 2, 0, Math.Max(0, LogicalWidth - width));
+            int y = Math.Clamp((int)MathF.Round(pos.Y) - height, 24, Math.Max(24, LogicalHeight - height));
+            allies.Add(new MobileBattleActorHotzone(i, new HudRect(x, y, width, height)));
+        }
+        AllyTargetHotzones = allies;
     }
 
     private static Dictionary<int, PalDialogueGlyph>? BuildGlyphCache(PalDialogueFont? font)
@@ -869,7 +922,9 @@ public partial class PalStoryBattleView : Node2D
                 battleFont,
                 hudTickMs,
                 battleWords,
-                SettlementPage, lootWindow?.Box);
+                SettlementPage,
+                lootWindow?.Box,
+                hideClassicStatusAndCross: hideClassicHud);
         }
     }
 
