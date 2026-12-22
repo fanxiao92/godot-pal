@@ -11,6 +11,7 @@ public enum ExternalAssetPackSource
     EnvironmentVariable,
     ExecutableDirectory,
     WorktreeLocalDirectory,
+    AndroidExternalPacksDirectory,
 }
 
 public sealed record ExternalAssetPackCliResult(string? AssetsPackDir, string[] RemainingArguments);
@@ -49,6 +50,39 @@ public static class ExternalAssetPackPolicy
     public const string ManifestDirectoryUri = CanonicalAssetRootUri + "/Packs";
     public const string WorktreeLocalRelativeDir = ".artifacts/asset-packs";
     public const string PrepareCommandHint = "make assets-pack";
+    public const string AndroidPackageName = "io.github.fanxiao92.godotpal";
+    public const string AndroidExternalPacksSubdirectory = "packs";
+    public const string AndroidDefaultExternalStorageRoot = "/storage/emulated/0";
+
+    /// <summary>Core modern asset manifests that must all be present under <c>res://Assets</c>
+    /// for a build to be recognized as natively embedding core campaign assets.</summary>
+    public static readonly IReadOnlyList<string> EmbeddedCoreAssetMarkerUris =
+    [
+        CanonicalAssetRootUri + "/World/WorldManifest.tres",
+        CanonicalAssetRootUri + "/CampaignData/PalCampaignData.tres",
+        CanonicalAssetRootUri + "/Audio/PalAudioManifest.tres",
+        CanonicalAssetRootUri + "/Cutscenes/PalCutsceneManifest.tres",
+    ];
+
+    /// <summary>Builds the canonical Android app-private external storage <c>packs</c> directory
+    /// (<c>&lt;externalStorageRoot&gt;/Android/data/&lt;packageName&gt;/files/packs</c>), which is
+    /// permission-free on Android 10+ (API 29+), removed on uninstall, and writable via <c>adb push</c>
+    /// in both Debug and Release builds.</summary>
+    public static string BuildAndroidExternalPacksDir(
+        string? externalStorageRoot = null,
+        string packageName = AndroidPackageName)
+    {
+        if (string.IsNullOrWhiteSpace(packageName))
+            throw new ArgumentException("Android package name cannot be empty.", nameof(packageName));
+
+        string root = string.IsNullOrWhiteSpace(externalStorageRoot)
+            ? AndroidDefaultExternalStorageRoot
+            : externalStorageRoot.Trim().TrimEnd('/', '\\');
+        if (root.Length == 0)
+            root = AndroidDefaultExternalStorageRoot;
+
+        return $"{root}/Android/data/{packageName.Trim()}/files/{AndroidExternalPacksSubdirectory}";
+    }
 
     /// <summary>Extracts optional <c>--assets-pck-dir &lt;dir&gt;</c> from user CLI arguments
     /// without altering the remaining flags. Rejects duplicate or valueless occurrences.</summary>
@@ -84,7 +118,10 @@ public static class ExternalAssetPackPolicy
     public static bool ShouldShowFailureAlert(bool isTemplateBuild, bool isHeadless) =>
         isTemplateBuild && !isHeadless;
 
-    /// <summary>Resolves the single directory to inspect for external .pck files in strict unified 3-tier priority order:
+    /// <summary>Resolves the single directory to inspect for external .pck files.
+    /// On Android, CLI arguments and environment variables are ignored and the directory resolves
+    /// strictly to app-private external storage <c>packs</c>.
+    /// On desktop (Win64), preserves strict unified 3-tier priority order:
     /// 1) CLI <c>--assets-pck-dir</c> (fail-closed), 2) env <c>PAL_ASSETS_PACK_DIR</c> (fail-closed),
     /// 3) default directory: executable directory for exported template builds, or worktree-local
     /// <c>.artifacts/asset-packs</c> for editor/dev/test runs.</summary>
@@ -93,8 +130,26 @@ public static class ExternalAssetPackPolicy
         string? envAssetsPackDir,
         bool isTemplateBuild,
         string? executableDir,
-        string? worktreeLocalPackDir = null)
+        string? worktreeLocalPackDir = null,
+        bool isAndroid = false,
+        string? androidExternalPacksDir = null)
     {
+        if (isAndroid)
+        {
+            if (androidExternalPacksDir is not null)
+            {
+                string trimmedAndroid = androidExternalPacksDir.Trim();
+                if (trimmedAndroid.Length == 0)
+                    throw new InvalidDataException(
+                        $"External asset packs: cannot determine Android external packs directory. {FormatRemediationHint(null, ExternalAssetPackSource.AndroidExternalPacksDirectory)}");
+                return new ExternalAssetPackLocation(ExternalAssetPackSource.AndroidExternalPacksDirectory, trimmedAndroid);
+            }
+
+            return new ExternalAssetPackLocation(
+                ExternalAssetPackSource.AndroidExternalPacksDirectory,
+                BuildAndroidExternalPacksDir());
+        }
+
         if (cliAssetsPackDir is not null)
         {
             string trimmed = cliAssetsPackDir.Trim();
@@ -161,6 +216,7 @@ public static class ExternalAssetPackPolicy
         string sourceLabel = DescribeSource(location.Source);
         string noFallbackNote = location.Source is ExternalAssetPackSource.ExecutableDirectory
             or ExternalAssetPackSource.WorktreeLocalDirectory
+            or ExternalAssetPackSource.AndroidExternalPacksDirectory
             ? string.Empty
             : " Explicit override is fail-closed and will not fall back.";
 
@@ -168,7 +224,7 @@ public static class ExternalAssetPackPolicy
         {
             throw new InvalidDataException(
                 $"External asset pack directory from {sourceLabel} does not exist: '{location.LocationPath}'.{noFallbackNote} " +
-                FormatRemediationHint(location.LocationPath));
+                FormatRemediationHint(location.LocationPath, location.Source));
         }
 
         var fileNames = topLevelFileNames
@@ -188,7 +244,7 @@ public static class ExternalAssetPackPolicy
         {
             throw new InvalidDataException(
                 $"Missing required external asset pack(s) in {sourceLabel} ('{location.LocationPath}'): {string.Join(", ", missing)}.{noFallbackNote} " +
-                FormatRemediationHint(location.LocationPath));
+                FormatRemediationHint(location.LocationPath, location.Source));
         }
 
         var packs = new List<ExternalAssetPackEntry>
@@ -196,6 +252,67 @@ public static class ExternalAssetPackPolicy
             new(assetsPack!, GetManifestUri(AssetsPackFileName), Required: true, ExpectedPackKind: AssetsPackKind),
             new(audioPack!, GetManifestUri(AudioPackFileName), Required: true, ExpectedPackKind: AudioPackKind),
         };
+
+        var patches = fileNames
+            .Where(IsPatchPackFileName)
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(name => name, StringComparer.Ordinal);
+
+        foreach (string patchName in patches)
+        {
+            packs.Add(new ExternalAssetPackEntry(
+                patchName,
+                GetManifestUri(patchName),
+                Required: false,
+                ExpectedPackKind: PatchPackKind));
+        }
+
+        return new ExternalAssetPackPlan(location, packs);
+    }
+
+    /// <summary>Builds an optional overlay mount plan for builds whose core modern assets are
+    /// natively embedded in the main pack. A missing or empty directory yields an empty plan instead
+    /// of failing; any canonical external packs present are ordered deterministically
+    /// (<c>pal-assets.pck</c>, <c>pal-audio.pck</c>, then ascending <c>pal-patch-*.pck</c>) with
+    /// <c>Required = false</c> so they can selectively override embedded assets.</summary>
+    public static ExternalAssetPackPlan BuildOverlayMountPlan(
+        ExternalAssetPackLocation location,
+        bool locationExists,
+        IEnumerable<string> topLevelFileNames)
+    {
+        ArgumentNullException.ThrowIfNull(location);
+        ArgumentNullException.ThrowIfNull(topLevelFileNames);
+
+        if (!locationExists)
+            return new ExternalAssetPackPlan(location, []);
+
+        var fileNames = topLevelFileNames
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .ToArray();
+
+        var packs = new List<ExternalAssetPackEntry>();
+
+        string? assetsPack = fileNames.FirstOrDefault(
+            name => string.Equals(name, AssetsPackFileName, StringComparison.OrdinalIgnoreCase));
+        if (assetsPack is not null)
+        {
+            packs.Add(new ExternalAssetPackEntry(
+                assetsPack,
+                GetManifestUri(AssetsPackFileName),
+                Required: false,
+                ExpectedPackKind: AssetsPackKind));
+        }
+
+        string? audioPack = fileNames.FirstOrDefault(
+            name => string.Equals(name, AudioPackFileName, StringComparison.OrdinalIgnoreCase));
+        if (audioPack is not null)
+        {
+            packs.Add(new ExternalAssetPackEntry(
+                audioPack,
+                GetManifestUri(AudioPackFileName),
+                Required: false,
+                ExpectedPackKind: AudioPackKind));
+        }
 
         var patches = fileNames
             .Where(IsPatchPackFileName)
@@ -265,7 +382,7 @@ public static class ExternalAssetPackPolicy
         ArgumentNullException.ThrowIfNull(location);
         ArgumentNullException.ThrowIfNull(entry);
         return $"Failed to mount external asset pack '{entry.PackFileName}' from {DescribeSource(location.Source)} ('{fullPackPath}'). " +
-               FormatRemediationHint(location.LocationPath);
+               FormatRemediationHint(location.LocationPath, location.Source);
     }
 
     public static string DescribeSource(ExternalAssetPackSource source) => source switch
@@ -274,11 +391,20 @@ public static class ExternalAssetPackPolicy
         ExternalAssetPackSource.EnvironmentVariable => $"environment variable {EnvDirVariable}",
         ExternalAssetPackSource.ExecutableDirectory => "executable directory",
         ExternalAssetPackSource.WorktreeLocalDirectory => $"worktree-local directory ({WorktreeLocalRelativeDir})",
+        ExternalAssetPackSource.AndroidExternalPacksDirectory => "Android external packs directory",
         _ => source.ToString(),
     };
 
-    private static string FormatRemediationHint(string? targetPath)
+    private static string FormatRemediationHint(string? targetPath, ExternalAssetPackSource? source = null)
     {
+        if (source == ExternalAssetPackSource.AndroidExternalPacksDirectory)
+        {
+            string androidTarget = string.IsNullOrWhiteSpace(targetPath)
+                ? BuildAndroidExternalPacksDir()
+                : targetPath;
+            return $"Place {AssetsPackFileName} and {AudioPackFileName} in '{androidTarget}' (e.g. via adb push). Generate them locally with `{PrepareCommandHint}`.";
+        }
+
         string placement = string.IsNullOrWhiteSpace(targetPath)
             ? $"Place {AssetsPackFileName} and {AudioPackFileName} next to the executable"
             : $"Place {AssetsPackFileName} and {AudioPackFileName} in '{targetPath}'";

@@ -11,8 +11,10 @@ using Pal.Game.Logging;
 namespace Pal.Game;
 
 /// <summary>The shipped process policy; Main itself never reads argv or quits its host.
-/// Accepts ONLY <c>--assets-pck-dir &lt;dir&gt;</c> on the CLI; any other argument fails closed.
-/// Unconditionally mounts canonical external <c>.pck</c> packs in all modes (ADR-0017).</summary>
+/// On desktop (Win64), accepts ONLY <c>--assets-pck-dir &lt;dir&gt;</c> on the CLI; any other argument fails closed.
+/// On Android, ignores CLI arguments and environment variables and resolves external packs strictly
+/// to app-private external storage <c>packs</c>.
+/// Supports both pure-engine shell builds and natively embedded asset builds (ADR-0017).</summary>
 public partial class GameStartup : Main
 {
     private readonly Exception? argumentError;
@@ -23,17 +25,20 @@ public partial class GameStartup : Main
     public GameStartup()
     {
         // Pure selection while still outside the tree; resource loading belongs to Main._Ready.
-        string[] rawArguments = OS.GetCmdlineUserArgs();
         try
         {
-            ExternalAssetPackCliResult packCli = ExternalAssetPackPolicy.ExtractCliOption(rawArguments);
-            if (packCli.RemainingArguments.Length > 0)
+            if (!OS.HasFeature("android"))
             {
-                throw new InvalidDataException(
-                    "Unsupported launch arguments. " +
-                    $"Only {ExternalAssetPackPolicy.CliDirFlag} <dir> is accepted.");
+                string[] rawArguments = OS.GetCmdlineUserArgs();
+                ExternalAssetPackCliResult packCli = ExternalAssetPackPolicy.ExtractCliOption(rawArguments);
+                if (packCli.RemainingArguments.Length > 0)
+                {
+                    throw new InvalidDataException(
+                        "Unsupported launch arguments. " +
+                        $"Only {ExternalAssetPackPolicy.CliDirFlag} <dir> is accepted.");
+                }
+                cliAssetsPackDir = packCli.AssetsPackDir;
             }
-            cliAssetsPackDir = packCli.AssetsPackDir;
             Configure(GameSceneConfiguration.Default);
         }
         catch (Exception error) { argumentError = error; }
@@ -54,10 +59,14 @@ public partial class GameStartup : Main
             return;
         }
 
-        string? envAssetsPackDir = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
+        bool isAndroid = OS.HasFeature("android");
+        string? envAssetsPackDir = isAndroid
+            ? null
+            : System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
         bool isTemplate = OS.HasFeature("template");
-        string? executableDir = isTemplate ? OS.GetExecutablePath().GetBaseDir() : null;
-        string? worktreePackDir = isTemplate ? null : ExternalAssetPackMounter.ResolveDefaultWorktreeLocalPackDir();
+        string? executableDir = !isAndroid && isTemplate ? OS.GetExecutablePath().GetBaseDir() : null;
+        string? worktreePackDir = !isAndroid && !isTemplate ? ExternalAssetPackMounter.ResolveDefaultWorktreeLocalPackDir() : null;
+        string? androidExternalPacksDir = isAndroid ? ExternalAssetPackMounter.ResolveDefaultAndroidExternalPacksDir() : null;
 
         try
         {
@@ -66,14 +75,18 @@ public partial class GameStartup : Main
                 envAssetsPackDir,
                 isTemplate,
                 executableDir,
-                worktreePackDir);
+                worktreePackDir,
+                isAndroid,
+                androidExternalPacksDir);
         }
         catch (Exception error)
         {
             // Failed also feeds the protocol and desktop alert, not just the logging sink.
-            var redactor = LogPathRedactor.CreateFromEnvironment(
-                externalAssetsRoot: cliAssetsPackDir ?? (string.IsNullOrEmpty(envAssetsPackDir)
-                    ? executableDir ?? worktreePackDir : envAssetsPackDir.Trim()));
+            string? effectiveExternalRoot = isAndroid
+                ? androidExternalPacksDir
+                : cliAssetsPackDir ?? (string.IsNullOrEmpty(envAssetsPackDir)
+                    ? executableDir ?? worktreePackDir : envAssetsPackDir.Trim());
+            var redactor = LogPathRedactor.CreateFromEnvironment(externalAssetsRoot: effectiveExternalRoot);
             Fail(StartupDiagnostics.Format("pck-mount", GameSceneConfiguration.DefaultAssetRootUri, redactor.RedactText(error.Message)));
             return;
         }
