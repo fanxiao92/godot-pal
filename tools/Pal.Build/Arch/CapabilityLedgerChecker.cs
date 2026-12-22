@@ -40,41 +40,37 @@ public sealed class DotnetPalExtractLedgerExporter : ICapabilityLedgerExporter
 {
     public static DotnetPalExtractLedgerExporter Instance { get; } = new();
 
-    public async Task ExportCapabilityLedgerAsync(
+    public Task ExportCapabilityLedgerAsync(
         string repositoryRoot,
         string outputPath,
         ILogger? logger = null,
-        CancellationToken cancellationToken = default)
-    {
-        var extractProj = ResolveExtractProjectPath(repositoryRoot);
-        var exitCode = await ProcessRunner.RunStreamingAsync(
-            "dotnet",
-            ["run", "--project", extractProj, "--configuration", "Debug", "--", "export-capability-ledger", "--output", outputPath, "--repo-root", repositoryRoot],
-            repositoryRoot,
-            cancellationToken,
-            logger: logger).ConfigureAwait(false);
-        if (exitCode != 0)
-        {
-            throw new InvalidOperationException($"Pal.Extract export-capability-ledger failed (exit {exitCode}).");
-        }
-    }
+        CancellationToken cancellationToken = default) =>
+        ExportLedgerAsync("export-capability-ledger", repositoryRoot, outputPath, logger, cancellationToken);
 
-    public async Task ExportAssetConsumptionLedgerAsync(
+    public Task ExportAssetConsumptionLedgerAsync(
         string repositoryRoot,
         string outputPath,
         ILogger? logger = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ExportLedgerAsync("export-asset-consumption-ledger", repositoryRoot, outputPath, logger, cancellationToken);
+
+    private static async Task ExportLedgerAsync(
+        string subcommand,
+        string repositoryRoot,
+        string outputPath,
+        ILogger? logger,
+        CancellationToken cancellationToken)
     {
         var extractProj = ResolveExtractProjectPath(repositoryRoot);
         var exitCode = await ProcessRunner.RunStreamingAsync(
             "dotnet",
-            ["run", "--project", extractProj, "--configuration", "Debug", "--", "export-asset-consumption-ledger", "--output", outputPath, "--repo-root", repositoryRoot],
+            ["run", "--project", extractProj, "--configuration", "Debug", "--", subcommand, "--output", outputPath, "--repo-root", repositoryRoot],
             repositoryRoot,
             cancellationToken,
             logger: logger).ConfigureAwait(false);
         if (exitCode != 0)
         {
-            throw new InvalidOperationException($"Pal.Extract export-asset-consumption-ledger failed (exit {exitCode}).");
+            throw new InvalidOperationException($"Pal.Extract {subcommand} failed (exit {exitCode}).");
         }
     }
 
@@ -133,155 +129,132 @@ public static class CapabilityLedgerChecker
 
         try
         {
-            var capSw = Stopwatch.StartNew();
-            LogPhaseStart(LedgerCheckPhase.ExportCapabilityLedger, logger);
-            try
-            {
-                writer.WriteLine("==> Generating capability ledger from code truth (Pal.Extract)");
-                await effectiveExporter.ExportCapabilityLedgerAsync(root, tempOut, logger, cancellationToken).ConfigureAwait(false);
-
-                if (!File.Exists(tempOut))
+            await RunTimedPhaseAsync(
+                LedgerCheckPhase.ExportCapabilityLedger,
+                logger,
+                onPhase,
+                async () =>
                 {
-                    throw new InvalidOperationException($"Capability ledger output was not created: {tempOut}");
-                }
+                    writer.WriteLine("==> Generating capability ledger from code truth (Pal.Extract)");
+                    await effectiveExporter.ExportCapabilityLedgerAsync(root, tempOut, logger, cancellationToken).ConfigureAwait(false);
 
-                capSw.Stop();
-                EmitPhaseComplete(LedgerCheckPhase.ExportCapabilityLedger, "passed", capSw.Elapsed.TotalMilliseconds, detail: null, logger, onPhase);
-            }
-            catch (Exception ex)
-            {
-                capSw.Stop();
-                EmitPhaseComplete(LedgerCheckPhase.ExportCapabilityLedger, "failed", capSw.Elapsed.TotalMilliseconds, ex.GetType().Name, logger, onPhase);
-                throw;
-            }
+                    if (!File.Exists(tempOut))
+                    {
+                        throw new InvalidOperationException($"Capability ledger output was not created: {tempOut}");
+                    }
+                }).ConfigureAwait(false);
 
-            var assetSw = Stopwatch.StartNew();
-            LogPhaseStart(LedgerCheckPhase.ExportAssetConsumptionLedger, logger);
-            try
-            {
-                writer.WriteLine("==> Verifying Layer B asset consumption registry & ledger (Pal.Extract)");
-                await effectiveExporter.ExportAssetConsumptionLedgerAsync(root, tempAssetOut, logger, cancellationToken).ConfigureAwait(false);
-
-                if (!File.Exists(tempAssetOut))
+            await RunTimedPhaseAsync(
+                LedgerCheckPhase.ExportAssetConsumptionLedger,
+                logger,
+                onPhase,
+                async () =>
                 {
-                    throw new InvalidOperationException($"Asset consumption ledger output was not created: {tempAssetOut}");
-                }
+                    writer.WriteLine("==> Verifying Layer B asset consumption registry & ledger (Pal.Extract)");
+                    await effectiveExporter.ExportAssetConsumptionLedgerAsync(root, tempAssetOut, logger, cancellationToken).ConfigureAwait(false);
 
-                assetSw.Stop();
-                EmitPhaseComplete(LedgerCheckPhase.ExportAssetConsumptionLedger, "passed", assetSw.Elapsed.TotalMilliseconds, detail: null, logger, onPhase);
-            }
-            catch (Exception ex)
-            {
-                assetSw.Stop();
-                EmitPhaseComplete(LedgerCheckPhase.ExportAssetConsumptionLedger, "failed", assetSw.Elapsed.TotalMilliseconds, ex.GetType().Name, logger, onPhase);
-                throw;
-            }
+                    if (!File.Exists(tempAssetOut))
+                    {
+                        throw new InvalidOperationException($"Asset consumption ledger output was not created: {tempAssetOut}");
+                    }
+                }).ConfigureAwait(false);
 
             var applyPhase = update ? LedgerCheckPhase.Update : LedgerCheckPhase.Compare;
-            var applySw = Stopwatch.StartNew();
-            LogPhaseStart(applyPhase, logger);
-            try
-            {
-                var generatedBytes = await File.ReadAllBytesAsync(tempOut, cancellationToken).ConfigureAwait(false);
-                var generatedText = Encoding.UTF8.GetString(generatedBytes);
-                var generatedAssetBytes = await File.ReadAllBytesAsync(tempAssetOut, cancellationToken).ConfigureAwait(false);
-                var generatedAssetText = Encoding.UTF8.GetString(generatedAssetBytes);
-
-                if (update)
+            await RunTimedPhaseAsync(
+                applyPhase,
+                logger,
+                onPhase,
+                async () =>
                 {
-                    var parent = Path.GetDirectoryName(targetLedgerPath);
-                    if (!string.IsNullOrEmpty(parent))
-                    {
-                        Directory.CreateDirectory(parent);
-                    }
+                    var generatedBytes = await File.ReadAllBytesAsync(tempOut, cancellationToken).ConfigureAwait(false);
+                    var generatedText = Encoding.UTF8.GetString(generatedBytes);
+                    var generatedAssetBytes = await File.ReadAllBytesAsync(tempAssetOut, cancellationToken).ConfigureAwait(false);
+                    var generatedAssetText = Encoding.UTF8.GetString(generatedAssetBytes);
 
-                    await File.WriteAllBytesAsync(targetLedgerPath, generatedBytes, cancellationToken).ConfigureAwait(false);
-                    writer.WriteLine($"UPDATED capability ledger: {DefaultCapabilityLedgerRel} ({generatedText.Split('\n').Length} lines)");
-
-                    if (!hasCustomLedgerPath)
+                    if (update)
                     {
-                        var assetParent = Path.GetDirectoryName(targetAssetLedgerPath);
-                        if (!string.IsNullOrEmpty(assetParent))
+                        var parent = Path.GetDirectoryName(targetLedgerPath);
+                        if (!string.IsNullOrEmpty(parent))
                         {
-                            Directory.CreateDirectory(assetParent);
+                            Directory.CreateDirectory(parent);
                         }
 
-                        await File.WriteAllBytesAsync(targetAssetLedgerPath, generatedAssetBytes, cancellationToken).ConfigureAwait(false);
-                        writer.WriteLine($"UPDATED asset consumption ledger: {DefaultAssetLedgerRel} ({generatedAssetText.Split('\n').Length} lines)");
-                    }
+                        await File.WriteAllBytesAsync(targetLedgerPath, generatedBytes, cancellationToken).ConfigureAwait(false);
+                        writer.WriteLine($"UPDATED capability ledger: {DefaultCapabilityLedgerRel} ({generatedText.Split('\n').Length} lines)");
 
-                    applySw.Stop();
-                    EmitPhaseComplete(applyPhase, "passed", applySw.Elapsed.TotalMilliseconds, detail: null, logger, onPhase);
-                    return;
-                }
-
-                if (!File.Exists(targetLedgerPath))
-                {
-                    if (!hasCustomLedgerPath)
-                    {
-                        writer.WriteLine($"PASS capability-ledger: code-truth consistency verified (static {DefaultCapabilityLedgerRel} absent).");
-                    }
-                    else
-                    {
-                        throw new InvalidOperationException($"Capability ledger missing: {DefaultCapabilityLedgerRel}. Regenerate with: make check-ledger ARGS=\"--update\" (or dotnet run --project tools/Pal.Build -- test check-ledger --update)");
-                    }
-                }
-                else
-                {
-                    var actualBytes = await File.ReadAllBytesAsync(targetLedgerPath, cancellationToken).ConfigureAwait(false);
-                    var actualText = Encoding.UTF8.GetString(actualBytes);
-
-                    if (!actualBytes.AsSpan().SequenceEqual(generatedBytes))
-                    {
-                        var genLines = generatedText.Split('\n');
-                        var actLines = actualText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-                        var firstDiff = -1;
-                        var maxLines = Math.Max(genLines.Length, actLines.Length);
-                        for (var idx = 0; idx < maxLines; idx++)
+                        if (!hasCustomLedgerPath)
                         {
-                            var a = idx < actLines.Length ? actLines[idx] : "<EOF>";
-                            var g = idx < genLines.Length ? genLines[idx] : "<EOF>";
-                            if (!string.Equals(a, g, StringComparison.Ordinal))
+                            var assetParent = Path.GetDirectoryName(targetAssetLedgerPath);
+                            if (!string.IsNullOrEmpty(assetParent))
                             {
-                                firstDiff = idx + 1;
-                                break;
+                                Directory.CreateDirectory(assetParent);
                             }
+
+                            await File.WriteAllBytesAsync(targetAssetLedgerPath, generatedAssetBytes, cancellationToken).ConfigureAwait(false);
+                            writer.WriteLine($"UPDATED asset consumption ledger: {DefaultAssetLedgerRel} ({generatedAssetText.Split('\n').Length} lines)");
                         }
 
-                        var crlfNote = actualText.Contains("\r\n", StringComparison.Ordinal) ? " (file contains CRLF; ledger requires LF)" : string.Empty;
-                        throw new InvalidOperationException($"Capability ledger drift detected in {DefaultCapabilityLedgerRel} at line {firstDiff}{crlfNote}. Regenerate with: dotnet run --project tools/Pal.Build -- test check-ledger --update");
+                        return;
                     }
 
-                    writer.WriteLine($"PASS capability-ledger: {DefaultCapabilityLedgerRel} is up-to-date ({generatedText.Split('\n').Length} lines, LF).");
-                }
-
-                if (!hasCustomLedgerPath)
-                {
-                    if (!File.Exists(targetAssetLedgerPath))
+                    if (!File.Exists(targetLedgerPath))
                     {
-                        writer.WriteLine($"PASS asset-consumption-ledger: code-truth & Win95AssetBaseline bidirectional alignment verified (static {DefaultAssetLedgerRel} absent).");
+                        if (!hasCustomLedgerPath)
+                        {
+                            writer.WriteLine($"PASS capability-ledger: code-truth consistency verified (static {DefaultCapabilityLedgerRel} absent).");
+                        }
+                        else
+                        {
+                            throw new InvalidOperationException($"Capability ledger missing: {DefaultCapabilityLedgerRel}. Regenerate with: make check-ledger ARGS=\"--update\" (or dotnet run --project tools/Pal.Build -- test check-ledger --update)");
+                        }
                     }
                     else
                     {
-                        var actualAssetBytes = await File.ReadAllBytesAsync(targetAssetLedgerPath, cancellationToken).ConfigureAwait(false);
-                        if (!actualAssetBytes.AsSpan().SequenceEqual(generatedAssetBytes))
+                        var actualBytes = await File.ReadAllBytesAsync(targetLedgerPath, cancellationToken).ConfigureAwait(false);
+                        var actualText = Encoding.UTF8.GetString(actualBytes);
+
+                        if (!actualBytes.AsSpan().SequenceEqual(generatedBytes))
                         {
-                            throw new InvalidOperationException($"Asset consumption ledger drift detected in {DefaultAssetLedgerRel}. Regenerate with: dotnet run --project tools/Pal.Build -- test check-ledger --update");
+                            var genLines = generatedText.Split('\n');
+                            var actLines = actualText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+                            var firstDiff = -1;
+                            var maxLines = Math.Max(genLines.Length, actLines.Length);
+                            for (var idx = 0; idx < maxLines; idx++)
+                            {
+                                var a = idx < actLines.Length ? actLines[idx] : "<EOF>";
+                                var g = idx < genLines.Length ? genLines[idx] : "<EOF>";
+                                if (!string.Equals(a, g, StringComparison.Ordinal))
+                                {
+                                    firstDiff = idx + 1;
+                                    break;
+                                }
+                            }
+
+                            var crlfNote = actualText.Contains("\r\n", StringComparison.Ordinal) ? " (file contains CRLF; ledger requires LF)" : string.Empty;
+                            throw new InvalidOperationException($"Capability ledger drift detected in {DefaultCapabilityLedgerRel} at line {firstDiff}{crlfNote}. Regenerate with: dotnet run --project tools/Pal.Build -- test check-ledger --update");
                         }
 
-                        writer.WriteLine($"PASS asset-consumption-ledger: {DefaultAssetLedgerRel} is up-to-date ({generatedAssetText.Split('\n').Length} lines, LF).");
+                        writer.WriteLine($"PASS capability-ledger: {DefaultCapabilityLedgerRel} is up-to-date ({generatedText.Split('\n').Length} lines, LF).");
                     }
-                }
 
-                applySw.Stop();
-                EmitPhaseComplete(applyPhase, "passed", applySw.Elapsed.TotalMilliseconds, detail: null, logger, onPhase);
-            }
-            catch (Exception ex)
-            {
-                applySw.Stop();
-                EmitPhaseComplete(applyPhase, "failed", applySw.Elapsed.TotalMilliseconds, ex.GetType().Name, logger, onPhase);
-                throw;
-            }
+                    if (!hasCustomLedgerPath)
+                    {
+                        if (!File.Exists(targetAssetLedgerPath))
+                        {
+                            writer.WriteLine($"PASS asset-consumption-ledger: code-truth & Win95AssetBaseline bidirectional alignment verified (static {DefaultAssetLedgerRel} absent).");
+                        }
+                        else
+                        {
+                            var actualAssetBytes = await File.ReadAllBytesAsync(targetAssetLedgerPath, cancellationToken).ConfigureAwait(false);
+                            if (!actualAssetBytes.AsSpan().SequenceEqual(generatedAssetBytes))
+                            {
+                                throw new InvalidOperationException($"Asset consumption ledger drift detected in {DefaultAssetLedgerRel}. Regenerate with: dotnet run --project tools/Pal.Build -- test check-ledger --update");
+                            }
+
+                            writer.WriteLine($"PASS asset-consumption-ledger: {DefaultAssetLedgerRel} is up-to-date ({generatedAssetText.Split('\n').Length} lines, LF).");
+                        }
+                    }
+                }).ConfigureAwait(false);
         }
         finally
         {
@@ -302,6 +275,28 @@ public static class CapabilityLedgerChecker
                 cleanupSw.Stop();
                 EmitPhaseComplete(LedgerCheckPhase.FixtureCleanup, "warning", cleanupSw.Elapsed.TotalMilliseconds, $"{ex.GetType().Name}:{redactedTempDir}", logger, onPhase);
             }
+        }
+    }
+
+    private static async Task RunTimedPhaseAsync(
+        LedgerCheckPhase phase,
+        ILogger? logger,
+        Action<LedgerCheckPhaseEvent>? onPhase,
+        Func<Task> action)
+    {
+        var sw = Stopwatch.StartNew();
+        LogPhaseStart(phase, logger);
+        try
+        {
+            await action().ConfigureAwait(false);
+            sw.Stop();
+            EmitPhaseComplete(phase, "passed", sw.Elapsed.TotalMilliseconds, detail: null, logger, onPhase);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            EmitPhaseComplete(phase, "failed", sw.Elapsed.TotalMilliseconds, ex.GetType().Name, logger, onPhase);
+            throw;
         }
     }
 

@@ -29,9 +29,7 @@ public sealed class ProcessRunnerDiagnosticsTests
         var logger = logHost.LoggerFactory.CreateLogger<ProcessRunnerDiagnosticsTests>();
 
         var phases = new List<ProcessPhaseEvent>();
-        var executablePath = OperatingSystem.IsWindows()
-            ? Path.Combine(fixture.BinDir, "phase-probe.cmd")
-            : Path.Combine(fixture.BinDir, "phase-probe");
+        var executablePath = ResolveFakeExecutablePath(fixture, "phase-probe");
 
         var result = await ProcessRunner.RunCaptureAsync(
             executablePath,
@@ -74,9 +72,7 @@ public sealed class ProcessRunnerDiagnosticsTests
             "#!/usr/bin/env sh\nexit 3\n");
 
         var phases = new List<ProcessPhaseEvent>();
-        var executablePath = OperatingSystem.IsWindows()
-            ? Path.Combine(fixture.BinDir, "stream-probe.cmd")
-            : Path.Combine(fixture.BinDir, "stream-probe");
+        var executablePath = ResolveFakeExecutablePath(fixture, "stream-probe");
 
         var exitCode = await ProcessRunner.RunStreamingAsync(
             executablePath,
@@ -102,9 +98,7 @@ public sealed class ProcessRunnerDiagnosticsTests
             "@echo off\r\necho hello\r\nexit /b 0\r\n",
             "#!/usr/bin/env sh\necho hello\nexit 0\n");
 
-        var executablePath = OperatingSystem.IsWindows()
-            ? Path.Combine(fixture.BinDir, "drain-probe.cmd")
-            : Path.Combine(fixture.BinDir, "drain-probe");
+        var executablePath = ResolveFakeExecutablePath(fixture, "drain-probe");
 
         var redirectPhases = new List<ProcessPhaseEvent>();
         var redirectExit = await ProcessRunner.RunRedirectingOutputToStdErrAsync(
@@ -143,9 +137,7 @@ public sealed class ProcessRunnerDiagnosticsTests
             "@echo off\r\necho timed-out-check\r\nexit /b 0\r\n",
             "#!/usr/bin/env sh\necho timed-out-check\nexit 0\n");
 
-        var executablePath = OperatingSystem.IsWindows()
-            ? Path.Combine(fixture.BinDir, "runner-timing-probe.cmd")
-            : Path.Combine(fixture.BinDir, "runner-timing-probe");
+        var executablePath = ResolveFakeExecutablePath(fixture, "runner-timing-probe");
 
         var res = PalCliProcessRunner.RunProcess(
             executablePath,
@@ -157,4 +149,9 @@ public sealed class ProcessRunnerDiagnosticsTests
         Assert.True(res.Timings.OutputDrainDuration >= TimeSpan.Zero);
         Assert.True(res.Timings.TotalDuration >= res.Timings.ProcessExitDuration);
     }
+
+    private static string ResolveFakeExecutablePath(FakeRepoFixture fixture, string name) =>
+        OperatingSystem.IsWindows()
+            ? Path.Combine(fixture.BinDir, $"{name}.cmd")
+            : Path.Combine(fixture.BinDir, name);
 }
