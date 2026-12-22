@@ -4,6 +4,7 @@ config_version=5
 [application]
 config/name="Pal.Game.Tests"
 config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
+config/quit_on_go_back=false
 
 [autoload]
 GameTestHost="*res://Tests/GameTestHost.cs"
