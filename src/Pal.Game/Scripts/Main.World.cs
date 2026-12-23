@@ -1395,13 +1395,14 @@ public partial class Main
         NativeWorldManifest manifest, ActiveSceneScope scope, DynamicEventSession session)
     {
         var rules = scope.Rules.WithObjects(session.World.Objects.Select(DynamicEventSession.ObjectView));
-        var leader = session.SampleLeader(unchecked((uint)Time.GetTicksMsec()));
-        return BuildWorldRenderPlanFor(manifest, rules, session.World, leader, session.IsStepping);
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        return BuildWorldRenderPlanFor(manifest, rules, session.World, session.SampleLeader(now),
+            session.IsStepping, session.SamplePartyMembers(now));
     }
 
     private static StaticScenePlan BuildWorldRenderPlanFor(
         NativeWorldManifest manifest, StaticSceneRules rules, DynamicEventWorld world, StaticLeader leader,
-        bool stepping = false)
+        bool stepping = false, IReadOnlyList<PartyMemberPose>? members = null)
     {
         // Resolve leader sprite override (0x0065) if set
         int leaderRoleId = world.PartyRoles.Count > 0 ? world.PartyRoles[0] : 0;
@@ -1422,9 +1423,10 @@ public partial class Main
             leaderFrame = leaderSprite.Frames.Keys.Min();
 
         var extraActors = new List<PartyRenderActor>();
-        if (world.PartyMemberPoses.Count > 0)
+        members ??= world.PartyMemberPoses;
+        if (members.Count > 0)
         {
-            foreach (var pose in world.PartyMemberPoses)
+            foreach (var pose in members)
             {
                 if (!pose.IsFollower)
                 {
