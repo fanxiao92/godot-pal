@@ -16,6 +16,7 @@ public sealed class ExplorationInput
     // Oldest to newest direction groups, not individual keys; at most four entries.
     private readonly List<int> directionOrder = new(4);
     private int heldKeys;
+    private int? pressedDirection;
     public ExplorationState Current => session.Current;
 
     public ExplorationInput(ExplorationSession session)
@@ -31,6 +32,7 @@ public sealed class ExplorationInput
         if (repeat || (heldKeys & keyMask) != 0) return;
         heldKeys |= keyMask;
         int direction = (int)key / 2;
+        pressedDirection = direction;
         directionOrder.Remove(direction);
         directionOrder.Add(direction);
     }
@@ -45,14 +47,14 @@ public sealed class ExplorationInput
 
     public void ClearHeldDirections()
     {
+        pressedDirection = null;
         heldKeys = 0;
         directionOrder.Clear();
     }
 
     public void SetDirection(int? direction)
     {
-        heldKeys = 0;
-        directionOrder.Clear();
+        ClearHeldDirections();
         if (direction is int dir)
         {
             if (dir is < 0 or > 3)
@@ -65,8 +67,17 @@ public sealed class ExplorationInput
     /// <summary>Pure deadline preflight; does not advance the exploration session.</summary>
     public bool IsUpdateDue(uint ticksMilliseconds) => session.IsUpdateDue(ticksMilliseconds);
 
-    public bool Update(uint ticksMilliseconds) => session.Update(ticksMilliseconds,
-        directionOrder.Count == 0 ? null : directionOrder[^1]);
+    private int? Direction => directionOrder.Count == 0 ? null : directionOrder[^1];
+
+    // Smooth input samples every display frame, including a tap already released on that frame.
+    internal int? TakeSmoothDirection()
+    {
+        int? sampled = Direction ?? pressedDirection;
+        pressedDirection = null;
+        return sampled;
+    }
+
+    public bool Update(uint ticksMilliseconds) => session.Update(ticksMilliseconds, Direction);
 
     private static void ValidateKey(ExplorationKey key)
     {

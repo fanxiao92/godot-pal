@@ -623,18 +623,30 @@ public partial class Main
         bool changed = false;
         bool restoredThisTick = false;
         bool menuOpenPressed = false;
+        uint frameBeforeUpdate = world.FrameNumber;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
-            dynamic.SetDirection((int?)logicalInput.CurrentDirection);
+            var direction = logicalInput.CurrentDirection;
             if (!IsWorldRngPlaying && !IsWaitingForWorldAnyKey())
             {
                 // PAL_StartFrame: menu wins over search. Resolve both edges before a search
                 // can be latched for a later world tick, but check menu eligibility after it.
                 var action = logicalInput.ConsumeMenuAction();
+                // A press and release can both arrive before this display frame.
+                if (dynamic.MovementMode == ExplorationMovementMode.Smooth && !dynamic.BlocksSceneUpdates)
+                    direction ??= action switch
+                    {
+                        ExplorationMenuKey.Down => LogicalDirection.South,
+                        ExplorationMenuKey.Left => LogicalDirection.West,
+                        ExplorationMenuKey.Up => LogicalDirection.North,
+                        ExplorationMenuKey.Right => LogicalDirection.East,
+                        _ => null
+                    };
                 menuOpenPressed = action == ExplorationMenuKey.Cancel;
                 if (action == ExplorationMenuKey.Confirm && dynamic.Phase == DynamicEventPhase.Exploring)
                     dynamic.PressSearch();
             }
+            dynamic.SetDirection((int?)direction);
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
@@ -677,7 +689,9 @@ public partial class Main
 
         // 5. Handle player/follower sprite reload (0x0065 / 0x0098), palette/fadeToRed, and wave/shake effects
         bool visualReloaded = SyncWorldResidentSpritesAndPalette();
-        StepWorldWaveAndShake(world, changed || visualReloaded);
+        bool sceneTick = dynamic.MovementMode == ExplorationMovementMode.Classic || dynamic.BlocksSceneUpdates
+            ? changed : world.FrameNumber != frameBeforeUpdate;
+        StepWorldWaveAndShake(world, sceneTick || visualReloaded);
 
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
@@ -686,7 +700,7 @@ public partial class Main
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
         // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
-        if (changed || visualReloaded)
+        if (changed || visualReloaded || dynamic.IsStepping)
             RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
     }
 
@@ -1381,11 +1395,13 @@ public partial class Main
         NativeWorldManifest manifest, ActiveSceneScope scope, DynamicEventSession session)
     {
         var rules = scope.Rules.WithObjects(session.World.Objects.Select(DynamicEventSession.ObjectView));
-        return BuildWorldRenderPlanFor(manifest, rules, session.World, session.Current.Leader);
+        var leader = session.SampleLeader(unchecked((uint)Time.GetTicksMsec()));
+        return BuildWorldRenderPlanFor(manifest, rules, session.World, leader, session.IsStepping);
     }
 
     private static StaticScenePlan BuildWorldRenderPlanFor(
-        NativeWorldManifest manifest, StaticSceneRules rules, DynamicEventWorld world, StaticLeader leader)
+        NativeWorldManifest manifest, StaticSceneRules rules, DynamicEventWorld world, StaticLeader leader,
+        bool stepping = false)
     {
         // Resolve leader sprite override (0x0065) if set
         int leaderRoleId = world.PartyRoles.Count > 0 ? world.PartyRoles[0] : 0;
@@ -1396,7 +1412,7 @@ public partial class Main
         int leaderWalkFrames = manifest.RoleWalkFrames.TryGetValue(leaderRoleId, out int lwf) && lwf > 0
             ? lwf
             : (leader.WalkFramesWord == 0 ? 3 : leader.WalkFramesWord);
-        int leaderStep = world.IsPartyWalking
+        int leaderStep = stepping || world.IsPartyWalking
             ? (leaderWalkFrames == 4
                 ? leader.StepPhase
                 : ((leader.StepPhase & 1) != 0 ? (leader.StepPhase + 1) / 2 : 0))
@@ -1464,7 +1480,7 @@ public partial class Main
         && !WorldLoadFailureTerminal && worldSceneFadeIn is null
         && !WorldBattleActive
         && shop is not { Mode: not ExplorationShopMode.Closed }
-        && dynamicSession is { BlocksSceneUpdates: false, Trigger: null, PendingTrigger: null }
+        && dynamicSession is { BlocksSceneUpdates: false, IsStepping: false, Trigger: null, PendingTrigger: null }
         && dynamicSession.World is { PendingSceneChange: null, PendingMapReload: null, EnteringScene: false };
 
     private void ApplyWorldMenuInput(bool menuOpenPressed)

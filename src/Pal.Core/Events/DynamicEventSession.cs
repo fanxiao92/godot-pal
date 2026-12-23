@@ -1601,6 +1601,7 @@ public sealed class DynamicEventSession
     /// the pre-battle profile before the party-vital verbs can execute.</summary>
     public void InitializePartyVitals(int roleId, int hp, int maxHp, int mp, int maxMp)
         => world.InitializeVitals(roleId, hp, maxHp, mp, maxMp);
+    public ExplorationMovementMode MovementMode { get; init; } = ExplorationMovementMode.Classic;
     public ExplorationState Current => exploration.Current;
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
@@ -1927,8 +1928,63 @@ public sealed class DynamicEventSession
         return trigger;
     }
 
-    /// <summary>True when this due update tick changed the world or the leader (redraw signal).</summary>
+    private const int SmoothStepMilliseconds = 100;
+    private sealed record SmoothStep(StaticLeader Start, StaticLeader Target, uint StartedAt);
+    private SmoothStep? smoothStep;
+    public bool IsStepping => smoothStep is not null;
+
+    /// <summary>Display pose only. Scripts and saves use the committed leader.</summary>
+    public StaticLeader SampleLeader(uint ticksMilliseconds)
+    {
+        if (smoothStep is not { } step) return Current.Leader;
+        int elapsed = Math.Clamp(unchecked((int)(ticksMilliseconds - step.StartedAt)), 0, SmoothStepMilliseconds);
+        short Sample(short from, short to) => (short)(from + Math.Round((to - from) * (double)elapsed / SmoothStepMilliseconds));
+        return step.Target with { X = Sample(step.Start.X, step.Target.X), Y = Sample(step.Start.Y, step.Target.Y) };
+    }
+
+    /// <summary>Redraw signal. Smooth player steps do not consume the world clock.</summary>
     public bool Update(uint ticksMilliseconds)
+    {
+        bool changed = UpdateWorld(ticksMilliseconds);
+        if (MovementMode != ExplorationMovementMode.Smooth) return changed;
+        int? direction = input.TakeSmoothDirection();
+        if (BlocksSceneUpdates || world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
+        {
+            smoothStep = null;
+            return changed;
+        }
+        return UpdateSmoothStep(ticksMilliseconds, direction) || changed;
+    }
+
+    private bool UpdateSmoothStep(uint now, int? direction)
+    {
+        if (smoothStep is { } step)
+        {
+            if (unchecked(now - step.StartedAt) < SmoothStepMilliseconds) return false;
+            smoothStep = null;
+            if (world.Leader.X != step.Start.X || world.Leader.Y != step.Start.Y) return true;
+            exploration.Step(step.Target.Direction);
+            CommitPartyStep(step.Start);
+            if (direction is null) StandWithoutAdvancingPhase();
+            return true;
+        }
+        if (direction is not int facing) return false;
+        var target = exploration.StepTarget(facing);
+        if (target is null && world.Leader.Direction == facing && !world.IsPartyWalking
+            && world.ExplicitPartyFrames.Count == 0) return false;
+        world.Leader = world.Leader with { Direction = facing };
+        StandWithoutAdvancingPhase();
+        if (target is not null) smoothStep = new(world.Leader, target, now);
+        return true;
+    }
+
+    private void StandWithoutAdvancingPhase()
+    {
+        world.UpdatePartyGestures(false, exploration.Rules);
+        exploration.ReplaceRules(exploration.Rules, world.Leader);
+    }
+
+    private bool UpdateWorld(uint ticksMilliseconds)
     {
         // SDL_TICKS_PASSED contract shared with exploration; a late tick advances once, never twice.
         if (!updateClock.TakeDue(ticksMilliseconds)) return false;
@@ -2111,6 +2167,16 @@ public sealed class DynamicEventSession
     private bool ContinueExploringTick(uint ticksMilliseconds, int nextObject, bool onEnterRan)
     {
         if (!TryFinishExploringWorldFrame(nextObject)) return true;
+
+        if (MovementMode == ExplorationMovementMode.Smooth)
+        {
+            if (searchPressed && smoothStep is null)
+            {
+                searchPressed = false;
+                TrySearch();
+            }
+            return true;
+        }
 
         var prevLeader = Current.Leader;
         bool changed = input.Update(ticksMilliseconds);

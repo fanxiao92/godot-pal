@@ -361,13 +361,114 @@ public class DynamicEventSessionTests
         Assert.Equal(third, walker.CurrentFrame);
     }
 
+    [Fact]
+    public void Smooth_press_released_before_the_next_update_still_takes_one_step()
+    {
+        var session = NewSession(new DynamicFixture(), ExplorationMovementMode.Smooth);
+        session.Update(0);
+        session.Press(ExplorationKey.EastPrimary);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(1);
+        Assert.True(session.IsStepping);
+        session.Update(101);
+        session.Update(201);
+        Assert.False(session.IsStepping);
+        Assert.Equal((336, 328, 1), (session.World.Leader.X, session.World.Leader.Y, session.World.Leader.StepPhase));
+    }
+
+    [Fact]
+    public void Smooth_blocked_turn_after_landing_stands_without_changing_the_trail_or_step_phase()
+    {
+        var blocker = SceneSearchTests.Object(5, 352, 320) with { State = 2 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([blocker]), DynamicFixture.Leader(),
+            new DynamicFixture().Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.SetDirection(3);
+        session.Update(0);
+        session.SetDirection(null);
+        session.Update(100);
+        var world = session.World;
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(2);
+        session.Update(110);
+        Assert.Equal((336, 328, 2, 1), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        Assert.False(world.IsPartyWalking);
+        Assert.Equal(6, world.ResolveLeaderFrame(3));
+        Assert.Equal(world.Leader, session.SampleLeader(160));
+        session.Update(210);
+        Assert.Equal(trail, world.PartyTrail);
+        Assert.Equal((336, 328, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+    }
+
+    [Theory]
+    [InlineData(0, 312, 324, 304, 328)]
+    [InlineData(1, 312, 316, 304, 312)]
+    [InlineData(2, 328, 316, 336, 312)]
+    [InlineData(3, 328, 324, 336, 328)]
+    public void Smooth_display_samples_each_direction_from_the_endpoints_without_advancing_the_world(
+        int direction, int midX, int midY, int endX, int endY)
+    {
+        var session = new DynamicEventSession(SceneSearchTests.Rules([]), DynamicFixture.Leader(),
+            new DynamicFixture().Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.SetDirection(direction);
+        session.Update(unchecked((uint)-50));
+        session.SetDirection(null);
+        for (int ms = -49; ms < 0; ms++) session.SampleLeader(unchecked((uint)ms));
+        var half = session.SampleLeader(0);
+        Assert.Equal((midX, midY), ((int)half.X, (int)half.Y));
+        var pastEnd = session.SampleLeader(250);
+        Assert.Equal((endX, endY), ((int)pastEnd.X, (int)pastEnd.Y));
+        Assert.Equal(half, session.SampleLeader(0));
+        Assert.Equal((320, 320, 0, 1u), (session.World.Leader.X, session.World.Leader.Y,
+            session.World.Leader.StepPhase, session.World.FrameNumber));
+        session.Update(50);
+        Assert.Equal((endX, endY), ((int)session.Current.Leader.X, (int)session.Current.Leader.Y));
+        Assert.Equal(session.Current.Leader, session.SampleLeader(51));
+    }
+
+    [Fact]
+    public void Smooth_tap_just_after_a_world_frame_commits_only_at_100_ms_without_an_extra_auto_tick()
+    {
+        var fixture = new DynamicFixture();
+        var walker = fixture.Rules().Objects.Single(o => o.Id == 6) with { State = 1 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([walker]), DynamicFixture.Leader(),
+            fixture.Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        var world = session.World;
+        session.Update(unchecked((uint)-10)); // World ticks fall at -10 and +90 relative to the tap.
+        var trail = world.PartyTrail.ToArray();
+        session.Press(ExplorationKey.EastPrimary);
+        Assert.True(session.Update(0));
+        Assert.Equal((320, 320, 3, 0), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(30);
+        session.Update(50);
+        Assert.Equal((1u, 65535, 16), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Objects[0].AutoEntry));
+        Assert.Equal((320, 320), (session.Current.Leader.X, session.Current.Leader.Y));
+        session.Update(90);
+        session.Update(99);
+        Assert.Equal((320, 320, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(trail, world.PartyTrail);
+        var autoPosition = (world.Objects[0].X, world.Objects[0].Y);
+        Assert.True(session.Update(100));
+        Assert.Equal((336, 328, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.False(world.IsPartyWalking);
+        Assert.False(session.Current.IsWalking);
+        Assert.Equal(world.Leader, session.Current.Leader);
+        Assert.Equal(new PartyTrailSlot(320, 320, 3), world.PartyTrail[0]);
+        Assert.Equal(trail[0], world.PartyTrail[1]);
+        Assert.Equal((2u, 65534), (world.FrameNumber, world.ChaseSpeedChangeCycles));
+        Assert.Equal(autoPosition, (world.Objects[0].X, world.Objects[0].Y));
+        session.Update(200);
+        Assert.Equal((336, 328, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(trail[0], world.PartyTrail[1]);
+    }
+
     [Theory]
     [InlineData(0u, 99u, 100u, 350u, 449u, 450u)]
     [InlineData(4294967246u, 49u, 50u, 300u, 399u, 400u)]
     public void Classic_direction_is_sampled_once_per_due_world_frame_even_after_a_stall(
         uint start, uint early, uint due, uint late, uint beforeNext, uint next)
     {
-        var session = NewSession(new DynamicFixture());
+        var session = NewSession(new DynamicFixture(), ExplorationMovementMode.Classic);
         var world = session.World;
         session.SetDirection(3);
         Assert.True(session.Update(start));
@@ -587,8 +688,10 @@ public class DynamicEventSessionTests
         Assert.Equal(6, session.World.Objects.Single(o => o.Id == 5).TriggerMode);
     }
 
-    private static DynamicEventSession NewSession(DynamicFixture fixture) =>
-        new(fixture.Rules(), DynamicFixture.Leader(), fixture.Load(), Language(), fixture.Load().GetEntry("scene", "npc"), 1, 0, 0);
+    private static DynamicEventSession NewSession(DynamicFixture fixture,
+        ExplorationMovementMode mode = ExplorationMovementMode.Classic) =>
+        new(fixture.Rules(), DynamicFixture.Leader(), fixture.Load(), Language(), fixture.Load().GetEntry("scene", "npc"), 1, 0, 0)
+            { MovementMode = mode };
 
     private static TriggerScriptSession StartAndCompleteDialogue(DynamicEventSession session)
     {

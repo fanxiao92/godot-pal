@@ -1,5 +1,7 @@
 namespace Pal.Core.Exploration;
 
+public enum ExplorationMovementMode { Classic, Smooth }
+
 public sealed record ExplorationState(StaticLeader Leader, bool IsWalking, StaticScenePlan Plan);
 
 public sealed class ExplorationSession
@@ -57,34 +59,29 @@ public sealed class ExplorationSession
         return true;
     }
 
+    internal StaticLeader? StepTarget(int facing)
+    {
+        var leader = Current.Leader;
+        short x = unchecked((short)(leader.X + (facing is 0 or 1 ? -16 : 16)));
+        short y = unchecked((short)(leader.Y + (facing is 1 or 2 ? -8 : 8)));
+        if (rules.IsBlocked(x, y, checkRange: true, checkObjects: true, selfObjectId: 0)) return null;
+        return leader with { X = x, Y = y, Direction = facing, StepPhase = (leader.StepPhase + 1) % 4 };
+    }
+
     // Commit one sampled direction without consuming the classic update deadline.
     internal void Step(int? direction)
     {
-        var leader = Current.Leader;
-        int facing = direction ?? leader.Direction;
-        short targetX = unchecked((short)(leader.X + (facing is 0 or 1 ? -16 : 16)));
-        short targetY = unchecked((short)(leader.Y + (facing is 1 or 2 ? -8 : 8)));
-        leader = leader with { Direction = facing };
-        bool walking = direction.HasValue && !rules.IsBlocked(targetX, targetY,
-            checkRange: true, checkObjects: true, selfObjectId: 0);
-        StaticScenePlan plan;
-        if (walking)
+        int facing = direction ?? Current.Leader.Direction;
+        if (direction.HasValue && StepTarget(facing) is { } leader)
         {
-            leader = leader with
-            {
-                X = targetX,
-                Y = targetY,
-                StepPhase = (leader.StepPhase + 1) % 4
-            };
             int frameIndex = leader.WalkFramesWord == 4 ? facing * 4 + leader.StepPhase
                 : facing * 3 + (leader.StepPhase % 2 == 0 ? 0 : (leader.StepPhase + 1) / 2);
-            plan = rules.BuildPlan(leader, frameIndex);
+            Current = new(leader, true, rules.BuildPlan(leader, frameIndex));
         }
         else
         {
-            leader = leader with { StepPhase = (leader.StepPhase & 2) ^ 2 };
-            plan = rules.BuildPlan(leader);
+            var standing = Current.Leader with { Direction = facing, StepPhase = (Current.Leader.StepPhase & 2) ^ 2 };
+            Current = new(standing, false, rules.BuildPlan(standing));
         }
-        Current = new(leader, walking, plan);
     }
 }

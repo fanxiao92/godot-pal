@@ -188,7 +188,10 @@ public partial class Main
             magicTable: campaign?.CreateMagicTable(),
             enemyTemplates: campaign?.EnemyTemplates,
             battlefieldMagicEffectsResolver: campaign is null ? null : campaign.GetBattlefieldMagicEffects,
-            loggerFactory: ActiveLoggerFactory);
+            loggerFactory: ActiveLoggerFactory)
+        {
+            MovementMode = configuration?.MovementMode ?? ExplorationMovementMode.Classic
+        };
 #if DEBUG
         if (configuration?.BattleExportDirectory is not null && campaign is not null)
             session.ScriptSessionCreated += trigger => ObserveBattleSetupExport(trigger, campaign, language);

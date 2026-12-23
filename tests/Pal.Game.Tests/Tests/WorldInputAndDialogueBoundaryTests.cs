@@ -21,6 +21,41 @@ namespace Pal.Game.Tests;
 public class WorldInputAndDialogueBoundaryTests
 {
     [TestCase(Timeout = 20000)]
+    public async Task Smooth_tap_between_updates_starts_on_the_next_frame_and_scrolls_once_under_the_leader()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
+        var initial = main.WorldRenderPlan!.Commands.First(c => c.Source == SceneDrawSource.Leader);
+        uint startFrame = world.FrameNumber;
+        host.Tap(Key.Right);
+        await host.AwaitUpdates(1);
+        AssertThat(main.WorldRenderPlan!.LeaderFrameIndex).IsEqual(10); // East, first walking pose
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)160, (short)112));
+        bool sawIntermediateCamera = false;
+        await host.WaitFor(() =>
+        {
+            var plan = main.WorldRenderPlan!;
+            var leader = plan.Commands.First(c => c.Source == SceneDrawSource.Leader);
+            AssertThat((leader.Left, leader.Top)).IsEqual((initial.Left, initial.Top));
+            if (plan.CameraX is > 0 and < 16 && plan.CameraY is > 0 and < 8)
+            {
+                sawIntermediateCamera = true;
+                AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)160, (short)112));
+            }
+            return world.FrameNumber - startFrame >= 3;
+        }, "released tap has landed and stopped");
+        AssertThat(sawIntermediateCamera).IsTrue();
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
+        AssertThat((main.WorldRenderPlan!.CameraX, main.WorldRenderPlan.CameraY)).IsEqual((16, 8));
+        AssertThat(main.WorldRenderPlan.LeaderFrameIndex).IsEqual(9);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
     public async Task Direction_groups_use_latest_press_priority_and_release_fallback()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
@@ -107,6 +142,30 @@ public class WorldInputAndDialogueBoundaryTests
 
         await host.WaitFor(() => host.Main.Exploration!.Leader.X > xBeforeFocusOut, "movement continues after focus out");
         host.Release(Key.Right);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_tap_against_a_wall_turns_immediately_without_scrolling_or_walking()
+    {
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithBlockedCell(mapId: 1, cellIndex: (7 * 64 + 5) * 2 + 1).Build();
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
+        uint startFrame = world.FrameNumber;
+        host.Tap(Key.Right);
+        await host.AwaitUpdates(1);
+        AssertThat(world.Leader.Direction).IsEqual(3);
+        await host.WaitFor(() =>
+        {
+            var plan = main.WorldRenderPlan!;
+            AssertThat((plan.CameraX, plan.CameraY, plan.LeaderFrameIndex)).IsEqual((0, 0, 9));
+            AssertThat((world.Leader.X, world.Leader.Y, world.Leader.StepPhase)).IsEqual(((short)160, (short)112, 0));
+            return world.FrameNumber - startFrame >= 2;
+        }, "stationary camera and standing frame at wall");
         host.AssertHealthy();
     }
 
