@@ -15,6 +15,11 @@ public sealed class CiCommandModule : IPalCommandModule
     {
         var ciCommand = new Command("ci", "Run CI verification jobs with JUnit XML and Markdown summary emission.");
 
+        var preflight = new Command("preflight", "Check unit boundaries, repository hygiene (including LFS), and affected map integrity.");
+        preflight.SetAction((parseResult, ct) => executor.ExecuteAsync(
+            parseResult, "ci preflight", (ctx, token) => VerificationExecutor.RunScopeAsync(ctx, null, token),
+            ct, onSummaryWritten: WriteCiMarkdownSummaryAsync));
+        ciCommand.Subcommands.Add(preflight);
         RegisterCiDotnet(ciCommand, executor);
         RegisterCiPrepare(ciCommand, executor);
         RegisterCiGame(ciCommand, executor);
@@ -89,7 +94,8 @@ public sealed class CiCommandModule : IPalCommandModule
         var commitSha = context.Verification?.TestedCommit ?? string.Empty;
         var summaryPath = Path.Combine(context.ArtifactsDir, "run-summary.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Encoding.UTF8));
-        var md = TestReportEngine.FormatMarkdownReport([doc.RootElement], commitSha, "summary");
+        var md = TestReportEngine.FormatMarkdownReport([doc.RootElement], commitSha, "summary")
+            + context.Verification?.Timings.Markdown();
 
         var ghStepSummary = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
         if (!string.IsNullOrWhiteSpace(ghStepSummary))

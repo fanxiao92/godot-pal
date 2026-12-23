@@ -27,4 +27,5 @@
 
 ## 5. 审计与风险追踪报告
 
+- [CI 耗时基线与复核](research/ci-timing-baseline.md) — PR 分组、预检短路、Runner 成本与 TRX 慢测分析。
 - [`#595` 忠实度修复结果与剩余 Release 风险双向汇总报告](research/spec-595-audit-summary.md) — 原 50 组、13 组补查、复判差异、`V-01`–`V-83`、`H-195`–`H-206` 与 B01–B12 修复/待决/实机交接的脱敏双向对账。

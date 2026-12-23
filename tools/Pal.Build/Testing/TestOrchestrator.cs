@@ -53,8 +53,19 @@ public static class TestOrchestrator
             return;
         }
 
-        await LintCommandModule.RunResourceLintAsync(context.RepoRoot, configuration, cancellationToken).ConfigureAwait(false);
-        context.ResourceLintConfiguration = configuration;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await LintCommandModule.RunResourceLintAsync(context.RepoRoot, configuration, cancellationToken).ConfigureAwait(false);
+            context.ResourceLintConfiguration = configuration;
+        }
+        finally
+        {
+            if (context.CommandLabel.StartsWith("ci ", StringComparison.Ordinal))
+            {
+                context.Steps.Add(new { name = "Build: resource lint", durationSec = Math.Round(Stopwatch.GetElapsedTime(started).TotalSeconds, 2) });
+            }
+        }
     }
 
     public static async Task EnsureGodotImportCacheAsync(
@@ -231,7 +242,7 @@ public static class TestOrchestrator
                 evidence.Trx = context.TrxFiles[^1];
                 evidence.TrxSha256 = VerificationStep.Digest(trxPath);
             }
-            trxCounts = TestReportEngine.ReadTrxSummary(trxPath, evidence);
+            trxCounts = TestReportEngine.ReadTrxSummary(trxPath, evidence, options.EmitJunit ? context.Verification?.Timings : null);
             context.Counts.Total += trxCounts.Total;
             context.Counts.Passed += trxCounts.Passed;
             context.Counts.Failed += trxCounts.Failed;

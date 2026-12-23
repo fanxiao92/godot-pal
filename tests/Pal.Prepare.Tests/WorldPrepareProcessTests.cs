@@ -135,10 +135,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
         var beforeEvents = Snapshot(EventsInput);
 
         var first = await RunPrepare(Input, output, "--events", EventsInput);
-        Assert.True(first.ExitCode == 0, first.Text);
-        Assert.True(File.Exists(Path.Combine(output, "WorldManifest.tres")), first.Text);
-        Assert.True(File.Exists(Path.Combine(output, "GlobalEventObjects.res")), first.Text);
-        Assert.True(File.Exists(Path.Combine(output, "EventArchive.res")), first.Text);
+        AssertWorldPublished(first, output);
         Assert.Empty(Directory.GetFiles(output, "*.json", SearchOption.AllDirectories));
         Assert.Empty(Directory.GetFiles(output, "*.tscn", SearchOption.AllDirectories));
         Assert.Empty(Directory.GetFiles(output, "*.png", SearchOption.AllDirectories));
@@ -148,7 +145,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
 
         // Second clean run verifies deterministic batch output across repeated runs.
         var second = await RunPrepare(Input, outputSecond, "--events", EventsInput);
-        Assert.True(second.ExitCode == 0, second.Text);
+        AssertWorldPublished(second, outputSecond);
 
         string[] filesA = Directory.GetFiles(output, "*.tres", SearchOption.AllDirectories)
             .Select(p => Path.GetRelativePath(output, p).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
@@ -192,6 +189,17 @@ public sealed class WorldPrepareProcessTests : IDisposable
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("SHA-256 mismatch", result.Text);
         Assert.False(Directory.Exists(output));
+    }
+
+    private static void AssertWorldPublished(PrepareProcessRunner.Result result, string directory)
+    {
+        // Godot can emit the native marker and still crash during shutdown.
+        Assert.True(result.ExitCode == 0, result.Text);
+        Assert.Contains("PAL_PREPARE_WORLD_NATIVE", result.Text);
+        Assert.Contains("Prepared native Godot world: WorldManifest.tres", result.Text);
+        Assert.True(File.Exists(Path.Combine(directory, "WorldManifest.tres")), result.Text);
+        Assert.True(File.Exists(Path.Combine(directory, "GlobalEventObjects.res")), result.Text);
+        Assert.True(File.Exists(Path.Combine(directory, "EventArchive.res")), result.Text);
     }
 
     private static string NormalizeTres(string text, string rootUri)

@@ -83,6 +83,26 @@ public sealed class UnitBoundaryTests : IDisposable
     }
 
     [Fact]
+    public void CiPreflight_ReportsForbiddenDependencyBeforeAnyTestOrBuild()
+    {
+        Put("src/Pal.BattleSolver/Pal.BattleSolver.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../Pal.Game/Pal.Game.csproj\" /></ItemGroup></Project>");
+        using var processes = new FakeRepoFixture();
+        processes.WriteFakeDotnet();
+        var output = processes.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--repo-root", _root, "--out", output],
+            environmentOverrides: processes.CreateIsolatedEnv());
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("[boundary:project-reference]", result.StdErr, StringComparison.Ordinal);
+        using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        Assert.Equal("ci preflight", summary.RootElement.GetProperty("command").GetString());
+        Assert.Contains("[boundary:project-reference]", summary.RootElement.GetProperty("errorMsg").GetString(), StringComparison.Ordinal);
+        Assert.Empty(summary.RootElement.GetProperty("trxFiles").EnumerateArray());
+        Assert.False(File.Exists(processes.CallsLogPath));
+    }
+
+    [Fact]
     public void LocalPackageCacheAndArtifacts_CoexistWithoutMutation()
     {
         Put(".packages/gdunit/cached.nupkg", "artificial cache bytes: File.ReadAllText is not a unit compilation source");

@@ -47,6 +47,7 @@ public sealed class ReportCommandModule : IPalCommandModule
 
                 var summaries = new List<JsonElement>();
                 var trxFailures = new List<TrxFailure>();
+                var timings = new TrxTimingReport();
 
                 foreach (var dirArg in fromDirs)
                 {
@@ -64,8 +65,7 @@ public sealed class ReportCommandModule : IPalCommandModule
                     // Verification summaries already contain sanitized cases; never republish raw adapter diagnostics.
                     if (root.TryGetProperty("verification", out var verification))
                     {
-                        if (root.GetProperty("status").GetString() is "passed" or "filtered")
-                            CheckBoundResults(fullDir, root, verification);
+                        ReadBoundResults(fullDir, root, verification, timings);
                     }
                     else if (root.TryGetProperty("trxFiles", out var trxArr) && trxArr.ValueKind == JsonValueKind.Array)
                     {
@@ -78,13 +78,13 @@ public sealed class ReportCommandModule : IPalCommandModule
                             }
 
                             var trxFull = RepoRootResolver.ResolvePathUnderRoot(fullDir, relTrx);
-                            trxFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull));
+                            trxFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull, timings));
                         }
                     }
                 }
 
                 var commitSha = await TryGetCurrentCommitShaAsync(repoRoot, ct).ConfigureAwait(false);
-                var markdown = TestReportEngine.FormatMarkdownReport(summaries, commitSha, format, trxFailures);
+                var markdown = TestReportEngine.FormatMarkdownReport(summaries, commitSha, format, trxFailures) + timings.Markdown();
 
                 if (!string.IsNullOrWhiteSpace(outFileArg))
                 {
@@ -130,9 +130,21 @@ public sealed class ReportCommandModule : IPalCommandModule
         rootCommand.Subcommands.Add(reportCommand);
     }
 
-    private static void CheckBoundResults(string directory, JsonElement summary, JsonElement verification)
+    private static void ReadBoundResults(string directory, JsonElement summary, JsonElement verification, TrxTimingReport timings)
     {
         var steps = verification.GetProperty("executed").EnumerateArray().ToArray();
+        if (summary.GetProperty("status").GetString() is not ("passed" or "filtered"))
+        {
+            // A failed run can retain malformed TRX. Only replay timings for results parsed during execution.
+            foreach (var step in steps)
+            {
+                if (step.GetProperty("cases").GetArrayLength() > 0 && step.GetProperty("trx").GetString() is { } file &&
+                    BoundTrxPath(directory, file, step) is { } path)
+                    TestReportEngine.ReadTrxSummary(path, null, timings);
+            }
+            return;
+        }
+
         var required = verification.GetProperty("plan").GetProperty("required").EnumerateArray().Select(s => s.GetString());
         var files = summary.GetProperty("trxFiles").EnumerateArray().Select(file => file.GetString()).ToArray();
         var filtered = steps.Where(s => s.GetProperty("status").GetString() == "filtered").Select(s => s.GetProperty("id").GetString()).ToArray();
@@ -154,13 +166,11 @@ public sealed class ReportCommandModule : IPalCommandModule
                 (exit.ValueKind == JsonValueKind.Null ? trx != null : exit.GetInt32() != 0))
                 throw new InvalidOperationException($"Verification check {id} has incomplete or contradictory exit/TRX evidence.");
             if (trx is not { } file) continue;
-            var path = Path.Combine(directory, file);
-            if (file != "trx/" + Path.GetFileName(file) || !file.EndsWith(".trx", StringComparison.Ordinal) ||
-                !File.Exists(path) || VerificationStep.Digest(path) != step.GetProperty("trxSha256").GetString())
-                throw new InvalidOperationException("Verification TRX missing or changed since execution.");
+            var path = BoundTrxPath(directory, file, step)
+                ?? throw new InvalidOperationException("Verification TRX missing or changed since execution.");
 
             var evidence = new VerificationStep(id);
-            var counts = TestReportEngine.ReadTrxSummary(path, evidence);
+            var counts = TestReportEngine.ReadTrxSummary(path, evidence, timings);
             if (counts.Outcome is not ("Completed" or "Passed") || counts.Failed != 0 ||
                 !JsonElement.DeepEquals(step.GetProperty("cases"), JsonSerializer.SerializeToElement(evidence.Cases, JsonSerializerOptions.Web)))
                 throw new InvalidOperationException($"Verification cases for {id} disagree with TRX.");
@@ -172,6 +182,13 @@ public sealed class ReportCommandModule : IPalCommandModule
         if (reported.GetProperty("total").GetInt32() != total || reported.GetProperty("passed").GetInt32() != passed ||
             reported.GetProperty("failed").GetInt32() != 0 || reported.GetProperty("skipped").GetInt32() != total - passed)
             throw new InvalidOperationException("Verification totals disagree with TRX.");
+    }
+
+    private static string? BoundTrxPath(string directory, string file, JsonElement step)
+    {
+        var path = Path.Combine(directory, file);
+        return file == "trx/" + Path.GetFileName(file) && file.EndsWith(".trx", StringComparison.Ordinal) &&
+            File.Exists(path) && VerificationStep.Digest(path) == step.GetProperty("trxSha256").GetString() ? path : null;
     }
 
     internal static async Task<string> TryGetCurrentCommitShaAsync(string repoRoot, CancellationToken cancellationToken)

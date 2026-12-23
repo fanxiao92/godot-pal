@@ -16,6 +16,10 @@
 | **无版权引擎测试** | `make ci-prepare` / `make ci-game`（或 `make game`） | 固定版 Godot headless | 基于 `SyntheticCampaignFixture` 走完 11 必选域离线导入与完整 GdUnit4 游戏测试套件，无需任何真实版权素材 |
 | **本地实机 GPU E2E** | `make e2e` | 本地 GPU + 外部只读双 `.pck` | 真实 98 柔情版资产渲染、YAML 端到端剧情/战斗/存读档闭环、运行时消费探针硬门禁（`consumed-assets.json`）及视觉基线比对 |
 
+### PR 快速预检与耗时
+
+`make ci-preflight` 仅检查单元依赖边界、全仓卫生（含 LFS）和映射完整性。预检失败时现有必需 `dotnet` 明确报错，两个引擎 Job 不启动；通过后仍并行运行全部三项原有检查。`make report` 与 CI 摘要按 TRX 展示用例、类和模块慢测。参见[真实分组基线、阶段计时与故障复核方法](research/ci-timing-baseline.md)。
+
 ### Git LFS 资源检查
 
 `make check-arch` 和 `make ci-dotnet` 共用仓库卫生检查。PNG、SVG 等游戏资源遵循 `.gitattributes` 的 LFS 规则。CI 仅下载 `src/`、`tests/`、`tools/` 下的构建输入，保留 `reference/` 下的指针。原版及派生资源、外部资产包和版权截图仍不得提交。
@@ -46,7 +50,8 @@ make report FROM=.artifacts/selected FORMAT=summary
 | `make affected` | L0 检查单元边界、全仓卫生（含 LFS、断链）及映射。空差异和纯文档止于此。按现有映射，L1 执行选中的 .NET、Prepare 或 Smoke；L2 含其他 Game 类别或整个 Game。涉及引擎先做资源 Lint。等级描述本次范围，不代表已准入减测。 |
 | `make full` / `make affected ARGS=--all` | L3：L0、能力及资产账本零漂移、独立 `GodotPal.sln` 构建、资源 Lint、五个单元项目（含分析器和 Pal.Build）、Extract / Solver 集成、Prepare 和全量无版权 Game。`test all` 仍是 `test full` 别名。 |
 | `make check-arch` | L0、账本、分析器测试（核对 TRX）、解决方案构建；不代替带 `Lint.targets` 和 PAL0007 的专用重建。 |
-| `make ci-dotnet` | L0、账本、五个单元项目带覆盖率、两个纯 .NET 集成项目；其中包括资源 Lint 契约测试，不代替实际 Lint 重建。 |
+| `make ci-preflight` | 独立执行 L0 三项预检并记录计划和实跑证据，不运行账本或测试；不向后续 Job 传递本地通过声明。 |
+| `make ci-dotnet` | 在自己的检出中独立做 L0、账本、五个单元项目带覆盖率、两个纯 .NET 集成项目；其中包括资源 Lint 契约测试，不代替实际 Lint 重建。 |
 | `make ci-prepare` / `make ci-game` | 各自做专用资源 Lint，再分别执行受锁 Prepare / Game；三项 CI 均生成 JUnit 与 Markdown。独立 Job 各自取证，不共享本地结果。 |
 | `make unit` / `make integration` / `make game` | `PROJECT`（前两项）、`CATEGORY`（Game）、`FILTER` 用于最小复现，不能代表全量。`make e2e`、`make ui-qa` 仍是本机独立验收。 |
 

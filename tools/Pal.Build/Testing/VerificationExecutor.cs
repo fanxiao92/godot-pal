@@ -70,6 +70,10 @@ internal static class VerificationExecutor
                     step.FailedPhase = process.Phase;
                     step.ExitCode = process.ExitCode;
                 }
+                else if (ex is UnitBoundaryException boundary)
+                {
+                    step.FailedPhase = $"[boundary:{boundary.Code}]";
+                }
                 step.Error = ex.GetType().Name;
                 ctx.FailureStatusOverride = "failed";
                 throw;

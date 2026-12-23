@@ -104,9 +104,10 @@ public static class TestReportEngine
 
     public static TrxSummary ReadTrxSummary(string trxPath) => ReadTrxSummary(trxPath, null);
 
-    internal static TrxSummary ReadTrxSummary(string trxPath, VerificationStep? evidence)
+    internal static TrxSummary ReadTrxSummary(string trxPath, VerificationStep? evidence, TrxTimingReport? timings = null)
     {
         var (doc, ns) = OpenTrxDocument(trxPath);
+        timings?.Add(doc, ns);
         var counters = doc.SelectSingleNode("//t:ResultSummary/t:Counters", ns) as XmlElement;
         if (counters is null)
         {
@@ -140,7 +141,9 @@ public static class TestReportEngine
         return new TrxSummary(total, passed, failed, skipped, outcome);
     }
 
-    public static IReadOnlyList<TrxFailure> ReadTrxFailures(string trxPath)
+    public static IReadOnlyList<TrxFailure> ReadTrxFailures(string trxPath) => ReadTrxFailures(trxPath, null);
+
+    internal static IReadOnlyList<TrxFailure> ReadTrxFailures(string trxPath, TrxTimingReport? timings)
     {
         if (!File.Exists(trxPath))
         {
@@ -148,6 +151,7 @@ public static class TestReportEngine
         }
 
         var (doc, ns) = OpenTrxDocument(trxPath);
+        timings?.Add(doc, ns);
         var nodes = doc.SelectNodes("//t:Results/t:UnitTestResult", ns);
         if (nodes is null)
         {

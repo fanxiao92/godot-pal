@@ -40,6 +40,7 @@ internal sealed record VerificationPlan(
         string[] checks = command switch
         {
             "test check-arch" => [.. Preflight, "check-ledger", "analyzers-unit", "solution-build"],
+            "ci preflight" => [.. Preflight],
             "ci dotnet" => [.. Preflight, "check-ledger", .. Dotnet],
             "ci prepare" => ["resource-lint", "prepare"],
             "ci game" => ["resource-lint", "game:*"],
@@ -93,7 +94,7 @@ internal sealed record VerificationPlan(
 internal sealed class VerificationRun(string? testedCommit, VerificationPlan plan)
 {
     public static bool IsVerification(string command) => command is
-        "test affected" or "test full" or "test all" or "test check-arch" or "ci dotnet" or "ci prepare" or "ci game";
+        "test affected" or "test full" or "test all" or "test check-arch" or "ci preflight" or "ci dotnet" or "ci prepare" or "ci game";
 
     public static string OutputLabel(string root, string directory)
     {
@@ -109,6 +110,8 @@ internal sealed class VerificationRun(string? testedCommit, VerificationPlan pla
         return Path.Exists(Path.Combine(dir, "run-summary.json")) || Path.Exists(Path.Combine(dir, "raw")) || Path.Exists(Path.Combine(dir, "trx"));
     }
 
+    [JsonIgnore]
+    public TrxTimingReport Timings { get; } = new();
     public Guid RunId { get; } = Guid.NewGuid();
     public string? TestedCommit { get; } = testedCommit;
     public VerificationPlan Plan { get; } = plan;

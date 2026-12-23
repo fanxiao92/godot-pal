@@ -125,6 +125,42 @@ public sealed class TestReportAndConsumedAssetsTests
     }
 
     [Fact]
+    public void Report_RanksTrxCasesClassesAndModulesWithoutPublishingArguments()
+    {
+        using var fixture = new FakeRepoFixture();
+        var dir = fixture.CreateArtifactDir();
+        FakeRepoFixture.WriteFile(Path.Combine(dir, "run-summary.json"), """
+            {"command":"ci game","status":"passed","durationSec":12,"trxFiles":["game.trx"]}
+            """);
+        FakeRepoFixture.WriteFile(Path.Combine(dir, "game.trx"), """
+            <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+              <Times start="2026-01-01T00:00:00Z" finish="2026-01-01T00:00:10Z" />
+              <Results>
+                <UnitTestResult testId="a" testName="Move:0 (private-value)" duration="00:00:01.250" outcome="Passed" />
+                <UnitTestResult testId="b" duration="00:00:03.500" outcome="Passed" />
+                <UnitTestResult testId="c" duration="00:00:02" outcome="Passed" />
+                <UnitTestResult testName="private-value" duration="00:00:00.500" outcome="Passed" />
+              </Results>
+              <TestDefinitions>
+                <UnitTest id="a"><TestMethod className="Pal.Game.Tests.Mobile.HudTests.Move" name="Move:0 (private-value)" /></UnitTest>
+                <UnitTest id="b"><TestMethod className="Pal.Game.Tests.Mobile.HudTests.Move" name="Move:1 (private-value)" /></UnitTest>
+                <UnitTest id="c"><TestMethod className="Pal.Game.Tests.Mobile.PanelTests" name="Open" /></UnitTest>
+              </TestDefinitions>
+            </TestRun>
+            """);
+        var result = PalCliProcessRunner.RunCli(["report", "--repo-root", fixture.RepoDir, "--from", dir]);
+        Assert.Equal(0, result.ExitCode);
+        var md = result.StdOut;
+        Assert.Contains("TRX 会话累计 `10s`，用例累计 `7.25s`", md, StringComparison.Ordinal);
+        Assert.Contains("| 用例 | `Pal.Game.Tests.Mobile.HudTests.Move:1` | 3.5 |", md, StringComparison.Ordinal);
+        Assert.True(md.IndexOf("Move:1", StringComparison.Ordinal) < md.IndexOf("Move:0", StringComparison.Ordinal));
+        Assert.Contains("| 类 | `Pal.Game.Tests.Mobile.HudTests` | 4.75 |", md, StringComparison.Ordinal);
+        Assert.Contains("| 模块 | `Mobile` | 6.75 |", md, StringComparison.Ordinal);
+        Assert.Contains("| 模块 | `未归属` | 0.5 |", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("private-value", md, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Report_WithoutFrom_ExitsOneAndEmitsSummaryJson()
     {
         using var fixture = new FakeRepoFixture();
