@@ -6,23 +6,14 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Mobile;
 
-/// <summary>Contextual lightweight pixel-art button strip rendered on Android (<c>320×200</c> logical canvas)
-/// during dialogue, cutscenes, title load slots, system menu, confirm dialog, and shop (#665).
-/// Never renders an exploration joystick or persistent simulator OK/Cancel buttons, and strictly
-/// reserves top-right <c>x=303..318, y=2..17</c> for the persistent settings gear button (#668).</summary>
+/// <summary>Contextual lightweight pixel-art pagination &amp; shop-tab strip rendered on Android (<c>320×200</c>
+/// logical canvas) during system menu lists and shop lists (#665; top-right Back/Skip buttons migrated to
+/// outer pure-graphic HD icons in <see cref="Pal.Game.UI.PalMobileOuterHud"/> in #709).</summary>
 public sealed partial class MobileDirectTouchOverlay : Node2D
 {
     public const byte NormalTextPaletteIndex = 0x4F;
     public const byte ActiveTextPaletteIndex = 0x2C;
     public const byte MutedTextPaletteIndex = 0x1A;
-
-    /// <summary>Standard top-right action button ("跳过"/"返回") placed immediately left of the
-    /// reserved <c>x=303..318, y=2..17</c> settings gear slot.</summary>
-    public static readonly Rect2I DefaultTopActionRect = new(268, 2, 32, 16);
-
-    /// <summary>Alternate top-left back button used on Title LoadSlotSelect so Slot 1
-    /// (<c>x=195..311, y=7..41</c>) stays unobstructed.</summary>
-    public static readonly Rect2I LoadSlotBackRect = new(8, 7, 36, 16);
 
     /// <summary>Bottom-right pagination buttons for 256-slot bag, magic grid, and long shop lists.</summary>
     public static readonly Rect2I DefaultPagePrevRect = new(240, 178, 36, 18);
@@ -37,14 +28,10 @@ public sealed partial class MobileDirectTouchOverlay : Node2D
     private readonly PalUiLutContext lutContext;
     private readonly PalIndexedTextBuffer textBuffer;
     private readonly TextureRect textRect;
-    private readonly List<ButtonVisual> activeButtons = new(5);
+    private readonly List<ButtonVisual> activeButtons = new(4);
 
     private PalDialogueFont? boundFont;
     private float hudAlpha = 0.8f;
-
-    public bool HasTopActionButton { get; private set; }
-    public Rect2I TopActionButtonRect { get; private set; }
-    public string TopActionButtonLabel { get; private set; } = string.Empty;
 
     public bool ArePageButtonsVisible { get; private set; }
     public Rect2I PagePrevButtonRect => DefaultPagePrevRect;
@@ -93,9 +80,6 @@ public sealed partial class MobileDirectTouchOverlay : Node2D
     }
 
     public void Present(
-        bool showTopAction,
-        string topActionLabel,
-        Rect2I? topActionRect = null,
         bool showPageButtons = false,
         string pagePrevLabel = "PG-",
         string pageNextLabel = "PG+",
@@ -105,10 +89,6 @@ public sealed partial class MobileDirectTouchOverlay : Node2D
         string shopBuyLabel = "BUY",
         string shopSellLabel = "SELL")
     {
-        HasTopActionButton = showTopAction;
-        TopActionButtonRect = showTopAction ? (topActionRect ?? DefaultTopActionRect) : default;
-        TopActionButtonLabel = showTopAction ? topActionLabel : string.Empty;
-
         ArePageButtonsVisible = showPageButtons;
         AreShopTabsVisible = showShopTabs;
         IsShopBuyTabActive = shopBuyActive;
@@ -116,9 +96,6 @@ public sealed partial class MobileDirectTouchOverlay : Node2D
 
         activeButtons.Clear();
         textBuffer.Clear();
-
-        if (showTopAction)
-            AddButton(TopActionButtonRect, topActionLabel, highlighted: false, enabled: true);
 
         if (showPageButtons)
         {
@@ -142,9 +119,6 @@ public sealed partial class MobileDirectTouchOverlay : Node2D
     {
         if (!Visible && activeButtons.Count == 0)
             return;
-        HasTopActionButton = false;
-        TopActionButtonRect = default;
-        TopActionButtonLabel = string.Empty;
         ArePageButtonsVisible = false;
         AreShopTabsVisible = false;
         activeButtons.Clear();
@@ -153,9 +127,6 @@ public sealed partial class MobileDirectTouchOverlay : Node2D
         Visible = false;
         QueueRedraw();
     }
-
-    public bool HitTestTopAction(Vector2 point) =>
-        HasTopActionButton && TopActionButtonRect.HasPoint(new Vector2I((int)point.X, (int)point.Y));
 
     public bool HitTestPagePrev(Vector2 point) =>
         ArePageButtonsVisible && DefaultPagePrevRect.HasPoint(new Vector2I((int)point.X, (int)point.Y));

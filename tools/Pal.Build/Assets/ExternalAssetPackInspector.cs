@@ -213,7 +213,7 @@ public static partial class ExternalAssetPackInspector
         return
         [
             new T3SubdomainSpec("dialogue", "Dialogue", "Dialogue/Dialogue/Font.tres",
-                ComputeHash("dialogue", ["m_chs.slf", "m_eng.slf", "rgm.mkf", "data.mkf"], "extract-dialogue-all-portraits")),
+                ComputeHash("dialogue", ["m_chs.slf", "m_eng.slf", "rgm.mkf", "data.mkf"], "extract-dialogue-all-portraits-mobile-ui-v2")),
             new T3SubdomainSpec("world", "World", "World/WorldManifest.tres",
                 ComputeHash("world", ["sss.mkf", "data.mkf", "map.mkf", "gop.mkf", "mgo.mkf", "pat.mkf"], "scenes=all;palette=0;lighting=day;no-preview")),
             new T3SubdomainSpec("audio", "Audio", "Audio/PalAudioManifest.tres",

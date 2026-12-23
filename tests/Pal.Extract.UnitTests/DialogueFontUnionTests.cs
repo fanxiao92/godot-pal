@@ -87,7 +87,10 @@ public sealed class DialogueFontUnionTests
         Assert.All(DesktopExtensionUiStrings.Manifest, entry =>
         {
             Assert.False(string.IsNullOrWhiteSpace(entry.Key));
-            Assert.StartsWith("desktop-", entry.Scope, StringComparison.Ordinal);
+            Assert.True(
+                entry.Scope.StartsWith("desktop-", StringComparison.Ordinal) ||
+                entry.Scope.StartsWith("mobile-", StringComparison.Ordinal),
+                $"Unexpected UI extension scope '{entry.Scope}'.");
             Assert.False(string.IsNullOrWhiteSpace(entry.ZhHans));
             Assert.False(string.IsNullOrWhiteSpace(entry.En));
         });
@@ -98,7 +101,10 @@ public sealed class DialogueFontUnionTests
         string[] requiredZh =
         [
             zh.MusicLabel, zh.SoundLabel, zh.MasterVolumeLabel, zh.BgmVolumeLabel, zh.SfxVolumeLabel,
-            zh.OnLabel, zh.OffLabel, zh.ReturnToTitleLabel, zh.QuitGameLabel
+            zh.OnLabel, zh.OffLabel, zh.ReturnToTitleLabel, zh.QuitGameLabel,
+            "设置", "虚拟触控", "按键透明度", "触觉反馈", "画面缩放", "声音开关", "主音量",
+            "自动", "隐藏", "等比铺满", "整数像素", "音乐:开", "音乐:关", "音效:开", "音效:关",
+            "是否退出游戏？", "无可选项", "阵亡", "防毒疯定眠封", "上页", "下页", "买", "卖"
         ];
         foreach (string label in requiredZh)
         {

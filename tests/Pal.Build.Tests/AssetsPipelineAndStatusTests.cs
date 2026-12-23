@@ -474,7 +474,7 @@ public sealed class AssetsPipelineAndStatusTests
         [
             "name=dialogue",
             "root=res://Assets",
-            "params=extract-dialogue-all-portraits",
+            "params=extract-dialogue-all-portraits-mobile-ui-v2",
             "data.mkf|10|aaa",
             "m_chs.slf|10|bbb",
             "m_eng.slf|10|ccc",

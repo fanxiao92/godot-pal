@@ -171,7 +171,7 @@ public partial class Main
             worldTitleMenu = CreateWorldTitleMenuController(worldCutscenePlayer, compositor, world.Audio, saveStorage);
             worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
-            AddChild(worldTitleMenuOverlay);
+            AddGameCanvasChild(worldTitleMenuOverlay);
             worldTitleMenu.StartIntroSequence(worldRandom!.CurrentState);
             SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());

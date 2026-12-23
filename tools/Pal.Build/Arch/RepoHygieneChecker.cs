@@ -53,7 +53,7 @@ public static class RepoHygieneChecker
     private static readonly Regex EnsureMountedRegex = new(@"GameProjectMount\.EnsureMounted\s*\(", RegexOptions.Compiled);
     private static readonly Regex TestSuiteAttrRegex = new(@"\[TestSuite\b", RegexOptions.Compiled);
     private static readonly Regex TestCategoryAttrRegex = new(@"\[TestCategory\s*\(", RegexOptions.Compiled);
-    private static readonly Regex DrivePathRegex = new(@"[A-Za-z]:[/\\]", RegexOptions.Compiled);
+    private static readonly Regex DrivePathRegex = new(@"(?<![A-Za-z0-9_])[A-Za-z]:[/\\]", RegexOptions.Compiled);
     private static readonly Regex TreatNoTestsAsErrorRegex = new(@"<TreatNoTestsAsError>\s*true\s*</TreatNoTestsAsError>", RegexOptions.Compiled);
     private static readonly Regex FailSkipsRegex = new(@"<FailSkips>\s*true\s*</FailSkips>", RegexOptions.Compiled);
 

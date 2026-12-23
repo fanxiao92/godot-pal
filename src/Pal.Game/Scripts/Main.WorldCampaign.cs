@@ -354,7 +354,7 @@ public partial class Main
             {
                 shopView = new PalShopView(worldUiLutContext!) { ZIndex = 150 };
                 shopView.BindResources(worldUiSpriteSheet);
-                AddChild(shopView);
+                AddGameCanvasChild(shopView);
                 PresentWorldShop();
             }
             MainLog.WorldShopOpened(logger, pending.IsBuy ? "buy" : "sell", pending.IsBuy ? pending.StoreId.ToString(CultureInfo.InvariantCulture) : "bag", isAuto);
@@ -992,7 +992,7 @@ public partial class Main
             }
 
             case StoryBattlePresentation.Settlement:
-                bool settlementTap = IsMobilePlatform && ConsumePendingDirectTouchTap() is not null;
+                bool settlementTap = IsMobilePlatform && ConsumePendingDirectTouchOrSkip();
                 bool advanceSettlement = confirm || settlementTap;
                 bool bossRewards = worldBattleRequest.IsBoss && worldBattleSettlementPages![worldBattleSettlementStage] is StoryBattleSettlementPage.Rewards;
                 if (advanceSettlement || unchecked(now - worldBattleSettlementShownAt) >= (bossRewards ? 5500u : 3000u))
@@ -1097,13 +1097,13 @@ public partial class Main
         ClearHeldExplorationDirections();
         Display?.SetProcess(false);
         if (worldCompositor is not null) worldCompositor.Visible = true;
-        AddChild(view);
+        AddGameCanvasChild(view);
         if (IsMobilePlatform && view.Compositor is not null)
         {
             FreeMobileBattleHud();
             mobileBattleHud = new PalMobileBattleHud(view.Compositor.Palette);
             mobileBattleHud.ActionRequested += HandleMobileBattleHudAction;
-            AddChild(mobileBattleHud);
+            AddGameCanvasChild(mobileBattleHud);
         }
         bool hideClassic = IsMobilePlatform && mobileBattleHud is not null && MobileSettings.TouchHudVisibility != Core.Settings.TouchHudVisibility.Hidden;
         view.Present(pending.Session.Current, WorldBattleMode.Value, view.EnemyIdle, highlightedEnemySlot: worldBattleTargetSlot,

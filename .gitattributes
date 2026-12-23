@@ -46,3 +46,6 @@ tests/Pal.Game.Tests/Tests/Fixtures/** -filter -diff -merge -text
 
 # Project launcher icon must stay plain text (not LFS) so CI (lfs:false) can load it for Android export.
 src/Pal.Game/icon.svg -filter -diff -merge text eol=lf
+
+# Android export also reads the original launcher PNGs from a checkout with lfs:false.
+src/Pal.Game/Icons/Android/*.png -filter -diff -merge -text

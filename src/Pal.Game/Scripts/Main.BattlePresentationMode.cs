@@ -84,7 +84,7 @@ public partial class Main
             selected.BattleEffectSprites, selected.ItemBitmaps, events, selected.BattleUiSprites);
         worldCompositor = new PalOffscreenCompositor();
         worldCompositor.Palette.SetPalette(palette);
-        AddChild(worldCompositor);
+        AddGameCanvasChild(worldCompositor);
         worldUiLutContext = new PalUiLutContext(worldCompositor.Palette);
         var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, worldUiLutContext, out var display);
         Display = display;
@@ -92,11 +92,11 @@ public partial class Main
         if (display is not null)
         {
             display.BindResources(worldUiSpriteSheet, worldCompositor.Palette);
-            AddChild(display);
+            AddGameCanvasChild(display);
         }
         worldConfirmDialogView = new PalConfirmDialogView(worldUiLutContext);
         worldConfirmDialogView.BindResources(worldUiSpriteSheet);
-        AddChild(worldConfirmDialogView);
+        AddGameCanvasChild(worldConfirmDialogView);
         BattleSetup setup;
         BattleDataRepository data;
         if (presentationNativeMetadata is not null)
