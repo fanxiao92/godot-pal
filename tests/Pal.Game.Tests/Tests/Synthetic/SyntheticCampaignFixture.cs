@@ -557,7 +557,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 SourceArchive = "sounds.mkf",
                 SourceSha256 = spec.SourceIdentity,
                 WavSha256 = spec.SourceIdentity,
-                Format = "wav",
+                Format = "qoa",
             });
             audioManifest.SfxStreamUris[sfxId] = uri;
         }

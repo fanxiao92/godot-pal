@@ -272,18 +272,19 @@ public class SoakLifecycleTests
             manifest.BgmStreamUris[id] = uri;
         }
 
+        byte[] sfxQoa = QoaCodec.EncodeMono16Pcm(pcm, sampleRate);
         for (int id = 1; id <= sfxCount; id++)
         {
             string uri = $"{rootUri}/Audio/Sfx/sfx_{id:D4}.res";
             var stream = new AudioStreamWav
             {
-                Format = AudioStreamWav.FormatEnum.Format16Bits,
+                Format = AudioStreamWav.FormatEnum.Qoa,
                 Stereo = false,
                 MixRate = sampleRate,
                 LoopMode = AudioStreamWav.LoopModeEnum.Disabled,
                 LoopBegin = 0,
                 LoopEnd = 0,
-                Data = pcm,
+                Data = sfxQoa,
             };
             Error err = ResourceSaver.Save(stream, uri);
             if (err != Error.Ok) throw new IOException($"Failed to save synthetic SFX {uri}: {err}");
@@ -297,6 +298,7 @@ public class SoakLifecycleTests
                 LoopEnabled = false,
                 LoopBeginSample = 0,
                 LoopEndSample = 0,
+                Format = "qoa",
             });
             manifest.SfxStreamUris[id] = uri;
         }

@@ -168,11 +168,22 @@ public sealed class NativeAudioManifest
         Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native {kind} AudioStreamWav resource");
         var stream = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as AudioStreamWav;
         Require(stream is not null, $"{record.StreamUri}: expected AudioStreamWav");
-        Require(stream.Format == AudioStreamWav.FormatEnum.Format16Bits, $"{record.StreamUri}: AudioStreamWav must be 16-bit PCM");
         Require(!stream.Stereo, $"{record.StreamUri}: AudioStreamWav must be mono");
         Require(stream.MixRate == record.SampleRate, $"{record.StreamUri}: MixRate mismatch ({stream.MixRate} != {record.SampleRate})");
-        Require(stream.Data is not null && stream.Data.Length == record.SampleCount * 2,
-            $"{record.StreamUri}: PCM payload byte length mismatch ({stream.Data?.Length ?? 0} != {record.SampleCount * 2})");
+
+        if (string.Equals(record.Format, "qoa", StringComparison.Ordinal))
+        {
+            Require(stream.Format == AudioStreamWav.FormatEnum.Qoa, $"{record.StreamUri}: AudioStreamWav must use QOA format");
+            Require(stream.Data is { Length: > 0 }, $"{record.StreamUri}: QOA payload must be non-empty");
+            QoaCodec.ValidateMonoContainer(stream.Data, record.SampleRate, record.SampleCount);
+        }
+        else
+        {
+            Require(stream.Format == AudioStreamWav.FormatEnum.Format16Bits, $"{record.StreamUri}: AudioStreamWav must be 16-bit PCM");
+            Require(stream.Data is not null && stream.Data.Length == record.SampleCount * 2,
+                $"{record.StreamUri}: PCM payload byte length mismatch ({stream.Data?.Length ?? 0} != {record.SampleCount * 2})");
+        }
+
         if (record.LoopEnabled)
         {
             Require(stream.LoopMode == AudioStreamWav.LoopModeEnum.Forward, $"{record.StreamUri}: expected Forward loop mode");

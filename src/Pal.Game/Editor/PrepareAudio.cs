@@ -142,13 +142,18 @@ public partial class PrepareAudio : Node
             if (package.SfxEntries.Count > 0)
                 CreateOwnedDirectory(sfxDir, createdDirectories);
 
+            var expectedSfxQoa = new Dictionary<int, byte[]>(package.SfxEntries.Count);
             foreach (var entry in package.SfxEntries)
             {
                 string fileName = $"sfx_{entry.Id:D4}.res";
                 string streamUri = $"{outputUri}/Sfx/{fileName}";
                 string diskPath = Path.Combine(sfxDir, fileName);
 
-                var stream = BuildAudioStreamWav(entry);
+                Require(entry.SampleCount > 0, $"SFX {entry.Id}: QOA requires at least one sample");
+                byte[] qoaBytes = QoaCodec.EncodeMono16Pcm(entry.PayloadBytes, entry.SampleRate);
+                expectedSfxQoa[entry.Id] = qoaBytes;
+
+                var stream = BuildQoaAudioStreamWav(entry, qoaBytes);
                 Require(ResourceSaver.Save(stream, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
                     "could not save native SFX AudioStreamWav: " + streamUri);
                 publishedFiles.Add(diskPath);
@@ -165,7 +170,7 @@ public partial class PrepareAudio : Node
                     SourceArchive = entry.SourceArchive,
                     SourceSha256 = entry.SourceSha256,
                     WavSha256 = entry.PayloadSha256,
-                    Format = "wav",
+                    Format = "qoa",
                 });
                 manifest.SfxStreamUris[entry.Id] = streamUri;
             }
@@ -199,8 +204,10 @@ public partial class PrepareAudio : Node
             foreach (var entry in package.SfxEntries)
             {
                 var loaded = verified.LoadSfxStream(entry.Id);
-                Require(loaded is not null && loaded.Data.SequenceEqual(entry.PayloadBytes),
-                    $"SFX {entry.Id} PCM readback mismatch");
+                Require(loaded is not null
+                    && loaded.Format == AudioStreamWav.FormatEnum.Qoa
+                    && loaded.Data.SequenceEqual(expectedSfxQoa[entry.Id]),
+                    $"SFX {entry.Id} QOA readback mismatch");
             }
 
             RequireInputUnchanged(input, inputState);
@@ -238,6 +245,17 @@ public partial class PrepareAudio : Node
         Stereo = false,
         MixRate = entry.SampleRate,
         Data = entry.PayloadBytes,
+        LoopMode = entry.LoopForward ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled,
+        LoopBegin = entry.LoopForward ? entry.LoopBeginSample : 0,
+        LoopEnd = entry.LoopForward ? entry.LoopEndSample : 0,
+    };
+
+    private static AudioStreamWav BuildQoaAudioStreamWav(AudioTrackInput entry, byte[] qoaBytes) => new()
+    {
+        Format = AudioStreamWav.FormatEnum.Qoa,
+        Stereo = false,
+        MixRate = entry.SampleRate,
+        Data = qoaBytes,
         LoopMode = entry.LoopForward ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled,
         LoopBegin = entry.LoopForward ? entry.LoopBeginSample : 0,
         LoopEnd = entry.LoopForward ? entry.LoopEndSample : 0,

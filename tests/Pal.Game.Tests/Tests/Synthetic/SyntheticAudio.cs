@@ -7,8 +7,8 @@ using Pal.Game.Resources;
 namespace Pal.Game.Tests.Synthetic;
 
 /// <summary>Pure C# copyright-free audio resource generator producing valid minimal RIX tracks
-/// (<see cref="PalRixTrack"/> passing <see cref="RixSequencer.Validate"/>) and 16-bit mono PCM
-/// SFX streams (<see cref="AudioStreamWav"/>).</summary>
+/// (<see cref="PalRixTrack"/> passing <see cref="RixSequencer.Validate"/>) and mono QOA
+/// SFX streams (<see cref="AudioStreamWav"/> with <see cref="AudioStreamWav.FormatEnum.Qoa"/>).</summary>
 public static class SyntheticAudio
 {
     public const int DefaultRixSampleRate = 49716;
@@ -56,21 +56,19 @@ public static class SyntheticAudio
         int sampleRate = DefaultSfxSampleRate,
         int sampleCount = DefaultSfxSampleCount)
     {
-        var pcm = new byte[sampleCount * 2];
+        var samples = new short[sampleCount];
         for (int i = 0; i < sampleCount; i++)
-        {
-            short sample = (short)(Math.Sin(i * 0.25) * 1024);
-            BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i * 2, 2), sample);
-        }
+            samples[i] = (short)(Math.Sin(i * 0.25) * 1024);
+
         return new AudioStreamWav
         {
-            Format = AudioStreamWav.FormatEnum.Format16Bits,
+            Format = AudioStreamWav.FormatEnum.Qoa,
             Stereo = false,
             MixRate = sampleRate,
             LoopMode = AudioStreamWav.LoopModeEnum.Disabled,
             LoopBegin = 0,
             LoopEnd = 0,
-            Data = pcm,
+            Data = QoaCodec.EncodeMono16(samples, sampleRate),
         };
     }
 }

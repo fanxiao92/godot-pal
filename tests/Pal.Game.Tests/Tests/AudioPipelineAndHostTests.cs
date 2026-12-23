@@ -153,17 +153,130 @@ public class AudioPipelineAndHostTests
 
         AudioStreamWav sfx78 = manifest.LoadSfxStream(78)!;
         AssertThat(sfx78).IsNotNull();
-        AssertThat(sfx78.Format).IsEqual(AudioStreamWav.FormatEnum.Format16Bits);
+        AssertThat(sfx78.Format).IsEqual(AudioStreamWav.FormatEnum.Qoa);
         AssertThat(sfx78.Stereo).IsFalse();
         AssertThat(sfx78.MixRate).IsEqual(11025);
         AssertThat(sfx78.LoopMode).IsEqual(AudioStreamWav.LoopModeEnum.Disabled);
         AssertThat(sfx78.LoopBegin).IsEqual(0);
         AssertThat(sfx78.LoopEnd).IsEqual(0);
-        AssertThat(sfx78.Data.SequenceEqual(audio.ExpectedSfxPcm[78])).IsTrue();
+        AssertThat(manifest.SfxTracksById[78].Format).IsEqual("qoa");
+        AssertThat(sfx78.Data.SequenceEqual(QoaCodec.EncodeMono16Pcm(audio.ExpectedSfxPcm[78], 11025))).IsTrue();
+        AssertThat(sfx78.GetLength()).IsGreater(0.0);
 
         // Fail-closed on missing manifest URI
         AssertThrown(() => NativeAudioManifest.Load(audio.OutputUri + "/MissingManifest.tres"))
             .IsInstanceOf<InvalidDataException>();
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task PrepareAudio_and_PalAudioHost_preserve_qoa_sfx_loop_points_play_natively_and_reject_corrupt_qoa()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "pal-qoa-sfx-test-" + Guid.NewGuid().ToString("N"));
+        string input = Path.Combine(root, "in");
+        string outputRel = "PrepareTests/QoaSfx-" + Guid.NewGuid().ToString("N");
+        string outputFull = Path.Combine(ProjectSettings.GlobalizePath("res://Assets"), outputRel);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(input, "sfx"));
+
+            const int sampleRate = 22050;
+            const int sampleCount = 4410;
+            const int loopBegin = 512;
+            const int loopEnd = 4096;
+            byte[] sfxWav = EncodeMono16Wav(sampleRate, sampleCount, 660.0);
+            File.WriteAllBytes(Path.Combine(input, "sfx", "sfx_0045.wav"), sfxWav);
+            string sfxSha = Convert.ToHexStringLower(SHA256.HashData(sfxWav));
+
+            File.WriteAllText(Path.Combine(input, "audio-manifest.json"), JsonSerializer.Serialize(new
+            {
+                formatVersion = 2,
+                command = "export-audio",
+                sources = new
+                {
+                    soundsMkf = new { archive = "sounds.mkf", byteLength = 2048, sha256 = new string('b', 64), chunkCount = 100 }
+                },
+                bgm = Array.Empty<object>(),
+                emptyBgmIds = Array.Empty<int>(),
+                sfx = new object[]
+                {
+                    new
+                    {
+                        id = 45,
+                        wavPath = "sfx/sfx_0045.wav",
+                        format = "pcm_s16le",
+                        sampleRate,
+                        channels = 1,
+                        bitsPerSample = 16,
+                        sampleCount,
+                        loop = new { mode = "forward", beginSample = loopBegin, endSample = loopEnd },
+                        sourceArchive = "sounds.mkf",
+                        sourceSha256 = new string('c', 64),
+                        wavSha256 = sfxSha
+                    }
+                },
+                emptySfxIds = Array.Empty<int>()
+            }));
+
+            PrepareAudioResult prep = PrepareAudio.Prepare(input, outputFull);
+            var manifest = NativeAudioManifest.Load(prep.ManifestUri);
+            AudioStreamWav sfx = manifest.LoadSfxStream(45)!;
+            AssertThat(sfx.Format).IsEqual(AudioStreamWav.FormatEnum.Qoa);
+            AssertThat(sfx.Stereo).IsFalse();
+            AssertThat(sfx.MixRate).IsEqual(sampleRate);
+            AssertThat(sfx.LoopMode).IsEqual(AudioStreamWav.LoopModeEnum.Forward);
+            AssertThat(sfx.LoopBegin).IsEqual(loopBegin);
+            AssertThat(sfx.LoopEnd).IsEqual(loopEnd);
+            AssertThat(sfx.Data.Length).IsEqual(QoaCodec.ComputeMonoEncodedByteLength(sampleCount));
+            AssertThat(Math.Abs(sfx.GetLength() - (sampleCount / (double)sampleRate))).IsLess(0.01);
+
+            // Play QOA SFX natively through PalAudioHost under --audio-driver Dummy
+            var state = new AudioStateMachine();
+            var host = new PalAudioHost(sfxPoolSize: 2);
+            using var runner = ISceneRunner.Load(host, autoFree: true);
+            await runner.AwaitIdleFrame();
+
+            host.Bind(state, manifest);
+            AudioServer.Lock();
+            try
+            {
+                state.PlaySound(45, AudioSoundSource.Script, "QoaNative");
+                host.Sync(0.0);
+
+                PalAudioHostSnapshot snap = host.GetSnapshot();
+                AssertThat(snap.TotalSfxDispatched).IsEqual(1L);
+                AssertThat(snap.ActiveSfxVoiceCount).IsEqual(1);
+                AssertThat(snap.RecentSfxEvents[0].StreamLoaded).IsTrue();
+                AssertThat(host.SfxPlayers[0].Playing).IsTrue();
+                AssertThat(host.SfxPlayers[0].GetStreamPlayback()).IsNotNull();
+            }
+            finally
+            {
+                AudioServer.Unlock();
+            }
+
+            // Corrupt the QOA payload on disk and verify NativeAudioManifest fails closed
+            string sfxUri = manifest.SfxTracksById[45].StreamUri;
+            byte[] badData = [.. sfx.Data];
+            badData[0] = (byte)'X';
+            var corrupted = new AudioStreamWav
+            {
+                Format = AudioStreamWav.FormatEnum.Qoa,
+                Stereo = false,
+                MixRate = sampleRate,
+                LoopMode = AudioStreamWav.LoopModeEnum.Forward,
+                LoopBegin = loopBegin,
+                LoopEnd = loopEnd,
+                Data = badData,
+            };
+            AssertThat(ResourceSaver.Save(corrupted, sfxUri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
+            manifest.ClearTransientCache();
+            AssertThrown(() => manifest.LoadSfxStream(45)).IsInstanceOf<InvalidDataException>();
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(outputFull)) Directory.Delete(outputFull, true);
+        }
     }
 
     [TestCase(Timeout = 15000)]
@@ -241,6 +354,11 @@ public class AudioPipelineAndHostTests
             PalRixTrack? rixTrack = manifest.LoadBgmRixTrack(5);
             AssertThat(rixTrack).IsNotNull();
             AssertThat(rixTrack!.RixBytes.SequenceEqual(rixBytes)).IsTrue();
+
+            AudioStreamWav? sfxStream = manifest.LoadSfxStream(45);
+            AssertThat(sfxStream).IsNotNull();
+            AssertThat(sfxStream!.Format).IsEqual(AudioStreamWav.FormatEnum.Qoa);
+            AssertThat(sfxStream.MixRate).IsEqual(22050);
 
             var state = new AudioStateMachine();
             var host = new PalAudioHost(sfxPoolSize: 2);
@@ -926,8 +1044,9 @@ public class AudioPipelineAndHostTests
         AssertThat(sound.SoundId).IsEqual(45);
         AssertThat(sound.StreamUri).IsEqual(world.AssetRootUri + "/Audio/Sfx/sfx_0045.res");
         var stream = (AudioStreamWav)audio.SfxPlayers[sound.PoolSlot].Stream;
+        AssertThat(stream.Format).IsEqual(AudioStreamWav.FormatEnum.Qoa);
         AssertThat(stream.Stereo).IsFalse();
-        AssertThat(stream.Data.AsSpan().SequenceEqual(wav.AsSpan(44))).IsTrue();
+        AssertThat(stream.Data.AsSpan().SequenceEqual(QoaCodec.EncodeMono16Pcm(wav.AsSpan(44), stream.MixRate))).IsTrue();
     }
 
     private sealed class ExportAudioStagingScope : IDisposable

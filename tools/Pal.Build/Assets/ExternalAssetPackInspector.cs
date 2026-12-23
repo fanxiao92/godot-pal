@@ -217,7 +217,7 @@ public static partial class ExternalAssetPackInspector
             new T3SubdomainSpec("world", "World", "World/WorldManifest.tres",
                 ComputeHash("world", ["sss.mkf", "data.mkf", "map.mkf", "gop.mkf", "mgo.mkf", "pat.mkf"], "scenes=all;palette=0;lighting=day;no-preview")),
             new T3SubdomainSpec("audio", "Audio", "Audio/PalAudioManifest.tres",
-                ComputeHash("audio", ["mus.mkf", "sounds.mkf"], "bgm=all;sfx=all;fmt=2")),
+                ComputeHash("audio", ["mus.mkf", "sounds.mkf"], "bgm=all;sfx=qoa;fmt=2")),
             new T3SubdomainSpec("cutscenes", "Cutscenes", "Cutscenes/PalCutsceneManifest.tres",
                 ComputeHash("cutscenes", ["rng.mkf", "fbp.mkf", "mgo.mkf"], "rng=all;fbp=all;mgo=default")),
             new T3SubdomainSpec("cutscene-videos", "CutsceneVideos", string.Empty,
