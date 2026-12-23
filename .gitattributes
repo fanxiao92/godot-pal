@@ -39,9 +39,3 @@
 *.anim filter=lfs diff=lfs merge=lfs -text
 *.mesh filter=lfs diff=lfs merge=lfs -text
 *.lmbake filter=lfs diff=lfs merge=lfs -text
-
-# Keep synthetic fixtures usable in offline checkouts without LFS (#76).
-tests/Pal.Game.Tests/Tests/Fixtures/** -filter -diff -merge -text
-
-# Keep the project's SVG launcher icon as plain text (#685).
-src/Pal.Game/icon.svg -filter -diff -merge text eol=lf

@@ -14,7 +14,7 @@
 | --- | --- |
 | 语言与运行时 | C# / `.NET 10`（SDK 版本以 `global.json` 为准） |
 | 游戏引擎 | Godot `.NET 4.7.2-stable`（标准非自包含版，禁用 `_sc_`/`._sc_` 便携模式） |
-| 构建资源 | Android 启动图标等二进制文件由 Git LFS 管理。若克隆时跳过了 LFS 下载，运行 `git lfs pull --include="src/**,tests/**,tools/**"` 即可按 CI 的范围补齐文件。 |
+| 构建资源 | 安装 Git LFS。项目 SVG 图标、Android PNG 图标等资源按 `.gitattributes` 跟踪。若克隆时跳过了 LFS 下载，运行 `git lfs pull --include="src/**,tests/**,tools/**"` 补齐构建文件。 |
 | 统一任务入口 | 仓库根目录 `Makefile`（底层委托跨平台 CLI `tools/Pal.Build`） |
 | 原版数据前置 | 本地正版 98 柔情版（WIN95）原始 MKF 归档目录（通过环境变量 `PAL_RAW_DATA_DIR` 指定） |
 | 可选过场转码 | 若原版数据包含过场 `AVI`（`1..6.avi`），打包时需本机可用 `ffmpeg` |
