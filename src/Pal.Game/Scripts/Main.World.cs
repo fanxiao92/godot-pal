@@ -1382,7 +1382,8 @@ public partial class Main
         if (worldManifest is null || worldActiveScene is null || dynamicSession is null || mapScene is null) return;
         // Redraw and fade can submit a plan before the normal end-of-update sync.
         SyncWorldPlayerSprites(dynamicSession.World);
-        var plan = BuildWorldRenderPlan(worldManifest, worldActiveScene, dynamicSession);
+        var plan = BuildWorldRenderPlan(worldManifest, worldActiveScene, dynamicSession,
+            dynamicSession.MovementMode == ExplorationMovementMode.Smooth ? WorldRenderPlan : null);
         WorldRenderPlan = plan;
         if (worldCompositor is not null)
         {
@@ -1397,16 +1398,20 @@ public partial class Main
     }
 
     private static StaticScenePlan BuildWorldRenderPlan(
-        NativeWorldManifest manifest, ActiveSceneScope scope, DynamicEventSession session)
+        NativeWorldManifest manifest, ActiveSceneScope scope, DynamicEventSession session,
+        StaticScenePlan? previousPlan = null)
     {
-        var rules = scope.Rules.WithObjects(session.World.Objects.Select(DynamicEventSession.ObjectView));
+        // During a free step the world already publishes an immutable object snapshot after each tick.
+        // Recheck visibility and cover against the sampled camera, not the committed grid position.
+        var rules = session.IsStepping && session.World.ActiveRules is { } active ? active
+            : scope.Rules.WithObjects(session.World.Objects.Select(DynamicEventSession.ObjectView));
         var leader = session.SampleLeader(unchecked((uint)Time.GetTicksMsec()));
-        return BuildWorldRenderPlanFor(manifest, rules, session.World, leader, session.IsStepping);
+        return BuildWorldRenderPlanFor(manifest, rules, session.World, leader, session.IsStepping, previousPlan);
     }
 
     private static StaticScenePlan BuildWorldRenderPlanFor(
         NativeWorldManifest manifest, StaticSceneRules rules, DynamicEventWorld world, StaticLeader leader,
-        bool stepping = false)
+        bool stepping = false, StaticScenePlan? previousPlan = null)
     {
         // Resolve leader sprite override (0x0065) if set
         int leaderRoleId = world.PartyRoles.Count > 0 ? world.PartyRoles[0] : 0;
@@ -1477,7 +1482,7 @@ public partial class Main
             }
         }
 
-        return rules.BuildPlan(effectiveLeader, leaderFrame, extraActors, world.PartyOffsetX, world.PartyOffsetY);
+        return rules.BuildPlan(effectiveLeader, leaderFrame, extraActors, world.PartyOffsetX, world.PartyOffsetY, previousPlan);
     }
 
     private bool WorldMenuOpenableState() =>

@@ -33,6 +33,8 @@ public partial class PalOffscreenCompositor : Node2D
     private readonly ShaderMaterial fullScreenOverlayMaterial;
 
     private readonly PalIndexedDrawLayer bgLayer;
+    private IReadOnlyList<SceneDrawCommand>? sceneBackground;
+    private Func<SceneDrawCommand, Texture2D>? sceneTextureResolver;
     private readonly PalIndexedDrawLayer fgLayer;
     private readonly Node2D battleSpriteHost;
     private readonly List<TextureRect> battleSpritePool = new();
@@ -60,6 +62,8 @@ public partial class PalOffscreenCompositor : Node2D
     public int BackupCount { get; private set; }
     public int RestoreCount { get; private set; }
     public int BackgroundCommandCount => bgLayer.CommandCount;
+    public int SceneSubmissionCount { get; private set; }
+    public int SceneBackgroundBuildCount { get; private set; }
     public int ForegroundCommandCount => fgLayer.CommandCount;
     public int BattleSpriteCount { get; private set; }
     public bool FullScreenOverlayUsesWave { get; private set; }
@@ -193,23 +197,41 @@ public partial class PalOffscreenCompositor : Node2D
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(indexedTextureFor);
 
-        var bg = new List<(Texture2D, Vector2)>(plan.Commands.Count);
+        var layers = plan.Commands as SceneDrawLayers;
+        bool reuse = layers is not null && ReferenceEquals(sceneBackground, layers.Background)
+            && sceneTextureResolver == indexedTextureFor;
+        var bg = reuse ? null : new List<(Texture2D, Vector2)>(plan.Commands.Count);
         var fg = new List<(Texture2D, Vector2)>();
-        for (int i = 0; i < plan.Commands.Count; i++)
+        for (int i = reuse ? layers!.Background.Count : 0; i < plan.Commands.Count; i++)
         {
-            var cmd = plan.Commands[i];
+            var cmd = layers is not null && i < layers.Background.Count ? layers.Background[i] : plan.Commands[i];
             var texture = indexedTextureFor(cmd) ?? throw new InvalidOperationException("Indexed scene texture resolver returned null");
             var item = (texture, new Vector2(cmd.Left, cmd.Top));
             if (cmd.Source == SceneDrawSource.Background)
-                bg.Add(item);
+                bg!.Add(item);
             else
                 fg.Add(item);
         }
 
         SetBackgroundColorShift(0);
         ClearBattleSprites();
-        bgLayer.SetCommands(bg.ToArray());
+        if (bg is not null)
+        {
+            bgLayer.SetCommands(bg.ToArray());
+            sceneBackground = layers?.Background;
+            sceneTextureResolver = layers is null ? null : indexedTextureFor;
+            SceneBackgroundBuildCount++;
+        }
+        bgLayer.Position = layers is null ? Vector2.Zero : new Vector2(layers.BackgroundOffsetX, layers.BackgroundOffsetY);
         fgLayer.SetCommands(fg.ToArray());
+        SceneSubmissionCount++;
+    }
+
+    private void ResetSceneBackground()
+    {
+        sceneBackground = null;
+        sceneTextureResolver = null;
+        bgLayer.Position = Vector2.Zero;
     }
 
     /// <summary>Updates sBackgroundColorShift on BgIndexViewport's indexed write material.</summary>
@@ -230,6 +252,7 @@ public partial class PalOffscreenCompositor : Node2D
         ArgumentNullException.ThrowIfNull(foregroundSprites);
 
         SetBackgroundColorShift(backgroundColorShift);
+        ResetSceneBackground();
         bgLayer.SetCommands([(backgroundRg8, Vector2.Zero)]);
         fgLayer.Clear();
 
@@ -362,6 +385,7 @@ public partial class PalOffscreenCompositor : Node2D
         {
             SetBackgroundColorShift(colorShift);
             ClearBattleSprites();
+            ResetSceneBackground();
             bgLayer.SetCommands([(rg8Texture, Vector2.Zero)]);
             fgLayer.Clear();
             fullScreenOverlayRect.Texture = null;
@@ -374,6 +398,7 @@ public partial class PalOffscreenCompositor : Node2D
         FullScreenOverlayUsesWave = false;
         if (wasWavedOverlay)
         {
+            ResetSceneBackground();
             bgLayer.Clear();
             fgLayer.Clear();
         }
