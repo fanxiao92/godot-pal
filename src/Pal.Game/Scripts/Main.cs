@@ -52,6 +52,8 @@ public partial class Main : Node2D
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
     private PalMobileExplorationHud? mobileExplorationHud;
+    private PalMobileOuterHud? mobileOuterHud;
+    private PalMobileOuterJoystickHud? mobileOuterJoystickHud;
     private PalMobileSettingsPanel? mobileSettingsPanel;
     private PalMobileExitConfirmDialog? mobileExitConfirmDialog;
     private bool isMobileSettingsOpen;
@@ -77,7 +79,6 @@ public partial class Main : Node2D
     private bool appliedFullscreen;
     private Vector2I? savedWindowedPosition;
     private Vector2I? savedWindowedSize;
-    private Window.ContentScaleStretchEnum? previousContentScaleStretch;
     private PlayerSaveStorage? storySaveStorage;
     private GameLoggingHost? ownedLoggingHost;
     private ILoggerFactory? loggerFactory;
@@ -152,7 +153,11 @@ public partial class Main : Node2D
     public PalMenuView? MenuView => menuView;
     /// <summary>Android exploration touch HUD (null on Desktop platforms).</summary>
     public PalMobileExplorationHud? MobileExplorationHud => mobileExplorationHud;
-    /// <summary>Android shell-level gear button &amp; centered 6-row settings panel (null on Desktop platforms).</summary>
+    /// <summary>Android outer 1:1 physical-pixel fullscreen HD HUD (null on Desktop platforms).</summary>
+    public PalMobileOuterHud? MobileOuterHud => mobileOuterHud;
+    /// <summary>Android outer 1:1 physical-pixel minimal-arc orthogonal joystick HUD (null on Desktop platforms).</summary>
+    public PalMobileOuterJoystickHud? MobileOuterJoystickHud => mobileOuterJoystickHud;
+    /// <summary>Android centered 6-row settings panel (null on Desktop platforms).</summary>
     public PalMobileSettingsPanel? MobileSettingsPanel => mobileSettingsPanel;
     /// <summary>Android system back-gesture exit confirmation modal (null on Desktop platforms).</summary>
     public PalMobileExitConfirmDialog? MobileExitConfirmDialog => mobileExitConfirmDialog;
@@ -264,12 +269,20 @@ public partial class Main : Node2D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
-                if (mobileExitConfirmDialog is not null && mobileExitConfirmDialog.HandleInput(@event))
+
+                Vector2 rawTouchPos = @event is InputEventScreenTouch rawTouch
+                    ? rawTouch.Position
+                    : ((InputEventScreenDrag)@event).Position;
+                bool insideGameRect = TryMapScreenToGameCanvas(rawTouchPos, out Vector2 insideCanvasPos);
+                Vector2 unclampedCanvasPos = insideGameRect ? insideCanvasPos : MapScreenToGameCanvasUnclamped(rawTouchPos);
+                InputEvent mappedCanvasEvent = CloneTouchEventForGameCanvas(@event, unclampedCanvasPos);
+
+                if (mobileExitConfirmDialog is not null && mobileExitConfirmDialog.HandleInput(mappedCanvasEvent))
                 {
                     GetViewport().SetInputAsHandled();
                     return;
                 }
-                if (mobileSettingsPanel is not null && mobileSettingsPanel.HandleInput(@event))
+                if (mobileSettingsPanel is not null && mobileSettingsPanel.HandleInput(mappedCanvasEvent))
                 {
                     GetViewport().SetInputAsHandled();
                     return;
@@ -279,14 +292,26 @@ public partial class Main : Node2D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
-                if (HandleMobileDirectTouchEvent(@event))
-                    return;
-                if (mobileBattleHud is not null && mobileBattleHud.HandleInput(@event))
+                if (mobileOuterHud is not null && mobileOuterHud.HandleInput(@event))
                 {
                     GetViewport().SetInputAsHandled();
                     return;
                 }
-                if (mobileExplorationHud is not null && mobileExplorationHud.HandleInput(@event))
+                if (HandleMobileDirectTouchEvent(mappedCanvasEvent, insideGameRect))
+                    return;
+
+                bool isFreshPressOutsideGameRect = @event is InputEventScreenTouch { Pressed: true, Canceled: false } && !insideGameRect;
+                if (!isFreshPressOutsideGameRect && mobileBattleHud is not null && mobileBattleHud.HandleInput(mappedCanvasEvent))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (!isFreshPressOutsideGameRect && mobileExplorationHud is not null && mobileExplorationHud.HandleInput(mappedCanvasEvent))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (mobileOuterJoystickHud is not null && mobileOuterJoystickHud.HandleInput(@event))
                     GetViewport().SetInputAsHandled();
                 return;
             }
@@ -375,6 +400,7 @@ public partial class Main : Node2D
         {
             if (worldManifest is not null)
             {
+                SyncMobileViewportLayoutIfWindowResized();
                 SyncSimulationHardPauseState();
                 if (IsSimulationHardPaused)
                 {
@@ -473,26 +499,44 @@ public partial class Main : Node2D
         if (GetWindow() is not { } window || !GodotObject.IsInstanceValid(window))
             return;
 
-        Window.ContentScaleStretchEnum targetStretch =
-            ActivePlatform == RuntimePlatform.Android && desktopSettings.Mobile.ScaleMode == MobileScaleMode.Fractional
-                ? Window.ContentScaleStretchEnum.Fractional
-                : Window.ContentScaleStretchEnum.Integer;
+        if (ActivePlatform == RuntimePlatform.Android)
+        {
+            if (window.ContentScaleMode != Window.ContentScaleModeEnum.Disabled)
+            {
+                previousWindowScaleState ??= new WindowScaleSnapshot(
+                    window.ContentScaleMode,
+                    window.ContentScaleAspect,
+                    window.ContentScaleStretch);
+                window.ContentScaleMode = Window.ContentScaleModeEnum.Disabled;
+            }
 
-        if (window.ContentScaleStretch == targetStretch)
+            RefreshMobileViewportLayout();
+            return;
+        }
+
+        const Window.ContentScaleStretchEnum desktopTargetStretch = Window.ContentScaleStretchEnum.Integer;
+        if (window.ContentScaleStretch == desktopTargetStretch)
             return;
 
-        previousContentScaleStretch ??= window.ContentScaleStretch;
-        window.ContentScaleStretch = targetStretch;
+        previousWindowScaleState ??= new WindowScaleSnapshot(
+            window.ContentScaleMode,
+            window.ContentScaleAspect,
+            window.ContentScaleStretch);
+        window.ContentScaleStretch = desktopTargetStretch;
     }
 
     private void RestoreViewportScaleMode()
     {
-        if (previousContentScaleStretch is not { } previous)
+        if (previousWindowScaleState is not { } previous)
             return;
 
-        previousContentScaleStretch = null;
+        previousWindowScaleState = null;
         if (GetWindow() is { } window && GodotObject.IsInstanceValid(window))
-            window.ContentScaleStretch = previous;
+        {
+            window.ContentScaleMode = previous.Mode;
+            window.ContentScaleAspect = previous.Aspect;
+            window.ContentScaleStretch = previous.Stretch;
+        }
     }
 
     /// <summary>Applies and atomically persists updated <see cref="DesktopSettings"/> (common audio + pc + mobile).</summary>
@@ -503,6 +547,8 @@ public partial class Main : Node2D
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
         mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
+        mobileOuterHud?.ApplySettings(desktopSettings.Mobile);
+        mobileOuterJoystickHud?.ApplySettings(desktopSettings.Mobile);
         mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         mobileSettingsPanel?.ApplySettings(desktopSettings);
         mobileExitConfirmDialog?.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);

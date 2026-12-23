@@ -218,11 +218,15 @@ public sealed class PackageAndroidTests
         Assert.Contains(calls, c => c == $"EXPORT_ANDROID_BUILD_VERSION={PinnedTemplateVersion}");
         Assert.Contains(calls, c => c.Contains("audit-apk", StringComparison.Ordinal) && c.Contains("--mode shell", StringComparison.Ordinal));
 
-        // During export, version/code and version/name were injected into Android preset.
+        // During export, version/code and version/name were injected into Android preset while adaptive launcher icons stay bound.
         Assert.True(File.Exists(capturedPresetsPath));
         var duringExportPresets = File.ReadAllText(capturedPresetsPath, Utf8NoBom);
         Assert.Contains("version/code=42001", duringExportPresets, StringComparison.Ordinal);
         Assert.Contains("version/name=\"v1.2.3\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.Contains("launcher_icons/main_192x192=\"res://Icons/Android/main_192x192.png\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.Contains("launcher_icons/adaptive_foreground_432x432=\"res://Icons/Android/adaptive_foreground_432x432.png\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.Contains("launcher_icons/adaptive_background_432x432=\"res://Icons/Android/adaptive_background_432x432.png\"", duringExportPresets, StringComparison.Ordinal);
+        Assert.Contains("launcher_icons/adaptive_monochrome_432x432=\"res://Icons/Android/adaptive_monochrome_432x432.png\"", duringExportPresets, StringComparison.Ordinal);
 
         // After completion, temporary Gradle build dir (including .build_version) is deleted and export_presets.cfg is restored byte-for-byte.
         Assert.False(File.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "android", ".build_version")));

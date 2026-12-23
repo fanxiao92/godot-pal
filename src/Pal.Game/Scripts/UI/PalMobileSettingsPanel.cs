@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Godot;
+using Pal.Core.Input;
 using Pal.Core.Settings;
 using Pal.Game.Mobile;
 using Pal.Game.Rendering;
@@ -9,11 +10,10 @@ using Pal.Game.Resources;
 namespace Pal.Game.UI;
 
 /// <summary>
-/// Android shell-level top-right gear button (9x9 pixel icon) and centered 6-row single-page
-/// Mobile Settings Panel on the native 320x200 pixel layer (#668):
-/// - Gear button at reserved rightmost top corner (x=303..318, y=2..17), ZIndex=240 (above HUD 220, below exit confirm 250)
-/// - Disabled ONLY during scene-transition fade frames
-/// - Centered 6-row modal with top-right '×' close button and dim backdrop:
+/// Android centered 6-row single-page Mobile Settings Panel (#668 / #707):
+/// - Mounted at root Main with ZIndex=240 (strictly above MobileOuterHudRoot=100, below exit confirm=250)
+/// - Fullscreen dim backdrop covering the entire physical screen (uncropped by letterbox/pillarbox)
+/// - Crisp 320x200 pixel-art modal scaled onto the centered game display rect:
 ///   1. 虚拟触控: 自动 / 隐藏
 ///   2. 按键透明度: 40% / 60% / 80% / 100%
 ///   3. 触觉反馈: 开 / 关
@@ -28,9 +28,6 @@ public sealed partial class PalMobileSettingsPanel : Node2D
     public const byte NormalTextPaletteIndex = 0x4F;
     public const byte HighlightTextPaletteIndex = 0x2D;
     public const byte MutedTextPaletteIndex = 0x1A;
-
-    /// <summary>Reserved rightmost top corner hit area (x=303..319, y=2..18) containing the 9x9 pixel gear icon.</summary>
-    public static readonly Rect2 DefaultGearButtonRect = new(303f, 2f, 16f, 16f);
 
     /// <summary>Centered 6-row modal frame on the 320x200 logical canvas.</summary>
     public static readonly Rect2 DefaultPanelRect = new(20f, 18f, 280f, 164f);
@@ -70,20 +67,6 @@ public sealed partial class PalMobileSettingsPanel : Node2D
 
     private static readonly int[] OpacitySteps = [40, 60, 80, 100];
 
-    // 9x9 pixel gear icon bitmap (1 = lit pixel, 0 = transparent)
-    private static readonly string[] GearIcon9x9 =
-    [
-        "...###...",
-        ".#.###.#.",
-        ".#######.",
-        "###...###",
-        "###...###",
-        "###...###",
-        ".#######.",
-        ".#.###.#.",
-        "...###...",
-    ];
-
     // 7x7 pixel close '×' icon bitmap
     private static readonly string[] CloseIcon7x7 =
     [
@@ -100,10 +83,6 @@ public sealed partial class PalMobileSettingsPanel : Node2D
     private static readonly Color PanelFillColor = new(0.07f, 0.09f, 0.16f, 0.94f);
     private static readonly Color PanelBorderColor = new(0.88f, 0.92f, 0.98f, 0.95f);
     private static readonly Color HeaderSeparatorColor = new(0.45f, 0.52f, 0.64f, 0.75f);
-    private static readonly Color GearFillEnabledColor = new(0.06f, 0.08f, 0.14f, 0.66f);
-    private static readonly Color GearFillDisabledColor = new(0.06f, 0.08f, 0.14f, 0.28f);
-    private static readonly Color GearIconEnabledColor = new(0.92f, 0.95f, 1.0f, 0.95f);
-    private static readonly Color GearIconDisabledColor = new(0.55f, 0.58f, 0.64f, 0.45f);
     private static readonly Color ButtonNormalFillColor = new(0.11f, 0.14f, 0.24f, 0.90f);
     private static readonly Color ButtonSelectedFillColor = new(0.24f, 0.19f, 0.06f, 0.95f);
     private static readonly Color ButtonNormalBorderColor = new(0.62f, 0.68f, 0.80f, 0.85f);
@@ -114,12 +93,14 @@ public sealed partial class PalMobileSettingsPanel : Node2D
 
     private PalDialogueFont? font;
     private DesktopSettings settings = DesktopSettings.Default;
+    private Rect2 screenBackdropRect = new(0f, 0f, PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
+    private Rect2 modalViewportRect = new(0f, 0f, PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
     private bool isPanelOpen;
-    private bool isGearButtonEnabled = true;
     private bool textDirty = true;
     private bool disposed;
 
-    public Rect2 GearButtonRect => DefaultGearButtonRect;
+    public Rect2 ScreenBackdropRect => screenBackdropRect;
+    public Rect2 ModalViewportRect => modalViewportRect;
     public Rect2 PanelRect => DefaultPanelRect;
     public Rect2 CloseButtonRect => DefaultCloseButtonRect;
     public Rect2 TouchAutoRect => DefaultTouchAutoRect;
@@ -135,12 +116,10 @@ public sealed partial class PalMobileSettingsPanel : Node2D
     public Rect2 MasterVolumeUpRect => DefaultMasterVolumeUpRect;
 
     public bool IsPanelOpen => isPanelOpen;
-    public bool IsGearButtonEnabled => isGearButtonEnabled;
     public DesktopSettings CurrentSettings => settings;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
     public int HapticTriggerCount { get; private set; }
 
-    public event Action? OpenRequested;
     public event Action? CloseRequested;
     public event Action<DesktopSettings>? SettingsChanged;
 
@@ -151,7 +130,7 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         Name = "PalMobileSettingsPanel";
         ZIndex = PanelZIndex;
         TextureFilter = TextureFilterEnum.Nearest;
-        Visible = true;
+        Visible = false;
 
         this.font = font;
 
@@ -161,13 +140,23 @@ public sealed partial class PalMobileSettingsPanel : Node2D
             Name = "MobileSettingsPanelText",
             Position = Vector2.Zero,
             Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
-            StretchMode = TextureRect.StretchModeEnum.Keep,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
             TextureFilter = TextureFilterEnum.Nearest,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             Texture = textBuffer.Texture,
             Material = sharedLutContext.SharedTextMaterial,
         };
         AddChild(textRect);
+    }
+
+    public void ApplyViewportLayout(MobileViewportLayoutResult layout)
+    {
+        screenBackdropRect = new Rect2(0f, 0f, layout.ScreenWidth, layout.ScreenHeight);
+        modalViewportRect = new Rect2(layout.GameRect.X, layout.GameRect.Y, layout.GameRect.Width, layout.GameRect.Height);
+        textRect.Position = modalViewportRect.Position;
+        textRect.Size = modalViewportRect.Size;
+        QueueRedraw();
     }
 
     public void BindFont(PalDialogueFont? dialogueFont)
@@ -191,25 +180,18 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         QueueRedraw();
     }
 
-    public void SetGearButtonEnabled(bool enabled)
-    {
-        if (isGearButtonEnabled == enabled)
-            return;
-        isGearButtonEnabled = enabled;
-        QueueRedraw();
-    }
-
     public void SetPanelOpen(bool open)
     {
         if (isPanelOpen == open)
             return;
         isPanelOpen = open;
+        Visible = open;
         textDirty = true;
         RebuildTextBufferIfDirty();
         QueueRedraw();
     }
 
-    /// <summary>Handles native touch events for the gear button and centered settings modal.
+    /// <summary>Handles native touch events for the centered settings modal while open.
     /// Explicitly ignores emulated mouse events (<see cref="TouchInputGuard.IsEmulatedMouse"/>).</summary>
     public bool HandleInput(InputEvent @event)
     {
@@ -218,23 +200,11 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         if (TouchInputGuard.IsEmulatedMouse(@event))
             return false;
 
-        if (@event is not InputEventScreenTouch and not InputEventScreenDrag)
+        if (!isPanelOpen)
             return false;
 
-        if (!isPanelOpen)
-        {
-            if (@event is InputEventScreenTouch { Pressed: true, Canceled: false } touch
-                && DefaultGearButtonRect.HasPoint(touch.Position))
-            {
-                if (isGearButtonEnabled)
-                {
-                    TriggerHapticsIfEnabled();
-                    OpenRequested?.Invoke();
-                }
-                return true;
-            }
+        if (@event is not InputEventScreenTouch and not InputEventScreenDrag)
             return false;
-        }
 
         // While panel is open, consume ALL touch/drag events so nothing leaks to underlying layers.
         if (@event is InputEventScreenTouch { Pressed: true, Canceled: false } modalTouch)
@@ -434,18 +404,15 @@ public sealed partial class PalMobileSettingsPanel : Node2D
 
     public override void _Draw()
     {
-        if (!Visible)
+        if (!Visible || !isPanelOpen)
             return;
 
-        // Always draw top-right 9x9 pixel gear button
-        DrawGearButton();
+        // 1. Full-screen semi-transparent dim backdrop (uncropped across pillarbox/letterbox)
+        DrawRect(screenBackdropRect, BackdropColor, filled: true);
 
-        if (!isPanelOpen)
-            return;
-
-        // 1. Full-screen semi-transparent dim backdrop
-        DrawRect(new Rect2(0f, 0f, PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
-            BackdropColor, filled: true);
+        float scaleX = modalViewportRect.Size.X / PalOffscreenCompositor.LogicalWidth;
+        float scaleY = modalViewportRect.Size.Y / PalOffscreenCompositor.LogicalHeight;
+        DrawSetTransform(modalViewportRect.Position, 0f, new Vector2(scaleX, scaleY));
 
         // 2. Centered modal panel box + header divider
         DrawRect(DefaultPanelRect, PanelFillColor, filled: true);
@@ -480,18 +447,8 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         // 9. Row 6: 主音量 stepper
         DrawOptionBox(DefaultMasterVolumeDownRect, selected: false);
         DrawOptionBox(DefaultMasterVolumeUpRect, selected: false);
-    }
 
-    private void DrawGearButton()
-    {
-        Color fill = isGearButtonEnabled ? GearFillEnabledColor : GearFillDisabledColor;
-        Color border = isGearButtonEnabled ? ButtonNormalBorderColor : GearIconDisabledColor;
-        Color icon = isGearButtonEnabled ? GearIconEnabledColor : GearIconDisabledColor;
-
-        DrawRect(DefaultGearButtonRect, fill, filled: true);
-        DrawRect(DefaultGearButtonRect, border, filled: false, width: 1f);
-        // Center 9x9 pixel gear inside 16x16 hit rect
-        DrawPixelPattern(GearIcon9x9, DefaultGearButtonRect.Position.X + 3f, DefaultGearButtonRect.Position.Y + 3f, icon);
+        DrawSetTransform(Vector2.Zero);
     }
 
     private void DrawOptionBox(Rect2 rect, bool selected)

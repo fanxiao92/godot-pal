@@ -1,0 +1,269 @@
+using System;
+using Pal.Core.Settings;
+
+namespace Pal.Core.Input;
+
+/// <summary>Engine-agnostic floating-point rectangle used by the fullscreen mobile layout calculator.</summary>
+public readonly record struct LayoutRect(float X, float Y, float Width, float Height)
+{
+    public float Right => X + Width;
+    public float Bottom => Y + Height;
+    public float CenterX => X + Width * 0.5f;
+    public float CenterY => Y + Height * 0.5f;
+    public bool IsEmpty => Width <= 0f || Height <= 0f;
+
+    public bool Contains(float x, float y) =>
+        !IsEmpty && x >= X && x < Right && y >= Y && y < Bottom;
+}
+
+/// <summary>Engine-agnostic 2D point used by bidirectional screen/canvas coordinate mapping.</summary>
+public readonly record struct LayoutPoint(float X, float Y);
+
+/// <summary>System display safe area in physical screen pixels (mirrors Godot <c>DisplayServer.GetDisplaySafeArea()</c>).</summary>
+public readonly record struct MobileSafeArea(int X, int Y, int Width, int Height);
+
+/// <summary>Computed left safe-area virtual joystick geometry in outer screen pixel coordinates.</summary>
+public readonly record struct MobileJoystickRegion(
+    LayoutRect Zone,
+    LayoutPoint DefaultCenter,
+    float OuterRadius,
+    float KnobRadius,
+    float DeadzoneRadius);
+
+/// <summary>Immutable result of fullscreen mobile viewport layout calculation (#705).</summary>
+public readonly record struct MobileViewportLayoutResult(
+    int ScreenWidth,
+    int ScreenHeight,
+    LayoutRect SafeArea,
+    MobileScaleMode ScaleMode,
+    float Scale,
+    LayoutRect GameRect,
+    float LeftPillarboxWidth,
+    float RightPillarboxWidth,
+    bool HasSidePillarbox,
+    MobileJoystickRegion LeftJoystick,
+    LayoutRect SettingsGearSlot,
+    LayoutRect ContextActionSlot,
+    LayoutRect InteractActionSlot)
+{
+    public const int LogicalWidth = MobileViewportLayout.LogicalWidth;
+    public const int LogicalHeight = MobileViewportLayout.LogicalHeight;
+
+    /// <summary>True when <paramref name="screenX"/>, <paramref name="screenY"/> falls inside the centered 16:10 game canvas.</summary>
+    public bool IsInsideGameRect(float screenX, float screenY) =>
+        GameRect.Contains(screenX, screenY);
+
+    /// <summary>
+    /// Maps outer screen coordinates to 320x200 logical game canvas coordinates when inside <see cref="GameRect"/>.
+    /// Returns <see langword="false"/> for letterbox/pillarbox out-of-bounds points so taps in black bars never penetrate the game canvas.
+    /// </summary>
+    public bool TryMapScreenToGameCanvas(float screenX, float screenY, out LayoutPoint canvasPoint)
+    {
+        if (!GameRect.Contains(screenX, screenY))
+        {
+            canvasPoint = default;
+            return false;
+        }
+
+        canvasPoint = MapScreenToGameCanvasUnclamped(screenX, screenY);
+        return true;
+    }
+
+    /// <summary>
+    /// Linear affine mapping from outer screen coordinates to 320x200 logical canvas coordinates without bounds rejection.
+    /// Useful for fullscreen modal backdrop taps and active finger drags leaving the game rect.
+    /// </summary>
+    public LayoutPoint MapScreenToGameCanvasUnclamped(float screenX, float screenY)
+    {
+        if (GameRect.IsEmpty)
+            return default;
+
+        float cx = (screenX - GameRect.X) * LogicalWidth / GameRect.Width;
+        float cy = (screenY - GameRect.Y) * LogicalHeight / GameRect.Height;
+        return new LayoutPoint(cx, cy);
+    }
+
+    /// <summary>Maps 320x200 logical game canvas coordinates to outer physical screen coordinates.</summary>
+    public LayoutPoint MapGameCanvasToScreen(float canvasX, float canvasY)
+    {
+        float sx = GameRect.X + canvasX * GameRect.Width / LogicalWidth;
+        float sy = GameRect.Y + canvasY * GameRect.Height / LogicalHeight;
+        return new LayoutPoint(sx, sy);
+    }
+}
+
+/// <summary>
+/// Pure .NET fullscreen safe-area layout calculator and bidirectional coordinate mapper for Android dual-layer display (#705).
+/// Computes the centered 16:10 (320x200) game display rectangle, left safe-area joystick region, and right safe-area HD icon slots
+/// across ultrawide cutout phones (e.g. 19.5:9) and non-pillarbox tablets (16:10 / 4:3) in both Fractional and Integer scale modes.
+/// </summary>
+public static class MobileViewportLayout
+{
+    public const int LogicalWidth = 320;
+    public const int LogicalHeight = 200;
+
+    private const float MinButtonSize = 36f;
+    private const float MaxButtonSize = 136f;
+    private const float MinJoystickOuterRadius = 28f;
+    private const float MaxJoystickOuterRadius = 108f;
+
+    public static MobileViewportLayoutResult Compute(
+        int screenWidth,
+        int screenHeight,
+        MobileSafeArea? safeArea,
+        MobileScaleMode scaleMode)
+    {
+        int clampedW = Math.Max(1, screenWidth);
+        int clampedH = Math.Max(1, screenHeight);
+        LayoutRect safe = NormalizeSafeArea(clampedW, clampedH, safeArea);
+
+        float rawScale = MathF.Min(clampedW / (float)LogicalWidth, clampedH / (float)LogicalHeight);
+        float scale = scaleMode == MobileScaleMode.Integer && rawScale >= 1f
+            ? MathF.Floor(rawScale)
+            : rawScale;
+
+        float gameW = LogicalWidth * scale;
+        float gameH = LogicalHeight * scale;
+        float gameX = scaleMode == MobileScaleMode.Integer
+            ? MathF.Floor((clampedW - gameW) * 0.5f)
+            : (clampedW - gameW) * 0.5f;
+        float gameY = scaleMode == MobileScaleMode.Integer
+            ? MathF.Floor((clampedH - gameH) * 0.5f)
+            : (clampedH - gameH) * 0.5f;
+
+        var gameRect = new LayoutRect(gameX, gameY, gameW, gameH);
+        float leftPillar = MathF.Max(0f, gameRect.X);
+        float rightPillar = MathF.Max(0f, clampedW - gameRect.Right);
+        bool hasSidePillarbox = leftPillar > 0.5f || rightPillar > 0.5f;
+
+        float edgeMargin = MathF.Max(8f, MathF.Round(safe.Height * 0.025f));
+
+        // Right safe-area icon slots (top: ⚙ gear, below: context icon 📜/↩/⏭, bottom: dynamic interact icon)
+        float desiredBtnSize = Math.Clamp(MathF.Round(safe.Height * 0.115f), MinButtonSize, MaxButtonSize);
+        float slotGap = MathF.Max(8f, MathF.Round(desiredBtnSize * 0.18f));
+        float maxBtnByHeight = (safe.Height - edgeMargin * 2f - slotGap * 2f) / 3f;
+        float btnSize = MathF.Max(16f, MathF.Min(desiredBtnSize, MathF.Floor(maxBtnByHeight)));
+        slotGap = MathF.Max(4f, MathF.Min(slotGap, MathF.Floor((safe.Height - edgeMargin * 2f - btnSize * 3f) * 0.5f)));
+
+        // Battle HUD reserves top-right logical region x in [295, 320], y in [0, 24]
+        // (strictly right of PartyCard[2] ending at x=294 and above DrawerBounds y=24 / DrawerBackRect y=25).
+        const float battleSafeGearMinLogicalX = 295f;
+        const float battleSafeGearMaxLogicalBottom = 24f;
+
+        float rightPillarUsable = MathF.Max(0f, safe.Right - gameRect.Right);
+        float btnX;
+        LayoutRect settingsGearSlot;
+        if (rightPillarUsable >= btnSize + 4f)
+        {
+            float usableMargin = MathF.Min(edgeMargin, (rightPillarUsable - btnSize) * 0.5f);
+            btnX = gameRect.Right + usableMargin + (rightPillarUsable - usableMargin * 2f - btnSize) * 0.5f;
+            settingsGearSlot = new LayoutRect(btnX, safe.Y + edgeMargin, btnSize, btnSize);
+        }
+        else
+        {
+            btnX = MathF.Max(safe.X, safe.Right - edgeMargin - btnSize);
+
+            float minGearX = MathF.Max(safe.X, gameRect.X + battleSafeGearMinLogicalX * scale);
+            float maxGearRight = safe.Right;
+            float minGearY = safe.Y;
+            float maxGearBottom = MathF.Min(safe.Bottom, gameRect.Y + battleSafeGearMaxLogicalBottom * scale);
+            float availW = maxGearRight - minGearX;
+            float availH = maxGearBottom - minGearY;
+
+            if (availW >= 16f && availH >= 16f)
+            {
+                float gearPad = MathF.Min(edgeMargin, MathF.Floor(MathF.Min(availW, availH) * 0.08f));
+                float maxGearSize = MathF.Floor(MathF.Min(availW - gearPad, availH - gearPad));
+                float gearSize = MathF.Max(16f, MathF.Min(btnSize, maxGearSize));
+                float gearX = MathF.Max(minGearX, maxGearRight - gearPad - gearSize);
+                float gearY = MathF.Min(minGearY + gearPad, maxGearBottom - gearSize);
+                settingsGearSlot = new LayoutRect(gearX, gearY, gearSize, gearSize);
+            }
+            else
+            {
+                settingsGearSlot = new LayoutRect(btnX, safe.Y + edgeMargin, btnSize, btnSize);
+            }
+        }
+
+        var contextActionSlot = new LayoutRect(btnX, settingsGearSlot.Bottom + slotGap, btnSize, btnSize);
+        float interactY = MathF.Max(contextActionSlot.Bottom + slotGap, safe.Bottom - edgeMargin - btnSize);
+        var interactActionSlot = new LayoutRect(btnX, interactY, btnSize, btnSize);
+
+        // Left safe-area joystick region
+        float desiredOuterRadius = Math.Clamp(MathF.Round(safe.Height * 0.088f), MinJoystickOuterRadius, MaxJoystickOuterRadius);
+        float maxRadiusByHeight = MathF.Max(16f, (safe.Height - edgeMargin * 2f) * 0.5f);
+        desiredOuterRadius = MathF.Min(desiredOuterRadius, maxRadiusByHeight);
+
+        float leftPillarUsable = MathF.Max(0f, gameRect.X - safe.X);
+        float outerRadius;
+        float defaultCenterX;
+        float zoneLeft = safe.X;
+        float zoneWidth;
+
+        if (leftPillarUsable >= MinJoystickOuterRadius * 2f + 8f)
+        {
+            float sidePad = MathF.Min(edgeMargin * 0.5f, MathF.Max(4f, (leftPillarUsable - MinJoystickOuterRadius * 2f) * 0.5f));
+            outerRadius = MathF.Min(desiredOuterRadius, MathF.Floor((leftPillarUsable - sidePad * 2f) * 0.5f));
+            defaultCenterX = safe.X + leftPillarUsable * 0.5f;
+            zoneWidth = MathF.Min(safe.Width, MathF.Max(leftPillarUsable, outerRadius * 2f + sidePad * 2f));
+        }
+        else
+        {
+            outerRadius = MathF.Min(desiredOuterRadius, MathF.Max(16f, (safe.Width - edgeMargin * 2f) * 0.25f));
+            defaultCenterX = safe.X + edgeMargin + outerRadius;
+            zoneWidth = MathF.Min(safe.Width * 0.38f, outerRadius * 3.2f + edgeMargin);
+        }
+
+        float verticalLift = MathF.Round(safe.Height * 0.04f);
+        float defaultCenterY = Math.Clamp(
+            safe.Bottom - edgeMargin - outerRadius - verticalLift,
+            safe.Y + outerRadius,
+            safe.Bottom - outerRadius);
+        defaultCenterX = Math.Clamp(defaultCenterX, safe.X + outerRadius, safe.Right - outerRadius);
+
+        float zoneTop = MathF.Max(safe.Y, MathF.Min(safe.Y + safe.Height * 0.42f, defaultCenterY - outerRadius));
+        float zoneHeight = MathF.Max(outerRadius * 2f, safe.Bottom - zoneTop);
+        if (zoneTop + zoneHeight > safe.Bottom)
+            zoneTop = MathF.Max(safe.Y, safe.Bottom - zoneHeight);
+
+        float knobRadius = MathF.Max(10f, MathF.Round(outerRadius * 0.36f));
+        float deadzoneRadius = MathF.Max(8f, MathF.Round(outerRadius * 0.27f));
+
+        var joystickRegion = new MobileJoystickRegion(
+            Zone: new LayoutRect(zoneLeft, zoneTop, MathF.Min(zoneWidth, safe.Right - zoneLeft), MathF.Min(zoneHeight, safe.Bottom - zoneTop)),
+            DefaultCenter: new LayoutPoint(defaultCenterX, defaultCenterY),
+            OuterRadius: outerRadius,
+            KnobRadius: knobRadius,
+            DeadzoneRadius: deadzoneRadius);
+
+        return new MobileViewportLayoutResult(
+            ScreenWidth: clampedW,
+            ScreenHeight: clampedH,
+            SafeArea: safe,
+            ScaleMode: scaleMode,
+            Scale: scale,
+            GameRect: gameRect,
+            LeftPillarboxWidth: leftPillar,
+            RightPillarboxWidth: rightPillar,
+            HasSidePillarbox: hasSidePillarbox,
+            LeftJoystick: joystickRegion,
+            SettingsGearSlot: settingsGearSlot,
+            ContextActionSlot: contextActionSlot,
+            InteractActionSlot: interactActionSlot);
+    }
+
+    private static LayoutRect NormalizeSafeArea(int screenWidth, int screenHeight, MobileSafeArea? safeArea)
+    {
+        if (safeArea is not { Width: > 0, Height: > 0 } sa)
+            return new LayoutRect(0f, 0f, screenWidth, screenHeight);
+
+        int left = Math.Clamp(sa.X, 0, screenWidth);
+        int top = Math.Clamp(sa.Y, 0, screenHeight);
+        int right = Math.Clamp(sa.X + sa.Width, left, screenWidth);
+        int bottom = Math.Clamp(sa.Y + sa.Height, top, screenHeight);
+        if (right <= left || bottom <= top)
+            return new LayoutRect(0f, 0f, screenWidth, screenHeight);
+
+        return new LayoutRect(left, top, right - left, bottom - top);
+    }
+}
