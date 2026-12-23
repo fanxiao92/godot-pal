@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
@@ -279,6 +281,7 @@ public static partial class AndroidPackager
                 // Step 4: Godot headless import warmup + Release build of Pal.Extract.
                 logger.LogInformation("Android package step 4/6: running Godot headless import and building Pal.Extract (Release)");
                 var exportEnv = BuildAndroidExportEnv(isoEnv, jdkHome, androidSdkRoot, releaseSigning);
+                await EnsureWindowsAdbServerWarmAsync(androidSdkRoot, logger, cancellationToken).ConfigureAwait(false);
 
                 var importRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
                     godotExe,
@@ -584,7 +587,7 @@ public static partial class AndroidPackager
     private static string EscapeGodotConfigString(string value) =>
         value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
 
-    private static void UnpackAndroidBuildTemplate(string templatesDir, string androidTempDir, string androidBuildDir)
+    public static void UnpackAndroidBuildTemplate(string templatesDir, string androidTempDir, string androidBuildDir)
     {
         var sourceZipPath = Path.Combine(templatesDir, "android_source.zip");
         if (!File.Exists(sourceZipPath))
@@ -615,6 +618,21 @@ public static partial class AndroidPackager
             templateVersion,
             PackagingHelper.Utf8NoBom);
 
+        // Disable the Gradle daemon for headless exports so background Java daemons
+        // cannot inherit redirected stdout/stderr pipes on Windows and hang WaitForExit.
+        var gradlePropsPath = Path.Combine(androidBuildDir, "gradle.properties");
+        var existingGradleProps = File.Exists(gradlePropsPath)
+            ? File.ReadAllText(gradlePropsPath, PackagingHelper.Utf8NoBom)
+            : string.Empty;
+        if (!existingGradleProps.Contains("org.gradle.daemon=", StringComparison.Ordinal))
+        {
+            var prefix = existingGradleProps.Length > 0 && !existingGradleProps.EndsWith('\n') ? "\n" : string.Empty;
+            File.WriteAllText(
+                gradlePropsPath,
+                existingGradleProps + prefix + "org.gradle.daemon=false\n",
+                PackagingHelper.Utf8NoBom);
+        }
+
         if (!OperatingSystem.IsWindows())
         {
             var gradlewPath = Path.Combine(androidBuildDir, "gradlew");
@@ -626,6 +644,65 @@ public static partial class AndroidPackager
                     UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                     UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             }
+        }
+    }
+
+    /// <summary>
+    /// On Windows, Godot's headless Android export plugin polls <c>adb devices</c> from a background
+    /// thread; if no adb daemon is running yet, <c>adb</c> forks a daemon that inherits Godot's
+    /// redirected stdout/stderr pipe handles and deadlocks Godot shutdown. Starting <c>adb</c>
+    /// up front with unredirected stdio keeps the daemon outside Godot's pipe tree.
+    /// </summary>
+    private static async Task EnsureWindowsAdbServerWarmAsync(
+        string androidSdkRoot,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var adbPath = Path.Combine(androidSdkRoot, "platform-tools", "adb.exe");
+        if (!File.Exists(adbPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = adbPath,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = false,
+                RedirectStandardOutput = false,
+                RedirectStandardError = false,
+            };
+            psi.ArgumentList.Add("start-server");
+
+            using var proc = Process.Start(psi);
+            if (proc is null)
+            {
+                return;
+            }
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+            try
+            {
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
+                logger.LogWarning("Best-effort Windows adb start-server warmup timed out after 15s; continuing.");
+            }
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
+        {
+            logger.LogWarning(ex, "Best-effort Windows adb start-server warmup failed; continuing.");
         }
     }
 
