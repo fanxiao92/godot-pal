@@ -37,6 +37,7 @@ public sealed class MobileExplorationHudTests
 
             AssertThat(host.Main.IsMobilePlatform).IsFalse();
             AssertThat(host.Main.MobileExplorationHud).IsNull();
+            AssertThat(host.Main.MobileOuterJoystickHud).IsNull();
         }
         finally
         {
@@ -111,47 +112,94 @@ public sealed class MobileExplorationHudTests
                 platformOverride: RuntimePlatform.Android);
 
             using var host = new WorldBoundaryHost(config);
-            await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile hud ready");
+            await host.WaitFor(() => host.Main.MobileOuterJoystickHud is { IsHudActive: true }, "mobile outer joystick ready");
 
-            var hud = host.Main.MobileExplorationHud!;
+            // Configure 19.5:9 fullscreen with left camera cutout safe area (2340x1080, cutout 120px on left)
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(120, 0, 2220, 1080));
+            await host.AwaitUpdates(1);
+
+            var joyHud = host.Main.MobileOuterJoystickHud!;
+            var layout = host.Main.MobileLayout!.Value;
+            MobileJoystickRegion region = layout.LeftJoystick;
+            AssertThat(joyHud.GetParent()).IsSame(host.Main.MobileOuterHudRoot);
+            AssertThat(joyHud.Region).IsEqual(region);
+            AssertThat(joyHud.HasDirectionalRimGlow).IsFalse();
+
             var startPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
 
-            // 1. Touch-down in bottom-left 110x95 zone relocates joystick center
-            var downPos = new Vector2(68f, 152f);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, downPos, pressed: true);
+            // 1. Touch-down in left safe-area pillarbox (outside 320x200 GameRect) lands semi-floating
+            var downPos = new Vector2(region.DefaultCenter.X, region.DefaultCenter.Y - 18f);
+            AssertThat(layout.IsInsideGameRect(downPos.X, downPos.Y)).IsFalse();
+            SceneRunnerInput.SendScreenTouch(host.Main, downPos, pressed: true, index: 0);
             await host.AwaitUpdates(1);
-            AssertThat(hud.Joystick.IsActive).IsTrue();
-            AssertThat(hud.Joystick.CenterX).IsEqualApprox(68f, 0.01f);
-            AssertThat(hud.Joystick.CenterY).IsEqualApprox(152f, 0.01f);
+            AssertThat(joyHud.Joystick.IsActive).IsTrue();
+            AssertThat(joyHud.Joystick.CenterX).IsEqualApprox(downPos.X, 0.01f);
+            AssertThat(joyHud.Joystick.CenterY).IsEqualApprox(downPos.Y, 0.01f);
+            AssertThat(joyHud.HasDirectionalRimGlow).IsFalse();
 
-            // 2. Drag within 6px deadzone produces no direction and no movement
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, downPos + new Vector2(4f, 0f));
+            // 2. Drag within deadzone produces no direction, no rim glow, and no movement
+            float insideDeadzone = region.DeadzoneRadius * 0.5f;
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, downPos + new Vector2(insideDeadzone, 0f));
             await host.AwaitUpdates(3);
-            AssertThat(hud.Joystick.CurrentDirection).IsNull();
+            AssertThat(joyHud.Joystick.CurrentDirection).IsNull();
+            AssertThat(joyHud.HasDirectionalRimGlow).IsFalse();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
             AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y)).IsEqual(startPos);
 
-            // 3. Drag right beyond deadzone -> East movement
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, downPos + new Vector2(20f, 0f));
+            // 3. Drag East beyond deadzone first (moves off left map range boundary x=blockX) -> locks East, lights East rim glow
+            float dragDist = region.OuterRadius * 0.9f;
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, downPos + new Vector2(dragDist, 0f));
             await host.WaitFor(
-                () => host.Main.Exploration!.Leader.X > startPos.X && host.Main.Exploration!.Leader.Y > startPos.Y,
+                () => host.Main.Exploration!.Leader.X >= startPos.X + 32 && host.Main.Exploration!.Leader.Y > startPos.Y,
                 "leader walks East (SE isometric)");
-            AssertThat(hud.Joystick.CurrentDirection).IsEqual(LogicalDirection.East);
+            AssertThat(joyHud.Joystick.CurrentDirection).IsEqual(LogicalDirection.East);
+            AssertThat(joyHud.HasDirectionalRimGlow).IsTrue();
+            AssertThat(joyHud.RimGlowDirection).IsEqual(LogicalDirection.East);
 
-            // 4. Seamless slide to North without lifting finger
+            // 4. Slide to South -> locks South, lights South rim glow, leader walks South (SW isometric)
             var afterEast = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, downPos + new Vector2(0f, -20f));
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, downPos + new Vector2(0f, dragDist));
             await host.WaitFor(
-                () => host.Main.Exploration!.Leader.X > afterEast.X && host.Main.Exploration!.Leader.Y < afterEast.Y,
-                "leader switches smoothly to North (NE isometric)");
-            AssertThat(hud.Joystick.CurrentDirection).IsEqual(LogicalDirection.North);
+                () => host.Main.Exploration!.Leader.X < afterEast.X && host.Main.Exploration!.Leader.Y > afterEast.Y,
+                "leader walks South (SW isometric)");
+            AssertThat(joyHud.Joystick.CurrentDirection).IsEqual(LogicalDirection.South);
+            AssertThat(joyHud.HasDirectionalRimGlow).IsTrue();
+            AssertThat(joyHud.RimGlowDirection).IsEqual(LogicalDirection.South);
 
-            // 5. Release springs back to default center and clears direction
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, downPos + new Vector2(0f, -20f), pressed: false);
+            // 5. Hysteresis + 35% magnetic bias: drift 50° left of South (past 45° diagonal, inside 55° hysteresis) -> stays South
+            float rad50 = 50f * MathF.PI / 180f;
+            Vector2 drift50 = downPos + new Vector2(-MathF.Sin(rad50) * dragDist, MathF.Cos(rad50) * dragDist);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, drift50);
             await host.AwaitUpdates(2);
-            AssertThat(hud.Joystick.IsActive).IsFalse();
-            AssertThat(hud.Joystick.CenterX).IsEqualApprox(TouchJoystickController.DefaultCenterX, 0.01f);
-            AssertThat(hud.Joystick.CenterY).IsEqualApprox(TouchJoystickController.DefaultCenterY, 0.01f);
+            AssertThat(joyHud.Joystick.CurrentDirection).IsEqual(LogicalDirection.South);
+            AssertThat(joyHud.RimGlowDirection).IsEqual(LogicalDirection.South);
+            AssertThat(MathF.Abs(joyHud.Joystick.VisualKnobX - joyHud.Joystick.CenterX))
+                .IsEqualApprox(MathF.Abs(joyHud.Joystick.KnobX - joyHud.Joystick.CenterX) * 0.65f, 0.5f);
+
+            // 6. Push 56° left of South (past 55° threshold) -> switches cleanly to West
+            float rad56 = 56f * MathF.PI / 180f;
+            Vector2 drift56 = downPos + new Vector2(-MathF.Sin(rad56) * dragDist, MathF.Cos(rad56) * dragDist);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, drift56);
+            await host.AwaitUpdates(2);
+            AssertThat(joyHud.Joystick.CurrentDirection).IsEqual(LogicalDirection.West);
+            AssertThat(joyHud.RimGlowDirection).IsEqual(LogicalDirection.West);
+
+            // 7. Seamless slide to North without lifting finger
+            var afterWest = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, downPos + new Vector2(0f, -dragDist));
+            await host.WaitFor(
+                () => host.Main.Exploration!.Leader.X > afterWest.X && host.Main.Exploration!.Leader.Y < afterWest.Y,
+                "leader switches smoothly to North (NE isometric)");
+            AssertThat(joyHud.Joystick.CurrentDirection).IsEqual(LogicalDirection.North);
+            AssertThat(joyHud.RimGlowDirection).IsEqual(LogicalDirection.North);
+
+            // 8. Release springs back to region's default center, clears rim glow and direction
+            SceneRunnerInput.SendScreenTouch(host.Main, downPos + new Vector2(0f, -dragDist), pressed: false, index: 0);
+            await host.AwaitUpdates(2);
+            AssertThat(joyHud.Joystick.IsActive).IsFalse();
+            AssertThat(joyHud.HasDirectionalRimGlow).IsFalse();
+            AssertThat(joyHud.Joystick.CenterX).IsEqualApprox(region.DefaultCenter.X, 0.01f);
+            AssertThat(joyHud.Joystick.CenterY).IsEqualApprox(region.DefaultCenter.Y, 0.01f);
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
         }
         finally
@@ -308,18 +356,20 @@ public sealed class MobileExplorationHudTests
             await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile hud ready");
 
             var hud = host.Main.MobileExplorationHud!;
-            var joyDown = new Vector2(50f, 155f);
+            var joyHud = host.Main.MobileOuterJoystickHud!;
+            var joyDown = new Vector2(joyHud.Region.DefaultCenter.X, joyHud.Region.DefaultCenter.Y);
+            float dragDist = joyHud.Region.OuterRadius * 0.9f;
 
-            // Finger 0 holds joystick East
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            // Finger 0 holds outer joystick East
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
             await host.AwaitUpdates(2);
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
 
             // Finger 1 receives Canceled while unrelated -> finger 0 joystick stays held!
             SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, new Vector2(200f, 100f), pressed: false, canceled: true);
             await host.AwaitUpdates(1);
-            AssertThat(hud.Joystick.IsActive).IsTrue();
+            AssertThat(joyHud.Joystick.IsActive).IsTrue();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
 
             // While finger 0 still holds joystick, finger 1 taps "菜单" -> opens menu cleanly and releases HUD slots
@@ -327,7 +377,8 @@ public sealed class MobileExplorationHudTests
             SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, menuCenter, pressed: true);
             await host.WaitFor(() => host.Main.Menu!.Mode != ExplorationMenuMode.Closed, "concurrent right-hand menu tap");
             AssertThat(hud.Visible).IsFalse();
-            AssertThat(hud.Joystick.IsActive).IsFalse();
+            AssertThat(joyHud.Visible).IsFalse();
+            AssertThat(joyHud.Joystick.IsActive).IsFalse();
         }
         finally
         {
@@ -352,19 +403,25 @@ public sealed class MobileExplorationHudTests
             await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile hud ready");
 
             var hud = host.Main.MobileExplorationHud!;
+            var joyHud = host.Main.MobileOuterJoystickHud!;
             AssertThat(hud.AppliedOpacity).IsEqualApprox(0.80f, 0.01f);
+            AssertThat(joyHud.AppliedOpacity).IsEqualApprox(0.80f, 0.01f);
 
             // Opacity 40% applies immediately
             host.Main.UpdateMobileSettings(host.Main.MobileSettings with { TouchHudOpacity = 40 });
             await host.AwaitUpdates(2);
             AssertThat(hud.AppliedOpacity).IsEqualApprox(0.40f, 0.01f);
             AssertThat(hud.Visible).IsTrue();
+            AssertThat(joyHud.AppliedOpacity).IsEqualApprox(0.40f, 0.01f);
+            AssertThat(joyHud.Visible).IsTrue();
 
             // Visibility Hidden hides HUD and ignores touch
             host.Main.UpdateMobileSettings(host.Main.MobileSettings with { TouchHudVisibility = TouchHudVisibility.Hidden });
             await host.AwaitUpdates(2);
             AssertThat(hud.Visible).IsFalse();
             AssertThat(hud.IsHudActive).IsFalse();
+            AssertThat(joyHud.Visible).IsFalse();
+            AssertThat(joyHud.IsHudActive).IsFalse();
 
             SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: true);
             SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: false);
@@ -376,6 +433,8 @@ public sealed class MobileExplorationHudTests
             await host.AwaitUpdates(2);
             AssertThat(hud.Visible).IsTrue();
             AssertThat(hud.AppliedOpacity).IsEqualApprox(1.00f, 0.01f);
+            AssertThat(joyHud.Visible).IsTrue();
+            AssertThat(joyHud.AppliedOpacity).IsEqualApprox(1.00f, 0.01f);
         }
         finally
         {

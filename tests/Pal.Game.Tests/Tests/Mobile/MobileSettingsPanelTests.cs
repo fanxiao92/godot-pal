@@ -327,13 +327,15 @@ public sealed class MobileSettingsPanelTests
             await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "hud ready");
 
             var hud = host.Main.MobileExplorationHud!;
+            var joyHud = host.Main.MobileOuterJoystickHud!;
             var panel = host.Main.MobileSettingsPanel!;
             var startPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
 
-            // Start walking East with finger 0 on joystick
-            var joyDown = new Vector2(60f, 150f);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            // Start walking East with finger 0 on outer joystick
+            var joyDown = new Vector2(joyHud.Region.DefaultCenter.X, joyHud.Region.DefaultCenter.Y);
+            float dragDist = joyHud.Region.OuterRadius * 0.9f;
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
             await host.WaitFor(
                 () => host.Main.Exploration!.Leader.X > startPos.X && host.Main.Exploration!.Leader.Y > startPos.Y,
                 "leader walking East");
@@ -348,7 +350,7 @@ public sealed class MobileSettingsPanelTests
             // Hard pause active + ReleaseSource(Touch) cleared held touch direction and joystick
             AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
-            AssertThat(hud.Joystick.IsActive).IsFalse();
+            AssertThat(joyHud.Joystick.IsActive).IsFalse();
 
             var frozenPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
             // Even keyboard input while paused must NOT advance simulation
@@ -367,21 +369,22 @@ public sealed class MobileSettingsPanelTests
             AssertThat(AudioServer.IsBusMute(0)).IsFalse();
 
             // Release finger 0 and close panel -> residual edges cleared, simulation resumes cleanly
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
             TapPoint(host.Main, panel.CloseButtonRect.GetCenter());
             await host.WaitFor(() => !panel.IsPanelOpen, "panel closed");
             AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
             AssertThat(host.Main.LogicalInput.HasEdge(LogicalKey.Confirm)).IsFalse();
             AssertThat(host.Main.LogicalInput.HasEdge(LogicalKey.Cancel)).IsFalse();
             AssertThat(hud.IsHudActive).IsTrue();
+            AssertThat(joyHud.IsHudActive).IsTrue();
 
             // Verify leader can walk again immediately after resume
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
             await host.WaitFor(
                 () => host.Main.Exploration!.Leader.X > frozenPos.X,
                 "leader resumes walking after panel close");
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
         }
         finally
         {

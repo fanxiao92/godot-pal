@@ -52,6 +52,7 @@ public partial class Main : Node2D
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
     private PalMobileExplorationHud? mobileExplorationHud;
+    private PalMobileOuterJoystickHud? mobileOuterJoystickHud;
     private PalMobileSettingsPanel? mobileSettingsPanel;
     private PalMobileExitConfirmDialog? mobileExitConfirmDialog;
     private bool isMobileSettingsOpen;
@@ -151,6 +152,7 @@ public partial class Main : Node2D
     public PalMenuView? MenuView => menuView;
     /// <summary>Android exploration touch HUD (null on Desktop platforms).</summary>
     public PalMobileExplorationHud? MobileExplorationHud => mobileExplorationHud;
+    public PalMobileOuterJoystickHud? MobileOuterJoystickHud => mobileOuterJoystickHud;
     /// <summary>Android shell-level gear button &amp; centered 6-row settings panel (null on Desktop platforms).</summary>
     public PalMobileSettingsPanel? MobileSettingsPanel => mobileSettingsPanel;
     /// <summary>Android system back-gesture exit confirmation modal (null on Desktop platforms).</summary>
@@ -296,6 +298,11 @@ public partial class Main : Node2D
                     return;
                 }
                 if (!isFreshPressOutsideGameRect && mobileExplorationHud is not null && mobileExplorationHud.HandleInput(mappedCanvasEvent))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (mobileOuterJoystickHud is not null && mobileOuterJoystickHud.HandleInput(@event))
                     GetViewport().SetInputAsHandled();
                 return;
             }
@@ -531,6 +538,7 @@ public partial class Main : Node2D
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
         mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
+        mobileOuterJoystickHud?.ApplySettings(desktopSettings.Mobile);
         mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
         mobileSettingsPanel?.ApplySettings(desktopSettings);
         mobileExitConfirmDialog?.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);

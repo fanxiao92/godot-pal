@@ -263,6 +263,9 @@ public partial class Main
             mobileGameDisplayRect.Position = new Vector2(layout.GameRect.X, layout.GameRect.Y);
             mobileGameDisplayRect.Size = new Vector2(layout.GameRect.Width, layout.GameRect.Height);
         }
+
+        if (mobileOuterJoystickHud is not null && GodotObject.IsInstanceValid(mobileOuterJoystickHud))
+            mobileOuterJoystickHud.ApplyLayout(layout);
     }
 
     private void ReleaseMobileViewportLayer()
