@@ -1,4 +1,5 @@
 using System.Text;
+using System.Xml.Linq;
 
 namespace Pal.Build.Tests.Fixtures;
 
@@ -148,6 +149,38 @@ public sealed class FakeRepoFixture : IDisposable
         }
 
         return File.ReadAllLines(CallsLogPath, Utf8NoBom);
+    }
+
+    public string InitializeVerificationRepository()
+    {
+        var repo = PalCliProcessRunner.FindRepositoryRoot();
+        foreach (var project in new[] { "Pal.Core", "Pal.Extract", "Pal.BattleSolver" })
+        {
+            var unit = $"tests/{project}.UnitTests";
+            var production = project == "Pal.Extract" ? "tools" : "src";
+            var unitPath = $"{unit}/{project}.UnitTests.csproj";
+            foreach (var rel in new[] { unitPath, $"{production}/{project}/{project}.csproj" })
+                WriteFile(Path.Combine(RepoDir, rel), File.ReadAllText(Path.Combine(repo, rel)));
+            WriteFile(Path.Combine(RepoDir, unit, "Sample.cs"), "class Sample {}\n");
+            var xml = System.Xml.Linq.XDocument.Load(Path.Combine(repo, unitPath));
+            foreach (var link in xml.Descendants("Compile").Attributes("Include"))
+                WriteFile(Path.Combine(RepoDir, unit, link.Value), "class Fixture {}\n");
+        }
+        WriteFile(Path.Combine(RepoDir, "tests/affected-map.json"), File.ReadAllText(Path.Combine(repo, "tests/affected-map.json")));
+        WriteFile(Path.Combine(RepoDir, "docs/README.md"), "[capabilities](generated/capabilities-ledger.md) [assets](generated/asset-consumption-ledger.md)\n");
+        foreach (var ledger in new[] { "capabilities", "asset-consumption" })
+            WriteFile(Path.Combine(RepoDir, $"docs/generated/{ledger}-ledger.md"), "# Ledger\n");
+
+        string Git(params string[] args)
+        {
+            var result = PalCliProcessRunner.RunProcess("git", args, RepoDir);
+            if (result.ExitCode != 0) throw new InvalidOperationException(result.StdErr);
+            return result.StdOut.Trim();
+        }
+        Git("init", "-b", "main");
+        Git("add", ".");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base");
+        return Git("rev-parse", "HEAD");
     }
 
     public static FakeRepoFixture CreateFakeLedgerRepo(string fakeLedgerContent = "# Fake Ledger")

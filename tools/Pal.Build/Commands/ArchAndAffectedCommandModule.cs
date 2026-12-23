@@ -2,19 +2,17 @@ using System.CommandLine;
 using Microsoft.Extensions.Logging;
 using Pal.Build.Arch;
 using Pal.Build.Cli;
+using Pal.Build.Testing;
 
 namespace Pal.Build.Commands;
 
 public sealed class ArchAndAffectedCommandModule : IPalCommandModule
 {
-    private readonly IAffectedTargetRunner _affectedRunner;
     private readonly ICapabilityLedgerExporter _ledgerExporter;
 
     public ArchAndAffectedCommandModule(
-        IAffectedTargetRunner? affectedRunner = null,
         ICapabilityLedgerExporter? ledgerExporter = null)
     {
-        _affectedRunner = affectedRunner ?? new DefaultAffectedTargetRunner();
         _ledgerExporter = ledgerExporter ?? DotnetPalExtractLedgerExporter.Instance;
     }
 
@@ -78,7 +76,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
         };
         var explainOption = new Option<bool>("--explain")
         {
-            Description = "Print file -> rule -> targets without running tests.",
+            Description = "Preview the verification plan and write run-summary.json without starting checks.",
         };
         var allOption = new Option<bool>("--all")
         {
@@ -90,7 +88,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
         };
         var filterOption = new Option<string?>("--filter")
         {
-            Description = "Pass test filter expression to selected targets.",
+            Description = "Narrow targeted tests for diagnosis; not applied to mandatory full verification.",
         };
         var includeRealAssetsOption = new Option<bool>("--include-real-assets")
         {
@@ -115,7 +113,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
             var baseRef = parseResult.GetValue(baseOption);
             var explainOnly = parseResult.GetValue(explainOption);
             var forceAll = parseResult.GetValue(allOption);
-            var execOptions = new AffectedExecutionOptions(
+            var execOptions = new VerificationOptions(
                 Coverage: parseResult.GetValue(coverageOption),
                 Filter: parseResult.GetValue(filterOption),
                 IncludeRealAssets: parseResult.GetValue(includeRealAssetsOption),
@@ -126,10 +124,10 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
                 "test affected",
                 async (ctx, token) =>
                 {
-                    var gitInfo = await AffectedSelector.GetChangedFilesFromGitAsync(ctx.RepoRoot, baseRef, token).ConfigureAwait(false);
-                    var sel = AffectedSelector.ResolveSelection(ctx.RepoRoot, gitInfo.Files, AffectedSelector.DefaultMapPath, forceAll);
-
-                    ctx.Io.StdOut.WriteLine($"Affected selection (map v{sel.MapVersion}, base {gitInfo.BaseCommit}): mode={sel.Mode}");
+                    ctx.Verification = await VerificationRun.PlanAsync(ctx.RepoRoot, baseRef, forceAll, execOptions, token).ConfigureAwait(false);
+                    var sel = ctx.Verification.Plan.Changes!;
+                    if (explainOnly) ctx.SuccessStatus = "preview";
+                    ctx.Io.StdOut.WriteLine($"Affected selection (map v{sel.MapVersion}, base {ctx.Verification.Plan.BaseCommit}): mode={sel.Mode}");
                     ctx.Io.StdOut.WriteLine($"Reason: {sel.Reason}");
                     foreach (var dec in sel.FileDecisions)
                     {
@@ -141,17 +139,16 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
                     var selectedText = sel.Targets.Count > 0 ? string.Join(", ", sel.Targets) : "<none (no-op)>";
                     ctx.Io.StdOut.WriteLine($"Selected targets: {selectedText}");
 
-                    if (explainOnly || string.Equals(sel.Mode, "no-op", StringComparison.OrdinalIgnoreCase))
+                    var plan = ctx.Verification.Plan;
+                    ctx.Io.StdOut.WriteLine($"{plan.Level} required: {string.Join(", ", plan.Required)}");
+                    ctx.Io.StdOut.WriteLine($"Plan exemptions: {string.Join(", ", plan.AllowedSkips.Keys)}");
+                    ctx.Io.StdOut.WriteLine($"Independent acceptance: {string.Join(", ", plan.Independent)}");
+                    if (explainOnly)
                     {
-                        if (string.Equals(sel.Mode, "no-op", StringComparison.OrdinalIgnoreCase))
-                        {
-                            ctx.Io.StdOut.WriteLine("NO-OP: No tests required for this change set.");
-                        }
-
+                        ctx.Io.StdOut.WriteLine("PREVIEW: no checks executed.");
                         return;
                     }
-
-                    await _affectedRunner.ExecuteAsync(ctx, sel, execOptions, token).ConfigureAwait(false);
+                    await VerificationExecutor.ExecuteAsync(ctx, token).ConfigureAwait(false);
                 },
                 ct);
         });
@@ -228,12 +225,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
         checkArchCommand.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "test check-arch",
-            (ctx, token) => ArchCheckOrchestrator.RunAsync(
-                ctx.RepoRoot,
-                output: ctx.Io.StdOut,
-                cancellationToken: token,
-                loggerFactory: ctx.Io.LoggerFactory,
-                pathRedactor: ctx.Io.PathRedactor),
+            (ctx, token) => VerificationExecutor.RunScopeAsync(ctx, null, token),
             ct));
         testCommand.Subcommands.Add(checkArchCommand);
     }

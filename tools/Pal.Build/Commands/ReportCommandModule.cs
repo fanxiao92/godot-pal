@@ -61,7 +61,13 @@ public sealed class ReportCommandModule : IPalCommandModule
                     var root = doc.RootElement.Clone();
                     summaries.Add(root);
 
-                    if (root.TryGetProperty("trxFiles", out var trxArr) && trxArr.ValueKind == JsonValueKind.Array)
+                    // Verification summaries already contain sanitized cases; never republish raw adapter diagnostics.
+                    if (root.TryGetProperty("verification", out var verification))
+                    {
+                        if (root.GetProperty("status").GetString() is "passed" or "filtered")
+                            CheckBoundResults(fullDir, root, verification);
+                    }
+                    else if (root.TryGetProperty("trxFiles", out var trxArr) && trxArr.ValueKind == JsonValueKind.Array)
                     {
                         foreach (var relTrxEl in trxArr.EnumerateArray())
                         {
@@ -122,6 +128,50 @@ public sealed class ReportCommandModule : IPalCommandModule
         });
 
         rootCommand.Subcommands.Add(reportCommand);
+    }
+
+    private static void CheckBoundResults(string directory, JsonElement summary, JsonElement verification)
+    {
+        var steps = verification.GetProperty("executed").EnumerateArray().ToArray();
+        var required = verification.GetProperty("plan").GetProperty("required").EnumerateArray().Select(s => s.GetString());
+        var files = summary.GetProperty("trxFiles").EnumerateArray().Select(file => file.GetString()).ToArray();
+        var filtered = steps.Where(s => s.GetProperty("status").GetString() == "filtered").Select(s => s.GetProperty("id").GetString()).ToArray();
+        if (summary.GetProperty("exitCode").GetInt32() != 0 || summary.GetProperty("status").GetString() != (filtered.Length > 0 ? "filtered" : "passed") ||
+            !verification.GetProperty("unverified").EnumerateArray().Select(id => id.GetString()).SequenceEqual(filtered) ||
+            !required.SequenceEqual(steps.Select(s => s.GetProperty("id").GetString())) ||
+            !files.SequenceEqual(steps.Select(s => s.GetProperty("trx").GetString()).OfType<string>()))
+            throw new InvalidOperationException("Verification plan, exit code or TRX list disagrees with executed checks.");
+
+        var total = 0;
+        var passed = 0;
+        foreach (var step in steps)
+        {
+            var id = step.GetProperty("id").GetString()!;
+            var exit = step.GetProperty("exitCode");
+            var trx = step.GetProperty("trx").GetString();
+            if (step.GetProperty("status").GetString() is not ("passed" or "filtered") ||
+                VerificationPlan.RequiresTrx(id) != (trx != null) ||
+                (exit.ValueKind == JsonValueKind.Null ? trx != null : exit.GetInt32() != 0))
+                throw new InvalidOperationException($"Verification check {id} has incomplete or contradictory exit/TRX evidence.");
+            if (trx is not { } file) continue;
+            var path = Path.Combine(directory, file);
+            if (file != "trx/" + Path.GetFileName(file) || !file.EndsWith(".trx", StringComparison.Ordinal) ||
+                !File.Exists(path) || VerificationStep.Digest(path) != step.GetProperty("trxSha256").GetString())
+                throw new InvalidOperationException("Verification TRX missing or changed since execution.");
+
+            var evidence = new VerificationStep(id);
+            var counts = TestReportEngine.ReadTrxSummary(path, evidence);
+            if (counts.Outcome is not ("Completed" or "Passed") || counts.Failed != 0 ||
+                !JsonElement.DeepEquals(step.GetProperty("cases"), JsonSerializer.SerializeToElement(evidence.Cases, JsonSerializerOptions.Web)))
+                throw new InvalidOperationException($"Verification cases for {id} disagree with TRX.");
+            total += counts.Total;
+            passed += counts.Passed;
+        }
+
+        var reported = summary.GetProperty("counts");
+        if (reported.GetProperty("total").GetInt32() != total || reported.GetProperty("passed").GetInt32() != passed ||
+            reported.GetProperty("failed").GetInt32() != 0 || reported.GetProperty("skipped").GetInt32() != total - passed)
+            throw new InvalidOperationException("Verification totals disagree with TRX.");
     }
 
     internal static async Task<string> TryGetCurrentCommitShaAsync(string repoRoot, CancellationToken cancellationToken)

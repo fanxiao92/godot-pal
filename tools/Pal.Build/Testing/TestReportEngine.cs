@@ -8,6 +8,20 @@ namespace Pal.Build.Testing;
 
 public sealed record TrxSummary(int Total, int Passed, int Failed, int Skipped, string Outcome);
 
+internal sealed record VerificationCase(string Name, string Outcome, double? DurationSec, string? TestId, string? ExecutionId)
+{
+    public static VerificationCase Read(XmlElement result)
+    {
+        // Parameterized display names can contain paths and arbitrary fixture values. Keep TRX IDs for disambiguation.
+        var raw = result.GetAttribute("testName");
+        var name = new string(raw.TakeWhile(c => char.IsLetterOrDigit(c) || c is '.' or '_' or '+' or '`').ToArray());
+        string? Id(string key) => Guid.TryParse(result.GetAttribute(key), out var id) ? id.ToString() : null;
+        return new(name, result.GetAttribute("outcome"),
+            TimeSpan.TryParse(result.GetAttribute("duration"), CultureInfo.InvariantCulture, out var duration) ? duration.TotalSeconds : null,
+            Id("testId"), Id("executionId"));
+    }
+}
+
 public sealed record TrxFailure(string TestName, string Outcome, string Message);
 
 public sealed class CoverageEntry
@@ -88,7 +102,9 @@ public static class TestReportEngine
         return outcome is "Failed" or "Error" or "Timeout" or "Aborted";
     }
 
-    public static TrxSummary ReadTrxSummary(string trxPath)
+    public static TrxSummary ReadTrxSummary(string trxPath) => ReadTrxSummary(trxPath, null);
+
+    internal static TrxSummary ReadTrxSummary(string trxPath, VerificationStep? evidence)
     {
         var (doc, ns) = OpenTrxDocument(trxPath);
         var counters = doc.SelectSingleNode("//t:ResultSummary/t:Counters", ns) as XmlElement;
@@ -107,6 +123,19 @@ public static class TestReportEngine
         var executed = ParseIntAttr(counters, "executed");
         var skipped = Math.Max(0, total - executed);
         var outcome = summary?.GetAttribute("outcome") ?? "Unknown";
+
+        if (evidence != null)
+        {
+            var cases = doc.SelectNodes("//t:Results/t:UnitTestResult", ns)!.OfType<XmlElement>().Select(VerificationCase.Read).ToArray();
+            evidence.Cases = cases;
+            var runError = doc.SelectNodes("//t:ResultSummary/t:RunInfos/t:RunInfo", ns)!.OfType<XmlElement>()
+                .Any(info => IsTrxFailureOutcome(info.GetAttribute("outcome")));
+            if (runError || passed <= 0 || executed != passed || total != cases.Length ||
+                cases.Count(c => c.Outcome == "Passed") != passed || cases.Any(c => c.Outcome is not ("Passed" or "NotExecuted")))
+            {
+                outcome = "IncompleteOrContradictory";
+            }
+        }
 
         return new TrxSummary(total, passed, failed, skipped, outcome);
     }
@@ -363,17 +392,16 @@ public static class TestReportEngine
         IReadOnlyList<TrxFailure>? trxFailures = null)
     {
         var lines = new List<string>();
-        var allPassed = true;
+        var states = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var runs = new List<JsonElement>();
         var containsPresentation = false;
         var totalDuration = 0.0;
 
         foreach (var s in summaries)
         {
             var status = TryGetString(s, "status") ?? "error";
-            if (!string.Equals(status, "passed", StringComparison.OrdinalIgnoreCase))
-            {
-                allPassed = false;
-            }
+            states.Add(status);
+            if (s.TryGetProperty("verification", out var run)) runs.Add(run);
 
             totalDuration += TryGetDouble(s, "durationSec") ?? 0.0;
 
@@ -391,7 +419,16 @@ public static class TestReportEngine
             }
         }
 
-        var badge = allPassed ? "PASS" : "FAIL";
+        var badge = states.Any(s => s is not ("passed" or "no-tests" or "preview" or "filtered")) ? "FAIL"
+            : states.Count != 1 ? "UNVERIFIED"
+            : states.Contains("passed") ? "PASS" : states.Single().ToUpperInvariant();
+        if (runs.Count > 0)
+        {
+            var commits = runs.Select(run => TryGetString(run, "testedCommit")).Distinct().ToArray();
+            commitSha = string.Join(", ", commits);
+            if (badge == "PASS" && (runs.Count != summaries.Count || commits.Length != 1 || string.IsNullOrEmpty(commits[0])))
+                badge = "UNVERIFIED";
+        }
         var header = string.Equals(format, "summary", StringComparison.OrdinalIgnoreCase)
             ? "### 验证摘要（Pal.Build）"
             : "### 验证证据（Pal.Build report）";
@@ -403,6 +440,20 @@ public static class TestReportEngine
         }
 
         lines.Add($"- **结论**：{badge}（总耗时 `{Math.Round(totalDuration, 1).ToString("0.#", CultureInfo.InvariantCulture)}s`）");
+        foreach (var run in runs)
+        {
+            var plan = run.GetProperty("plan");
+            static string List(IEnumerable<string?> ids) => string.Join(", ", ids.Select(id => $"`{id}`").DefaultIfEmpty("无"));
+            lines.Add($"- **计划**：{plan.GetProperty("level")} / `{plan.GetProperty("scope")}` / `{run.GetProperty("runId")}`");
+            lines.Add("- **必跑**：" + List(plan.GetProperty("required").EnumerateArray().Select(id => id.GetString())));
+            lines.Add("- **实跑**：" + List(run.GetProperty("executed").EnumerateArray().Select(s => $"{s.GetProperty("id")}:{s.GetProperty("status")}")));
+            var failures = run.GetProperty("executed").EnumerateArray().SelectMany(step => step.GetProperty("cases").EnumerateArray())
+                .Where(row => IsTrxFailureOutcome(row.GetProperty("outcome").GetString())).ToArray();
+            if (failures.Length > 0) lines.Add("- **失败用例**：" + List(failures.Take(20).Select(row => row.GetProperty("name").GetString())));
+            lines.Add("- **计划豁免**：" + List(plan.GetProperty("allowedSkips").EnumerateObject().Select(p => p.Name)));
+            lines.Add("- **未验证**：" + List(run.GetProperty("unverified").EnumerateArray().Select(id => id.GetString())));
+            lines.Add("- **独立验收**：" + List(plan.GetProperty("independent").EnumerateArray().Select(id => id.GetString())));
+        }
         if (containsPresentation)
         {
             lines.Add("- **范围**：包含“表现验证，未走真实流程”；表现检查 PASS 不代表玩法流程通过。");

@@ -55,7 +55,7 @@ public sealed class AffectedSelectionTests
 
         fixture.WriteFakeExecutable("git", winCmd.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixSh + "\n");
 
-        var outDir = fixture.CreateArtifactDir("explain");
+        var outDir = fixture.CreateArtifactDir($"explain-{Guid.NewGuid():N}");
         var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
         {
             ["PAL_TEST_FAKE_DIFF_FILE"] = diffFile,
@@ -98,6 +98,142 @@ public sealed class AffectedSelectionTests
         }
 
         throw new InvalidOperationException($"Could not find 'mode=' in stdout:\n{stdout}");
+    }
+
+    [Fact]
+    public void AffectedPreview_BindsDecisionToGitWithoutClaimingExecution()
+    {
+        using var fixture = new FakeRepoFixture();
+        var root = fixture.RepoDir;
+        var sha = fixture.InitializeVerificationRepository();
+        FakeRepoFixture.WriteFile(Path.Combine(root, "Makefile"), "help:\n");
+        fixture.WriteFakeDotnet(1);
+        JsonElement Preview(string name)
+        {
+            var output = fixture.CreateArtifactDir(name);
+            var result = PalCliProcessRunner.RunCli(["test", "affected", "--base", "main", "--explain", "--out", output], root, fixture.CreateIsolatedEnv());
+            Assert.Equal(0, result.ExitCode);
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+            Assert.Equal("preview", doc.RootElement.GetProperty("status").GetString());
+            var verification = doc.RootElement.GetProperty("verification");
+            Assert.Empty(verification.GetProperty("executed").EnumerateArray());
+            Assert.Equal(sha, verification.GetProperty("testedCommit").GetString());
+            return verification.Clone();
+        }
+
+        var first = Preview("one");
+        var second = Preview("two");
+        Assert.NotEqual(first.GetProperty("runId").GetString(), second.GetProperty("runId").GetString());
+        var plan = first.GetProperty("plan");
+        Assert.Equal(plan.GetRawText(), second.GetProperty("plan").GetRawText());
+        Assert.Equal(1, plan.GetProperty("version").GetInt32());
+        Assert.Equal(sha, plan.GetProperty("baseCommit").GetString());
+        Assert.Equal("L3", plan.GetProperty("level").GetString());
+        Assert.Contains("build-and-infra-full", plan.GetProperty("escalationReasons").ToString());
+        Assert.Contains("Makefile", plan.GetProperty("changes").ToString());
+        Assert.Contains("solution-build", plan.GetProperty("required").ToString());
+        Assert.Contains("gpu", plan.GetProperty("independent").ToString());
+        Assert.Empty(fixture.ReadCalls());
+    }
+
+    [Fact]
+    public void AffectedForcedFull_PreservesMatchedRulesAndDisallowsFilterDowngrade()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests/Pal.BattleSolver.UnitTests/Case.cs"), "class Case {}\n");
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--all", "--filter", "Case", "--explain", "--out", output], fixture.RepoDir);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("L3", result.StdOut);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var plan = doc.RootElement.GetProperty("verification").GetProperty("plan");
+        Assert.Contains("tests-solver-unit", plan.GetProperty("modules").ToString());
+        Assert.Contains("tests-solver-unit", plan.GetProperty("changes").GetProperty("fileDecisions").ToString());
+        Assert.False(plan.GetProperty("options").GetProperty("filtered").GetBoolean());
+        Assert.Empty(plan.GetProperty("allowedSkips").EnumerateObject());
+    }
+
+    [Fact]
+    public void Affected_PublicCiCannotRequestLocalAssets()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--all", "--explain", "--include-real-assets", "--out", output],
+            fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_ACTIONS"] = "true" }));
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("local-only", result.StdErr);
+        Assert.Empty(fixture.ReadCalls());
+    }
+
+    [Fact]
+    public void AffectedReport_PreservesPreviewIdentityAfterHeadMovesWithoutPublishingPassOrFail()
+    {
+        using var fixture = new FakeRepoFixture();
+        var sha = fixture.InitializeVerificationRepository();
+        var output = fixture.CreateArtifactDir();
+        var root = fixture.RepoDir;
+        var preview = PalCliProcessRunner.RunCli(["test", "affected", "--explain", "--out", output], root);
+        Assert.Equal(0, preview.ExitCode);
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "next"], root).ExitCode);
+        var report = PalCliProcessRunner.RunCli(["report", "--from", output], root);
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains(sha, report.StdOut);
+        Assert.Contains("PREVIEW", report.StdOut);
+        Assert.Contains("L0", report.StdOut);
+        Assert.Contains("check-map", report.StdOut);
+        Assert.DoesNotContain("PASS", report.StdOut);
+        Assert.DoesNotContain("FAIL", report.StdOut);
+    }
+
+    [Fact]
+    public void Verification_RefusesToOverwriteEvidenceFromPreviousRun()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        var output = fixture.CreateArtifactDir();
+        var previous = Path.Combine(output, "run-summary.json");
+        FakeRepoFixture.WriteFile(previous, "{\"status\":\"failed\"}");
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--explain", "--json", "--out", output], fixture.RepoDir);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("{\"status\":\"failed\"}", File.ReadAllText(previous));
+        Assert.Contains("new output", result.StdErr);
+        Assert.Contains("PAL_SUMMARY_JSON=", result.StdOut);
+    }
+
+    [Fact]
+    public void AffectedParseFailure_PersistsExitAndStageWithoutPrivateArgumentOrOutputPath()
+    {
+        using var fixture = new FakeRepoFixture();
+        var output = fixture.CreateArtifactDir("private-output");
+        var privateArgument = Path.Combine(fixture.RootDir, "private-input");
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--explain", privateArgument, "--out", output], fixture.RepoDir);
+        Assert.Equal(1, result.ExitCode);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var summary = doc.RootElement;
+        Assert.Equal(1, summary.GetProperty("exitCode").GetInt32());
+        Assert.Equal("error", summary.GetProperty("status").GetString());
+        Assert.Contains("argument", summary.GetProperty("errorMsg").GetString());
+        Assert.DoesNotContain("private-input", result.StdErr + summary.ToString());
+        Assert.DoesNotContain("private-output", summary.ToString());
+    }
+
+    [Fact]
+    public void AffectedPlanningFailure_PersistsRedactedStageAndNoTestEvidence()
+    {
+        using var fixture = new FakeRepoFixture();
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--base", fixture.RootDir, "--out", output], fixture.RepoDir);
+        Assert.Equal(1, result.ExitCode);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var summary = doc.RootElement;
+        Assert.Equal("error", summary.GetProperty("status").GetString());
+        Assert.Contains("planning", summary.GetProperty("errorMsg").GetString());
+        Assert.DoesNotContain(fixture.RootDir, summary.GetProperty("errorMsg").GetString());
+        Assert.DoesNotContain(fixture.RootDir, result.StdErr);
+        Assert.Equal(1, summary.GetProperty("exitCode").GetInt32());
+        Assert.Empty(summary.GetProperty("trxFiles").EnumerateArray());
     }
 
     [Fact]
@@ -193,8 +329,32 @@ public sealed class AffectedSelectionTests
         Assert.Equal(fullTargets, ParseSelectedTargets(forceAllRes.StdOut));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AffectedSelection_RealGitRepo_EmptyAndDocsRunPreflightOnly(bool docs)
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        if (docs) File.AppendAllText(Path.Combine(fixture.RepoDir, "docs/README.md"), "# note\n");
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--base", "main", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        Assert.True(result.ExitCode == 0, result.StdErr);
+        Assert.Contains("NO-OP", result.StdOut, StringComparison.Ordinal);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var summary = doc.RootElement;
+        Assert.Equal("no-tests", summary.GetProperty("status").GetString());
+        Assert.Equal(0, summary.GetProperty("counts").GetProperty("total").GetInt32());
+        var run = summary.GetProperty("verification");
+        Assert.Equal("L0", run.GetProperty("plan").GetProperty("level").GetString());
+        Assert.Equal(docs ? 1 : 0, run.GetProperty("plan").GetProperty("changes").GetProperty("changedFiles").GetArrayLength());
+        Assert.NotEmpty(run.GetProperty("plan").GetProperty("allowedSkips").GetProperty("prepare").GetString()!);
+        Assert.Equal(["unit-boundary", "repo-hygiene", "check-map"], run.GetProperty("executed").EnumerateArray().Select(s => s.GetProperty("id").GetString()));
+        Assert.Empty(summary.GetProperty("trxFiles").EnumerateArray());
+    }
+
     [Fact]
-    public void AffectedSelection_RealGitRepo_PureDocsNoOpAndRenamedCoreFile()
+    public void AffectedSelection_RealGitRepo_RenamedCoreFile()
     {
         using var fixture = new FakeRepoFixture(createMinimalRepo: false);
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
@@ -252,17 +412,6 @@ public sealed class AffectedSelectionTests
         Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["config", "user.name", "Test"], fakeRepo).ExitCode);
         Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", "-A"], fakeRepo).ExitCode);
         Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["commit", "-m", "base"], fakeRepo).ExitCode);
-
-        // Pure docs edit -> exit 0 NO-OP
-        FakeRepoFixture.WriteFile(Path.Combine(fakeRepo, "docs", "note.md"), "# updated note\n");
-        var noopOut = fixture.CreateArtifactDir("noop-out");
-        var noopRes = PalCliProcessRunner.RunCli(["test", "affected", "--repo-root", fakeRepo, "--base", "main", "--out", noopOut], fakeRepo);
-        Assert.Equal(0, noopRes.ExitCode);
-        Assert.Contains("NO-OP", noopRes.StdOut, StringComparison.Ordinal);
-
-        var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(noopOut, "run-summary.json")));
-        Assert.Equal("passed", summary.RootElement.GetProperty("status").GetString());
-        Assert.Equal(0, summary.RootElement.GetProperty("counts").GetProperty("total").GetInt32());
 
         // Rename Pal.Core file -> --explain shows core-unit and game:Smoke
         Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["mv", "src/Pal.Core/Old.cs", "src/Pal.Core/New.cs"], fakeRepo).ExitCode);

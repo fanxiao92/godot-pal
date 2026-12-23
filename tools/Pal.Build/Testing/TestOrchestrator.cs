@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using Pal.Build.Arch;
 using Pal.Build.Cli;
 using Pal.Build.Commands;
 using Pal.Build.Core;
@@ -49,13 +48,13 @@ public static class TestOrchestrator
         string configuration = "Debug",
         CancellationToken cancellationToken = default)
     {
-        if (context.ResourceLintPassed)
+        if (context.ResourceLintConfiguration == configuration)
         {
             return;
         }
 
         await LintCommandModule.RunResourceLintAsync(context.RepoRoot, configuration, cancellationToken).ConfigureAwait(false);
-        context.ResourceLintPassed = true;
+        context.ResourceLintConfiguration = configuration;
     }
 
     public static async Task EnsureGodotImportCacheAsync(
@@ -220,12 +219,19 @@ public static class TestOrchestrator
 
         sw.Stop();
 
+        var evidence = context.Verification?.Executed.LastOrDefault();
+        if (evidence != null) evidence.ExitCode = exitCode;
         TrxSummary? trxCounts = null;
         if (File.Exists(rawTrxPath))
         {
             File.Copy(rawTrxPath, trxPath, overwrite: true);
             context.TrxFiles.Add(Path.GetRelativePath(context.ArtifactsDir, trxPath).Replace('\\', '/'));
-            trxCounts = TestReportEngine.ReadTrxSummary(trxPath);
+            if (evidence != null)
+            {
+                evidence.Trx = context.TrxFiles[^1];
+                evidence.TrxSha256 = VerificationStep.Digest(trxPath);
+            }
+            trxCounts = TestReportEngine.ReadTrxSummary(trxPath, evidence);
             context.Counts.Total += trxCounts.Total;
             context.Counts.Passed += trxCounts.Passed;
             context.Counts.Failed += trxCounts.Failed;
@@ -250,7 +256,7 @@ public static class TestOrchestrator
         {
             context.FailureStatusOverride = "failed";
             throw new InvalidOperationException(
-                $"Test step '{options.Name}' exited 0 but did not produce expected TRX: {rawTrxPath}");
+                $"Test step '{options.Name}' exited 0 but did not produce expected TRX: raw/{options.Name}/{trxName}");
         }
 
         if (options.CollectCoverage)
@@ -349,7 +355,8 @@ public static class TestOrchestrator
         string? filter,
         bool coverage,
         bool emitJunit = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool includeCoreAnalyzers = true)
     {
         var scope = projectScope?.Trim().ToLowerInvariant() ?? string.Empty;
         var selected = new List<(string Name, string RelPath, string Package)>();
@@ -358,7 +365,7 @@ public static class TestOrchestrator
         {
             case "core":
                 selected.Add(("Pal.Core.UnitTests", "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "Pal.Core"));
-                if (string.IsNullOrWhiteSpace(filter))
+                if (includeCoreAnalyzers && string.IsNullOrWhiteSpace(filter))
                 {
                     selected.Add(("Pal.Analyzers.Tests", "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", "Pal.Analyzers"));
                 }
@@ -539,31 +546,6 @@ public static class TestOrchestrator
                 GodotExe: godotExe,
                 ExtraEnv: extraEnv),
             cancellationToken).ConfigureAwait(false);
-    }
-
-    public static async Task RunFullTestSuiteAsync(
-        PalCommandContext context,
-        bool coverage,
-        string? godotPath,
-        bool includeRealAssets,
-        CancellationToken cancellationToken = default)
-    {
-        var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
-        logger.LogInformation("Checking MSBuild dependency graph and tests/affected-map.json");
-        var mapResult = await AffectedSelector.CheckMapIntegrityAsync(
-            context.RepoRoot,
-            AffectedSelector.DefaultMapPath,
-            cancellationToken).ConfigureAwait(false);
-        if (!mapResult.Passed)
-        {
-            throw new InvalidOperationException("Affected map self-check failed:\n - " + string.Join("\n - ", mapResult.Errors));
-        }
-
-        context.Io.StdOut.WriteLine($"PASS map self-check: {mapResult.CheckedProjects} solution projects verified.");
-        await EnsureLintOnceAsync(context, "Debug", cancellationToken).ConfigureAwait(false);
-        await RunUnitTargetAsync(context, null, null, coverage, emitJunit: false, cancellationToken).ConfigureAwait(false);
-        await RunIntegrationTargetAsync(context, null, null, godotPath, emitJunit: false, cancellationToken).ConfigureAwait(false);
-        await RunGameTargetAsync(context, Array.Empty<string>(), null, godotPath, includeRealAssets, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task RunE2ETargetAsync(
@@ -954,82 +936,6 @@ public static class TestOrchestrator
         if (File.Exists(path))
         {
             try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        }
-    }
-}
-
-public sealed class OrchestratedAffectedTargetRunner : IAffectedTargetRunner
-{
-    public async Task ExecuteAsync(
-        PalCommandContext context,
-        AffectedSelectionResult selection,
-        AffectedExecutionOptions options,
-        CancellationToken cancellationToken = default)
-    {
-        var targets = selection.Targets;
-        if (!string.Equals(selection.Mode, "full", StringComparison.OrdinalIgnoreCase) &&
-            (targets.Contains("prepare", StringComparer.OrdinalIgnoreCase) ||
-             targets.Any(t => t.StartsWith("game:", StringComparison.OrdinalIgnoreCase))))
-        {
-            await TestOrchestrator.EnsureLintOnceAsync(context, "Debug", cancellationToken).ConfigureAwait(false);
-        }
-
-        if (string.Equals(selection.Mode, "full", StringComparison.OrdinalIgnoreCase))
-        {
-            await TestOrchestrator.RunFullTestSuiteAsync(
-                context,
-                options.Coverage,
-                options.GodotPath,
-                options.IncludeRealAssets,
-                cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        if (targets.Contains("core-unit", StringComparer.OrdinalIgnoreCase))
-        {
-            await TestOrchestrator.RunUnitTargetAsync(context, "core", options.Filter, options.Coverage, cancellationToken: cancellationToken).ConfigureAwait(false);
-            await TestOrchestrator.RunUnitTargetAsync(context, "build", options.Filter, options.Coverage, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        if (targets.Contains("extract-unit", StringComparer.OrdinalIgnoreCase))
-        {
-            await TestOrchestrator.RunUnitTargetAsync(context, "extract", options.Filter, options.Coverage, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        if (targets.Contains("solver-unit", StringComparer.OrdinalIgnoreCase))
-        {
-            await TestOrchestrator.RunUnitTargetAsync(context, "solver", options.Filter, options.Coverage, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        if (targets.Contains("solver-integration", StringComparer.OrdinalIgnoreCase))
-        {
-            await TestOrchestrator.RunIntegrationTargetAsync(context, "solver", options.Filter, null, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        if (targets.Contains("extract-integration", StringComparer.OrdinalIgnoreCase))
-        {
-            await TestOrchestrator.RunIntegrationTargetAsync(context, "extract", options.Filter, options.GodotPath, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        if (targets.Contains("prepare", StringComparer.OrdinalIgnoreCase))
-        {
-            await TestOrchestrator.RunIntegrationTargetAsync(context, "prepare", options.Filter, options.GodotPath, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        var gameTargets = targets.Where(t => t.StartsWith("game:", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (gameTargets.Count > 0)
-        {
-            var categories = gameTargets.Contains("game:*", StringComparer.OrdinalIgnoreCase)
-                ? Array.Empty<string>()
-                : gameTargets.Select(t => t[5..]).ToArray();
-
-            await TestOrchestrator.RunGameTargetAsync(
-                context,
-                categories,
-                options.Filter,
-                options.GodotPath,
-                options.IncludeRealAssets,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
 }

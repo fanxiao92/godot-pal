@@ -141,7 +141,9 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, affectedDefault.ExitCode);
         Assert.Contains("dotnet run --project tools/Pal.Build/Pal.Build.csproj --configuration Debug -- test affected", affectedDefault.StdOut, StringComparison.Ordinal);
 
-        var affectedScoped = RunMake("-n", "affected", "BASE=origin/main", "ARGS=--explain");
+        var affectedScoped = RunMake("-n", "affected", "BASE=origin/main", "OUT=.artifacts/plan", "FILTER=Smoke", "ARGS=--explain");
+        Assert.Contains("--out \".artifacts/plan\"", affectedScoped.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--filter \"Smoke\"", affectedScoped.StdOut, StringComparison.Ordinal);
         Assert.Equal(0, affectedScoped.ExitCode);
         Assert.Contains("--base \"origin/main\"", affectedScoped.StdOut, StringComparison.Ordinal);
         Assert.Contains("--explain", affectedScoped.StdOut, StringComparison.Ordinal);
@@ -150,7 +152,8 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, checkMap.ExitCode);
         Assert.Contains("test check-map", checkMap.StdOut, StringComparison.Ordinal);
 
-        var checkArch = RunMake("-n", "check-arch");
+        var checkArch = RunMake("-n", "check-arch", "OUT=.artifacts/arch");
+        Assert.Contains("--out \".artifacts/arch\"", checkArch.StdOut, StringComparison.Ordinal);
         Assert.Equal(0, checkArch.ExitCode);
         Assert.Contains("test check-arch", checkArch.StdOut, StringComparison.Ordinal);
 

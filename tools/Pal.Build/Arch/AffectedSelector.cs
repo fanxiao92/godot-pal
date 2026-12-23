@@ -372,19 +372,7 @@ public static class AffectedSelector
         var graph = GetStaticProjectGraph(repositoryRoot);
         var smokeCategory = string.IsNullOrWhiteSpace(map.SmokeGameCategory) ? "Smoke" : map.SmokeGameCategory;
 
-        if (forceAll)
-        {
-            return new AffectedSelectionResult(
-                map.Version,
-                "full",
-                "Explicit --all flag requested full test run.",
-                changedFiles,
-                [],
-                [],
-                FullTargets);
-        }
-
-        if (changedFiles.Count == 0)
+        if (!forceAll && changedFiles.Count == 0)
         {
             return new AffectedSelectionResult(
                 map.Version,
@@ -400,6 +388,7 @@ public static class AffectedSelector
         var unmatched = new List<string>();
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fallbackReasons = new List<string>();
+        if (forceAll) fallbackReasons.Add("Explicit full verification requested.");
         var directGameTarget = false;
         var coreTransitiveGame = false;
 

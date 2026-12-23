@@ -56,7 +56,10 @@ make assets-status  # 校验外部双包就绪状态
 make help          # 查看完整任务目录与变量说明
 make check-arch    # 架构边界、仓库卫生、账本零漂移与分析器守卫
 make unit          # 运行全部纯 .NET 单元测试
-make full          # 运行可提交全量本地验证套件（含 headless 游戏测试）
+make unit PROJECT=build FILTER=AffectedSelectionTests  # 最小复现：指定类或方法
+make affected ARGS=--explain  # 只预览计划，未执行检查
+make affected      # 先预检，再执行命中项；纯文档不跑测试
+make full          # L3：架构检查、解决方案构建、资源 Lint、.NET、Prepare、无版权 Game
 make ui-qa PANEL=status ASSETS_PCK_DIR=<双包目录>  # 本机 GPU，移除 PANEL 跑全部 UI 状态
 make ui-qa-report FROM=.artifacts/ui-qa/<运行目录名>  # 只重建本机 HTML 和 JSON
 ```

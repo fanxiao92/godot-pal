@@ -15,6 +15,7 @@
 | ADR-0016 | [三层防遗漏资产闭环护栏架构](0016-three-layer-asset-closure-guardrails.md) | 2026-12-08 | [assets-and-pck.md](../design/assets-and-pck.md) |
 | ADR-0017 | [外部 `.pck` 单一真相源与无版权最小合成测试替身架构](0017-canonical-external-pck-single-source-of-truth.md) | 2026-12-12 | [assets-and-pck.md](../design/assets-and-pck.md) |
 | ADR-0018 | [统一结构化日志架构、双通道解耦与编译期护栏](0018-structured-logging-architecture.md) | 2026-12-15 | [ARCHITECTURE.md](../../ARCHITECTURE.md) |
+| ADR-0019 | [分级验证计划、入口职责与单次执行去重](0019-verification-plan-and-execution.md) | 2026-12-24 | [testing.md](../testing.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 

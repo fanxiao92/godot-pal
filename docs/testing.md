@@ -28,7 +28,33 @@
 - **纯文档改动**：`make check-arch`
 - **纯 .NET 核心 / 工具 / `Makefile` 改动**：`make ci-dotnet`（影响运行时或资产管线时补跑 `make ci-prepare` 与 `make ci-game`）
 - **Godot 客户端或游戏测试改动**：`make lint` + `make ci-prepare` + `make ci-game`；涉及渲染、演出、对话、存读档或 E2E 驱动时补跑 `make e2e`
-- **提交前本地全量无版权回归**：`make full`（串行覆盖 `check-map` + `lint` + `unit` + `integration` + `game`）
+- **提交前本地全量无版权回归**：`make full`（L3，包含独立解决方案构建和专用资源 Lint）
+
+### 先预览，再执行
+
+```bash
+make affected BASE=origin/main OUT=.artifacts/preview ARGS=--explain
+make unit PROJECT=build FILTER=AffectedSelectionTests   # 也可只给方法名
+make affected BASE=origin/main OUT=.artifacts/selected
+make report FROM=.artifacts/selected FORMAT=summary
+```
+
+每次指定新的 `OUT`，或省略它让工具自动分配。`ARGS=--json` 输出本机 `PAL_SUMMARY_JSON=` 定位行。已有 `run-summary.json`、`raw` 或 `trx` 的目录拒绝复用；不要把原始日志、私密路径或实料贴进 PR。预览和执行各自读取当前 Git 差异、未跟踪文件及映射，不读上一次的通过声明。
+
+| 入口 | 实际职责 |
+| --- | --- |
+| `make affected` | L0 检查单元边界、全仓卫生（含 LFS、断链）及映射。空差异和纯文档止于此。按现有映射，L1 执行选中的 .NET、Prepare 或 Smoke；L2 含其他 Game 类别或整个 Game。涉及引擎先做资源 Lint。等级描述本次范围，不代表已准入减测。 |
+| `make full` / `make affected ARGS=--all` | L3：L0、能力及资产账本零漂移、独立 `GodotPal.sln` 构建、资源 Lint、五个单元项目（含分析器和 Pal.Build）、Extract / Solver 集成、Prepare 和全量无版权 Game。`test all` 仍是 `test full` 别名。 |
+| `make check-arch` | L0、账本、分析器测试（核对 TRX）、解决方案构建；不代替带 `Lint.targets` 和 PAL0007 的专用重建。 |
+| `make ci-dotnet` | L0、账本、五个单元项目带覆盖率、两个纯 .NET 集成项目；其中包括资源 Lint 契约测试，不代替实际 Lint 重建。 |
+| `make ci-prepare` / `make ci-game` | 各自做专用资源 Lint，再分别执行受锁 Prepare / Game；三项 CI 均生成 JUnit 与 Markdown。独立 Job 各自取证，不共享本地结果。 |
+| `make unit` / `make integration` / `make game` | `PROJECT`（前两项）、`CATEGORY`（Game）、`FILTER` 用于最小复现，不能代表全量。`make e2e`、`make ui-qa` 仍是本机独立验收。 |
+
+`run-summary.json` 保留原计数、步骤和相对 TRX 路径，增加 `exitCode` 以及 `verification`：`runId`、`testedCommit` 和版本化 `plan` 与实跑结果同卷。`plan` 记录基准、变更及命中理由、当前映射规则标识（`modules`）、等级、选项、必跑项、豁免理由、升级原因与独立验收。固定入口的 `partial` 只承诺本项职责，未跑其他 Job 不等于计划豁免。`executed` 逐项列状态、耗时、异常类型及适用的子进程退出码、TRX 路径和摘要指纹、逐例结果（省去原始参数，保留可用的 TRX 标识）；`unverified` 列出未完整验证的必跑项。`make report` 展示原受测提交而不是当前 HEAD；通过或过滤复现的 TRX 遗失、变更，或与退出码、逐例结果、总数和未验证项矛盾时拒绝输出通过结论。
+
+排障时先看顶层 `exitCode`（Pal.Build 的退出码，不是外层 `make` 的退出码），再核对 `verification.executed` 的最后一项。账本导出或资源 Lint 子进程非零退出时，该项的 `failedPhase` 和 `exitCode` 保留具体阶段与原始子进程退出码；空值不代表退出 0。CI 摘要发布失败同样非零退出，保留已执行的结果和 TRX。
+
+`preview` 只生成计划，`no-tests` 表示已完成预检且无需测试，`filtered` 表示只跑了诊断子集（`make affected FILTER=...` 不缩小 L3）。三者成功退出均不是全套测试通过。`passed` 仅覆盖所列范围。`error` / `failed` 保留现场，检查失败阶段和未验证项；先核对退出码及下文证据再下结论。设计取舍见 [ADR-0019](adr/0019-verification-plan-and-execution.md)。
 
 ## 2. 外部 `.pck` 准备与运行方式
 

@@ -70,7 +70,7 @@ public sealed class DotnetPalExtractLedgerExporter : ICapabilityLedgerExporter
             logger: logger).ConfigureAwait(false);
         if (exitCode != 0)
         {
-            throw new InvalidOperationException($"Pal.Extract {subcommand} failed (exit {exitCode}).");
+            throw new CheckProcessException(subcommand, exitCode, $"Pal.Extract {subcommand} failed (exit {exitCode}).");
         }
     }
 

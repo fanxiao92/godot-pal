@@ -78,7 +78,7 @@ public sealed class LintCommandModule : IPalCommandModule
         var exitCode = await ProcessRunner.RunStreamingAsync("dotnet", args, repoRoot, cancellationToken).ConfigureAwait(false);
         if (exitCode != 0)
         {
-            throw new InvalidOperationException($"lint failed: resource-loading compile guard (exit {exitCode}).");
+            throw new CheckProcessException("build", exitCode, $"lint failed: resource-loading compile guard (exit {exitCode}).");
         }
     }
 

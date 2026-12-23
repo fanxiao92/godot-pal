@@ -20,6 +20,12 @@ public sealed record ProcessPhaseEvent(
 
 public sealed record CapturedProcessResult(int ExitCode, string StdOut, string StdErr);
 
+internal sealed class CheckProcessException(string phase, int exitCode, string message) : InvalidOperationException(message)
+{
+    public string Phase { get; } = phase;
+    public int ExitCode { get; } = exitCode;
+}
+
 public static class ProcessRunner
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);

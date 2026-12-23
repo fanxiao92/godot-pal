@@ -1,6 +1,8 @@
 using System.CommandLine;
 using System.Diagnostics;
+using System.Text.Json;
 using Pal.Build.Core;
+using Pal.Build.Testing;
 
 namespace Pal.Build.Cli;
 
@@ -71,7 +73,10 @@ public sealed class PalCommandContext
 
     public List<string> L1Anomalies { get; } = new();
 
-    public bool ResourceLintPassed { get; set; }
+    internal string? ResourceLintConfiguration { get; set; }
+
+    internal VerificationRun? Verification { get; set; }
+    internal string SuccessStatus { get; set; } = "passed";
 
     public string? FailureStatusOverride { get; set; }
 
@@ -128,7 +133,9 @@ public sealed class PalCommandExecutor
 
         var effectiveOut = string.IsNullOrWhiteSpace(explicitOut) ? defaultOutRelativePath : explicitOut;
         // Reject reuse before even the error summary can overwrite an earlier evidence bundle.
-        bool unsafeOutput = false;
+        var verification = VerificationRun.IsVerification(commandLabel);
+        bool unsafeOutput = verification && VerificationRun.HasEvidence(repoRoot, effectiveOut);
+        if (unsafeOutput) effectiveOut = null;
         if (freshOutputRoot != null)
         {
             string target = Path.GetFullPath(effectiveOut ?? freshOutputRoot, repoRoot);
@@ -137,7 +144,8 @@ public sealed class PalCommandExecutor
                 File.Exists(target) || Directory.Exists(target);
             if (unsafeOutput) effectiveOut = null;
         }
-        var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, effectiveOut, commandLabel);
+        var label = verification ? $"{commandLabel}-{Guid.NewGuid():N}" : commandLabel;
+        var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, effectiveOut, label);
         var context = new PalCommandContext
         {
             CommandLabel = commandLabel,
@@ -153,8 +161,11 @@ public sealed class PalCommandExecutor
 
         try
         {
-            if (unsafeOutput) throw new InvalidOperationException($"Choose a new output directory under {freshOutputRoot}/.");
+            if (unsafeOutput) throw new InvalidOperationException(verification
+                ? "Choose a new output directory; existing verification evidence was preserved."
+                : $"Choose a new output directory under {freshOutputRoot}/.");
             await action(context, cancellationToken).ConfigureAwait(false);
+            status = context.SuccessStatus;
         }
         catch (PalCliExitException ex)
         {
@@ -179,21 +190,37 @@ public sealed class PalCommandExecutor
         {
             Command = commandLabel,
             Status = status,
-            ErrorMsg = errorMsg,
+            ErrorMsg = context.Verification?.Executed.LastOrDefault() is { Error: not null } failed
+                ? failed.DescribeFailure() : errorMsg,
             DurationSec = sw.Elapsed.TotalSeconds,
             Counts = context.Counts,
             Steps = context.Steps,
             TrxFiles = context.TrxFiles,
             CoverageFiles = context.CoverageFiles,
             Coverage = context.Coverage,
-            ArtifactsDir = RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
+            ArtifactsDir = verification ? VerificationRun.OutputLabel(repoRoot, artifactsDir) : RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
             E2E = context.E2E,
+            ExitCode = exitCode,
+            Verification = context.Verification is null ? null : JsonSerializer.SerializeToElement(context.Verification, JsonSerializerOptions.Web),
         };
 
         var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
         if (onSummaryWritten is not null)
         {
-            await onSummaryWritten(context, summary, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await onSummaryWritten(context, summary, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (verification)
+            {
+                // Keep the executed checks and their TRX in the same bundle even when CI publication fails.
+                var publicationError = $"CI summary publication failed ({ex.GetType().Name}).";
+                _io.StdErr.WriteLine(publicationError);
+                summary.ErrorMsg = summary.ErrorMsg == null ? publicationError : $"{summary.ErrorMsg} {publicationError}";
+                if (exitCode == 0) summary.Status = "error";
+                summary.ExitCode = exitCode = 1;
+                RunSummaryWriter.Write(artifactsDir, summary);
+            }
         }
 
         if (emitJson && !context.SuppressSummaryJsonLine)
@@ -201,6 +228,6 @@ public sealed class PalCommandExecutor
             _io.StdOut.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
         }
 
-        return string.Equals(status, "passed", StringComparison.Ordinal) ? 0 : exitCode;
+        return exitCode;
     }
 }

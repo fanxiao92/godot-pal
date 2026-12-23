@@ -1,8 +1,6 @@
 using System.CommandLine;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Logging;
-using Pal.Build.Arch;
 using Pal.Build.Cli;
 using Pal.Build.Core;
 using Pal.Build.Testing;
@@ -30,29 +28,7 @@ public sealed class CiCommandModule : IPalCommandModule
         cmd.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "ci dotnet",
-            async (ctx, token) =>
-            {
-                var logger = ctx.Io.CreateLogger<CiCommandModule>();
-                logger.LogInformation("CI guard: verifying unit boundary");
-                UnitBoundaryChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
-
-                logger.LogInformation("CI guard: verifying repo hygiene (--all-docs)");
-                await RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs: true, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);
-
-                logger.LogInformation("CI guard: verifying affected map self-check");
-                var mapResult = await AffectedSelector.CheckMapIntegrityAsync(ctx.RepoRoot, AffectedSelector.DefaultMapPath, token).ConfigureAwait(false);
-                if (!mapResult.Passed)
-                {
-                    throw new InvalidOperationException("Affected map self-check failed:\n - " + string.Join("\n - ", mapResult.Errors));
-                }
-
-                logger.LogInformation("CI guard: verifying capability ledger zero-drift");
-                await CapabilityLedgerChecker.VerifyOrUpdateAsync(ctx.RepoRoot, update: false, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);
-
-                await TestOrchestrator.RunUnitTargetAsync(ctx, null, null, coverage: true, emitJunit: true, token).ConfigureAwait(false);
-                await TestOrchestrator.RunIntegrationTargetAsync(ctx, "extract", null, null, emitJunit: true, token).ConfigureAwait(false);
-                await TestOrchestrator.RunIntegrationTargetAsync(ctx, "solver", null, null, emitJunit: true, token).ConfigureAwait(false);
-            },
+            (ctx, token) => VerificationExecutor.RunScopeAsync(ctx, null, token),
             ct,
             onSummaryWritten: WriteCiMarkdownSummaryAsync));
 
@@ -74,7 +50,7 @@ public sealed class CiCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "ci prepare",
-                (ctx, token) => TestOrchestrator.RunIntegrationTargetAsync(ctx, "prepare", null, godotPath, emitJunit: true, token),
+                (ctx, token) => VerificationExecutor.RunScopeAsync(ctx, godotPath, token),
                 ct,
                 onSummaryWritten: WriteCiMarkdownSummaryAsync);
         });
@@ -97,17 +73,7 @@ public sealed class CiCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "ci game",
-                (ctx, token) => TestOrchestrator.RunGameTargetAsync(
-                    ctx,
-                    Array.Empty<string>(),
-                    null,
-                    godotPath,
-                    includeRealAssets: false,
-                    emitJunit: true,
-                    blameHang: true,
-                    noBuild: false,
-                    lockOwner: "ci-game",
-                    cancellationToken: token),
+                (ctx, token) => VerificationExecutor.RunScopeAsync(ctx, godotPath, token),
                 ct,
                 onSummaryWritten: WriteCiMarkdownSummaryAsync);
         });
@@ -115,25 +81,15 @@ public sealed class CiCommandModule : IPalCommandModule
         ciCommand.Subcommands.Add(cmd);
     }
 
-    private static async Task WriteCiMarkdownSummaryAsync(
+    private static Task WriteCiMarkdownSummaryAsync(
         PalCommandContext context,
         RunSummary summary,
         CancellationToken cancellationToken)
     {
-        var commitSha = await ReportCommandModule.TryGetCurrentCommitShaAsync(context.RepoRoot, cancellationToken).ConfigureAwait(false);
-        var ciFailures = new List<TrxFailure>();
-        foreach (var relTrx in context.TrxFiles)
-        {
-            var trxFull = RepoRootResolver.ResolvePathUnderRoot(context.ArtifactsDir, relTrx);
-            ciFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull));
-        }
-
+        var commitSha = context.Verification?.TestedCommit ?? string.Empty;
         var summaryPath = Path.Combine(context.ArtifactsDir, "run-summary.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Encoding.UTF8));
-        var md = TestReportEngine.FormatMarkdownReport([doc.RootElement], commitSha, "summary", ciFailures);
-
-        var mdPath = Path.Combine(context.ArtifactsDir, "summary.md");
-        File.WriteAllText(mdPath, md, Utf8NoBom);
+        var md = TestReportEngine.FormatMarkdownReport([doc.RootElement], commitSha, "summary");
 
         var ghStepSummary = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
         if (!string.IsNullOrWhiteSpace(ghStepSummary))
@@ -146,5 +102,8 @@ public sealed class CiCommandModule : IPalCommandModule
 
             File.AppendAllText(ghStepSummary, md, Utf8NoBom);
         }
+
+        File.WriteAllText(Path.Combine(context.ArtifactsDir, "summary.md"), md, Utf8NoBom);
+        return Task.CompletedTask;
     }
 }

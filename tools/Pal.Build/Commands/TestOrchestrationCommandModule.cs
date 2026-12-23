@@ -319,7 +319,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             Description = "Explicit Godot executable path.",
         };
 
-        var cmd = new Command(name, "Run committable full suite (check-map + lint + unit + integration + game).");
+        var cmd = new Command(name, "Run L3: preflight, ledger, solution build, resource lint, all .NET suites, Prepare and Game.");
         cmd.Options.Add(coverageOption);
         cmd.Options.Add(includeRealAssetsOption);
         cmd.Options.Add(godotPathOption);
@@ -332,7 +332,12 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 $"test {name}",
-                (ctx, token) => TestOrchestrator.RunFullTestSuiteAsync(ctx, coverage, godotPath, includeRealAssets, token),
+                async (ctx, token) =>
+                {
+                    var options = new VerificationOptions(coverage, null, includeRealAssets, godotPath);
+                    ctx.Verification = await VerificationRun.PlanAsync(ctx.RepoRoot, null, true, options, token).ConfigureAwait(false);
+                    await VerificationExecutor.ExecuteAsync(ctx, token).ConfigureAwait(false);
+                },
                 ct);
         });
 

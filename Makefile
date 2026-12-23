@@ -175,14 +175,14 @@ help:
 	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
 	$(info   make ui-qa                    Capture local UI review (PANEL=all|title|menu|status|equip|shop|system|slots|items|magic, ASSETS_PCK_DIR=<dir>))
 	$(info   make ui-qa-report             Rebuild local HTML and JSON from FROM=<ui-qa run dir>)
-	$(info   make full                     Run committable full suite (check-map + lint + unit + integration + game))
+	$(info   make full                     Run L3: preflight, ledger, solution build, resource lint, .NET, Prepare and Game)
 	$(info   make report                   Render Markdown report from run-summary.json & TRX (FROM=<dir>, FORMAT=pr-comment|summary))
 	$(info   make ci-dotnet                Run CI Job 1 (guards + unit with coverage + pure-.NET integration + JUnit/summary))
 	$(info   make ci-prepare               Run CI Job 2 (Prepare integration tests with JUnit/summary))
 	$(info   make ci-game                  Run CI Job 3 (Pal.Game.Tests headless suite with JUnit/blame-hang/summary))
-	$(info   make affected                 Select and run affected tests from git diff (BASE=<ref>, ARGS=--explain))
+	$(info   make affected                 Plan and run impact checks (BASE=<ref>, OUT=<fresh-dir>, ARGS=--explain|--all))
 	$(info   make check-map                Verify MSBuild dependency graph and tests/affected-map.json)
-	$(info   make check-arch               Run unit boundary, repo hygiene, map self-check, ledger, and analyzer build)
+	$(info   make check-arch               Run preflight, ledger, analyzer tests and independent solution build)
 	$(info   make check-ledger             Verify capability & asset ledgers have zero drift (ARGS=--update))
 	$(info   make lint-guard               Run Pal.Build resource-lint guard and self-tests)
 	$(info   make godot-install            Download and verify pinned Godot 4.7.2-stable mono)
@@ -238,13 +238,13 @@ lint-guard:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test lint-guard $(ARGS)
 
 affected:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 check-map:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-map $(ARGS)
 
 check-arch:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-arch $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-arch $(OUT_ARG) $(ARGS)
 
 check-ledger:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-ledger $(ARGS)

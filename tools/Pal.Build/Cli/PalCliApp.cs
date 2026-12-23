@@ -53,7 +53,7 @@ public static class PalCliApp
         IPalCommandModule[] modules =
         [
             new LintCommandModule(),
-            new ArchAndAffectedCommandModule(new OrchestratedAffectedTargetRunner(), ledgerExporter),
+            new ArchAndAffectedCommandModule(ledgerExporter),
             new GodotCommandModule(),
             new TestOrchestrationCommandModule(),
             new CiCommandModule(),
@@ -77,7 +77,10 @@ public static class PalCliApp
 
     private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions, PalCliIo io)
     {
-        var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
+        var command = InferCommandLabel(rawArgs);
+        var errorMsg = VerificationRun.IsVerification(command)
+            ? $"Invalid arguments for {command} ({parseResult.Errors.Count} errors); see '{command} --help'."
+            : string.Join("; ", parseResult.Errors.Select(e => e.Message));
         var isSolveBattle = IsSolveBattleInvocation(rawArgs, parseResult);
         if (isSolveBattle)
         {
@@ -166,6 +169,7 @@ public static class PalCliApp
         }
 
         var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
+        var verification = VerificationRun.IsVerification(commandLabel);
         string artifactsDir;
         if (isSolveBattle)
         {
@@ -174,9 +178,11 @@ public static class PalCliApp
         else
         {
             var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
-            // Parse errors bypass the executor's fresh-output guard. Never overwrite a prior UI run.
-            if (commandLabel is "test ui-qa" or "test ui-qa-report") explicitOut = null;
-            artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
+            // Parse errors bypass the executor's fresh-output guard.
+            if (commandLabel is "test ui-qa" or "test ui-qa-report" ||
+                (verification && VerificationRun.HasEvidence(repoRoot, explicitOut))) explicitOut = null;
+            var label = verification ? $"{commandLabel}-{Guid.NewGuid():N}" : commandLabel;
+            artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, label);
         }
 
         var summary = new RunSummary
@@ -185,7 +191,8 @@ public static class PalCliApp
             Status = "error",
             ErrorMsg = errorMsg,
             DurationSec = 0.0,
-            ArtifactsDir = RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
+            ExitCode = verification ? 1 : null,
+            ArtifactsDir = verification ? VerificationRun.OutputLabel(repoRoot, artifactsDir) : RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
         };
 
         var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
