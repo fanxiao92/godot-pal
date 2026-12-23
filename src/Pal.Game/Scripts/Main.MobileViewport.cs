@@ -267,6 +267,9 @@ public partial class Main
         if (mobileOuterHud is not null && GodotObject.IsInstanceValid(mobileOuterHud))
             mobileOuterHud.ApplyLayout(layout);
 
+        if (mobileOuterJoystickHud is not null && GodotObject.IsInstanceValid(mobileOuterJoystickHud))
+            mobileOuterJoystickHud.ApplyLayout(layout);
+
         if (mobileSettingsPanel is not null && GodotObject.IsInstanceValid(mobileSettingsPanel))
             mobileSettingsPanel.ApplyViewportLayout(layout);
 

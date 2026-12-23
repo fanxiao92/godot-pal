@@ -288,6 +288,13 @@ public partial class Main
                 else
                     AddChild(outerHud);
 
+                var outerJoystickHud = new PalMobileOuterJoystickHud(logicalInput);
+                outerJoystickHud.ApplySettings(desktopSettings.Mobile);
+                if (mobileLayout is { } activeMobileLayout)
+                    outerJoystickHud.ApplyLayout(activeMobileLayout);
+                mobileOuterJoystickHud = outerJoystickHud;
+                mobileOuterHudRoot?.AddChild(outerJoystickHud);
+
                 var settingsPanel = new PalMobileSettingsPanel(uiLut, dynamicFont);
                 settingsPanel.ApplySettings(desktopSettings);
                 if (mobileLayout is { } settingsLayout)
@@ -2256,20 +2263,22 @@ public partial class Main
 
     private void SyncMobileExplorationHud()
     {
-        if (mobileExplorationHud is null)
+        if (mobileExplorationHud is null && mobileOuterJoystickHud is null)
             return;
 
         if (!IsPureExplorationMode())
         {
-            mobileExplorationHud.SyncState(false, null, 0, 0);
+            mobileExplorationHud?.SyncState(false, null, 0, 0);
+            mobileOuterJoystickHud?.SyncState(false);
             return;
         }
 
         SearchTargetCandidate? target = dynamicSession!.PeekSearchTarget();
         int cameraX = WorldRenderPlan?.CameraX ?? dynamicSession.World.ViewportX;
         int cameraY = WorldRenderPlan?.CameraY ?? dynamicSession.World.ViewportY;
-        mobileExplorationHud.BindFont(dynamicFont);
-        mobileExplorationHud.SyncState(true, target, cameraX, cameraY);
+        mobileExplorationHud?.BindFont(dynamicFont);
+        mobileExplorationHud?.SyncState(true, target, cameraX, cameraY);
+        mobileOuterJoystickHud?.SyncState(true);
     }
 
     private static bool IsFadeTransition(WorldTransitionDriver? driver) =>
@@ -2300,6 +2309,7 @@ public partial class Main
 
         mobileOuterHud?.ReleaseAllOwnedTouchSlots();
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
         pendingMobileBattleHudActions.Clear();
         ClearHeldExplorationDirections();
         logicalInput.ReleaseSource(LogicalInputSource.Touch);
@@ -2429,6 +2439,7 @@ public partial class Main
 
         mobileOuterHud?.ReleaseAllOwnedTouchSlots();
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
         pendingMobileBattleHudActions.Clear();
         ClearHeldExplorationDirections();
         logicalInput.ReleaseSource(LogicalInputSource.Touch);
@@ -2472,6 +2483,7 @@ public partial class Main
         {
             mobileOuterHud?.ReleaseAllOwnedTouchSlots();
             mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+            mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
             pendingMobileBattleHudActions.Clear();
             logicalInput.ReleaseAll();
             dynamicSession?.ClearHeldDirections();
@@ -2555,6 +2567,18 @@ public partial class Main
 
     private void FreeMobileExplorationHud()
     {
+        if (mobileOuterJoystickHud is not null)
+        {
+            var outerJoystick = mobileOuterJoystickHud;
+            mobileOuterJoystickHud = null;
+            if (GodotObject.IsInstanceValid(outerJoystick))
+            {
+                outerJoystick.ReleaseAllOwnedTouchSlots();
+                outerJoystick.GetParent()?.RemoveChild(outerJoystick);
+                outerJoystick.Free();
+            }
+        }
+
         if (mobileExplorationHud is null)
             return;
         var hud = mobileExplorationHud;

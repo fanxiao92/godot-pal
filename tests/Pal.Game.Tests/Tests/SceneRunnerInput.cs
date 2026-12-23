@@ -42,6 +42,10 @@ internal static class SceneRunnerInput
         SendScreenTouch(main, screenPosition, pressed: false, index: index, canceled: false);
     }
 
+    /// <summary>Sends a raw outer physical screen drag event directly to <paramref name="main"/>'s root viewport (no 320x200 mapping).</summary>
+    internal static void SendScreenDrag(Main main, int fingerIndex, Vector2 screenPosition, Vector2? relative = null) =>
+        SendDrag(main.GetViewport(), fingerIndex, screenPosition, relative);
+
     /// <summary>Maps a 320x200 logical canvas coordinate to outer screen pixels and sends a touch event to <paramref name="main"/>.</summary>
     internal static void SendCanvasTouch(Main main, int fingerIndex, Vector2 canvasPosition, bool pressed, bool canceled = false) =>
         SendTouch(main.GetViewport(), fingerIndex, main.MapGameCanvasToScreen(canvasPosition), pressed, canceled);

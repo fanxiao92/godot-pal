@@ -11,8 +11,8 @@ using Pal.Game.Resources;
 namespace Pal.Game.UI;
 
 /// <summary>
-/// Minimal Android exploration touch HUD on the native 320x200 pixel layer (#664):
-/// - Bottom-left semi-floating 4-way virtual joystick (110x95 zone, 22px outer ring, 8px knob, 6px deadzone)
+/// Android exploration touch HUD on the native 320x200 pixel layer (#664; joystick migrated to
+/// <see cref="PalMobileOuterJoystickHud"/> in #708):
 /// - Top-right persistent "菜单" button (leaving x=303..318 clear for #668 settings gear)
 /// - Bottom-right dynamic semantic interact button ("对话"/"开启"/"调查") + overhead target pixel bubble,
 ///   shown ONLY when approaching a TriggerMode 1..3 searchable event object
@@ -37,12 +37,8 @@ public sealed partial class PalMobileExplorationHud : Node2D
     private static readonly Color PanelActiveFillColor = new(0.16f, 0.13f, 0.05f, 0.78f);
     private static readonly Color BorderNormalColor = new(0.86f, 0.90f, 0.96f, 0.85f);
     private static readonly Color BorderActiveColor = new(1.0f, 0.84f, 0.24f, 1.0f);
-    private static readonly Color RingFillColor = new(0.06f, 0.08f, 0.14f, 0.42f);
-    private static readonly Color KnobFillColor = new(0.76f, 0.82f, 0.92f, 0.78f);
-    private static readonly Color KnobActiveFillColor = new(1.0f, 0.86f, 0.30f, 0.92f);
 
     private readonly LogicalInputState logicalInput;
-    private readonly TouchJoystickController joystick = new();
     private readonly PalIndexedTextBuffer textBuffer;
     private readonly TextureRect textRect;
 
@@ -56,7 +52,6 @@ public sealed partial class PalMobileExplorationHud : Node2D
     private bool textDirty = true;
     private bool disposed;
 
-    public TouchJoystickController Joystick => joystick;
     public Rect2 MenuButtonRect => DefaultMenuButtonRect;
     public Rect2 InteractButtonRect => DefaultInteractButtonRect;
     public Rect2? OverheadBubbleRect => overheadBubbleRect;
@@ -144,7 +139,7 @@ public sealed partial class PalMobileExplorationHud : Node2D
         bool shouldBeVisible = explorationActive && mobileSettings.TouchHudVisibility != TouchHudVisibility.Hidden;
         if (!shouldBeVisible)
         {
-            if (wasActive || Visible || joystick.IsActive || menuButtonFinger.HasValue || interactButtonFinger.HasValue)
+            if (wasActive || Visible || menuButtonFinger.HasValue || interactButtonFinger.HasValue)
                 ReleaseAllOwnedTouchSlots();
 
             activeSearchTarget = null;
@@ -194,16 +189,12 @@ public sealed partial class PalMobileExplorationHud : Node2D
         if (@event is InputEventScreenTouch touch)
             return HandleScreenTouch(touch);
 
-        if (@event is InputEventScreenDrag drag)
-            return HandleScreenDrag(drag);
-
         return false;
     }
 
     public void ReleaseAllOwnedTouchSlots()
     {
-        bool hadState = joystick.IsActive || menuButtonFinger.HasValue || interactButtonFinger.HasValue;
-        joystick.Reset(logicalInput);
+        bool hadState = menuButtonFinger.HasValue || interactButtonFinger.HasValue;
 
         if (menuButtonFinger is int menuFinger)
         {
@@ -231,8 +222,6 @@ public sealed partial class PalMobileExplorationHud : Node2D
         if (touch.Canceled)
         {
             bool released = false;
-            if (joystick.HandleTouchCanceled(finger, logicalInput))
-                released = true;
             if (menuButtonFinger == finger)
             {
                 logicalInput.ReleaseTouchSlot(finger);
@@ -282,19 +271,11 @@ public sealed partial class PalMobileExplorationHud : Node2D
                 return true;
             }
 
-            if (joystick.HandleTouchDown(finger, pos.X, pos.Y, logicalInput))
-            {
-                QueueRedraw();
-                return true;
-            }
-
             return false;
         }
 
         // Finger released
         bool handled = false;
-        if (joystick.HandleTouchUp(finger, logicalInput))
-            handled = true;
 
         if (menuButtonFinger == finger)
         {
@@ -318,16 +299,6 @@ public sealed partial class PalMobileExplorationHud : Node2D
             QueueRedraw();
         }
         return handled;
-    }
-
-    private bool HandleScreenDrag(InputEventScreenDrag drag)
-    {
-        if (joystick.HandleTouchDrag(drag.Index, drag.Position.X, drag.Position.Y, logicalInput))
-        {
-            QueueRedraw();
-            return true;
-        }
-        return false;
     }
 
     private static Rect2 ComputeOverheadBubbleRect(SearchTargetCandidate target, int cameraX, int cameraY)
@@ -396,23 +367,10 @@ public sealed partial class PalMobileExplorationHud : Node2D
         if (!Visible)
             return;
 
-        // 1. Bottom-left semi-floating virtual joystick
-        var center = new Vector2(MathF.Round(joystick.CenterX), MathF.Round(joystick.CenterY));
-        var knob = new Vector2(MathF.Round(joystick.KnobX), MathF.Round(joystick.KnobY));
-        bool joyActive = joystick.IsActive;
-
-        DrawCircle(center, TouchJoystickController.OuterRadius, RingFillColor);
-        DrawArc(center, TouchJoystickController.OuterRadius, 0f, Mathf.Tau, 24,
-            joyActive ? BorderActiveColor : BorderNormalColor, 1f, antialiased: false);
-
-        DrawCircle(knob, TouchJoystickController.KnobRadius, joyActive ? KnobActiveFillColor : KnobFillColor);
-        DrawArc(knob, TouchJoystickController.KnobRadius, 0f, Mathf.Tau, 16,
-            joyActive ? BorderActiveColor : BorderNormalColor, 1f, antialiased: false);
-
-        // 2. Top-right persistent "菜单" button
+        // 1. Top-right persistent "菜单" button
         DrawPixelBox(DefaultMenuButtonRect, menuButtonFinger.HasValue);
 
-        // 3. Dynamic semantic interact button & overhead pixel bubble (only when TriggerMode 1..3 target in range)
+        // 2. Dynamic semantic interact button & overhead pixel bubble (only when TriggerMode 1..3 target in range)
         if (activeSearchTarget is not null)
         {
             DrawPixelBox(DefaultInteractButtonRect, interactButtonFinger.HasValue);

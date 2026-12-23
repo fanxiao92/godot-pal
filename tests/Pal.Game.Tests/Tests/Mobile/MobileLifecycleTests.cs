@@ -91,7 +91,7 @@ public sealed class MobileLifecycleTests
             using var host = new WorldBoundaryHost(config);
             await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "hud ready");
 
-            var hud = host.Main.MobileExplorationHud!;
+            var joyHud = host.Main.MobileOuterJoystickHud!;
             var dialog = host.Main.MobileExitConfirmDialog!;
             AssertThat(dialog).IsNotNull();
             AssertThat(dialog.ZIndex).IsEqual(PalMobileExitConfirmDialog.DialogZIndex);
@@ -102,11 +102,12 @@ public sealed class MobileLifecycleTests
             int quitCount = 0;
             host.Main.QuitRequested += () => quitCount++;
 
-            // Start walking East with finger 0 on joystick
+            // Start walking East with finger 0 on outer joystick
             var startPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
-            var joyDown = new Vector2(60f, 150f);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            var joyDown = new Vector2(joyHud.Region.DefaultCenter.X, joyHud.Region.DefaultCenter.Y);
+            float dragDist = joyHud.Region.OuterRadius * 0.9f;
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
             await host.WaitFor(
                 () => host.Main.Exploration!.Leader.X > startPos.X && host.Main.Exploration!.Leader.Y > startPos.Y,
                 "leader walking East");
@@ -120,7 +121,7 @@ public sealed class MobileLifecycleTests
             AssertThat(host.Main.IsExitConfirmOpen).IsTrue();
             AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
-            AssertThat(hud.Joystick.IsActive).IsFalse();
+            AssertThat(joyHud.Joystick.IsActive).IsFalse();
             AssertThat(dialog.TextBuffer.DrawnGlyphCount).IsGreaterEqual(9); // "是否退出游戏？" + "是" + "否"
 
             // Emulated mouse clicks on "是" and "否" MUST be ignored
@@ -140,7 +141,7 @@ public sealed class MobileLifecycleTests
             host.SendRaw(Key.Right, pressed: false);
 
             // Release finger 0 and tap "否" -> closes dialog, clears residual edges, resumes gameplay
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
             TapPoint(host.Main, dialog.NoButtonRect.GetCenter());
             await host.WaitFor(() => !dialog.IsOpen, "exit confirm closed via No");
             AssertThat(host.Main.IsExitConfirmOpen).IsFalse();
@@ -150,10 +151,10 @@ public sealed class MobileLifecycleTests
             AssertThat(quitCount).IsEqual(0);
 
             // Verify leader resumes walking immediately
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
             await host.WaitFor(() => host.Main.Exploration!.Leader.X > frozenPos.X, "leader walks again after No");
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
 
             // Second back gesture while exit confirm is already open cancels it (prevents accidental double-swipe quit)
             host.Main.Notification((int)Node.NotificationWMGoBackRequest);
@@ -415,10 +416,12 @@ public sealed class MobileLifecycleTests
 
             string diskJsonBefore = ReadText(settingsPath);
 
-            // Hold both keyboard direction and touch joystick simultaneously
-            var joyDown = new Vector2(60f, 150f);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            // Hold both keyboard direction and outer touch joystick simultaneously
+            var joyHud = host.Main.MobileOuterJoystickHud!;
+            var joyDown = new Vector2(joyHud.Region.DefaultCenter.X, joyHud.Region.DefaultCenter.Y);
+            float dragDist = joyHud.Region.OuterRadius * 0.9f;
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
             host.SendRaw(Key.Up, pressed: true);
             await host.AwaitUpdates(2);
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNotNull();
@@ -432,7 +435,7 @@ public sealed class MobileLifecycleTests
             AssertThat(host.Main.IsLifecycleSuspended).IsTrue();
             AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull(); // ReleaseAll() cleared both touch and keyboard!
-            AssertThat(host.Main.MobileExplorationHud!.Joystick.IsActive).IsFalse();
+            AssertThat(joyHud.Joystick.IsActive).IsFalse();
             AssertThat(host.Main.AudioHost.IsLifecycleSuspended).IsTrue();
             AssertThat(AudioServer.IsBusMute(0)).IsTrue();
             AssertThat(host.Main.AudioHost.BgmPlayer.StreamPaused).IsTrue();
@@ -467,7 +470,7 @@ public sealed class MobileLifecycleTests
 
             // Release held inputs cleanly before full foreground resume
             host.SendRaw(Key.Up, pressed: false);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
 
             // 4. Full resume (FocusIn while already Resumed) -> restores audio from breakpoint & resumes gameplay
             host.Main.Notification((int)Node.NotificationApplicationFocusIn);
@@ -497,10 +500,10 @@ public sealed class MobileLifecycleTests
             AssertThat(host.Main.AudioSnapshot!.CurrentGain - gainBeforeSuspend).IsLess(0.10);
 
             // Verify leader can move again after resume
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
             await host.WaitFor(() => host.Main.Exploration!.Leader.X > frozenPos.X, "leader walks after resume");
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
 
             // 5. Modal preservation across suspend/resume: open Settings Panel + Exit Confirm, suspend & resume
             var settingsPanel = host.Main.MobileSettingsPanel!;
