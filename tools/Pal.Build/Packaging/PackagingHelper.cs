@@ -120,7 +120,8 @@ public static partial class PackagingHelper
         int timeoutSeconds,
         IReadOnlyDictionary<string, string?>? environmentOverrides,
         CancellationToken cancellationToken,
-        Func<string, string>? sanitizeDiagnostics = null)
+        Func<string, string>? sanitizeDiagnostics = null,
+        Action<int, TimeSpan>? onSlowProcess = null)
     {
         var resolved = ProcessRunner.ResolveExecutableOnPath(executable);
         var psi = new ProcessStartInfo
@@ -181,15 +182,40 @@ public static partial class PackagingHelper
         var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
 
+        var started = Stopwatch.GetTimestamp();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 
+        void ReportSlowProcess()
+        {
+            try { onSlowProcess?.Invoke(process.Id, Stopwatch.GetElapsedTime(started)); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                // Diagnostics are best effort and must not interrupt timeout cleanup.
+            }
+        }
+
         try
         {
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            var exit = process.WaitForExitAsync(timeoutCts.Token);
+            if (onSlowProcess is not null)
+            {
+                // The original deadline keeps running during the warning and snapshot.
+                using var warningCts = new CancellationTokenSource();
+                var warning = Task.Delay(TimeSpan.FromSeconds(Math.Floor(timeoutSeconds * 0.9)), warningCts.Token);
+                await Task.WhenAny(exit, warning).ConfigureAwait(false);
+                warningCts.Cancel();
+                if (!exit.IsCompleted && !timeoutCts.IsCancellationRequested)
+                {
+                    ReportSlowProcess();
+                }
+            }
+
+            await exit.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            ReportSlowProcess();
             try { process.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
             try { process.WaitForExit(5000); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
             var partialOut = stdoutTask.Wait(2000) ? stdoutTask.Result : "<stdout unavailable>";
