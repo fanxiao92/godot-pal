@@ -180,7 +180,7 @@ public sealed class TouchJoystickController
 
         if (direction is { } lockedDir)
         {
-            (float ux, float uy) = AxisVector(lockedDir);
+            (float ux, float uy) = GetDirectionAxisVector(lockedDir);
             float proj = MathF.Max(0f, rawDx * ux + rawDy * uy);
             float rawWeight = 1f - MagneticAxisBlend;
             VisualKnobX = CenterX + rawDx * rawWeight + proj * ux * MagneticAxisBlend;
@@ -210,7 +210,7 @@ public sealed class TouchJoystickController
         if (previousDirection is { } prevDir)
         {
             float angle = MathF.Atan2(dy, dx);
-            if (AngularDifferenceRadians(angle, CenterAngleRadians(prevDir)) < HysteresisThresholdRadians)
+            if (AngularDifferenceRadians(angle, GetDirectionAngleRadians(prevDir)) < HysteresisThresholdRadians)
                 return prevDir;
         }
 
@@ -224,7 +224,8 @@ public sealed class TouchJoystickController
         return dy > 0f ? LogicalDirection.South : LogicalDirection.North;
     }
 
-    private static float CenterAngleRadians(LogicalDirection direction) => direction switch
+    /// <summary>Returns the canonical screen-space angle in radians for a 4-way orthogonal <see cref="LogicalDirection"/>.</summary>
+    public static float GetDirectionAngleRadians(LogicalDirection direction) => direction switch
     {
         LogicalDirection.East => 0f,
         LogicalDirection.South => MathF.PI * 0.5f,
@@ -241,7 +242,8 @@ public sealed class TouchJoystickController
         return diff > MathF.PI ? MathF.Tau - diff : diff;
     }
 
-    private static (float X, float Y) AxisVector(LogicalDirection direction) => direction switch
+    /// <summary>Returns the canonical screen-space unit axis vector for a 4-way orthogonal <see cref="LogicalDirection"/>.</summary>
+    public static (float X, float Y) GetDirectionAxisVector(LogicalDirection direction) => direction switch
     {
         LogicalDirection.East => (1f, 0f),
         LogicalDirection.South => (0f, 1f),

@@ -382,8 +382,8 @@ public sealed class MobileSettingsPanelTests
             host.SendRaw(Key.Right, pressed: false);
 
             // Audio remains live for real-time preview while paused: step Master Volume down & toggle Music
-            TapPoint(host.Main, panel.MasterVolumeDownRect.GetCenter());
-            TapPoint(host.Main, panel.MusicToggleRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.MasterVolumeDownRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.MusicToggleRect.GetCenter());
             await host.AwaitUpdates(2);
             var audioSnap = host.Main.AudioSnapshot!;
             AssertThat(audioSnap.MasterVolume).IsEqualApprox(0.9, 0.001);
@@ -392,7 +392,7 @@ public sealed class MobileSettingsPanelTests
 
             // Release finger 0 and close panel -> residual edges cleared, simulation resumes cleanly
             SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
-            TapPoint(host.Main, panel.CloseButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.CloseButtonRect.GetCenter());
             await host.WaitFor(() => !panel.IsPanelOpen, "panel closed");
             AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
             AssertThat(host.Main.LogicalInput.HasEdge(LogicalKey.Confirm)).IsFalse();
@@ -441,27 +441,27 @@ public sealed class MobileSettingsPanelTests
             await host.WaitFor(() => panel.IsPanelOpen, "panel open");
 
             // 1. 虚拟触控 -> 隐藏 (immediately hides exploration HUD, while outer gear remains visible so settings stays reachable)
-            TapPoint(host.Main, panel.TouchHiddenRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.TouchHiddenRect.GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.MobileSettings.TouchHudVisibility).IsEqual(TouchHudVisibility.Hidden);
             AssertThat(hud.Visible).IsFalse();
             AssertThat(outerHud.IsGearButtonVisible).IsTrue();
 
             // 2. 按键透明度 -> 60% (live sync to both exploration HUD and outer fullscreen HUD)
-            TapPoint(host.Main, panel.OpacityRects[1].GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.OpacityRects[1].GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.MobileSettings.TouchHudOpacity).IsEqual(60);
             AssertThat(hud.AppliedOpacity).IsEqualApprox(0.60f, 0.01f);
             AssertThat(outerHud.AppliedOpacity).IsEqualApprox(0.60f, 0.01f);
 
             // 3. 触觉反馈 -> 关 (stops triggering haptics on subsequent taps)
-            TapPoint(host.Main, panel.HapticsOffRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.HapticsOffRect.GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.MobileSettings.HapticsEnabled).IsFalse();
             int countWhenOff = panel.HapticTriggerCount;
 
             // 4. 画面缩放 -> 整数像素 (immediately updates Window.ContentScaleStretch)
-            TapPoint(host.Main, panel.ScaleIntegerRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.ScaleIntegerRect.GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.MobileSettings.ScaleMode).IsEqual(MobileScaleMode.Integer);
             AssertThat(window.ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Disabled);
@@ -469,8 +469,8 @@ public sealed class MobileSettingsPanelTests
             AssertThat(panel.HapticTriggerCount).IsEqual(countWhenOff);
 
             // 5. 声音开关 (merged single row): toggle Music off & SFX off -> synced with AudioHost & System Menu
-            TapPoint(host.Main, panel.MusicToggleRect.GetCenter());
-            TapPoint(host.Main, panel.SoundToggleRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.MusicToggleRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.SoundToggleRect.GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.DesktopSettings.MusicMuted).IsTrue();
             AssertThat(host.Main.DesktopSettings.SoundMuted).IsTrue();
@@ -480,9 +480,9 @@ public sealed class MobileSettingsPanelTests
             AssertThat(host.Main.Menu!.SystemAudioSettings.SoundMuted).IsTrue();
 
             // 6. 主音量: step down twice (100 -> 80) then up once (80 -> 90) -> synced with AudioHost & System Menu
-            TapPoint(host.Main, panel.MasterVolumeDownRect.GetCenter());
-            TapPoint(host.Main, panel.MasterVolumeDownRect.GetCenter());
-            TapPoint(host.Main, panel.MasterVolumeUpRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.MasterVolumeDownRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.MasterVolumeDownRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.MasterVolumeUpRect.GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.DesktopSettings.MasterVolumePercent).IsEqual(90);
             AssertThat(host.Main.AudioSnapshot!.MasterVolume).IsEqualApprox(0.9, 0.001);
@@ -511,9 +511,9 @@ public sealed class MobileSettingsPanelTests
             }
 
             // Switch back TouchHudVisibility -> Auto & ScaleMode -> Fractional and close panel
-            TapPoint(host.Main, panel.TouchAutoRect.GetCenter());
-            TapPoint(host.Main, panel.ScaleFractionalRect.GetCenter());
-            TapPoint(host.Main, panel.CloseButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.TouchAutoRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.ScaleFractionalRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.CloseButtonRect.GetCenter());
             await host.WaitFor(() => !panel.IsPanelOpen, "panel closed");
             AssertThat(window.ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Disabled);
             AssertThat(host.Main.MobileLayout!.Value.ScaleMode).IsEqual(MobileScaleMode.Fractional);
@@ -565,7 +565,7 @@ public sealed class MobileSettingsPanelTests
             await host.AwaitUpdates(2);
 
             var posAfterSettings = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
-            TapPoint(host.Main, panel.CloseButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, panel.CloseButtonRect.GetCenter());
             await host.WaitFor(() => !panel.IsPanelOpen, "settings closed");
             await host.AwaitUpdates(6);
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
@@ -583,7 +583,7 @@ public sealed class MobileSettingsPanelTests
             await host.AwaitUpdates(2);
 
             var posAfterExitConfirm = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
-            TapPoint(host.Main, exitDialog.NoButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, exitDialog.NoButtonRect.GetCenter());
             await host.WaitFor(() => !exitDialog.IsOpen, "exit confirm closed");
             await host.AwaitUpdates(6);
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
@@ -651,7 +651,7 @@ public sealed class MobileSettingsPanelTests
             AssertThat(settingsPanel.ScreenBackdropRect.Size).IsEqual(new Vector2(2340f, 1080f));
 
             // Switching to Integer scale mode live updates GameRect & modal viewport rect immediately
-            TapPoint(host.Main, settingsPanel.ScaleIntegerRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, settingsPanel.ScaleIntegerRect.GetCenter());
             await host.AwaitUpdates(1);
             var integerWideLayout = host.Main.MobileLayout!.Value;
             AssertThat(integerWideLayout.ScaleMode).IsEqual(MobileScaleMode.Integer);
@@ -660,7 +660,7 @@ public sealed class MobileSettingsPanelTests
             AssertThat(settingsPanel.ScreenBackdropRect.Size).IsEqual(new Vector2(2340f, 1080f));
 
             // Restore Fractional mode, then tap left pillarbox dim backdrop to close settings
-            TapPoint(host.Main, settingsPanel.ScaleFractionalRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, settingsPanel.ScaleFractionalRect.GetCenter());
             await host.AwaitUpdates(1);
             SceneRunnerInput.TapScreenTouch(host.Main, new Vector2(50f, 540f), index: 0);
             await host.WaitFor(() => !settingsPanel.IsPanelOpen, "settings closed via pillarbox backdrop");
@@ -671,7 +671,7 @@ public sealed class MobileSettingsPanelTests
             AssertThat(exitDialog.GetParent()).IsSame(host.Main);
             AssertThat(exitDialog.ZIndex).IsGreater(settingsPanel.ZIndex);
             AssertThat(exitDialog.ScreenBackdropRect.Size).IsEqual(new Vector2(2340f, 1080f));
-            TapPoint(host.Main, exitDialog.NoButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, exitDialog.NoButtonRect.GetCenter());
             await host.WaitFor(() => !exitDialog.IsOpen, "exit confirm closed on 19.5:9");
 
             // 2. 4:3 non-pillarbox tablet (1024x768) -> outer gear docks cleanly inside right safe area top
@@ -686,7 +686,7 @@ public sealed class MobileSettingsPanelTests
 
             SceneRunnerInput.TapScreenTouch(host.Main, tabletGear.GetCenter(), index: 0);
             await host.WaitFor(() => settingsPanel.IsPanelOpen, "settings opened on 4:3 tablet");
-            TapPoint(host.Main, settingsPanel.CloseButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, settingsPanel.CloseButtonRect.GetCenter());
             await host.WaitFor(() => !settingsPanel.IsPanelOpen, "settings closed on 4:3 tablet");
 
             // 3. Enter battle on 19.5:9 -> outer gear stays in right pillarbox, zero overlap with battle HUD buttons, and opens settings cleanly
@@ -701,6 +701,29 @@ public sealed class MobileSettingsPanelTests
             AssertThat(battleGear.Intersects(battleGameRect)).IsFalse();
             await AssertOpenAndCloseFromGearAsync(host, "19.5:9-battle");
             AssertThat(host.Main.WorldBattleActive).IsTrue();
+
+            // 4. Active battle under 16:10 (1120x700) and 4:3 (1024x768) tablet layouts -> outer gear never overlaps PartyCard[2] or DrawerBackRect
+            var partyCard2Logical = new Rect2(198f, 2f, 96f, 22f);
+            var drawerBackLogical = new Rect2(288f, 25f, 28f, 18f);
+
+            foreach (var (size, label) in new[]
+            {
+                (new Vector2I(1120, 700), "16:10-tablet-battle"),
+                (new Vector2I(1024, 768), "4:3-tablet-battle"),
+            })
+            {
+                host.Main.SetMobileViewportTestOverride(size, new Rect2I(0, 0, size.X, size.Y));
+                await host.AwaitUpdates(1);
+                var tabBattleLayout = host.Main.MobileLayout!.Value;
+                Rect2 tabBattleGear = outerHud.SettingsGearRect;
+                LayoutPoint tl = tabBattleLayout.MapScreenToGameCanvasUnclamped(tabBattleGear.Position.X, tabBattleGear.Position.Y);
+                LayoutPoint br = tabBattleLayout.MapScreenToGameCanvasUnclamped(tabBattleGear.End.X, tabBattleGear.End.Y);
+                var gearLogical = new Rect2(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
+                AssertThat(gearLogical.Intersects(partyCard2Logical)).IsFalse();
+                AssertThat(gearLogical.Intersects(drawerBackLogical)).IsFalse();
+                await AssertOpenAndCloseFromGearAsync(host, label);
+                AssertThat(host.Main.WorldBattleActive).IsTrue();
+            }
         }
         finally
         {
@@ -748,12 +771,6 @@ public sealed class MobileSettingsPanelTests
         }
     }
 
-    private static void TapPoint(Main main, Vector2 point)
-    {
-        SceneRunnerInput.SendCanvasTouch(main, fingerIndex: 0, point, pressed: true);
-        SceneRunnerInput.SendCanvasTouch(main, fingerIndex: 0, point, pressed: false);
-    }
-
     private static async Task AssertOpenAndCloseFromGearAsync(WorldBoundaryHost host, string context)
     {
         var outerHud = host.Main.MobileOuterHud!;
@@ -763,7 +780,7 @@ public sealed class MobileSettingsPanelTests
         await host.WaitFor(() => panel.IsPanelOpen, $"open settings panel during {context}");
         AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
 
-        TapPoint(host.Main, panel.CloseButtonRect.GetCenter());
+        SceneRunnerInput.TapTouch(host.Main, panel.CloseButtonRect.GetCenter());
         await host.WaitFor(() => !panel.IsPanelOpen, $"close settings panel during {context}");
         AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
     }

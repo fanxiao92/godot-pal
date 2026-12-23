@@ -142,7 +142,7 @@ public sealed class MobileLifecycleTests
 
             // Release finger 0 and tap "否" -> closes dialog, clears residual edges, resumes gameplay
             SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0);
-            TapPoint(host.Main, dialog.NoButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, dialog.NoButtonRect.GetCenter());
             await host.WaitFor(() => !dialog.IsOpen, "exit confirm closed via No");
             AssertThat(host.Main.IsExitConfirmOpen).IsFalse();
             AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
@@ -167,7 +167,7 @@ public sealed class MobileLifecycleTests
             // Re-open and tap "是" -> raises QuitRequested gracefully (PAL0009)
             host.Main.Notification((int)Node.NotificationWMGoBackRequest);
             await host.WaitFor(() => dialog.IsOpen, "exit confirm opened for quit");
-            TapPoint(host.Main, dialog.YesButtonRect.GetCenter());
+            SceneRunnerInput.TapTouch(host.Main, dialog.YesButtonRect.GetCenter());
             await host.WaitFor(() => quitCount == 1, "QuitRequested raised on Yes");
             AssertThat(quitCount).IsEqual(1);
         }
@@ -251,14 +251,14 @@ public sealed class MobileLifecycleTests
                 AssertThat(exitDialog.ZIndex).IsGreater(settingsPanel.ZIndex);
 
                 // Tapping "否" closes exit confirm while keeping settings panel open & paused
-                TapPoint(host.Main, exitDialog.NoButtonRect.GetCenter());
+                SceneRunnerInput.TapTouch(host.Main, exitDialog.NoButtonRect.GetCenter());
                 await host.WaitFor(() => !exitDialog.IsOpen, "exit confirm closed above settings panel");
                 AssertThat(settingsPanel.IsPanelOpen).IsTrue();
                 AssertThat(host.Main.IsMobileSettingsOpen).IsTrue();
                 AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
 
                 // Close settings panel
-                TapPoint(host.Main, settingsPanel.CloseButtonRect.GetCenter());
+                SceneRunnerInput.TapTouch(host.Main, settingsPanel.CloseButtonRect.GetCenter());
                 await host.WaitFor(() => !settingsPanel.IsPanelOpen, "settings panel closed");
 
                 // System Menu: back opens exit confirm without closing menu
@@ -541,6 +541,77 @@ public sealed class MobileLifecycleTests
         }
     }
 
+    [TestCase(Timeout = 20000)]
+    public async Task Lifecycle_suspension_clears_queued_direct_touch_tap_and_outer_context_action_so_they_do_not_fire_on_resume()
+    {
+        const string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithCommandsJson(commandsJson)
+            .WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 2, TriggerMode = 1, TriggerEntry = 1, SpriteId = 10, SpriteFrames = 3 },
+                new PalGlobalEventObject { OwnerId = 2, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
+            .Build();
+        string root = $"user://mobile-703-lifecycle-clear-{fixture.Guid}";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+        try
+        {
+            var config = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: $"{root}/settings.json",
+                platformOverride: RuntimePlatform.Android);
+
+            using var host = new WorldBoundaryHost(config);
+            await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "exploration ready");
+
+            // 1. Queued outer context Back action in System Menu is cleared on background pause and does NOT close menu on resume
+            host.Tap(Key.Escape);
+            await host.WaitFor(() => host.Main.Menu is { Mode: not ExplorationMenuMode.Closed }, "system menu open");
+            var outerHud = host.Main.MobileOuterHud!;
+            await host.WaitFor(() => outerHud.ActiveContextAction == MobileContextActionKind.Back, "outer back icon active");
+
+            // Queue pendingOuterContextAction = Back, then immediately suspend before next _Process frame
+            SceneRunnerInput.TapScreenTouch(host.Main, outerHud.ContextActionRect.GetCenter(), index: 0);
+            host.Main.Notification((int)Node.NotificationApplicationPaused);
+            await host.AwaitUpdates(2);
+            AssertThat(host.Main.IsLifecycleSuspended).IsTrue();
+
+            host.Main.Notification((int)Node.NotificationApplicationResumed);
+            await host.AwaitUpdates(3);
+            AssertThat(host.Main.IsLifecycleSuspended).IsFalse();
+            AssertThat(host.Main.Menu!.Mode).IsNotEqual(ExplorationMenuMode.Closed);
+
+            // Close system menu cleanly
+            host.Tap(Key.Escape);
+            await host.WaitFor(() => host.Main.Menu is { Mode: ExplorationMenuMode.Closed }, "system menu closed");
+
+            // 2. Queued direct-touch tap in Dialogue is cleared on focus-out and does NOT advance/close dialogue on resume
+            host.Tap(Key.Space);
+            await host.WaitFor(() => host.Main.Display is { IsActive: true, AcceptsAdvance: true }, "dialogue waiting for advance");
+
+            // Queue pendingDirectTouchTap, then immediately lose focus before next _Process frame
+            SceneRunnerInput.TapTouch(host.Main, new Vector2(160f, 100f));
+            host.Main.Notification((int)Node.NotificationApplicationFocusOut);
+            await host.AwaitUpdates(2);
+            AssertThat(host.Main.IsLifecycleSuspended).IsTrue();
+
+            host.Main.Notification((int)Node.NotificationApplicationFocusIn);
+            await host.AwaitUpdates(3);
+            AssertThat(host.Main.IsLifecycleSuspended).IsFalse();
+            AssertThat(host.Main.Display!.IsActive).IsTrue();
+        }
+        finally
+        {
+            CleanupUserDirectory(root);
+        }
+    }
+
     private static async Task AssertBackOpenAndDismissAsync(WorldBoundaryHost host, string context)
     {
         var dialog = host.Main.MobileExitConfirmDialog!;
@@ -549,16 +620,10 @@ public sealed class MobileLifecycleTests
         AssertThat(host.Main.IsExitConfirmOpen).IsTrue();
         AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
 
-        TapPoint(host.Main, dialog.NoButtonRect.GetCenter());
+        SceneRunnerInput.TapTouch(host.Main, dialog.NoButtonRect.GetCenter());
         await host.WaitFor(() => !dialog.IsOpen, $"exit confirm closed in {context}");
         AssertThat(host.Main.IsExitConfirmOpen).IsFalse();
         AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
-    }
-
-    private static void TapPoint(Main main, Vector2 pos, int fingerIndex = 0)
-    {
-        SceneRunnerInput.SendCanvasTouch(main, fingerIndex, pos, pressed: true);
-        SceneRunnerInput.SendCanvasTouch(main, fingerIndex, pos, pressed: false);
     }
 
     private static string ReadText(string userUri)

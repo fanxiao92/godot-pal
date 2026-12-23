@@ -179,13 +179,14 @@ public sealed partial class PalMobileOuterJoystickHud : Node2D
         foreach (LogicalDirection dir in CardinalDirections)
         {
             Color tickColor = locked == dir ? TickActiveColor : TickIdleColor;
-            DrawCardinalTick(center, DirectionUnitVector(dir), tickTipRadius, tickHeight, tickHalfBase, tickColor);
+            (float ax, float ay) = TouchJoystickController.GetDirectionAxisVector(dir);
+            DrawCardinalTick(center, new Vector2(ax, ay), tickTipRadius, tickHeight, tickHalfBase, tickColor);
         }
 
         // 3. Soft golden directional rim glow along the locked direction edge
         if (locked is { } lockedDir)
         {
-            float centerAngle = DirectionAngleRadians(lockedDir);
+            float centerAngle = TouchJoystickController.GetDirectionAngleRadians(lockedDir);
             DrawArc(center, outerR, centerAngle - RimGlowHalfSpanRadians, centerAngle + RimGlowHalfSpanRadians,
                 32, RimGlowOuterColor, ringStroke * 4.2f, antialiased: true);
             DrawArc(center, outerR, centerAngle - RimGlowHalfSpanRadians * 0.85f, centerAngle + RimGlowHalfSpanRadians * 0.85f,
@@ -215,22 +216,4 @@ public sealed partial class PalMobileOuterJoystickHud : Node2D
         Vector2 right = baseCenter - perp * halfBase;
         DrawPolygon([tip, left, right], [color, color, color]);
     }
-
-    private static float DirectionAngleRadians(LogicalDirection direction) => direction switch
-    {
-        LogicalDirection.East => 0f,
-        LogicalDirection.South => MathF.PI * 0.5f,
-        LogicalDirection.West => MathF.PI,
-        LogicalDirection.North => -MathF.PI * 0.5f,
-        _ => 0f,
-    };
-
-    private static Vector2 DirectionUnitVector(LogicalDirection direction) => direction switch
-    {
-        LogicalDirection.East => Vector2.Right,
-        LogicalDirection.South => Vector2.Down,
-        LogicalDirection.West => Vector2.Left,
-        LogicalDirection.North => Vector2.Up,
-        _ => Vector2.Zero,
-    };
 }

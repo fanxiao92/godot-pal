@@ -232,100 +232,78 @@ public sealed partial class PalMobileOuterHud : Node2D
         }
     }
 
-    private bool HandleScreenTouch(InputEventScreenTouch touch)
+    private bool ReleaseFinger(int finger)
     {
-        int finger = touch.Index;
-
-        if (touch.Canceled)
-        {
-            bool released = false;
-            if (settingsGearFinger == finger)
-            {
-                settingsGearFinger = null;
-                released = true;
-            }
-            if (contextActionFinger == finger)
-            {
-                ReleaseContextFinger();
-                released = true;
-            }
-            if (interactActionFinger == finger)
-            {
-                ReleaseInteractFinger();
-                released = true;
-            }
-            if (released)
-                QueueRedraw();
-            return released;
-        }
-
-        if (touch.Pressed)
-        {
-            Vector2 pos = touch.Position;
-
-            if (IsGearButtonVisible && settingsGearRect.HasPoint(pos))
-            {
-                if (isGearButtonEnabled)
-                {
-                    settingsGearFinger = finger;
-                    QueueRedraw();
-                    TriggerHapticsIfEnabled();
-                    SettingsGearPressed?.Invoke();
-                }
-                return true;
-            }
-
-            if (IsContextActionVisible && !contextActionFinger.HasValue && contextActionRect.HasPoint(pos))
-            {
-                contextActionFinger = finger;
-                TriggerHapticsIfEnabled();
-                if (contextActionKind == MobileContextActionKind.SystemMenu)
-                {
-                    contextFingerHoldsLogicalKey = true;
-                    logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Cancel);
-                }
-                else
-                {
-                    contextFingerHoldsLogicalKey = false;
-                    ContextActionTriggered?.Invoke(contextActionKind);
-                }
-                QueueRedraw();
-                return true;
-            }
-
-            if (IsInteractActionVisible && !interactActionFinger.HasValue && interactActionRect.HasPoint(pos))
-            {
-                interactActionFinger = finger;
-                TriggerHapticsIfEnabled();
-                logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Confirm);
-                QueueRedraw();
-                return true;
-            }
-
-            return false;
-        }
-
-        // Finger released
-        bool handled = false;
+        bool released = false;
         if (settingsGearFinger == finger)
         {
             settingsGearFinger = null;
-            handled = true;
+            released = true;
         }
         if (contextActionFinger == finger)
         {
             ReleaseContextFinger();
-            handled = true;
+            released = true;
         }
         if (interactActionFinger == finger)
         {
             ReleaseInteractFinger();
-            handled = true;
+            released = true;
+        }
+        if (released)
+            QueueRedraw();
+        return released;
+    }
+
+    private bool HandleScreenTouch(InputEventScreenTouch touch)
+    {
+        int finger = touch.Index;
+
+        if (touch.Canceled || !touch.Pressed)
+            return ReleaseFinger(finger);
+
+        Vector2 pos = touch.Position;
+
+        if (IsGearButtonVisible && settingsGearRect.HasPoint(pos))
+        {
+            if (isGearButtonEnabled)
+            {
+                settingsGearFinger = finger;
+                QueueRedraw();
+                TriggerHapticsIfEnabled();
+                SettingsGearPressed?.Invoke();
+            }
+            return true;
         }
 
-        if (handled)
+        if (IsContextActionVisible && !contextActionFinger.HasValue && contextActionRect.HasPoint(pos))
+        {
+            contextActionFinger = finger;
+            TriggerHapticsIfEnabled();
+            if (contextActionKind == MobileContextActionKind.SystemMenu)
+            {
+                contextFingerHoldsLogicalKey = true;
+                logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Cancel);
+            }
+            else
+            {
+                contextFingerHoldsLogicalKey = false;
+                ContextActionTriggered?.Invoke(contextActionKind);
+            }
             QueueRedraw();
-        return handled;
+            return true;
+        }
+
+        if (IsInteractActionVisible && !interactActionFinger.HasValue && interactActionRect.HasPoint(pos))
+        {
+            interactActionFinger = finger;
+            TriggerHapticsIfEnabled();
+            logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Confirm);
+            QueueRedraw();
+            return true;
+        }
+
+        return false;
     }
 
     private bool HandleScreenDrag(InputEventScreenDrag drag) =>

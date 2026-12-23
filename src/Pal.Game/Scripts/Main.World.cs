@@ -294,7 +294,10 @@ public partial class Main
                 if (mobileLayout is { } activeMobileLayout)
                     outerJoystickHud.ApplyLayout(activeMobileLayout);
                 mobileOuterJoystickHud = outerJoystickHud;
-                mobileOuterHudRoot?.AddChild(outerJoystickHud);
+                if (mobileOuterHudRoot is not null && GodotObject.IsInstanceValid(mobileOuterHudRoot))
+                    mobileOuterHudRoot.AddChild(outerJoystickHud);
+                else
+                    AddChild(outerJoystickHud);
 
                 var settingsPanel = new PalMobileSettingsPanel(uiLut, dynamicFont);
                 settingsPanel.ApplySettings(desktopSettings);
@@ -344,6 +347,7 @@ public partial class Main
             FreeWorldConfirmDialogView();
             FreeMobileExplorationHud();
             FreeMobileOuterHud();
+            FreeMobileOuterJoystickHud();
             FreeMobileSettingsPanel();
             FreeMobileExitConfirmDialog();
             ReleaseMobileViewportLayer();
@@ -2194,6 +2198,7 @@ public partial class Main
         FreeWorldConfirmDialogView();
         FreeMobileExplorationHud();
         FreeMobileOuterHud();
+        FreeMobileOuterJoystickHud();
         FreeMobileSettingsPanel();
         FreeMobileExitConfirmDialog();
         ClearWorldMenuScript();
@@ -2298,6 +2303,26 @@ public partial class Main
         || IsFadeTransition(worldAutoTransition)
         || IsFadeTransition(worldMenuTransition);
 
+    private void ReleaseAllMobileTouchState(bool releaseAllInputs)
+    {
+        mobileOuterHud?.ReleaseAllOwnedTouchSlots();
+        mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
+        ClearPendingDirectTouchActions();
+        pendingMobileBattleHudActions.Clear();
+        if (releaseAllInputs)
+        {
+            logicalInput.ReleaseAll();
+            dynamicSession?.ClearHeldDirections();
+        }
+        else
+        {
+            ClearHeldExplorationDirections();
+            logicalInput.ReleaseSource(LogicalInputSource.Touch);
+            logicalInput.ClearEdges();
+        }
+    }
+
     private void OpenMobileSettingsPanel()
     {
         if (!IsMobilePlatform || mobileSettingsPanel is null || isMobileSettingsOpen || IsSceneTransitionFadeActive)
@@ -2308,14 +2333,7 @@ public partial class Main
         mobileSettingsPanel.ApplySettings(desktopSettings);
         mobileSettingsPanel.SetPanelOpen(true);
 
-        mobileOuterHud?.ReleaseAllOwnedTouchSlots();
-        mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
-        mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
-        ClearPendingDirectTouchActions();
-        pendingMobileBattleHudActions.Clear();
-        ClearHeldExplorationDirections();
-        logicalInput.ReleaseSource(LogicalInputSource.Touch);
-        logicalInput.ClearEdges();
+        ReleaseAllMobileTouchState(releaseAllInputs: false);
         SyncSimulationHardPauseState();
     }
 
@@ -2442,14 +2460,7 @@ public partial class Main
         mobileExitConfirmDialog.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
         mobileExitConfirmDialog.SetOpen(true);
 
-        mobileOuterHud?.ReleaseAllOwnedTouchSlots();
-        mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
-        mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
-        ClearPendingDirectTouchActions();
-        pendingMobileBattleHudActions.Clear();
-        ClearHeldExplorationDirections();
-        logicalInput.ReleaseSource(LogicalInputSource.Touch);
-        logicalInput.ClearEdges();
+        ReleaseAllMobileTouchState(releaseAllInputs: false);
         SyncSimulationHardPauseState();
     }
 
@@ -2490,12 +2501,7 @@ public partial class Main
         isLifecycleSuspended = shouldSuspend;
         if (shouldSuspend)
         {
-            mobileOuterHud?.ReleaseAllOwnedTouchSlots();
-            mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
-            mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
-            pendingMobileBattleHudActions.Clear();
-            logicalInput.ReleaseAll();
-            dynamicSession?.ClearHeldDirections();
+            ReleaseAllMobileTouchState(releaseAllInputs: true);
             audioHost?.SetLifecycleSuspended(true);
             SyncSimulationHardPauseState();
         }
@@ -2575,20 +2581,22 @@ public partial class Main
         }
     }
 
+    private void FreeMobileOuterJoystickHud()
+    {
+        if (mobileOuterJoystickHud is null)
+            return;
+        var outerJoystick = mobileOuterJoystickHud;
+        mobileOuterJoystickHud = null;
+        if (GodotObject.IsInstanceValid(outerJoystick))
+        {
+            outerJoystick.ReleaseAllOwnedTouchSlots();
+            outerJoystick.GetParent()?.RemoveChild(outerJoystick);
+            outerJoystick.Free();
+        }
+    }
+
     private void FreeMobileExplorationHud()
     {
-        if (mobileOuterJoystickHud is not null)
-        {
-            var outerJoystick = mobileOuterJoystickHud;
-            mobileOuterJoystickHud = null;
-            if (GodotObject.IsInstanceValid(outerJoystick))
-            {
-                outerJoystick.ReleaseAllOwnedTouchSlots();
-                outerJoystick.GetParent()?.RemoveChild(outerJoystick);
-                outerJoystick.Free();
-            }
-        }
-
         if (mobileExplorationHud is null)
             return;
         var hud = mobileExplorationHud;

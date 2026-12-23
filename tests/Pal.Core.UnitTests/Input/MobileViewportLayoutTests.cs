@@ -159,6 +159,49 @@ public sealed class MobileViewportLayoutTests
         Assert.Equal(0f, topEdge.Y, precision: 2);
     }
 
+    [Fact]
+    public void Settings_gear_slot_avoids_battle_hud_party_card_and_drawer_back_across_phone_and_tablet_layouts()
+    {
+        // Battle HUD top-right elements in 320x200 logical space (MobileBattleHud.cs):
+        // PartyCard[2] = (198, 2, 96, 22) -> x=198..294, y=2..24
+        // DrawerBackRect = (288, 25, 28, 18) -> x=288..316, y=25..43
+        var partyCard2 = new LayoutRect(198f, 2f, 96f, 22f);
+        var drawerBack = new LayoutRect(288f, 25f, 28f, 18f);
+
+        (int W, int H, MobileSafeArea? Safe, MobileScaleMode Mode)[] cases =
+        [
+            (2340, 1080, new MobileSafeArea(110, 0, 2230, 1040), MobileScaleMode.Fractional),
+            (2340, 1080, new MobileSafeArea(110, 0, 2230, 1040), MobileScaleMode.Integer),
+            (1120, 700, null, MobileScaleMode.Fractional),
+            (1120, 700, null, MobileScaleMode.Integer),
+            (1280, 800, null, MobileScaleMode.Fractional),
+            (1024, 768, null, MobileScaleMode.Fractional),
+            (1024, 768, new MobileSafeArea(0, 24, 1024, 720), MobileScaleMode.Fractional),
+            (1024, 768, null, MobileScaleMode.Integer),
+        ];
+
+        foreach (var (w, h, safe, mode) in cases)
+        {
+            MobileViewportLayoutResult layout = MobileViewportLayout.Compute(w, h, safe, mode);
+            AssertRectInside(layout.SettingsGearSlot, layout.SafeArea);
+            Assert.True(layout.SettingsGearSlot.Width >= 36f, $"{w}x{h} {mode}: gear width {layout.SettingsGearSlot.Width} < 36");
+            Assert.True(layout.SettingsGearSlot.Height >= 36f, $"{w}x{h} {mode}: gear height {layout.SettingsGearSlot.Height} < 36");
+
+            LayoutPoint topLeft = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.X, layout.SettingsGearSlot.Y);
+            LayoutPoint bottomRight = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.Right, layout.SettingsGearSlot.Bottom);
+            var gearLogical = new LayoutRect(topLeft.X, topLeft.Y, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y);
+
+            Assert.False(RectsOverlap(gearLogical, partyCard2),
+                $"{w}x{h} {mode}: gear logical {gearLogical} overlaps PartyCard[2] {partyCard2}");
+            Assert.False(RectsOverlap(gearLogical, drawerBack),
+                $"{w}x{h} {mode}: gear logical {gearLogical} overlaps DrawerBack {drawerBack}");
+        }
+    }
+
+    private static bool RectsOverlap(LayoutRect a, LayoutRect b) =>
+        a.X < b.Right - 0.01f && a.Right > b.X + 0.01f
+        && a.Y < b.Bottom - 0.01f && a.Bottom > b.Y + 0.01f;
+
     private static void AssertControlsInsideSafeArea(MobileViewportLayoutResult layout)
     {
         AssertRectInside(layout.SettingsGearSlot, layout.SafeArea);

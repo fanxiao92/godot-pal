@@ -145,19 +145,46 @@ public static class MobileViewportLayout
         float btnSize = MathF.Max(16f, MathF.Min(desiredBtnSize, MathF.Floor(maxBtnByHeight)));
         slotGap = MathF.Max(4f, MathF.Min(slotGap, MathF.Floor((safe.Height - edgeMargin * 2f - btnSize * 3f) * 0.5f)));
 
+        // Battle HUD reserves top-right logical region x in [295, 320], y in [0, 24]
+        // (strictly right of PartyCard[2] ending at x=294 and above DrawerBounds y=24 / DrawerBackRect y=25).
+        const float battleSafeGearMinLogicalX = 295f;
+        const float battleSafeGearMaxLogicalBottom = 24f;
+
         float rightPillarUsable = MathF.Max(0f, safe.Right - gameRect.Right);
         float btnX;
+        LayoutRect settingsGearSlot;
         if (rightPillarUsable >= btnSize + 4f)
         {
             float usableMargin = MathF.Min(edgeMargin, (rightPillarUsable - btnSize) * 0.5f);
             btnX = gameRect.Right + usableMargin + (rightPillarUsable - usableMargin * 2f - btnSize) * 0.5f;
+            settingsGearSlot = new LayoutRect(btnX, safe.Y + edgeMargin, btnSize, btnSize);
         }
         else
         {
             btnX = MathF.Max(safe.X, safe.Right - edgeMargin - btnSize);
+
+            float minGearX = MathF.Max(safe.X, gameRect.X + battleSafeGearMinLogicalX * scale);
+            float maxGearRight = safe.Right;
+            float minGearY = safe.Y;
+            float maxGearBottom = MathF.Min(safe.Bottom, gameRect.Y + battleSafeGearMaxLogicalBottom * scale);
+            float availW = maxGearRight - minGearX;
+            float availH = maxGearBottom - minGearY;
+
+            if (availW >= 16f && availH >= 16f)
+            {
+                float gearPad = MathF.Min(edgeMargin, MathF.Floor(MathF.Min(availW, availH) * 0.08f));
+                float maxGearSize = MathF.Floor(MathF.Min(availW - gearPad, availH - gearPad));
+                float gearSize = MathF.Max(16f, MathF.Min(btnSize, maxGearSize));
+                float gearX = MathF.Max(minGearX, maxGearRight - gearPad - gearSize);
+                float gearY = MathF.Min(minGearY + gearPad, maxGearBottom - gearSize);
+                settingsGearSlot = new LayoutRect(gearX, gearY, gearSize, gearSize);
+            }
+            else
+            {
+                settingsGearSlot = new LayoutRect(btnX, safe.Y + edgeMargin, btnSize, btnSize);
+            }
         }
 
-        var settingsGearSlot = new LayoutRect(btnX, safe.Y + edgeMargin, btnSize, btnSize);
         var contextActionSlot = new LayoutRect(btnX, settingsGearSlot.Bottom + slotGap, btnSize, btnSize);
         float interactY = MathF.Max(contextActionSlot.Bottom + slotGap, safe.Bottom - edgeMargin - btnSize);
         var interactActionSlot = new LayoutRect(btnX, interactY, btnSize, btnSize);
