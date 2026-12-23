@@ -1406,13 +1406,14 @@ public partial class Main
         // Recheck visibility and cover against the sampled camera, not the committed grid position.
         var rules = session.IsStepping && session.World.ActiveRules is { } active ? active
             : scope.Rules.WithObjects(session.World.Objects.Select(DynamicEventSession.ObjectView));
-        var leader = session.SampleLeader(unchecked((uint)Time.GetTicksMsec()));
-        return BuildWorldRenderPlanFor(manifest, rules, session.World, leader, session.IsStepping, previousPlan);
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        return BuildWorldRenderPlanFor(manifest, rules, session.World, session.SampleLeader(now),
+            session.IsStepping, previousPlan, session.SamplePartyMembers(now));
     }
 
     private static StaticScenePlan BuildWorldRenderPlanFor(
         NativeWorldManifest manifest, StaticSceneRules rules, DynamicEventWorld world, StaticLeader leader,
-        bool stepping = false, StaticScenePlan? previousPlan = null)
+        bool stepping = false, StaticScenePlan? previousPlan = null, IReadOnlyList<PartyMemberPose>? members = null)
     {
         // Resolve leader sprite override (0x0065) if set
         int leaderRoleId = world.PartyRoles.Count > 0 ? world.PartyRoles[0] : 0;
@@ -1433,9 +1434,10 @@ public partial class Main
             leaderFrame = leaderSprite.Frames.Keys.Min();
 
         var extraActors = new List<PartyRenderActor>();
-        if (world.PartyMemberPoses.Count > 0)
+        members ??= world.PartyMemberPoses;
+        if (members.Count > 0)
         {
-            foreach (var pose in world.PartyMemberPoses)
+            foreach (var pose in members)
             {
                 if (!pose.IsFollower)
                 {

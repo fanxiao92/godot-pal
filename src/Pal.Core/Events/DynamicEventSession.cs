@@ -772,6 +772,14 @@ public sealed partial class DynamicEventWorld
         IsPartyWalking = value.Walking;
     }
 
+    internal IReadOnlyList<PartyMemberPose> PreviewPartyStep(StaticLeader target, StaticSceneRules rules)
+    {
+        if (partyMemberPoses.Count == 0) return [];
+        var next = PartyMovementRules.ShiftTrail(CapturePartyMovement(), Leader.X, Leader.Y, target.Direction)
+            with { X = target.X, Y = target.Y, Direction = target.Direction, StepPhase = target.StepPhase };
+        return PartyMovementRules.Gestures(next, true, rules).Members;
+    }
+
     internal void ShiftPartyTrail(int x, int y, int direction)
     {
         for (int i = 3; i >= 0; i--)
@@ -1931,7 +1939,13 @@ public sealed class DynamicEventSession
     }
 
     private const int SmoothStepMilliseconds = 100;
-    private sealed record SmoothStep(StaticLeader Start, StaticLeader Target, uint StartedAt);
+    private sealed record SmoothStep(StaticLeader Start, StaticLeader Target, uint StartedAt,
+        PartyMemberPose[] StartMembers, IReadOnlyList<PartyMemberPose> TargetMembers)
+    {
+        public int Elapsed(uint now) => Math.Clamp(unchecked((int)(now - StartedAt)), 0, SmoothStepMilliseconds);
+        public static int Sample(int from, int to, int elapsed) =>
+            from + (int)Math.Round((to - from) * (double)elapsed / SmoothStepMilliseconds);
+    }
     private SmoothStep? smoothStep;
     public bool IsStepping => smoothStep is not null;
 
@@ -1939,9 +1953,32 @@ public sealed class DynamicEventSession
     public StaticLeader SampleLeader(uint ticksMilliseconds)
     {
         if (smoothStep is not { } step) return Current.Leader;
-        int elapsed = Math.Clamp(unchecked((int)(ticksMilliseconds - step.StartedAt)), 0, SmoothStepMilliseconds);
-        short Sample(short from, short to) => (short)(from + Math.Round((to - from) * (double)elapsed / SmoothStepMilliseconds));
-        return step.Target with { X = Sample(step.Start.X, step.Target.X), Y = Sample(step.Start.Y, step.Target.Y) };
+        int elapsed = step.Elapsed(ticksMilliseconds);
+        return step.Target with
+        {
+            X = (short)SmoothStep.Sample(step.Start.X, step.Target.X, elapsed),
+            Y = (short)SmoothStep.Sample(step.Start.Y, step.Target.Y, elapsed)
+        };
+    }
+
+    /// <summary>Walking gestures follow the target step, not the display refresh rate.</summary>
+    public IReadOnlyList<PartyMemberPose> SamplePartyMembers(uint ticksMilliseconds)
+    {
+        if (smoothStep is not { } step) return world.PartyMemberPoses;
+        if (step.TargetMembers.Count == 0) return [];
+        int elapsed = step.Elapsed(ticksMilliseconds);
+        var members = new PartyMemberPose[step.TargetMembers.Count];
+        for (int i = 0; i < members.Length; i++)
+        {
+            var from = step.StartMembers[i];
+            var to = step.TargetMembers[i];
+            members[i] = to with
+            {
+                X = SmoothStep.Sample(from.X, to.X, elapsed),
+                Y = SmoothStep.Sample(from.Y, to.Y, elapsed)
+            };
+        }
+        return members;
     }
 
     /// <summary>Redraw signal. Smooth player steps do not consume the world clock.</summary>
@@ -1995,7 +2032,9 @@ public sealed class DynamicEventSession
             && world.ExplicitPartyFrames.Count == 0) return false;
         world.Leader = world.Leader with { Direction = facing };
         StandWithoutAdvancingPhase();
-        if (target is not null) smoothStep = new(world.Leader, target, now);
+        if (target is not null)
+            smoothStep = new(world.Leader, target, now, world.PartyMemberPoses.ToArray(),
+                world.PreviewPartyStep(target, exploration.Rules));
         return true;
     }
 

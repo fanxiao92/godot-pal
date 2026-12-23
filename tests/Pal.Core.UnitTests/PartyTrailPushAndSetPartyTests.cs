@@ -56,6 +56,86 @@ public class PartyTrailPushAndSetPartyTests
     }
 
     [Fact]
+    public void Smooth_party_opens_formation_then_contracts_at_a_corner_without_committing_intermediate_poses()
+    {
+        var cells = new uint[64 * 128 * 2];
+        SetTileBlocked(cells, 368, 264); // Second member's outside slot after turning south.
+        var (session, _) = CreateSession(
+            [EndKeep(0), SetPartyCmd(1, 1, 2, 3), SetFollowersCmd(2, 20, 21), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4)],
+            onEnter: 1, rawCells: cells, movementMode: ExplorationMovementMode.Smooth);
+        var world = session.World;
+        world.EnteringScene = true;
+        session.Update(0);
+        var initialTrail = world.PartyTrail.ToArray();
+        var initialMembers = world.PartyMemberPoses.ToArray();
+        (int, int)[] Positions(uint time) => session.SamplePartyMembers(time).Select(p => (p.X, p.Y)).ToArray();
+
+        session.SetDirection(1); // West
+        session.Update(10);
+        session.SetDirection(null);
+        Assert.Equal([(400, 248), (416, 240), (432, 232), (448, 224)], Positions(10));
+        Assert.Equal([(400, 248), (408, 252), (424, 236), (440, 228)], Positions(60));
+        Assert.Equal(initialTrail, world.PartyTrail);
+        Assert.Equal(initialMembers, world.PartyMemberPoses);
+        session.Update(110);
+        Assert.Equal([(400, 248), (400, 264), (416, 240), (432, 232)], Positions(110));
+        Assert.Equal(new PartyTrailSlot(384, 256, 1), world.PartyTrail[0]);
+        var firstTrail = world.PartyTrail.ToArray();
+        var firstMembers = world.PartyMemberPoses.ToArray();
+
+        session.SetDirection(0); // South
+        session.Update(111);
+        session.SetDirection(null);
+        Assert.Equal([(400, 248), (400, 264), (416, 240), (432, 232)], Positions(111));
+        Assert.Equal([(400, 256), (392, 260), (408, 244), (424, 236)], Positions(161));
+        Assert.Equal(firstTrail, world.PartyTrail);
+        Assert.Equal(firstMembers, world.PartyMemberPoses);
+        session.Update(211);
+        Assert.Equal([(400, 264), (384, 256), (400, 248), (416, 240)], Positions(211));
+        Assert.Equal(new PartyTrailSlot(368, 248, 0), world.PartyTrail[0]);
+        Assert.Equal(firstTrail.Take(4), world.PartyTrail.Skip(1));
+        Assert.Equal((352, 256, 2), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.All(world.PartyMemberPoses, pose => Assert.Equal((0, 0), (pose.StepFrame3, pose.StepFrame4)));
+    }
+
+    [Fact]
+    public void Smooth_sampling_preserves_classic_turn_directions_foot_cadence_and_landing_trail()
+    {
+        static DynamicEventSession Party(ExplorationMovementMode mode)
+        {
+            var (session, _) = CreateSession(
+                [EndKeep(0), SetPartyCmd(1, 1, 2, 0), SetFollowersCmd(2, 20, 0), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4)],
+                onEnter: 1, movementMode: mode);
+            session.World.EnteringScene = true;
+            return session;
+        }
+        var classic = Party(ExplorationMovementMode.Classic);
+        var smooth = Party(ExplorationMovementMode.Smooth);
+        uint now = 0;
+        foreach (int direction in new[] { 3, 3, 0, 0, 0, 0 })
+        {
+            classic.SetDirection(direction);
+            classic.Update(now);
+            smooth.SetDirection(direction);
+            smooth.Update(now);
+            smooth.SetDirection(null);
+            var walking = classic.World.PartyMemberPoses;
+            for (uint ms = 0; ms < 100; ms += 8)
+            {
+                var sampled = smooth.SamplePartyMembers(now + ms);
+                for (int i = 0; i < walking.Count; i++)
+                    Assert.Equal((walking[i].Direction, walking[i].StepFrame3, walking[i].StepFrame4),
+                        (sampled[i].Direction, sampled[i].StepFrame3, sampled[i].StepFrame4));
+            }
+            Assert.Equal(walking, smooth.SamplePartyMembers(now + 100));
+            smooth.Update(now + 100);
+            Assert.Equal(classic.World.PartyTrail, smooth.World.PartyTrail);
+            Assert.Equal(walking.Select(p => p with { StepFrame3 = 0, StepFrame4 = 0 }), smooth.World.PartyMemberPoses);
+            now += 101;
+        }
+    }
+
+    [Fact]
     public void Manual_walking_updates_party_trail_formation_and_follower_around_turns()
     {
         var (session, _) = CreateSession(
@@ -442,7 +522,8 @@ public class PartyTrailPushAndSetPartyTests
         int onEnter,
         SceneObject[]? objects = null,
         (short X, short Y)? leaderPos = null,
-        uint[]? rawCells = null)
+        uint[]? rawCells = null,
+        ExplorationMovementMode movementMode = ExplorationMovementMode.Classic)
     {
         var cells = rawCells ?? new uint[64 * 128 * 2];
         var map = new SceneMap(1, cells, [new SceneFrame(0, 32, 15)]);
@@ -472,7 +553,7 @@ public class PartyTrailPushAndSetPartyTests
         var session = new DynamicEventSession(
             rules, leader, collection, language,
             sceneId: 1, onEnter: onEnter, onTeleport: 0,
-            partyPoisons: poisons);
+            partyPoisons: poisons) { MovementMode = movementMode };
         return (session, poisons);
     }
 

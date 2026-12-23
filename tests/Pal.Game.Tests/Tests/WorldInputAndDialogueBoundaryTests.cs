@@ -6,6 +6,7 @@ using GdUnit4;
 using Godot;
 using Microsoft.Extensions.Logging;
 using Pal.Core.Dialogue;
+using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
@@ -232,6 +233,81 @@ public class WorldInputAndDialogueBoundaryTests
 
         await host.WaitFor(() => host.Main.Exploration!.Leader.X > xBeforeFocusOut, "movement continues after focus out");
         host.Release(Key.Right);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_party_and_follower_scroll_on_their_own_paths_around_a_narrow_corner()
+    {
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithFollowerSprites(20)
+            .WithScenes(scenes => scenes[0] = scenes[0] with { WScriptOnEnter = 1 })
+            .WithBlockedCell(1, (16 * 64 + 11) * 2 + 1) // (368, 264), outside the turn
+            .WithCommandsJson("""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":3,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,3]}},
+                  {"label":"L0002","op":"setFollower","spriteNum0":20,"spriteNum1":0,"next":"L0003","source":{"index":2,"opcode":152,"operands":[20,0,0]}},
+                  {"label":"L0003","op":"setPartyPos","x":12,"y":16,"h":0,"next":"L0004","source":{"index":3,"opcode":70,"operands":[12,16,0]}},
+                  {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """).Build();
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "party ready");
+        static SceneDrawCommand Actor(StaticScenePlan plan, int id) => plan.Commands.Single(c =>
+            c.Source == SceneDrawSource.Leader && c.ResourceId == id);
+        // Synthetic sprites are 16 x 24. Check screen coordinates, including the camera motion.
+        var initial = main.WorldRenderPlan!;
+        AssertThat((Actor(initial, 2).Left, Actor(initial, 3).Top, Actor(initial, 20).Top)).IsEqual((168, 76, 68));
+        foreach (var key in new[] { Key.Left, Key.Down })
+        {
+            bool west = key == Key.Left;
+            int startX = world.Leader.X;
+            var trail = world.PartyTrail.ToArray();
+            var samples = new List<(StaticScenePlan Plan, PartyTrailSlot[] Trail)>();
+            void Record()
+            {
+                if (world.Leader.X == startX) samples.Add((main.WorldRenderPlan!, world.PartyTrail.ToArray()));
+            }
+            main.UpdateCompleted += Record;
+            try
+            {
+                host.Tap(key);
+                await host.WaitFor(() => world.Leader.X != startX, "party landed after the tap");
+            }
+            finally { main.UpdateCompleted -= Record; }
+
+            bool sawIntermediate = false;
+            foreach (var (plan, recordedTrail) in samples)
+            {
+                AssertThat(recordedTrail.SequenceEqual(trail)).IsTrue();
+                int dx = startX - 160 - plan.CameraX;
+                if (dx is <= 0 or >= 16) continue;
+                sawIntermediate = true;
+                var first = Actor(plan, 2);
+                var second = Actor(plan, 3);
+                var follower = Actor(plan, 20);
+                AssertThat((first.Left, second.Left, follower.Left)).IsEqual(((west ? 168 : 184) + dx, 184, 200));
+                // The follower moves south as the camera first moves north, then south with it.
+                if (west)
+                {
+                    int dy = 144 - plan.CameraY;
+                    AssertThat((first.Top, follower.Top)).IsEqual((84 + dy, 68 + 2 * dy));
+                }
+                else AssertThat((second.Top, follower.Top)).IsEqual((108 - 2 * (plan.CameraY - 136), 84));
+                AssertThat((second.FrameIndex, follower.FrameIndex)).IsEqual(west ? (1, 2) : (0, 0));
+            }
+            AssertThat(sawIntermediate).IsTrue();
+            var landed = main.WorldRenderPlan!;
+            AssertThat((Actor(landed, 2).Left, Actor(landed, 3).Top, Actor(landed, 20).Top))
+                .IsEqual(west ? (184, 108, 84) : (200, 92, 84));
+            AssertThat((Actor(landed, 3).FrameIndex, Actor(landed, 20).FrameIndex)).IsEqual((0, 0));
+            AssertThat(world.PartyTrail[0].X).IsEqual(startX);
+            AssertThat(world.PartyTrail.Skip(1).SequenceEqual(trail.Take(4))).IsTrue();
+        }
         host.AssertHealthy();
     }
 
