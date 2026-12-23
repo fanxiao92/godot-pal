@@ -78,7 +78,8 @@ public sealed class StaticSceneRules
         BuildPlan(leader, leaderFrameIndex, extraPartyActors: null, anchorX: AnchorX, anchorY: AnchorY);
 
     public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex,
-        IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX = AnchorX, int anchorY = AnchorY)
+        IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX = AnchorX, int anchorY = AnchorY,
+        StaticScenePlan? previousPlan = null)
     {
         if (leader.Direction is < 0 or > 3 || leader.StepPhase is < 0 or > 3)
             throw new ArgumentOutOfRangeException(nameof(leader), "Direction and step phase must be 0..3.");
@@ -124,11 +125,19 @@ public sealed class StaticSceneRules
                 Pack(x), Pack(y), obj.Layer * 8 + 2, obj.Id));
             AddCover(sprites, sprites[^1], cameraX, cameraY);
         }
+        var foreground = sprites.OrderBy(s => s.SortY).Select(s => new SceneDrawCommand(s.Source,
+            s.ResourceId, s.Frame.Index, s.Left, Pack(s.SortY - s.Frame.Height - s.Layer), s.SortY, s.Layer, s.ObjectId));
+        var window = (Map: map, Left: cameraX / 32 - 1, Right: (cameraX + 320) / 32 + 2,
+            Top: cameraY / 16 - 1, Bottom: (cameraY + 200) / 16 + 2);
+        if (previousPlan?.Commands is SceneDrawLayers previous && previous.Window == window)
+            return new(cameraX, cameraY, frameIndex, leader.StepPhase, new SceneDrawLayers(window,
+                previous.Background, previous.OriginX, previous.OriginY, cameraX, cameraY, foreground));
+
         var commands = new List<SceneDrawCommand>();
         for (int layer = 0; layer < 2; layer++)
-        for (int y = cameraY / 16 - 1; y < (cameraY + 200) / 16 + 2; y++)
+        for (int y = window.Top; y < window.Bottom; y++)
         for (int h = 0; h < 2; h++)
-        for (int x = cameraX / 32 - 1; x < (cameraX + 320) / 32 + 2; x++)
+        for (int x = window.Left; x < window.Right; x++)
         {
             var tile = Tile(x, y, h, layer);
             if (tile is null && layer == 0) tile = Tile(0, 0, 0, 0);
@@ -137,9 +146,8 @@ public sealed class StaticSceneRules
             int top = Pack(y * 16 + h * 8 - 8 - cameraY);
             commands.Add(new(SceneDrawSource.Background, map.MapId, tile.Index, left, top, top, layer));
         }
-        commands.AddRange(sprites.OrderBy(s => s.SortY).Select(s => new SceneDrawCommand(s.Source,
-            s.ResourceId, s.Frame.Index, s.Left, Pack(s.SortY - s.Frame.Height - s.Layer), s.SortY, s.Layer, s.ObjectId)));
-        return new(cameraX, cameraY, frameIndex, leader.StepPhase, commands.AsReadOnly());
+        return new(cameraX, cameraY, frameIndex, leader.StepPhase, new SceneDrawLayers(window,
+            commands.AsReadOnly(), cameraX, cameraY, cameraX, cameraY, foreground));
     }
 
     // Keep the reference's five-candidate scan, C division/remainder, BYTE queries and duplicates.
