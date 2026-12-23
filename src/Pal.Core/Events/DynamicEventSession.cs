@@ -2038,13 +2038,13 @@ public sealed class DynamicEventSession
     private void ContinueWaitFrame(TriggerScriptSession trigger, int nextObject)
     {
         var wait = trigger.PendingSceneWait!;
-        if (wait.RunTriggers && !world.EnteringScene && !RunTouchChecks(nextObject)) return;
+        if (wait.RunTriggers && !world.EnteringScene && !RunWorldTouchPass(nextObject)) return;
         if (!world.EnteringScene && !RunAutoScripts(wait.RunTriggers)) return;
         FinishWaitTick(trigger, wait);
     }
 
-    // Loop 1: vanish countdowns, hidden-state restoration, and Touch triggers (TriggerMode >= 4).
-    private bool RunTouchChecks(int startIndex)
+    // Keep upkeep interleaved with Touch: a suspended script has not visited later objects yet.
+    private bool RunWorldTouchPass(int startIndex)
     {
         for (int i = startIndex; i < world.Objects.Count; i++)
         {
@@ -2059,39 +2059,41 @@ public sealed class DynamicEventSession
                 (obj.State, obj.CurrentFrame) = ScriptWorldUpdateRules.RestoreNegativeState(
                     obj.State, obj.CurrentFrame, obj.X, obj.Y, world.ViewportX, world.ViewportY);
                 if (obj.State > 0) world.RefreshCollisionObjects();
+                continue;
             }
-            else if (obj.State > 0 && obj.TriggerMode >= 4)
+            if (!TryPrepareTouch(obj)) continue;
+            if (Trigger is not null)
             {
-                int threshold = (obj.TriggerMode - 4) * 32 + 16;
-                if (Math.Abs(world.Leader.X - obj.X) + Math.Abs(world.Leader.Y - obj.Y) * 2 < threshold)
-                {
-                    if (obj.Initial.SpriteFrames > 0)
-                    {
-                        obj.CurrentFrame = 0;
-                        int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
-                        obj.Direction = xOffset > 0 ? (yOffset > 0 ? 3 : 2) : (yOffset > 0 ? 0 : 1);
-                        world.ResetPartyGesturesToStanding(exploration.Rules);
-                    }
-                    searchPressed = false; // PAL_ClearKeyState
-                    if (obj.TriggerEntry != 0)
-                    {
-                        ApplyWorld();
-                        if (Trigger is not null)
-                        {
-                            if (!RunSceneScript(obj.TriggerEntry, obj.Id, ScenePass.Touch, i + 1)) return false;
-                            if (world.EnteringScene) break;
-                            continue;
-                        }
-                        // Ordinary exploration first presents the interaction pose to the host.
-                        PendingTrigger = CreateTriggerRequest(obj);
-                        resumeTouchIndex = i + 1;
-                        Phase = DynamicEventPhase.Trigger;
-                        return false;
-                    }
-                }
+                if (!RunSceneScript(obj.TriggerEntry, obj.Id, ScenePass.Touch, i + 1)) return false;
+                if (world.EnteringScene) break;
+                continue;
             }
+            // Ordinary exploration first presents the interaction pose to the host.
+            PendingTrigger = CreateTriggerRequest(obj);
+            resumeTouchIndex = i + 1;
+            Phase = DynamicEventPhase.Trigger;
+            return false;
         }
+        return true;
+    }
 
+    // Touch alone never advances the object or world clocks, nor schedules a world-pass resume.
+    private bool TryPrepareTouch(DynamicEventObject obj)
+    {
+        if (obj.VanishTime != 0 || obj.State <= 0 || obj.TriggerMode < 4) return false;
+        int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
+        int threshold = (obj.TriggerMode - 4) * 32 + 16;
+        if (Math.Abs(xOffset) + Math.Abs(yOffset) * 2 >= threshold) return false;
+
+        if (obj.Initial.SpriteFrames > 0)
+        {
+            obj.CurrentFrame = 0;
+            obj.Direction = xOffset > 0 ? (yOffset > 0 ? 3 : 2) : (yOffset > 0 ? 0 : 1);
+            world.ResetPartyGesturesToStanding(exploration.Rules);
+        }
+        searchPressed = false; // PAL_ClearKeyState, even for a zero entry.
+        if (obj.TriggerEntry == 0) return false;
+        ApplyWorld();
         return true;
     }
 
@@ -2108,48 +2110,60 @@ public sealed class DynamicEventSession
 
     private bool ContinueExploringTick(uint ticksMilliseconds, int nextObject, bool onEnterRan)
     {
-        if (!RunTouchChecks(nextObject) || world.EnteringScene || world.PendingMapReload is not null) return true;
+        if (!TryFinishExploringWorldFrame(nextObject)) return true;
+
+        var prevLeader = Current.Leader;
+        bool changed = input.Update(ticksMilliseconds);
+        if (changed) CommitPartyStep(prevLeader);
+
+        bool search = searchPressed;
+        searchPressed = false;
+        if (search && TrySearch()) return true;
+        return changed || onEnterRan;
+    }
+
+    // A suspended world frame must not sample input or advance the clocks until it resumes.
+    private bool TryFinishExploringWorldFrame(int nextObject)
+    {
+        if (!RunWorldTouchPass(nextObject) || world.EnteringScene || world.PendingMapReload is not null) return false;
         RunAutoScripts(runTriggers: true);
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
             || Phase == DynamicEventPhase.Trigger
             || PendingAutoTransition is not null || PendingAutoLostReload is not null
             || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
-            return true;
+            return false;
 
         world.TickChaseSpeedCycles();
         world.AdvanceFrameNumber();
+        return true;
+    }
 
-        var prevLeader = Current.Leader;
-        bool changed = input.Update(ticksMilliseconds);
-        if (changed)
-        {
-            if (Current.IsWalking)
-                world.ShiftPartyTrail(prevLeader.X, prevLeader.Y, Current.Leader.Direction);
-            world.Leader = Current.Leader; // the walk moved the party; the world tracks it
-            world.UpdatePartyGestures(Current.IsWalking, exploration.Rules);
-        }
+    private void CommitPartyStep(StaticLeader previous)
+    {
+        if (Current.IsWalking)
+            world.ShiftPartyTrail(previous.X, previous.Y, Current.Leader.Direction);
+        world.Leader = Current.Leader;
+        world.UpdatePartyGestures(Current.IsWalking, exploration.Rules);
+    }
 
-        bool search = searchPressed;
-        searchPressed = false;
-        if (search && exploration.FindSearchTarget() is { } hit)
+    private bool TrySearch()
+    {
+        if (exploration.FindSearchTarget() is not { } hit) return false;
+        var searched = world.Find(hit.ObjectId)!;
+        if (searched.Initial.SpriteFrames * 4 > searched.CurrentFrame)
         {
-            var searched = world.Find(hit.ObjectId)!;
-            if (searched.Initial.SpriteFrames * 4 > searched.CurrentFrame)
-            {
-                searched.CurrentFrame = 0; // PAL_Search: standing gesture, facing the party.
-                searched.Direction = (Current.Leader.Direction + 2) % 4;
-                world.FaceSearchTarget();
-                ApplyWorld();
-            }
-            if (searched.TriggerEntry != 0)
-            {
-                PendingTrigger = CreateTriggerRequest(searched);
-                Phase = DynamicEventPhase.Trigger;
-            }
-            return true;
+            searched.CurrentFrame = 0; // PAL_Search: standing gesture, facing the party.
+            searched.Direction = (Current.Leader.Direction + 2) % 4;
+            world.FaceSearchTarget();
+            ApplyWorld();
         }
-        return changed || onEnterRan;
+        if (searched.TriggerEntry != 0)
+        {
+            PendingTrigger = CreateTriggerRequest(searched);
+            Phase = DynamicEventPhase.Trigger;
+        }
+        return true;
     }
 
     private DynamicEventTriggerRequest CreateTriggerRequest(DynamicEventObject obj)

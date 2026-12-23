@@ -51,6 +51,15 @@ public sealed class ExplorationSession
         if (direction is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(direction));
         // SDL_TICKS_PASSED: comparisons require tick differences smaller than 2^31 ms.
         if (!IsUpdateDue(ticksMilliseconds)) return false;
+        Step(direction);
+        nextDeadline = unchecked(ticksMilliseconds + 100);
+        hasUpdated = true;
+        return true;
+    }
+
+    // Commit one sampled direction without consuming the classic update deadline.
+    internal void Step(int? direction)
+    {
         var leader = Current.Leader;
         int facing = direction ?? leader.Direction;
         short targetX = unchecked((short)(leader.X + (facing is 0 or 1 ? -16 : 16)));
@@ -77,8 +86,5 @@ public sealed class ExplorationSession
             plan = rules.BuildPlan(leader);
         }
         Current = new(leader, walking, plan);
-        nextDeadline = unchecked(ticksMilliseconds + 100);
-        hasUpdated = true;
-        return true;
     }
 }

@@ -361,6 +361,94 @@ public class DynamicEventSessionTests
         Assert.Equal(third, walker.CurrentFrame);
     }
 
+    [Theory]
+    [InlineData(0u, 99u, 100u, 350u, 449u, 450u)]
+    [InlineData(4294967246u, 49u, 50u, 300u, 399u, 400u)]
+    public void Classic_direction_is_sampled_once_per_due_world_frame_even_after_a_stall(
+        uint start, uint early, uint due, uint late, uint beforeNext, uint next)
+    {
+        var session = NewSession(new DynamicFixture());
+        var world = session.World;
+        session.SetDirection(3);
+        Assert.True(session.Update(start));
+        Assert.Equal((336, 328, 1, 1u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+
+        session.SetDirection(1);
+        Assert.False(session.Update(early));
+        Assert.Equal((336, 328, 3, 1u), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.FrameNumber));
+        session.SetDirection(2);
+        Assert.True(session.Update(due));
+        Assert.Equal((352, 320, 2, 2u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.True(session.Update(late));
+        Assert.Equal((368, 312, 3, 3u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.False(session.Update(beforeNext));
+        Assert.True(session.Update(next));
+        Assert.Equal((384, 304, 0, 4u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.Equal(new PartyTrailSlot(368, 312, 2), world.PartyTrail[0]);
+        Assert.Equal(new PartyTrailSlot(320, 320, 3), world.PartyTrail[3]);
+        Assert.Equal(world.Leader, session.Current.Leader);
+    }
+
+    [Fact]
+    public void Touch_suspends_object_upkeep_and_resumes_once_before_auto_and_held_movement()
+    {
+        var vanishing = new SceneObject(6, 320, 320, 1, 1, 0, 0, 0, 0, 0)
+            { TriggerMode = 4, TriggerEntry = 9, AutoEntry = 15 };
+        var touch = vanishing with { Id = 7, VanishTime = 0, AutoEntry = 0 };
+        // Outside the viewport but within mode 10 range: restoration must skip Touch this tick.
+        var hidden = touch with { Id = 8, X = 512, State = -1, TriggerMode = 10 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([vanishing, touch, hidden]),
+            DynamicFixture.Leader(), new DynamicFixture().Load(), Language(), 1, 0, 0);
+        var world = session.World;
+        var objects = world.Objects;
+        session.Press(ExplorationKey.EastPrimary);
+        session.PressSearch();
+        Assert.True(session.Update(0));
+        var request = Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger);
+        Assert.Equal(7, request.Caller);
+        Assert.False(session.Update(100));
+        Assert.Equal((0, 15, -1), (objects[0].VanishTime, objects[0].AutoEntry, objects[2].State));
+        Assert.Equal((0u, 0, 320, 320), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Leader.X, world.Leader.Y));
+
+        session.StartTrigger(request.Id);
+        Assert.True(session.Update(200));
+        Assert.Null(session.PendingTrigger);
+        Assert.Equal((0, 16, 1), (objects[0].VanishTime, objects[0].AutoEntry, objects[2].State));
+        Assert.Equal((1u, 65535, 336, 328), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Leader.X, world.Leader.Y));
+        Assert.True(session.Update(300));
+        Assert.Equal(8, Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger).Caller);
+        Assert.Equal((1u, 65535), (world.FrameNumber, world.ChaseSpeedChangeCycles));
+    }
+
+    [Fact]
+    public void Classic_auto_opens_the_step_before_search_and_landing_touch_waits_for_the_next_frame()
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[15] = Command(15, """{"op":"setState","eventObjectId":6,"state":1}""");
+        var origin = SceneSearchTests.Object(5, 320, 320) with { State = 1, TriggerEntry = 1 };
+        var gate = SceneSearchTests.Object(6, 336, 328) with { TriggerMode = 4, TriggerEntry = 9, AutoEntry = 15 };
+        var target = SceneSearchTests.Object(7, 352, 336) with { TriggerMode = 1, TriggerEntry = 9 };
+        var rules = SceneSearchTests.Rules([origin, gate, target]);
+        var session = new DynamicEventSession(rules, DynamicFixture.Leader(), fixture.Load(), Language(), 1, 0, 0);
+        Assert.Equal(new SceneSearchMatch(5, 0), rules.FindSearchTarget(session.Current.Leader));
+        Assert.True(rules.IsBlocked(336, 328));
+
+        session.SetDirection(3);
+        session.PressSearch();
+        Assert.True(session.Update(0));
+        var world = session.World;
+        Assert.Equal((1, 16), (world.Objects[1].State, world.Objects[1].AutoEntry));
+        Assert.Equal((336, 328, 3), (world.Leader.X, world.Leader.Y, world.Leader.Direction));
+        var search = Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger);
+        Assert.Equal(7, search.Caller);
+        session.StartTrigger(search.Id);
+        Assert.True(session.Update(100));
+        Assert.Equal(DynamicEventPhase.Returning, session.Phase);
+        Assert.True(session.Update(200));
+        Assert.Equal(6, Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger).Caller);
+        Assert.Equal((1u, 65535), (world.FrameNumber, world.ChaseSpeedChangeCycles));
+    }
+
     [Fact]
     public void Entering_without_a_script_clears_stale_search_but_advances_the_first_world_frame()
     {
