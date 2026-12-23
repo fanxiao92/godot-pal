@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Godot;
 using Pal.Core;
+using Pal.Core.Settings;
 using Pal.Game.Editor;
 using Pal.Game.Resources;
 
@@ -221,7 +222,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
         string? saveDirectory = null,
         bool titleMenu = false,
         ulong? battleSeed = 1,
-        string? settingsPath = null)
+        string? settingsPath = null,
+        RuntimePlatform? platformOverride = null)
     {
         return GameSceneConfiguration.Create(
             assetRootUri: RootUri,
@@ -229,7 +231,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
             language: language,
             saveDirectory: string.IsNullOrWhiteSpace(saveDirectory) ? "user://saves" : saveDirectory,
             settingsPath: string.IsNullOrWhiteSpace(settingsPath) ? DesktopSettingsStorage.DefaultPath : settingsPath,
-            battleSeed: battleSeed);
+            battleSeed: battleSeed,
+            platformOverride: platformOverride);
     }
 
     /// <summary>Packs all 11 synthetic domains into a formal dual <c>.pck</c> pair

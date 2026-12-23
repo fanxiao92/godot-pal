@@ -9,6 +9,7 @@ using Pal.Core.Battle;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
@@ -70,9 +71,6 @@ public partial class Main
     private int appliedShakeRevision;
     private bool worldWaveActive;
     private Guid worldConfirmRequestId;
-    private bool? pendingWorldConfirmDecision;
-    private bool pendingWorldAnyKey;
-    private bool pendingDismissWorldLoadFailure;
     private PalConfirmDialogView? worldConfirmDialogView;
     private TriggerScriptSession? worldMenuScript;
     private Guid worldMenuScriptRequestId;
@@ -174,10 +172,13 @@ public partial class Main
             restoreContent.PoisonLevels);
         var random = CreateBattleRandom(selected.BattleSeed);
         var saveStorage = new PlayerSaveStorage(selected.SaveDirectory);
+        ActivePlatform = ResolveRuntimePlatform(selected.PlatformOverride);
         var settingsStorage = new DesktopSettingsStorage(selected.SettingsPath);
         desktopSettingsStorage = settingsStorage;
         desktopSettings = settingsStorage.Load(DesktopSettings.Default);
-        ApplyFullscreenMode(desktopSettings.Fullscreen, forceOnStartup: true);
+        ApplyViewportScaleMode();
+        if (!IsMobilePlatform)
+            ApplyFullscreenMode(desktopSettings.Fullscreen, forceOnStartup: true);
         SelectedLanguage = selected.Language;
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
         ActiveSceneScope? scope = null;
@@ -267,11 +268,38 @@ public partial class Main
             AddChild(compositor);
             if (display is not null) AddChild(display);
             AddChild(confirmView);
+            if (IsMobilePlatform)
+            {
+                var explorationHud = new PalMobileExplorationHud(logicalInput, uiLut, dynamicFont);
+                explorationHud.ApplySettings(desktopSettings.Mobile);
+                mobileExplorationHud = explorationHud;
+                AddChild(explorationHud);
+
+                var settingsPanel = new PalMobileSettingsPanel(uiLut, dynamicFont);
+                settingsPanel.ApplySettings(desktopSettings);
+                settingsPanel.OpenRequested += OpenMobileSettingsPanel;
+                settingsPanel.CloseRequested += CloseMobileSettingsPanel;
+                settingsPanel.SettingsChanged += OnMobileSettingsPanelChanged;
+                mobileSettingsPanel = settingsPanel;
+                AddChild(settingsPanel);
+
+                var exitConfirm = new PalMobileExitConfirmDialog(uiLut, dynamicFont);
+                exitConfirm.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+                exitConfirm.YesRequested += ConfirmMobileExit;
+                exitConfirm.NoRequested += CloseMobileExitConfirmDialog;
+                mobileExitConfirmDialog = exitConfirm;
+                AddChild(exitConfirm);
+            }
             string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
                 ? selected.AudioManifest
                 : null;
             InitializeAudioHost(world.Audio, audioManifestUri);
             InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
+            InitializeMobileDirectTouchOverlay();
+            SyncMobileExplorationHud();
+            SyncMobileDirectTouchOverlay();
+            SyncMobileSettingsPanel();
+            SyncMobileExitConfirmDialog();
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -285,8 +313,12 @@ public partial class Main
             ReleaseWorldCampaign();
             ReleaseWorldCutsceneAndTitle();
             ReleaseAudioHost();
+            FreeMobileDirectTouchOverlay();
             FreeWorldMenuView();
             FreeWorldConfirmDialogView();
+            FreeMobileExplorationHud();
+            FreeMobileSettingsPanel();
+            FreeMobileExitConfirmDialog();
             worldEquipMenu = null;
             worldEquipmentObjects = null;
             if (display is not null && GodotObject.IsInstanceValid(display))
@@ -367,6 +399,7 @@ public partial class Main
         dynamicBoundDisplay = Guid.Empty;
 
         var dlgDisplay = new PalDialogueDisplay(uiLut);
+        dlgDisplay.SetProcessInput(false);
         BindWorldDialogueDisplay(dlgDisplay);
         display = dlgDisplay;
         return langRes.ToCorePackage();
@@ -447,69 +480,42 @@ public partial class Main
         if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
     }
 
-    private bool HandleWorldInput(InputEventKey key)
+    private bool FeedActiveDialogueInput()
     {
-        if (worldManifest is null) return false;
-        if (HandleWorldCutsceneOrTitleInput(key)) return true;
-
-        // 1. Closable load-failure terminal (e.g. v1 save fail-closed rejection)
-        if (WorldLoadFailureTerminal)
-        {
-            if (key.Pressed && !key.Echo && (IsCancelKey(key) || IsConfirmKey(key)))
-            {
-                pendingDismissWorldLoadFailure = true;
-                GetViewport().SetInputAsHandled();
-            }
-            else if (key.Pressed)
-            {
-                GetViewport().SetInputAsHandled();
-            }
-            return true;
-        }
-
-        // 1b. 0x0007 world battle owns battle input while active
-        if (HandleWorldCampaignInput(key)) return true;
-
-        // 2. 0x004D captures input, but PAL_WaitForKey only accepts search/menu.
-        if (IsWaitingForWorldAnyKey())
-        {
-            if (key.Pressed)
-            {
-                if (!key.Echo && (IsConfirmKey(key) || IsCancelKey(key))) pendingWorldAnyKey = true;
-                GetViewport().SetInputAsHandled();
-                return true;
-            }
+        if (Display is not { IsActive: true } display)
             return false;
-        }
-
-        // 3. 0x000A confirm dialog owns direction, confirm, and cancel keys while parked
-        return ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm }
-            && HandleConfirmDialogInput(key, ref pendingWorldConfirmDecision);
+        bool searchOrMenu = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
+        bool advance = display.AcceptsAdvance && logicalInput.AnyKeyPressed;
+        bool accelerate = !display.AcceptsAdvance && searchOrMenu;
+        if (advance || accelerate)
+            display.SubmitInput(advance, accelerate);
+        logicalInput.ClearEdges();
+        return true;
     }
 
-    private bool HandleConfirmDialogInput(InputEventKey key, ref bool? decision)
+    private bool? ConsumeConfirmDialogAction()
     {
-        for (int i = 0; i < DirectionKeys.Length; i++)
+        if (pendingDirectConfirmDecision is bool directDecision)
         {
-            if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-            if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
-            else
-            {
-                if (!key.Echo)
-                {
-                    WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
-                    SyncWorldConfirmView();
-                }
-                GetViewport().SetInputAsHandled();
-            }
-            return true;
+            pendingDirectConfirmDecision = null;
+            logicalInput.ClearEdges();
+            return directDecision;
         }
-        if (key.Pressed && !key.Echo && (IsConfirmKey(key) || IsCancelKey(key)))
+        LogicalKey? action = logicalInput.ConsumeFirstEdge(
+            [LogicalKey.Down, LogicalKey.Right, LogicalKey.Up, LogicalKey.Left, LogicalKey.Cancel, LogicalKey.Confirm]);
+        switch (action)
         {
-            decision = IsConfirmKey(key) && WorldConfirmSelectionIsYes;
-            GetViewport().SetInputAsHandled();
+            case LogicalKey.Up or LogicalKey.Down or LogicalKey.Left or LogicalKey.Right:
+                WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
+                SyncWorldConfirmView();
+                return null;
+            case LogicalKey.Cancel:
+                return false;
+            case LogicalKey.Confirm:
+                return WorldConfirmSelectionIsYes;
+            default:
+                return null;
         }
-        return true;
     }
 
     private void ProcessWorldScene()
@@ -520,9 +526,11 @@ public partial class Main
         // 1. Closable load-failure terminal: freezes gameplay until explicitly dismissed.
         if (WorldLoadFailureTerminal)
         {
-            if (pendingDismissWorldLoadFailure)
+            ApplyDirectTouchToLoadFailure();
+            bool dismiss = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
+            logicalInput.ClearEdges();
+            if (dismiss)
             {
-                pendingDismissWorldLoadFailure = false;
                 WorldLoadFailureTerminal = false;
                 WorldLoadFailure = null;
             }
@@ -539,7 +547,10 @@ public partial class Main
 
         // 1d. 0x004E lost reload, 0x0007 battle, and 0x0026/0x0027 shop own updates while active.
         if (ProcessWorldLostReloadIfActive())
+        {
+            logicalInput.ClearEdges();
             return;
+        }
         if (ProcessWorldBattleIfActive())
             return;
         if (ProcessWorldShopIfActive())
@@ -548,6 +559,7 @@ public partial class Main
         // PAL_MakeScene holds the new scene while the palette rises. No script owns this fade.
         if (worldSceneFadeIn is { } fade)
         {
+            logicalInput.ClearEdges();
             uint now = unchecked((uint)Time.GetTicksMsec());
             var step = fade.Session.Advance(Math.Max(0, unchecked((int)(now - fade.LastTickMs))));
             fade.LastTickMs = now;
@@ -563,7 +575,14 @@ public partial class Main
 
         // 2. Two-phase atomic scene switch (0x0059) or hot map reload (0x0099) before ticking
         if (TryCommitPendingWorldTransitions())
+        {
+            logicalInput.ClearEdges();
             return;
+        }
+
+        // 2b. Active dialogue/cutscene/confirm direct touch & frame edge input.
+        ApplyDirectTouchToDialogueOrCutscene();
+        FeedActiveDialogueInput();
 
         // 3. Apply parked 0x000A confirm dialog decision at the real update boundary
         ApplyWorldConfirmInput();
@@ -574,11 +593,16 @@ public partial class Main
         bool menuOpenPressed = false;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
-            // PAL_StartFrame: menu wins over search. Resolve both edges before a search
-            // can be latched for a later world tick, but check menu eligibility after it.
-            var action = pendingMenuInput.ConsumeNext();
-            menuOpenPressed = action == ExplorationMenuKey.Cancel;
-            if (action == ExplorationMenuKey.Confirm) dynamic.PressSearch();
+            dynamic.SetDirection((int?)logicalInput.CurrentDirection);
+            if (!IsWorldRngPlaying && !IsWaitingForWorldAnyKey())
+            {
+                // PAL_StartFrame: menu wins over search. Resolve both edges before a search
+                // can be latched for a later world tick, but check menu eligibility after it.
+                var action = logicalInput.ConsumeMenuAction();
+                menuOpenPressed = action == ExplorationMenuKey.Cancel;
+                if (action == ExplorationMenuKey.Confirm && dynamic.Phase == DynamicEventPhase.Exploring)
+                    dynamic.PressSearch();
+            }
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
@@ -603,6 +627,7 @@ public partial class Main
             if (TryCommitPendingWorldTransitions())
             {
                 worldSaveGate!.NotifyProductionUpdateCommitted();
+                logicalInput.ClearEdges();
                 return;
             }
 
@@ -625,6 +650,7 @@ public partial class Main
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
         ApplyWorldMenuInput(menuOpenPressed);
+        logicalInput.ClearEdges();
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
         // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
@@ -767,15 +793,14 @@ public partial class Main
             {
                 worldConfirmRequestId = confirm.Id;
                 WorldConfirmSelectionIsYes = false;
-                pendingWorldConfirmDecision = null;
                 ClearHeldExplorationDirections();
+                logicalInput.ClearEdges();
             }
             SyncWorldConfirmView();
         }
         else
         {
             worldConfirmRequestId = Guid.Empty;
-            pendingWorldConfirmDecision = null;
             worldConfirmDialogView?.HideDialog();
         }
     }
@@ -817,10 +842,10 @@ public partial class Main
     {
         SyncWorldConfirmState();
         var active = ActiveWorldTriggerScript;
-        if (active is not { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: { } confirm }
-            || pendingWorldConfirmDecision is not bool confirmed)
+        if (active is not { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: { } confirm })
             return;
-        pendingWorldConfirmDecision = null;
+        if (ConsumeConfirmDialogAction() is not bool confirmed)
+            return;
         worldConfirmRequestId = Guid.Empty;
         worldConfirmDialogView?.HideDialog();
         _ = active.AcknowledgeConfirm(confirm.Id, confirmed);
@@ -952,12 +977,13 @@ public partial class Main
             if (deadline == 0)
             {
                 deadline = 1;
-                pendingWorldAnyKey = false;
+                logicalInput.ClearEdges();
                 RenderWorldScene(clearRestoreOverlay: false);
                 return;
             }
-            if (!pendingWorldAnyKey) return;
-            pendingWorldAnyKey = false;
+            bool pressed = logicalInput.HasEdge(LogicalKey.Confirm) || logicalInput.HasEdge(LogicalKey.Cancel);
+            logicalInput.ClearEdges();
+            if (!pressed) return;
             deadline = 0;
             _ = acknowledge(transition.Id);
             onAcknowledged?.Invoke();
@@ -1440,15 +1466,20 @@ public partial class Main
                     // A fresh edge resets the repeat delay even if release + re-press
                     // both arrived between updates. Never carry a hold into a new layer.
                     ulong now = Time.GetTicksMsec();
-                    if (menu.PendingSave is null && menu.PendingLoad is null
-                        && pendingMenuInput.ConsumeNext() is { } key)
+                    if (ApplyDirectTouchToMenu())
+                    {
+                        menu.UpdateNavigationRepeat(null, now);
+                        logicalInput.ClearHeldNavigation();
+                    }
+                    else if (menu.PendingSave is null && menu.PendingLoad is null
+                        && logicalInput.ConsumeMenuAction() is { } key)
                     {
                         menu.UpdateNavigationRepeat(null, now);
                         var before = menu.Mode;
                         menu.Press(key);
-                        if (menu.Mode != before) heldMenuNavigation = null;
+                        if (menu.Mode != before) logicalInput.ClearHeldNavigation();
                     }
-                    menu.UpdateNavigationRepeat(heldMenuNavigation?.Verb, now);
+                    menu.UpdateNavigationRepeat(LogicalInputState.ToMenuKey(logicalInput.HeldNavigation), now);
 
                     if (menu.SystemSettingsRevision != lastAppliedMenuSettingsRevision)
                     {
@@ -1500,7 +1531,7 @@ public partial class Main
         catch (InvalidDataException error) { Fail($"World menu failed: {error.Message}"); }
         finally
         {
-            pendingMenuInput.Clear();
+            logicalInput.ClearEdges();
         }
     }
 
@@ -1650,7 +1681,7 @@ public partial class Main
 
     private void FreeWorldMenuView()
     {
-        heldMenuNavigation = null;
+        logicalInput.ClearHeldNavigation();
         worldSlotSavedTimes = null;
         worldSlotLabels = null;
         if (menuView is not null && GodotObject.IsInstanceValid(menuView))
@@ -2009,10 +2040,8 @@ public partial class Main
         WorldLoadFailure = null;
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
-        pendingWorldConfirmDecision = null;
         worldConfirmDialogView?.HideDialog();
-        pendingWorldAnyKey = false;
-        pendingMenuInput.Clear();
+        logicalInput.ReleaseAll();
         ResetWorldCampaignSessionState();
         if (sceneChanged)
         {
@@ -2132,8 +2161,12 @@ public partial class Main
             worldRendererSubscribed = false;
         }
         UnbindWorldDialogueDisplay();
+        FreeMobileDirectTouchOverlay();
         FreeWorldMenuView();
         FreeWorldConfirmDialogView();
+        FreeMobileExplorationHud();
+        FreeMobileSettingsPanel();
+        FreeMobileExitConfirmDialog();
         ClearWorldMenuScript();
         worldEquipMenu = null;
         worldEquipmentObjects = null;
@@ -2176,12 +2209,322 @@ public partial class Main
         worldWaveActive = false;
         worldWaveLastTickMs = 0;
         worldConfirmRequestId = Guid.Empty;
-        pendingWorldConfirmDecision = null;
-        pendingWorldAnyKey = false;
-        pendingDismissWorldLoadFailure = false;
+        logicalInput.ReleaseAll();
         desktopSettingsStorage = null;
         desktopSettings = DesktopSettings.Default;
         lastAppliedMenuSettingsRevision = 0;
         WorldRenderPlan = null;
+    }
+
+    private bool IsPureExplorationMode() =>
+        dynamicSession is { Phase: DynamicEventPhase.Exploring, World.EnteringScene: false }
+        && !WorldLoadFailureTerminal
+        && worldTitleMenu is not { Phase: not TitleMenuPhase.Playing }
+        && !WorldEndingActive
+        && !WorldEndingStopped
+        && worldLostReloadRequest is null
+        && !WorldBattleActive
+        && !IsShopOpen
+        && !IsMenuOpen
+        && worldSceneFadeIn is null
+        && Display is not { IsActive: true }
+        && !WorldConfirmDialogActive
+        && !IsWorldRngPlaying
+        && !IsWaitingForWorldAnyKey();
+
+    private void SyncMobileExplorationHud()
+    {
+        if (mobileExplorationHud is null)
+            return;
+
+        if (!IsPureExplorationMode())
+        {
+            mobileExplorationHud.SyncState(false, null, 0, 0);
+            return;
+        }
+
+        SearchTargetCandidate? target = dynamicSession!.PeekSearchTarget();
+        int cameraX = WorldRenderPlan?.CameraX ?? dynamicSession.World.ViewportX;
+        int cameraY = WorldRenderPlan?.CameraY ?? dynamicSession.World.ViewportY;
+        mobileExplorationHud.BindFont(dynamicFont);
+        mobileExplorationHud.SyncState(true, target, cameraX, cameraY);
+    }
+
+    private static bool IsFadeTransition(WorldTransitionDriver? driver) =>
+        driver is { Session.IsCompleted: false }
+        && driver.Session.Spec.Kind is ScreenTransitionKind.FadeOut
+            or ScreenTransitionKind.FadeIn
+            or ScreenTransitionKind.FadeScene
+            or ScreenTransitionKind.SceneFade
+            or ScreenTransitionKind.FadeToScene;
+
+    /// <summary>True while a scene-transition fade frame is active (shared guard for #668 settings gear and #669 system back).</summary>
+    public bool IsSceneTransitionFadeActive =>
+        worldSceneFadeIn is { Session.IsCompleted: false }
+        || dynamicSession?.World.PendingSceneChange is not null
+        || IsFadeTransition(worldTriggerTransition)
+        || IsFadeTransition(worldAutoTransition)
+        || IsFadeTransition(worldMenuTransition);
+
+    private void OpenMobileSettingsPanel()
+    {
+        if (!IsMobilePlatform || mobileSettingsPanel is null || isMobileSettingsOpen || IsSceneTransitionFadeActive)
+            return;
+
+        isMobileSettingsOpen = true;
+        mobileSettingsPanel.BindFont(dynamicFont);
+        mobileSettingsPanel.ApplySettings(desktopSettings);
+        mobileSettingsPanel.SetPanelOpen(true);
+
+        mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        pendingMobileBattleHudActions.Clear();
+        ClearHeldExplorationDirections();
+        logicalInput.ReleaseSource(LogicalInputSource.Touch);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+    }
+
+    private void CloseMobileSettingsPanel()
+    {
+        if (!isMobileSettingsOpen)
+            return;
+
+        isMobileSettingsOpen = false;
+        mobileSettingsPanel?.SetPanelOpen(false);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+        if (!IsSimulationHardPaused)
+            SyncMobileExplorationHud();
+    }
+
+    private void OnMobileSettingsPanelChanged(DesktopSettings updated)
+    {
+        LastMobileSettingsWriteResult = UpdateDesktopSettings(updated);
+    }
+
+    private void SyncSimulationHardPauseState()
+    {
+        bool paused = IsSimulationHardPaused;
+        Display?.SetSimulationPaused(paused);
+        worldCutscenePlayer?.SetVideoPaused(paused);
+
+        if (!wasSimulationHardPaused && paused)
+            hardPauseStartedMs = unchecked((uint)Time.GetTicksMsec());
+        else if (wasSimulationHardPaused && !paused)
+            ResetSimulationClocksAfterResume();
+
+        wasSimulationHardPaused = paused;
+    }
+
+    private void ResetSimulationClocksAfterResume()
+    {
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        uint pausedDuration = hardPauseStartedMs != 0
+            ? unchecked((uint)Math.Max(0, unchecked((int)(now - hardPauseStartedMs))))
+            : 0u;
+        hardPauseStartedMs = 0;
+
+        worldTitleLastTickMs = now;
+        worldRngLastTickMs = now;
+        worldEndingLastTickMs = now;
+        worldWaveLastTickMs = now;
+        worldFadeToRedLastTickMs = now;
+        if (worldSceneFadeIn is not null) worldSceneFadeIn.LastTickMs = now;
+        if (worldTriggerTransition is not null) worldTriggerTransition.LastTickMs = now;
+        if (worldAutoTransition is not null) worldAutoTransition.LastTickMs = now;
+        if (worldMenuTransition is not null) worldMenuTransition.LastTickMs = now;
+        if (worldBattleCursor?.Driver is not null) worldBattleCursor.Driver.LastTickMs = now;
+        shakeClock.Reset();
+
+        if (pausedDuration > 0)
+        {
+            if (worldTransitionDeadline > 1)
+                worldTransitionDeadline = unchecked(worldTransitionDeadline + pausedDuration);
+            if (worldAutoTransitionDeadline > 1)
+                worldAutoTransitionDeadline = unchecked(worldAutoTransitionDeadline + pausedDuration);
+            if (worldMenuTransitionDeadline > 1)
+                worldMenuTransitionDeadline = unchecked(worldMenuTransitionDeadline + pausedDuration);
+
+            if (worldBattleRequest is not null)
+            {
+                worldBattleOuterClock = worldBattleOuterClock.ShiftBy(pausedDuration);
+                worldBattlePoseClock = worldBattlePoseClock.ShiftBy(pausedDuration);
+                worldBattleNow = unchecked(worldBattleNow + pausedDuration);
+                if (worldBattleSettlementShownAt != 0)
+                    worldBattleSettlementShownAt = unchecked(worldBattleSettlementShownAt + pausedDuration);
+                if (worldBattleCursor is not null)
+                {
+                    if (worldBattleCursor.Deadline > 1)
+                        worldBattleCursor.Deadline = unchecked(worldBattleCursor.Deadline + pausedDuration);
+                    worldBattleCursor.RngLastTick = now;
+                    worldBattleCursor.RedLastTick = now;
+                }
+            }
+        }
+        else if (worldBattleCursor is not null)
+        {
+            worldBattleCursor.RngLastTick = now;
+            worldBattleCursor.RedLastTick = now;
+        }
+    }
+
+    private void SyncMobileSettingsPanel()
+    {
+        if (mobileSettingsPanel is null)
+            return;
+
+        mobileSettingsPanel.BindFont(dynamicFont);
+        mobileSettingsPanel.SetGearButtonEnabled(!IsSceneTransitionFadeActive);
+    }
+
+    private void HandleAndroidGoBackRequest()
+    {
+        if (!IsMobilePlatform || worldManifest is null || mobileExitConfirmDialog is null)
+            return;
+
+        if (isLifecycleSuspended || IsSceneTransitionFadeActive)
+            return;
+
+        if (isExitConfirmOpen)
+        {
+            CloseMobileExitConfirmDialog();
+            return;
+        }
+
+        OpenMobileExitConfirmDialog();
+    }
+
+    private void OpenMobileExitConfirmDialog()
+    {
+        if (!IsMobilePlatform || mobileExitConfirmDialog is null || isExitConfirmOpen || IsSceneTransitionFadeActive)
+            return;
+
+        isExitConfirmOpen = true;
+        mobileExitConfirmDialog.BindFont(dynamicFont);
+        mobileExitConfirmDialog.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+        mobileExitConfirmDialog.SetOpen(true);
+
+        mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+        pendingMobileBattleHudActions.Clear();
+        ClearHeldExplorationDirections();
+        logicalInput.ReleaseSource(LogicalInputSource.Touch);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+    }
+
+    private void CloseMobileExitConfirmDialog()
+    {
+        if (!isExitConfirmOpen)
+            return;
+
+        isExitConfirmOpen = false;
+        mobileExitConfirmDialog?.SetOpen(false);
+        logicalInput.ClearEdges();
+        SyncSimulationHardPauseState();
+        if (!IsSimulationHardPaused)
+            SyncMobileExplorationHud();
+    }
+
+    private void ConfirmMobileExit()
+    {
+        if (!isExitConfirmOpen)
+            return;
+
+        MainLog.QuitRequestedFromMenu(logger, "android-back-exit-confirm");
+        QuitRequested?.Invoke();
+    }
+
+    private void SyncLifecycleSuspensionState()
+    {
+        if (!IsMobilePlatform)
+            return;
+
+        bool shouldSuspend = isAppPaused || !hasAppFocus;
+        if (isLifecycleSuspended == shouldSuspend)
+            return;
+
+        isLifecycleSuspended = shouldSuspend;
+        if (shouldSuspend)
+        {
+            mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
+            pendingMobileBattleHudActions.Clear();
+            logicalInput.ReleaseAll();
+            dynamicSession?.ClearHeldDirections();
+            audioHost?.SetLifecycleSuspended(true);
+            SyncSimulationHardPauseState();
+        }
+        else
+        {
+            audioLastTickMs = unchecked((uint)Time.GetTicksMsec());
+            audioHost?.SetLifecycleSuspended(false);
+            SyncSimulationHardPauseState();
+            if (!IsSimulationHardPaused)
+                SyncMobileExplorationHud();
+        }
+    }
+
+    private void SyncMobileExitConfirmDialog()
+    {
+        if (mobileExitConfirmDialog is null)
+            return;
+
+        mobileExitConfirmDialog.BindFont(dynamicFont);
+        mobileExitConfirmDialog.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+    }
+
+    private void FreeMobileExitConfirmDialog()
+    {
+        isExitConfirmOpen = false;
+        isLifecycleSuspended = false;
+        isAppPaused = false;
+        hasAppFocus = true;
+        audioHost?.SetLifecycleSuspended(false);
+
+        if (mobileExitConfirmDialog is null)
+            return;
+        var dialog = mobileExitConfirmDialog;
+        mobileExitConfirmDialog = null;
+        dialog.YesRequested -= ConfirmMobileExit;
+        dialog.NoRequested -= CloseMobileExitConfirmDialog;
+        if (GodotObject.IsInstanceValid(dialog))
+        {
+            dialog.GetParent()?.RemoveChild(dialog);
+            dialog.Free();
+        }
+    }
+
+    private void FreeMobileSettingsPanel()
+    {
+        isMobileSettingsOpen = false;
+        wasSimulationHardPaused = false;
+        hardPauseStartedMs = 0;
+        LastMobileSettingsWriteResult = null;
+
+        if (mobileSettingsPanel is null)
+            return;
+        var panel = mobileSettingsPanel;
+        mobileSettingsPanel = null;
+        panel.OpenRequested -= OpenMobileSettingsPanel;
+        panel.CloseRequested -= CloseMobileSettingsPanel;
+        panel.SettingsChanged -= OnMobileSettingsPanelChanged;
+        if (GodotObject.IsInstanceValid(panel))
+        {
+            panel.GetParent()?.RemoveChild(panel);
+            panel.Free();
+        }
+    }
+
+    private void FreeMobileExplorationHud()
+    {
+        if (mobileExplorationHud is null)
+            return;
+        var hud = mobileExplorationHud;
+        mobileExplorationHud = null;
+        if (GodotObject.IsInstanceValid(hud))
+        {
+            hud.ReleaseAllOwnedTouchSlots();
+            hud.GetParent()?.RemoveChild(hud);
+            hud.Free();
+        }
     }
 }

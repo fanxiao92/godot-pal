@@ -96,6 +96,48 @@ public sealed class TriggerEventCollection
             maxSteps);
     }
 
+    /// <summary>Read-only heuristic that classifies a searchable event object's trigger script into
+    /// a semantic mobile exploration prompt (<see cref="ExplorationInteractKind.Talk"/>,
+    /// <see cref="ExplorationInteractKind.Open"/>, or <see cref="ExplorationInteractKind.Investigate"/>)
+    /// without executing or mutating any world state.</summary>
+    public ExplorationInteractKind ClassifyTriggerInteractKind(
+        int entryAddress,
+        bool isDirectionalNpc,
+        int maxSteps = 12)
+    {
+        if (entryAddress <= 0 || maxSteps <= 0)
+            return isDirectionalNpc ? ExplorationInteractKind.Talk : ExplorationInteractKind.Investigate;
+
+        bool hasDialog = false;
+        bool hasOpenAction = false;
+        var visited = new HashSet<int>();
+        int cur = entryAddress;
+
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (!visited.Add(cur))
+                break;
+
+            if (cmd.Op == "end")
+                break;
+
+            if (cmd.Op is "showDialog" or "showBuyMenu" or "showSellMenu")
+                hasDialog = true;
+            else if (cmd.Op is "addItem" or "changeCash" or "changeScene" or "teleportParty")
+                hasOpenAction = true;
+
+            if (cmd.NextAddress is not int next)
+                break;
+            cur = next;
+        }
+
+        if (hasOpenAction && !isDirectionalNpc)
+            return ExplorationInteractKind.Open;
+        if (hasDialog || isDirectionalNpc)
+            return ExplorationInteractKind.Talk;
+        return ExplorationInteractKind.Investigate;
+    }
+
     /// <summary>Returns true only when the sequential script starting at <paramref name="entryAddress"/>
     /// consists solely of positive HP/MP recovery commands followed by <c>end</c> with a uniform scope.</summary>
     public bool TrySummarizePureRecoveryScript(int entryAddress, out int hpGain, out int mpGain, out bool isPartyScope, int maxSteps = 8)

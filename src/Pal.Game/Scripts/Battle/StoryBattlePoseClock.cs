@@ -40,6 +40,11 @@ public readonly record struct StoryBattlePoseClock(uint PoseStartedAt, int Pose)
     public static StoryBattlePoseClock StartForBattleFade(uint now) =>
         new(now, 0, BattleFadeStepMs);
 
+    public StoryBattlePoseClock ShiftBy(uint deltaMs) =>
+        hasExplicitDuration
+            ? new StoryBattlePoseClock(unchecked(PoseStartedAt + deltaMs), Pose, customFrameDurationMs)
+            : new StoryBattlePoseClock(unchecked(PoseStartedAt + deltaMs), Pose);
+
     public StoryBattlePoseClock Advance(uint now)
     {
         int duration = FrameDurationMs;

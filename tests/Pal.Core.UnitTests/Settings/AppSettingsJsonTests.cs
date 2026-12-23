@@ -1,0 +1,168 @@
+using System;
+using System.Text;
+using System.Text.Json;
+using Pal.Core.Settings;
+using Xunit;
+
+namespace Pal.Core.UnitTests.Settings;
+
+public sealed class AppSettingsJsonTests
+{
+    [Fact]
+    public void EncodeToUtf8_writes_three_section_schema_with_exact_keys_and_defaults()
+    {
+        byte[] utf8 = AppSettingsJson.EncodeToUtf8(AppSettings.Default);
+
+        using JsonDocument doc = JsonDocument.Parse(utf8);
+        JsonElement root = doc.RootElement;
+
+        JsonElement common = root.GetProperty("common");
+        Assert.Equal(1.0, common.GetProperty("masterVolume").GetDouble(), 4);
+        Assert.Equal(1.0, common.GetProperty("bgmVolume").GetDouble(), 4);
+        Assert.Equal(1.0, common.GetProperty("sfxVolume").GetDouble(), 4);
+        Assert.False(common.GetProperty("musicMuted").GetBoolean());
+        Assert.False(common.GetProperty("soundMuted").GetBoolean());
+
+        JsonElement pc = root.GetProperty("pc");
+        Assert.False(pc.GetProperty("fullscreen").GetBoolean());
+
+        JsonElement mobile = root.GetProperty("mobile");
+        Assert.Equal("auto", mobile.GetProperty("touchHudVisibility").GetString());
+        Assert.Equal(80, mobile.GetProperty("touchHudOpacity").GetInt32());
+        Assert.True(mobile.GetProperty("hapticsEnabled").GetBoolean());
+        Assert.Equal("fractional", mobile.GetProperty("scaleMode").GetString());
+    }
+
+    [Fact]
+    public void RoundTrip_preserves_custom_common_pc_and_mobile_sections()
+    {
+        var original = new AppSettings(
+            Common: new CommonSettings(
+                MasterVolume: 0.7,
+                BgmVolume: 0.5,
+                SfxVolume: 0.25,
+                MusicMuted: true,
+                SoundMuted: false),
+            Pc: new PcSettings(Fullscreen: true),
+            Mobile: new MobileSettings(
+                TouchHudVisibility: TouchHudVisibility.Hidden,
+                TouchHudOpacity: 60,
+                HapticsEnabled: false,
+                ScaleMode: MobileScaleMode.Integer));
+
+        byte[] utf8 = AppSettingsJson.EncodeToUtf8(original);
+        bool ok = AppSettingsJson.TryDecode(utf8, out AppSettings decoded, out string? reason);
+
+        Assert.True(ok);
+        Assert.Null(reason);
+        Assert.Equal(original, decoded);
+    }
+
+    [Fact]
+    public void TryDecode_migrates_legacy_flat_json_losslessly_with_safe_mobile_defaults()
+    {
+        const string legacyFlat = """
+            {
+              "masterVolume": 0.6,
+              "bgmVolume": 0.4,
+              "sfxVolume": 0.25,
+              "musicMuted": true,
+              "soundMuted": false,
+              "fullscreen": true
+            }
+            """;
+
+        bool ok = AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(legacyFlat), out AppSettings decoded, out string? reason);
+
+        Assert.True(ok);
+        Assert.Null(reason);
+        Assert.Equal(new CommonSettings(0.6, 0.4, 0.25, MusicMuted: true, SoundMuted: false), decoded.Common);
+        Assert.Equal(new PcSettings(Fullscreen: true), decoded.Pc);
+        Assert.Equal(MobileSettings.Default, decoded.Mobile);
+        Assert.Equal(TouchHudVisibility.Auto, decoded.Mobile.TouchHudVisibility);
+        Assert.Equal(80, decoded.Mobile.TouchHudOpacity);
+        Assert.True(decoded.Mobile.HapticsEnabled);
+        Assert.Equal(MobileScaleMode.Fractional, decoded.Mobile.ScaleMode);
+    }
+
+    [Fact]
+    public void TryDecode_three_section_fills_missing_sections_and_fields_with_defaults()
+    {
+        const string partialThreeSection = """
+            {
+              "common": { "masterVolume": 0.8 },
+              "mobile": { "scaleMode": "integer" }
+            }
+            """;
+
+        bool ok = AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(partialThreeSection), out AppSettings decoded, out string? reason);
+
+        Assert.True(ok);
+        Assert.Null(reason);
+        Assert.Equal(new CommonSettings(0.8, 1.0, 1.0, false, false), decoded.Common);
+        Assert.Equal(PcSettings.Default, decoded.Pc);
+        Assert.Equal(new MobileSettings(TouchHudVisibility.Auto, 80, true, MobileScaleMode.Integer), decoded.Mobile);
+    }
+
+    [Theory]
+    [InlineData("", "empty-file")]
+    [InlineData("{not json", "invalid-json")]
+    [InlineData("[]", "root-not-object")]
+    [InlineData("""{"common": "bad"}""", "invalid-common")]
+    [InlineData("""{"pc": 123}""", "invalid-pc")]
+    [InlineData("""{"mobile": []}""", "invalid-mobile")]
+    [InlineData("""{"common": {"bgmVolume": "0.5"}}""", "invalid-bgmVolume")]
+    [InlineData("""{"pc": {"fullscreen": "yes"}}""", "invalid-fullscreen")]
+    [InlineData("""{"mobile": {"touchHudVisibility": "always"}}""", "invalid-touchHudVisibility")]
+    [InlineData("""{"mobile": {"touchHudOpacity": "80"}}""", "invalid-touchHudOpacity")]
+    [InlineData("""{"mobile": {"touchHudOpacity": 80.5}}""", "invalid-touchHudOpacity")]
+    [InlineData("""{"mobile": {"hapticsEnabled": 1}}""", "invalid-hapticsEnabled")]
+    [InlineData("""{"mobile": {"scaleMode": "stretch"}}""", "invalid-scaleMode")]
+    [InlineData("""{"bgmVolume": "0.4"}""", "invalid-bgmVolume")]
+    public void TryDecode_rejects_corrupt_or_invalid_inputs_and_falls_back_to_default(string json, string expectedReason)
+    {
+        bool ok = AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(json), out AppSettings decoded, out string? reason);
+
+        Assert.False(ok);
+        Assert.Equal(expectedReason, reason);
+        Assert.Equal(AppSettings.Default, decoded);
+    }
+
+    [Fact]
+    public void TryDecode_rejects_payload_over_cap()
+    {
+        byte[] oversized = new byte[AppSettingsJson.MaxFileBytes + 1];
+        Array.Fill(oversized, (byte)' ');
+
+        bool ok = AppSettingsJson.TryDecode(oversized, out AppSettings decoded, out string? reason);
+
+        Assert.False(ok);
+        Assert.Equal("over-cap", reason);
+        Assert.Equal(AppSettings.Default, decoded);
+    }
+
+    [Theory]
+    [InlineData(10, 40)]
+    [InlineData(40, 40)]
+    [InlineData(50, 40)]
+    [InlineData(51, 60)]
+    [InlineData(60, 60)]
+    [InlineData(75, 80)]
+    [InlineData(80, 80)]
+    [InlineData(95, 100)]
+    [InlineData(150, 100)]
+    public void Normalize_clamps_volumes_and_snaps_touch_hud_opacity_to_valid_steps(int rawOpacity, int expectedOpacity)
+    {
+        var raw = new AppSettings(
+            Common: new CommonSettings(MasterVolume: 1.5, BgmVolume: -0.2, SfxVolume: double.NaN),
+            Pc: new PcSettings(Fullscreen: false),
+            Mobile: new MobileSettings(TouchHudOpacity: rawOpacity));
+
+        AppSettings normalized = raw.Normalize();
+
+        Assert.Equal(1.0, normalized.Common.MasterVolume);
+        Assert.Equal(0.0, normalized.Common.BgmVolume);
+        Assert.Equal(1.0, normalized.Common.SfxVolume);
+        Assert.Equal(expectedOpacity, normalized.Mobile.TouchHudOpacity);
+    }
+}

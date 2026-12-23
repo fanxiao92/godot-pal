@@ -161,6 +161,12 @@ internal sealed class BattleExecution
     public IReadOnlyList<BattleEvent> Events => events.AsReadOnly();
     public BattleCommandCatalog QueryCommands(int partyIndex) =>
         PendingPause is null && Result is null ? lifecycle.QueryCommands(partyIndex) : BattleCommandCatalog.Empty;
+    public bool CanCooperate(int partyIndex) =>
+        PendingPause is null && Result is null && lifecycle.CanCooperate(partyIndex);
+    public BattleDirectIntentCatalog QueryDirectIntent(int partyIndex) =>
+        PendingPause is null && Result is null
+            ? lifecycle.QueryDirectIntent(partyIndex)
+            : BattleDirectIntentCatalog.Empty with { IsAutoBattle = Current.AutoBattle };
 
     internal bool Accept(BattleInput input)
     {
