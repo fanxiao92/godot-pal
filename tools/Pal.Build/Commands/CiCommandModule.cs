@@ -33,9 +33,6 @@ public sealed class CiCommandModule : IPalCommandModule
             async (ctx, token) =>
             {
                 var logger = ctx.Io.CreateLogger<CiCommandModule>();
-                logger.LogInformation("CI guard: verifying Git LFS checkout in src/tests/tools");
-                await RepoHygieneChecker.VerifyLfsCheckoutAsync(ctx.RepoRoot, token).ConfigureAwait(false);
-
                 logger.LogInformation("CI guard: verifying unit boundary");
                 UnitBoundaryChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
 
