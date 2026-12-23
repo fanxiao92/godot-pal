@@ -1939,12 +1939,14 @@ public sealed class DynamicEventSession
     }
 
     private const int SmoothStepMilliseconds = 100;
+    private const int SmoothReturnMilliseconds = 50;
     private sealed record SmoothStep(StaticLeader Start, StaticLeader Target, uint StartedAt,
-        PartyMemberPose[] StartMembers, IReadOnlyList<PartyMemberPose> TargetMembers)
+        PartyMemberPose[] StartMembers, IReadOnlyList<PartyMemberPose> TargetMembers, bool Returning = false)
     {
-        public int Elapsed(uint now) => Math.Clamp(unchecked((int)(now - StartedAt)), 0, SmoothStepMilliseconds);
-        public static int Sample(int from, int to, int elapsed) =>
-            from + (int)Math.Round((to - from) * (double)elapsed / SmoothStepMilliseconds);
+        public int Duration => Returning ? SmoothReturnMilliseconds : SmoothStepMilliseconds;
+        public int Elapsed(uint now) => Math.Clamp(unchecked((int)(now - StartedAt)), 0, Duration);
+        public int Sample(int from, int to, int elapsed) =>
+            from + (int)Math.Round((to - from) * (double)(Returning ? Duration - elapsed : elapsed) / Duration);
     }
     private SmoothStep? smoothStep;
     public bool IsStepping => smoothStep is not null;
@@ -1956,8 +1958,8 @@ public sealed class DynamicEventSession
         int elapsed = step.Elapsed(ticksMilliseconds);
         return step.Target with
         {
-            X = (short)SmoothStep.Sample(step.Start.X, step.Target.X, elapsed),
-            Y = (short)SmoothStep.Sample(step.Start.Y, step.Target.Y, elapsed)
+            X = (short)step.Sample(step.Start.X, step.Target.X, elapsed),
+            Y = (short)step.Sample(step.Start.Y, step.Target.Y, elapsed)
         };
     }
 
@@ -1974,8 +1976,8 @@ public sealed class DynamicEventSession
             var to = step.TargetMembers[i];
             members[i] = to with
             {
-                X = SmoothStep.Sample(from.X, to.X, elapsed),
-                Y = SmoothStep.Sample(from.Y, to.Y, elapsed)
+                X = step.Sample(from.X, to.X, elapsed),
+                Y = step.Sample(from.Y, to.Y, elapsed)
             };
         }
         return members;
@@ -2011,14 +2013,25 @@ public sealed class DynamicEventSession
     private bool UpdateSmoothStep(uint now)
     {
         uint elapsed = smoothStep is null ? 0 : unchecked(now - smoothStep.StartedAt);
-        if (smoothStep is not null && elapsed < SmoothStepMilliseconds) return false;
+        if (smoothStep is not null && elapsed < smoothStep.Duration) return false;
+        if (smoothStep is { Returning: true })
+        {
+            smoothStep = null;
+            return true;
+        }
         int? direction = input.TakeSmoothDirection();
         if (smoothStep is { } step)
         {
+            if (!exploration.TryStep(step.Target.Direction))
+            {
+                // Retrace the original formation preview; the world never left the start.
+                searchPressed = false;
+                smoothStep = step with { Returning = true, StartedAt = now };
+                return true;
+            }
             smoothStep = null;
-            exploration.Step(step.Target.Direction);
             CommitPartyStep(step.Start);
-            if (direction is null || !Current.IsWalking)
+            if (direction is null)
             {
                 StandWithoutAdvancingPhase();
                 return true;

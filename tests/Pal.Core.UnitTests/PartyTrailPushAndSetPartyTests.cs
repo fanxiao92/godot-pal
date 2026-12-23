@@ -98,6 +98,57 @@ public class PartyTrailPushAndSetPartyTests
         Assert.All(world.PartyMemberPoses, pose => Assert.Equal((0, 0), (pose.StepFrame3, pose.StepFrame4)));
     }
 
+    [Theory]
+    [InlineData(0u)]  // Auto script occupies the destination on the landing tick.
+    [InlineData(25u)] // The same tick falls inside the step.
+    public void Smooth_party_retraces_the_preview_for_50_ms_when_an_object_moves_onto_the_landing(uint start)
+    {
+        var blocker = new SceneObject(1, 304, 248, 2, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+        var touch = new SceneObject(2, 368, 248, 1, 0, 0, 0, 0, 0, 0) { TriggerMode = 4, TriggerEntry = 4 };
+        var (session, _) = CreateSession(
+            [EndKeep(0), SetPartyCmd(1, 1, 2, 3), SetFollowersCmd(2, 20, 21), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4),
+             MoveObjectCmd(5, 1, 32, 0), MoveObjectCmd(6, 1, 32, 0), EndKeep(7)],
+            onEnter: 1, objects: [blocker, touch], movementMode: ExplorationMovementMode.Smooth);
+        var world = session.World;
+        world.EnteringScene = true;
+        session.Update(0);
+        var trail = world.PartyTrail.ToArray();
+        var members = world.PartyMemberPoses.ToArray();
+        (int, int)[] Positions(uint time) => session.SamplePartyMembers(time).Select(p => (p.X, p.Y)).ToArray();
+        session.Press(ExplorationKey.WestPrimary);
+        session.Release(ExplorationKey.WestPrimary);
+        session.Update(start);
+        Assert.True(session.IsStepping);
+        session.Press(ExplorationKey.NorthPrimary);
+        session.Release(ExplorationKey.NorthPrimary);
+        session.Update(start + 50);
+        session.Update(100);
+        Assert.Equal((368, 248, 7), (world.Objects[0].X, world.Objects[0].Y, world.Objects[0].AutoEntry));
+        uint landing = start + 100;
+        if (landing != 100) session.Update(landing);
+        Assert.Equal((368, 248), (session.SampleLeader(landing).X, session.SampleLeader(landing).Y));
+        Assert.Equal([(400, 248), (400, 264), (416, 240), (432, 232)], Positions(landing));
+        session.Update(landing + 25);
+        var half = session.SampleLeader(landing + 25);
+        Assert.Equal((376, 252), (half.X, half.Y));
+        Assert.Equal([(400, 248), (408, 252), (424, 236), (440, 228)], Positions(landing + 25));
+        Assert.Equal((384, 256, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(trail, world.PartyTrail);
+        Assert.Equal(members, world.PartyMemberPoses);
+        session.Update(landing + 49);
+        Assert.True(session.IsStepping);
+        session.Update(landing + 50);
+        Assert.False(session.IsStepping);
+        Assert.Equal(world.Leader, session.SampleLeader(landing + 50));
+        Assert.Equal(members, session.SamplePartyMembers(landing + 50));
+        Assert.Equal((2u, 65534), (world.FrameNumber, world.ChaseSpeedChangeCycles));
+        session.Update(200);
+        Assert.Null(session.PendingTrigger);
+        Assert.False(session.IsStepping);
+        Assert.Equal((384, 256, 1, 0, 3u), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase, world.FrameNumber));
+        Assert.Equal(trail, world.PartyTrail);
+    }
+
     [Fact]
     public void Smooth_sampling_preserves_classic_turn_directions_foot_cadence_and_landing_trail()
     {

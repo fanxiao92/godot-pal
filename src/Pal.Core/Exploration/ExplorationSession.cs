@@ -68,20 +68,21 @@ public sealed class ExplorationSession
         return leader with { X = x, Y = y, Direction = facing, StepPhase = (leader.StepPhase + 1) % 4 };
     }
 
-    // Commit one sampled direction without consuming the classic update deadline.
-    internal void Step(int? direction)
+    private void Step(int? direction)
     {
         int facing = direction ?? Current.Leader.Direction;
-        if (direction.HasValue && StepTarget(facing) is { } leader)
-        {
-            int frameIndex = leader.WalkFramesWord == 4 ? facing * 4 + leader.StepPhase
-                : facing * 3 + (leader.StepPhase % 2 == 0 ? 0 : (leader.StepPhase + 1) / 2);
-            Current = new(leader, true, rules.BuildPlan(leader, frameIndex));
-        }
-        else
-        {
-            var standing = Current.Leader with { Direction = facing, StepPhase = (Current.Leader.StepPhase & 2) ^ 2 };
-            Current = new(standing, false, rules.BuildPlan(standing));
-        }
+        if (direction.HasValue && TryStep(facing)) return;
+        var standing = Current.Leader with { Direction = facing, StepPhase = (Current.Leader.StepPhase & 2) ^ 2 };
+        Current = new(standing, false, rules.BuildPlan(standing));
+    }
+
+    // A failed smooth landing must not apply the classic standing phase change.
+    internal bool TryStep(int facing)
+    {
+        if (StepTarget(facing) is not { } leader) return false;
+        int frameIndex = leader.WalkFramesWord == 4 ? facing * 4 + leader.StepPhase
+            : facing * 3 + (leader.StepPhase % 2 == 0 ? 0 : (leader.StepPhase + 1) / 2);
+        Current = new(leader, true, rules.BuildPlan(leader, frameIndex));
+        return true;
     }
 }
