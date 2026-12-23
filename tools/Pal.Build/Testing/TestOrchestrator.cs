@@ -54,8 +54,19 @@ public static class TestOrchestrator
             return;
         }
 
-        await LintCommandModule.RunResourceLintAsync(context.RepoRoot, configuration, cancellationToken).ConfigureAwait(false);
-        context.ResourceLintPassed = true;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await LintCommandModule.RunResourceLintAsync(context.RepoRoot, configuration, cancellationToken).ConfigureAwait(false);
+            context.ResourceLintPassed = true;
+        }
+        finally
+        {
+            if (context.CommandLabel.StartsWith("ci ", StringComparison.Ordinal))
+            {
+                context.Steps.Add(new { name = "Build: resource lint", durationSec = Math.Round(Stopwatch.GetElapsedTime(started).TotalSeconds, 2) });
+            }
+        }
     }
 
     public static async Task EnsureGodotImportCacheAsync(

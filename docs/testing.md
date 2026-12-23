@@ -16,6 +16,10 @@
 | **无版权引擎测试** | `make ci-prepare` / `make ci-game`（或 `make game`） | 固定版 Godot headless | 基于 `SyntheticCampaignFixture` 走完 11 必选域离线导入与完整 GdUnit4 游戏测试套件，无需任何真实版权素材 |
 | **本地实机 GPU E2E** | `make e2e` | 本地 GPU + 外部只读双 `.pck` | 真实 98 柔情版资产渲染、YAML 端到端剧情/战斗/存读档闭环、运行时消费探针硬门禁（`consumed-assets.json`）及视觉基线比对 |
 
+### PR 快速预检与耗时
+
+`make ci-preflight` 仅检查单元依赖边界、全仓卫生（含 LFS）和映射完整性。预检失败时现有必需 `dotnet` 明确报错，两个引擎 Job 不启动；通过后仍并行运行全部三项原有检查。`make report` 与 CI 摘要按 TRX 展示用例、类和模块慢测。参见[真实分组基线、阶段计时与故障复核方法](research/ci-timing-baseline.md)。
+
 ### Git LFS 资源检查
 
 `make check-arch` 和 `make ci-dotnet` 共用仓库卫生检查。PNG、SVG 等游戏资源遵循 `.gitattributes` 的 LFS 规则。CI 仅下载 `src/`、`tests/`、`tools/` 下的构建输入，保留 `reference/` 下的指针。原版及派生资源、外部资产包和版权截图仍不得提交。

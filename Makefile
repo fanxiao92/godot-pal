@@ -161,7 +161,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -177,6 +177,7 @@ help:
 	$(info   make ui-qa-report             Rebuild local HTML and JSON from FROM=<ui-qa run dir>)
 	$(info   make full                     Run committable full suite (check-map + lint + unit + integration + game))
 	$(info   make report                   Render Markdown report from run-summary.json & TRX (FROM=<dir>, FORMAT=pr-comment|summary))
+	$(info   make ci-preflight             Check unit boundaries, repository hygiene including LFS, and affected map)
 	$(info   make ci-dotnet                Run CI Job 1 (guards + unit with coverage + pure-.NET integration + JUnit/summary))
 	$(info   make ci-prepare               Run CI Job 2 (Prepare integration tests with JUnit/summary))
 	$(info   make ci-game                  Run CI Job 3 (Pal.Game.Tests headless suite with JUnit/blame-hang/summary))
@@ -266,6 +267,9 @@ full:
 
 report:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- report $(FROM_ARG) $(FORMAT_ARG) $(OUT_ARG) $(ARGS)
+
+ci-preflight:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci preflight $(OUT_ARG) $(ARGS)
 
 ci-dotnet:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci dotnet $(OUT_ARG) $(ARGS)

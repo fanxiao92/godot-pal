@@ -47,6 +47,7 @@ public sealed class ReportCommandModule : IPalCommandModule
 
                 var summaries = new List<JsonElement>();
                 var trxFailures = new List<TrxFailure>();
+                var timings = new TrxTimingReport();
 
                 foreach (var dirArg in fromDirs)
                 {
@@ -72,13 +73,13 @@ public sealed class ReportCommandModule : IPalCommandModule
                             }
 
                             var trxFull = RepoRootResolver.ResolvePathUnderRoot(fullDir, relTrx);
-                            trxFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull));
+                            trxFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull, timings));
                         }
                     }
                 }
 
                 var commitSha = await TryGetCurrentCommitShaAsync(repoRoot, ct).ConfigureAwait(false);
-                var markdown = TestReportEngine.FormatMarkdownReport(summaries, commitSha, format, trxFailures);
+                var markdown = TestReportEngine.FormatMarkdownReport(summaries, commitSha, format, trxFailures) + timings.Markdown();
 
                 if (!string.IsNullOrWhiteSpace(outFileArg))
                 {

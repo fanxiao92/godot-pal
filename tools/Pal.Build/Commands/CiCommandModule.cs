@@ -17,11 +17,32 @@ public sealed class CiCommandModule : IPalCommandModule
     {
         var ciCommand = new Command("ci", "Run CI verification jobs with JUnit XML and Markdown summary emission.");
 
+        var preflight = new Command("preflight", "Check unit boundaries, repository hygiene (including LFS), and affected map integrity.");
+        preflight.SetAction((parseResult, ct) => executor.ExecuteAsync(
+            parseResult, "ci preflight", RunPreflightAsync, ct, onSummaryWritten: WriteCiMarkdownSummaryAsync));
+        ciCommand.Subcommands.Add(preflight);
         RegisterCiDotnet(ciCommand, executor);
         RegisterCiPrepare(ciCommand, executor);
         RegisterCiGame(ciCommand, executor);
 
         rootCommand.Subcommands.Add(ciCommand);
+    }
+
+    private static async Task RunPreflightAsync(PalCommandContext ctx, CancellationToken token)
+    {
+        var logger = ctx.Io.CreateLogger<CiCommandModule>();
+        logger.LogInformation("CI guard: verifying unit boundary");
+        UnitBoundaryChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
+
+        logger.LogInformation("CI guard: verifying repo hygiene (--all-docs)");
+        await RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs: true, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);
+
+        logger.LogInformation("CI guard: verifying affected map self-check");
+        var mapResult = await AffectedSelector.CheckMapIntegrityAsync(ctx.RepoRoot, AffectedSelector.DefaultMapPath, token).ConfigureAwait(false);
+        if (!mapResult.Passed)
+        {
+            throw new InvalidOperationException("Affected map self-check failed:\n - " + string.Join("\n - ", mapResult.Errors));
+        }
     }
 
     private static void RegisterCiDotnet(Command ciCommand, PalCommandExecutor executor)
@@ -32,21 +53,8 @@ public sealed class CiCommandModule : IPalCommandModule
             "ci dotnet",
             async (ctx, token) =>
             {
-                var logger = ctx.Io.CreateLogger<CiCommandModule>();
-                logger.LogInformation("CI guard: verifying unit boundary");
-                UnitBoundaryChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
-
-                logger.LogInformation("CI guard: verifying repo hygiene (--all-docs)");
-                await RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs: true, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);
-
-                logger.LogInformation("CI guard: verifying affected map self-check");
-                var mapResult = await AffectedSelector.CheckMapIntegrityAsync(ctx.RepoRoot, AffectedSelector.DefaultMapPath, token).ConfigureAwait(false);
-                if (!mapResult.Passed)
-                {
-                    throw new InvalidOperationException("Affected map self-check failed:\n - " + string.Join("\n - ", mapResult.Errors));
-                }
-
-                logger.LogInformation("CI guard: verifying capability ledger zero-drift");
+                await RunPreflightAsync(ctx, token).ConfigureAwait(false);
+                ctx.Io.CreateLogger<CiCommandModule>().LogInformation("CI guard: verifying capability ledger zero-drift");
                 await CapabilityLedgerChecker.VerifyOrUpdateAsync(ctx.RepoRoot, update: false, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);
 
                 await TestOrchestrator.RunUnitTargetAsync(ctx, null, null, coverage: true, emitJunit: true, token).ConfigureAwait(false);
@@ -122,15 +130,16 @@ public sealed class CiCommandModule : IPalCommandModule
     {
         var commitSha = await ReportCommandModule.TryGetCurrentCommitShaAsync(context.RepoRoot, cancellationToken).ConfigureAwait(false);
         var ciFailures = new List<TrxFailure>();
+        var timings = new TrxTimingReport();
         foreach (var relTrx in context.TrxFiles)
         {
             var trxFull = RepoRootResolver.ResolvePathUnderRoot(context.ArtifactsDir, relTrx);
-            ciFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull));
+            ciFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull, timings));
         }
 
         var summaryPath = Path.Combine(context.ArtifactsDir, "run-summary.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Encoding.UTF8));
-        var md = TestReportEngine.FormatMarkdownReport([doc.RootElement], commitSha, "summary", ciFailures);
+        var md = TestReportEngine.FormatMarkdownReport([doc.RootElement], commitSha, "summary", ciFailures) + timings.Markdown();
 
         var mdPath = Path.Combine(context.ArtifactsDir, "summary.md");
         File.WriteAllText(mdPath, md, Utf8NoBom);

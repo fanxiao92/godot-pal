@@ -395,7 +395,16 @@ public sealed class TestOrchestrationTests
         var summaryMd = Path.Combine(outDir, "summary.md");
         Assert.True(File.Exists(summaryMd));
         Assert.True(File.Exists(stepSummaryFile));
-        Assert.Contains("ci game", File.ReadAllText(stepSummaryFile, Encoding.UTF8), StringComparison.Ordinal);
+        var markdown = File.ReadAllText(stepSummaryFile, Encoding.UTF8);
+        Assert.Contains("ci game", markdown, StringComparison.Ordinal);
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "run-summary.json")));
+        var build = Assert.Single(summary.RootElement.GetProperty("steps").EnumerateArray(),
+            step => step.GetProperty("name").GetString() == "Build: resource lint");
+        Assert.True(build.GetProperty("durationSec").GetDouble() >= 0);
+        Assert.Contains("Build: resource lint", markdown, StringComparison.Ordinal);
+        Assert.Contains("用例累计 `0.1s`", markdown, StringComparison.Ordinal);
+        Assert.Contains("TRX 会话累计 `不完整`", markdown, StringComparison.Ordinal);
+        Assert.Contains("| 模块 | `未归属` | 0.1 |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
