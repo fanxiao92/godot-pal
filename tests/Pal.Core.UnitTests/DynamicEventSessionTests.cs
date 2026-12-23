@@ -362,6 +362,91 @@ public class DynamicEventSessionTests
     }
 
     [Fact]
+    public void Smooth_host_coordinate_correction_before_the_next_tick_supersedes_the_step()
+    {
+        var session = NewSession(new DynamicFixture(), ExplorationMovementMode.Smooth);
+        session.Update(0);
+        session.Press(ExplorationKey.EastPrimary);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(10);
+        Assert.True(session.IsStepping);
+        var corrected = session.World.Leader with { X = 384, Y = 352 };
+        session.World.PublishLeader(corrected);
+        Assert.True(session.Update(50));
+        Assert.Equal(corrected, session.SampleLeader(50));
+        Assert.Equal(1u, session.World.FrameNumber);
+        session.Update(110);
+        Assert.Equal(corrected, session.Current.Leader);
+        Assert.False(session.IsStepping);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Smooth_scene_or_map_commit_between_ticks_drops_the_old_pose_and_tap(bool reload)
+    {
+        var fixture = new DynamicFixture();
+        var session = NewSession(fixture, ExplorationMovementMode.Smooth);
+        var world = session.World;
+        session.Press(ExplorationKey.EastPrimary);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(0);
+        Assert.Equal((328, 324), (session.SampleLeader(50).X, session.SampleLeader(50).Y));
+        session.Press(ExplorationKey.NorthPrimary);
+        session.Release(ExplorationKey.NorthPrimary);
+        if (reload)
+        {
+            world.ChangeSceneMap(0xFFFF, 2);
+            Assert.True(session.CommitMapReload(fixture.Rules()));
+        }
+        else
+        {
+            Assert.True(world.RequestSceneChange(2));
+            Assert.True(session.CommitSceneChange(fixture.Rules()));
+        }
+        Assert.Equal(world.Leader, session.SampleLeader(50));
+        Assert.False(session.IsStepping);
+        session.Update(100);
+        session.Update(200);
+        Assert.Equal((320, 320, 3u), (world.Leader.X, world.Leader.Y, world.FrameNumber));
+        Assert.False(session.IsStepping);
+    }
+
+    [Theory]
+    [InlineData(0u)] // landing and world tick coincide
+    [InlineData(50u)] // push halfway through the step
+    public void Smooth_blocker_push_owns_the_pose_and_discards_the_old_search(uint start)
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[16] = Command(16, """{"op":"setState","eventObjectId":6,"state":2}""");
+        fixture.Commands[17] = Command(17, """{"op":"end","mode":"keep"}""");
+        var objects = fixture.Rules().Objects;
+        var searchable = objects[0] with { X = 352, Y = 320 };
+        var blocker = objects[1] with { State = 1, X = 320, Y = 320 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([searchable, blocker]), DynamicFixture.Leader(),
+            fixture.Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        var world = session.World;
+        if (start != 0) session.Update(0);
+        session.Press(ExplorationKey.EastPrimary);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(start);
+        Assert.True(session.IsStepping);
+        var trail = world.PartyTrail.ToArray();
+        session.PressSearch();
+        session.Update(100);
+        Assert.Equal((336, 312), (world.Leader.X, world.Leader.Y));
+        Assert.Equal(world.Leader, session.SampleLeader(100));
+        Assert.False(session.IsStepping);
+        Assert.Equal((2u, 65534, 17), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Objects[1].AutoEntry));
+        Assert.Equal(5, session.PeekSearchTarget()?.ObjectId);
+        session.Update(150);
+        session.Update(200);
+        Assert.Equal(DynamicEventPhase.Exploring, session.Phase);
+        Assert.Equal((336, 312, 3u), (world.Leader.X, world.Leader.Y, world.FrameNumber));
+        Assert.Equal(trail, world.PartyTrail);
+    }
+
+    [Fact]
     public void Smooth_press_released_before_the_next_update_still_takes_one_step()
     {
         var session = NewSession(new DynamicFixture(), ExplorationMovementMode.Smooth);
