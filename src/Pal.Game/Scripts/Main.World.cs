@@ -1546,6 +1546,8 @@ public partial class Main
                     {
                         lastAppliedMenuSettingsRevision = menu.SystemSettingsRevision;
                         DesktopSettings updated = ApplyMenuAudioSettings(desktopSettings, menu.SystemAudioSettings);
+                        if (menu.MovementMode != EffectiveMovementMode)
+                            updated = updated with { MovementMode = menu.MovementMode };
                         DesktopSettingsWriteResult write = UpdateDesktopSettings(updated);
                         if (write.Published)
                             MainLog.DesktopSettingsSaved(logger, updated.MasterVolumePercent, updated.BgmVolumePercent, updated.SfxVolumePercent, updated.MusicMuted, updated.SoundMuted);
@@ -2148,7 +2150,7 @@ public partial class Main
             }
             return new ExplorationMenuSession(fallbackEntries, fallbackMembers, roles, equipment, fallbackGrowth, fallbackWords, poisons,
                 systemSettings: ToMenuAudioSettings(desktopSettings),
-                systemLabels: ResolveWorldSystemMenuLabels());
+                systemLabels: ResolveWorldSystemMenuLabels(), movementMode: EffectiveMovementMode);
         }
 
         var content = worldCampaign.BattleContent;
@@ -2205,7 +2207,7 @@ public partial class Main
             useMenu: content.UseMenu.Count > 0 ? content.UseMenu : null,
             magicMenu: worldMagicMenu.Count > 0 ? worldMagicMenu : null,
             systemSettings: ToMenuAudioSettings(desktopSettings),
-            systemLabels: ResolveWorldSystemMenuLabels());
+            systemLabels: ResolveWorldSystemMenuLabels(), movementMode: EffectiveMovementMode);
     }
 
     private ExplorationSystemMenuLabels ResolveWorldSystemMenuLabels() =>

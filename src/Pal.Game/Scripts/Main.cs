@@ -74,6 +74,8 @@ public partial class Main : Node2D
     private DesktopSettingsStorage? desktopSettingsStorage;
     private DesktopSettings desktopSettings = DesktopSettings.Default;
     private int lastAppliedMenuSettingsRevision;
+    private ExplorationMovementMode EffectiveMovementMode =>
+        desktopSettings.MovementMode ?? configuration?.MovementMode ?? ExplorationMovementMode.Classic;
     private const int DefaultWindowedWidth = 1280;
     private const int DefaultWindowedHeight = 800;
     private bool appliedFullscreen;
@@ -545,7 +547,12 @@ public partial class Main : Node2D
         ArgumentNullException.ThrowIfNull(updated);
         desktopSettings = updated.Normalize();
         audioHost?.ApplySettings(desktopSettings);
-        menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
+        menu?.SyncSystemSettings(ToMenuAudioSettings(desktopSettings), EffectiveMovementMode);
+        if (dynamicSession is not null && dynamicSession.MovementMode != EffectiveMovementMode)
+        {
+            logicalInput.SuppressHeldDirectionsUntilRelease();
+            dynamicSession.MovementMode = EffectiveMovementMode;
+        }
         mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
         mobileOuterHud?.ApplySettings(desktopSettings.Mobile);
         mobileOuterJoystickHud?.ApplySettings(desktopSettings.Mobile);

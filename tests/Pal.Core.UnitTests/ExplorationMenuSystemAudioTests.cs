@@ -15,7 +15,7 @@ public sealed class ExplorationMenuSystemAudioTests
     {
         var menu = CreateMenu(new ExplorationSystemAudioSettings(), ExplorationSystemMenuLabels.Chinese);
         Assert.True(menu.HasExtendedSystemItems);
-        Assert.Equal(9, menu.SystemItemCount);
+        Assert.Equal(10, menu.SystemItemCount);
         Assert.Equal(ExplorationSystemItemKind.Save, menu.SystemItemKind(0));
         Assert.Equal(ExplorationSystemItemKind.Load, menu.SystemItemKind(1));
         Assert.Equal(ExplorationSystemItemKind.MusicToggle, menu.SystemItemKind(2));
@@ -35,6 +35,19 @@ public sealed class ExplorationMenuSystemAudioTests
         Assert.Equal("音效音量: 100%", menu.SystemItemLabel(6));
         Assert.Equal("返回标题", menu.SystemItemLabel(7));
         Assert.Equal("退出游戏", menu.SystemItemLabel(8));
+        Assert.Equal(ExplorationSystemItemOrigin.DesktopExtension, menu.SystemItemOrigin(9));
+        Assert.Null(menu.AuthenticSystemWordIndex(9));
+        EnterSystemItems(menu);
+        menu.Press(ExplorationMenuKey.Up);
+        Assert.Equal(9, menu.SelectedSystemItem);
+        Assert.Equal("移动模式: 经典", menu.SystemItemLabel(9));
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal("移动模式: 平滑", menu.SystemItemLabel(9));
+        menu.Press(ExplorationMenuKey.Left);
+        Assert.Equal("移动模式: 经典", menu.SystemItemLabel(9));
+        menu.Press(ExplorationMenuKey.Right);
+        Assert.Equal("移动模式: 平滑", menu.SystemItemLabel(9));
+        Assert.Equal(3, menu.SystemSettingsRevision);
     }
 
     [Fact]

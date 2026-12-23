@@ -190,7 +190,7 @@ public partial class Main
             battlefieldMagicEffectsResolver: campaign is null ? null : campaign.GetBattlefieldMagicEffects,
             loggerFactory: ActiveLoggerFactory)
         {
-            MovementMode = configuration?.MovementMode ?? ExplorationMovementMode.Classic
+            MovementMode = EffectiveMovementMode
         };
 #if DEBUG
         if (configuration?.BattleExportDirectory is not null && campaign is not null)

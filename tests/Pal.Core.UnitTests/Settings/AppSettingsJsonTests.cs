@@ -33,6 +33,23 @@ public sealed class AppSettingsJsonTests
         Assert.Equal("fractional", mobile.GetProperty("scaleMode").GetString());
     }
 
+    [Theory]
+    [InlineData("smooth")]
+    [InlineData("classic")]
+    [InlineData(null)]
+    public void Pc_movement_preference_round_trips_without_inventing_a_choice_for_old_settings(string? mode)
+    {
+        string field = mode is null ? "" : $",\"movementMode\":\"{mode}\"";
+        string json = $$$"""{"pc":{"fullscreen":true{{{field}}}},"common":{"bgmVolume":0.375}}""";
+        Assert.True(AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(json), out var settings, out var reason), reason);
+        using var result = JsonDocument.Parse(AppSettingsJson.EncodeToUtf8(settings));
+        var pc = result.RootElement.GetProperty("pc");
+        Assert.True(pc.GetProperty("fullscreen").GetBoolean());
+        Assert.Equal(0.375, result.RootElement.GetProperty("common").GetProperty("bgmVolume").GetDouble());
+        Assert.Equal(mode is not null, pc.TryGetProperty("movementMode", out var preference));
+        if (mode is not null) Assert.Equal(mode, preference.GetString());
+    }
+
     [Fact]
     public void RoundTrip_preserves_custom_common_pc_and_mobile_sections()
     {

@@ -1,4 +1,5 @@
 using System;
+using Pal.Core.Exploration;
 
 namespace Pal.Core.Settings;
 
@@ -48,11 +49,13 @@ public sealed record CommonSettings(
 }
 
 /// <summary>Desktop-specific preferences persisted under the <c>pc</c> section.</summary>
-public sealed record PcSettings(bool Fullscreen = false)
+/// <param name="MovementMode">Null keeps the launch default until a player explicitly chooses a mode.</param>
+public sealed record PcSettings(bool Fullscreen = false, ExplorationMovementMode? MovementMode = null)
 {
     public static PcSettings Default { get; } = new();
 
-    public PcSettings Normalize() => this;
+    public PcSettings Normalize() => MovementMode is { } mode && !Enum.IsDefined(mode)
+        ? this with { MovementMode = null } : this;
 }
 
 /// <summary>Android tablet preferences persisted under the <c>mobile</c> section.</summary>

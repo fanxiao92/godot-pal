@@ -1,3 +1,4 @@
+using Pal.Core.Exploration;
 using Pal.Core.Shared;
 using Pal.Core.State;
 using Pal.Core.Battle;
@@ -30,7 +31,8 @@ public enum ExplorationSystemItemKind
     BgmVolume,
     SfxVolume,
     ReturnToTitle,
-    QuitGame
+    QuitGame,
+    MovementMode
 }
 
 /// <summary>Pure-Core projection of desktop audio toggles and 0–100% volume sliders (10% step)
@@ -62,7 +64,9 @@ public sealed record ExplorationSystemMenuLabels(
     string OnLabel,
     string OffLabel,
     string ReturnToTitleLabel,
-    string QuitGameLabel)
+    string QuitGameLabel,
+    string ClassicMovementLabel,
+    string SmoothMovementLabel)
 {
     public static ExplorationSystemMenuLabels Chinese { get; } = new(
         MusicLabel: "音乐",
@@ -73,7 +77,9 @@ public sealed record ExplorationSystemMenuLabels(
         OnLabel: "开",
         OffLabel: "关",
         ReturnToTitleLabel: "返回标题",
-        QuitGameLabel: "退出游戏");
+        QuitGameLabel: "退出游戏",
+        ClassicMovementLabel: "移动模式: 经典",
+        SmoothMovementLabel: "移动模式: 平滑");
 
     public static ExplorationSystemMenuLabels English { get; } = new(
         MusicLabel: "MUSIC",
@@ -84,7 +90,9 @@ public sealed record ExplorationSystemMenuLabels(
         OnLabel: "ON",
         OffLabel: "OFF",
         ReturnToTitleLabel: "TITLE",
-        QuitGameLabel: "QUIT");
+        QuitGameLabel: "QUIT",
+        ClassicMovementLabel: "MOVEMENT: CLASSIC",
+        SmoothMovementLabel: "MOVEMENT: SMOOTH");
 }
 
 /// <summary>Menu verbs as the fixed reference maps them (input.c: direction keys navigate,
@@ -277,7 +285,8 @@ public sealed class ExplorationMenuSession
         IReadOnlyList<BattleUseMenuBinding>? useMenu = null,
         IReadOnlyList<BattleMagicMenuBinding>? magicMenu = null,
         ExplorationSystemAudioSettings? systemSettings = null,
-        ExplorationSystemMenuLabels? systemLabels = null)
+        ExplorationSystemMenuLabels? systemLabels = null,
+        ExplorationMovementMode movementMode = ExplorationMovementMode.Classic)
     {
         ArgumentNullException.ThrowIfNull(roles);
         ArgumentNullException.ThrowIfNull(equipment);
@@ -294,6 +303,7 @@ public sealed class ExplorationMenuSession
         hasExtendedSystemItems = systemSettings is not null;
         systemAudioSettings = (systemSettings ?? new ExplorationSystemAudioSettings()).Normalize();
         this.systemLabels = systemLabels ?? ExplorationSystemMenuLabels.Chinese;
+        MovementMode = movementMode;
         if (entries.Count == 0) throw new InvalidDataException("The exploration menu requires at least one entry.");
         foreach (var entry in entries)
         {
@@ -465,18 +475,19 @@ public sealed class ExplorationMenuSession
     /// that committed production update boundary; the session itself never touches storage, so
     /// both receipt outcomes leave the layer identical here (#148 Decision 27).</summary>
     public ExplorationMenuLoadRequest? PendingLoad { get; private set; }
-    /// <summary>True when desktop audio, return-to-title, and quit rows are enabled in the System Menu.</summary>
+    /// <summary>True when the System Menu includes desktop extensions.</summary>
     public bool HasExtendedSystemItems => hasExtendedSystemItems;
     /// <summary>Current pure-Core projection of desktop audio settings edited in the System Menu.</summary>
     public ExplorationSystemAudioSettings SystemAudioSettings => systemAudioSettings;
-    /// <summary>Monotonically incremented whenever a user key adjusts an audio toggle or volume slider.</summary>
+    public ExplorationMovementMode MovementMode { get; private set; }
+    /// <summary>Monotonically incremented whenever a player changes a system setting.</summary>
     public int SystemSettingsRevision { get; private set; }
     /// <summary>True after the player confirms the Return to Title system-menu row, until host acknowledges.</summary>
     public bool PendingReturnToTitle { get; private set; }
     /// <summary>True after the player confirms the Quit Game system-menu row, until host acknowledges.</summary>
     public bool PendingQuitGame { get; private set; }
-    /// <summary>The system layer's item rows: SAVE (0) and LOAD (1), plus desktop audio/title/quit rows when enabled.</summary>
-    public int SystemItemCount => hasExtendedSystemItems ? 9 : 2;
+    /// <summary>SAVE (0) and LOAD (1), plus desktop rows when enabled.</summary>
+    public int SystemItemCount => hasExtendedSystemItems ? 10 : 2;
     public IReadOnlyList<ExplorationMenuEntry> Entries { get; }
     public IReadOnlyList<ExplorationMenuMember> Party { get; private set; }
 
@@ -540,14 +551,17 @@ public sealed class ExplorationMenuSession
                 $"{systemLabels.SfxVolumeLabel}: {systemAudioSettings.SfxVolumePercent}%",
             ExplorationSystemItemKind.ReturnToTitle => systemLabels.ReturnToTitleLabel,
             ExplorationSystemItemKind.QuitGame => systemLabels.QuitGameLabel,
+            ExplorationSystemItemKind.MovementMode => MovementMode == ExplorationMovementMode.Smooth
+                ? systemLabels.SmoothMovementLabel : systemLabels.ClassicMovementLabel,
             _ => throw new ArgumentOutOfRangeException(nameof(index)),
         };
     }
 
-    public void SyncSystemAudioSettings(ExplorationSystemAudioSettings settings)
+    public void SyncSystemSettings(ExplorationSystemAudioSettings settings, ExplorationMovementMode movementMode)
     {
         ArgumentNullException.ThrowIfNull(settings);
         systemAudioSettings = settings.Normalize();
+        MovementMode = movementMode;
     }
 
     public void AcknowledgeReturnToTitle() => PendingReturnToTitle = false;
@@ -1502,6 +1516,11 @@ public sealed class ExplorationMenuSession
     {
         switch (kind)
         {
+            case ExplorationSystemItemKind.MovementMode:
+                MovementMode = MovementMode == ExplorationMovementMode.Classic
+                    ? ExplorationMovementMode.Smooth : ExplorationMovementMode.Classic;
+                SystemSettingsRevision++;
+                return true;
             case ExplorationSystemItemKind.MusicToggle:
                 systemAudioSettings = systemAudioSettings with { MusicMuted = !systemAudioSettings.MusicMuted };
                 SystemSettingsRevision++;

@@ -1610,7 +1610,18 @@ public sealed class DynamicEventSession
     /// the pre-battle profile before the party-vital verbs can execute.</summary>
     public void InitializePartyVitals(int roleId, int hp, int maxHp, int mp, int maxMp)
         => world.InitializeVitals(roleId, hp, maxHp, mp, maxMp);
-    public ExplorationMovementMode MovementMode { get; init; } = ExplorationMovementMode.Classic;
+    public ExplorationMovementMode MovementMode
+    {
+        get;
+        set
+        {
+            if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
+            if (field == value) return;
+            InterruptSmoothMovement();
+            input.ClearHeldDirections();
+            field = value;
+        }
+    } = ExplorationMovementMode.Classic;
     public ExplorationState Current => exploration.Current;
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
