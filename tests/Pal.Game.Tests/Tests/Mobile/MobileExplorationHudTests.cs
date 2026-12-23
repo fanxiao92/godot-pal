@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
@@ -37,6 +38,7 @@ public sealed class MobileExplorationHudTests
 
             AssertThat(host.Main.IsMobilePlatform).IsFalse();
             AssertThat(host.Main.MobileExplorationHud).IsNull();
+            AssertThat(host.Main.MobileOuterHud).IsNull();
             AssertThat(host.Main.MobileOuterJoystickHud).IsNull();
         }
         finally
@@ -46,10 +48,10 @@ public sealed class MobileExplorationHudTests
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task Android_exploration_hud_renders_bitmap_text_reserves_gear_corner_and_ignores_emulated_mouse()
+    public async Task Android_19_5_by_9_exploration_shows_outer_scroll_menu_icon_removes_legacy_text_box_and_ignores_emulated_mouse()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
-        string root = $"user://mobile-664-basic-{fixture.Guid}";
+        string root = $"user://mobile-709-outer-menu-{fixture.Guid}";
         Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
         try
         {
@@ -59,34 +61,55 @@ public sealed class MobileExplorationHudTests
                 platformOverride: RuntimePlatform.Android);
 
             using var host = new WorldBoundaryHost(config);
-            await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile hud ready");
+            await host.WaitFor(() => host.Main.MobileOuterHud is { IsContextActionVisible: true }, "mobile outer hud ready");
 
+            // 19.5:9 widescreen with left cutout safe area
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(120, 0, 2220, 1080));
+            await host.AwaitUpdates(1);
+
+            var outerHud = host.Main.MobileOuterHud!;
             var hud = host.Main.MobileExplorationHud!;
-            AssertThat(hud.Visible).IsTrue();
-            AssertThat(hud.ZIndex).IsEqual(PalMobileExplorationHud.HudZIndex);
-            // Bitmap font glyphs rendered (strict ADR-0015, zero system font)
-            AssertThat(hud.TextBuffer.DrawnGlyphCount).IsGreaterEqual(2);
-            // Menu button leaves rightmost x=303..318 clear for #668 settings gear
-            AssertThat(hud.MenuButtonRect.End.X).IsLessEqual(302f);
-            // Bottom-right interact prompt is completely empty during normal walking
+            var layout = host.Main.MobileLayout!.Value;
+
+            // Outer right safe-area shows ⚙ + 📜 (SystemMenu) below ⚙, both outside 320x200 GameRect
+            AssertThat(outerHud.IsGearButtonVisible).IsTrue();
+            AssertThat(outerHud.IsContextActionVisible).IsTrue();
+            AssertThat(outerHud.ActiveContextAction).IsEqual(MobileContextActionKind.SystemMenu);
+            AssertThat(outerHud.ContextActionRect.Position.X).IsEqualApprox(layout.ContextActionSlot.X, 0.5f);
+            AssertThat(outerHud.ContextActionRect.Position.Y).IsEqualApprox(layout.ContextActionSlot.Y, 0.5f);
+            AssertThat(outerHud.ContextActionRect.Position.Y).IsGreater(outerHud.SettingsGearRect.End.Y);
+            AssertThat(layout.IsInsideGameRect(outerHud.ContextActionRect.GetCenter().X, outerHud.ContextActionRect.GetCenter().Y)).IsFalse();
+
+            // Away from any searchable target: interact icon & overhead bubble are hidden, legacy "菜单" box is gone
+            AssertThat(outerHud.IsInteractActionVisible).IsFalse();
+            AssertThat(outerHud.ActiveInteractKind).IsNull();
+            AssertThat(hud.Visible).IsFalse();
             AssertThat(hud.IsInteractPromptVisible).IsFalse();
-            AssertThat(hud.ActiveInteractLabel).IsNull();
             AssertThat(hud.OverheadBubbleRect).IsNull();
 
-            // Emulated mouse click on "菜单" button MUST be ignored (prevents double trigger)
-            Vector2 menuCenter = hud.MenuButtonRect.GetCenter();
+            // Tapping legacy in-canvas "菜单" corner (280, 10) must NOT open menu
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, new Vector2(280f, 10f), pressed: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, new Vector2(280f, 10f), pressed: false);
+            await host.AwaitUpdates(2);
+            AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+
+            // Emulated mouse click on outer 📜 menu icon MUST be ignored
+            Vector2 menuCenter = outerHud.ContextActionRect.GetCenter();
             SceneRunnerInput.SendEmulatedMouseButton(host.Main.GetViewport(), menuCenter, pressed: true);
             SceneRunnerInput.SendEmulatedMouseButton(host.Main.GetViewport(), menuCenter, pressed: false);
             await host.AwaitUpdates(3);
             AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
 
-            // Real native screen touch on "菜单" button opens exploration menu
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, menuCenter, pressed: true);
-            await host.WaitFor(() => host.Main.Menu!.Mode != ExplorationMenuMode.Closed, "touch opens menu");
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, menuCenter, pressed: false);
-            await host.AwaitUpdates(2);
-            // Entering menu automatically hides exploration HUD
-            AssertThat(hud.Visible).IsFalse();
+            // Native screen touch on outer 📜 menu icon opens original system menu and switches slot to ↩ Back
+            SceneRunnerInput.SendScreenTouch(host.Main, menuCenter, pressed: true, index: 0);
+            await host.WaitFor(() => host.Main.Menu!.Mode != ExplorationMenuMode.Closed, "outer scroll icon opens menu");
+            await host.AwaitUpdates(1);
+            AssertThat(outerHud.ActiveContextAction).IsEqual(MobileContextActionKind.Back);
+            AssertThat(host.Main.MobileOuterJoystickHud!.Visible).IsFalse();
+            SceneRunnerInput.SendScreenTouch(host.Main, menuCenter, pressed: false, index: 0);
+            await host.AwaitUpdates(1);
+            AssertThat(outerHud.IsContextActionPressed).IsFalse();
+            AssertThat(host.Main.LogicalInput.IsHeld(LogicalKey.Cancel)).IsFalse();
         }
         finally
         {
@@ -146,7 +169,7 @@ public sealed class MobileExplorationHudTests
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
             AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y)).IsEqual(startPos);
 
-            // 3. Drag East beyond deadzone first (moves off left map range boundary x=blockX) -> locks East, lights East rim glow
+            // 3. Drag East beyond deadzone -> locks East, lights East rim glow
             float dragDist = region.OuterRadius * 0.9f;
             SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, downPos + new Vector2(dragDist, 0f));
             await host.WaitFor(
@@ -208,12 +231,12 @@ public sealed class MobileExplorationHudTests
         }
     }
 
-    [TestCase(Timeout = 20000)]
-    public async Task Dynamic_semantic_interact_button_and_overhead_bubble_cover_modes_1_to_3_and_ignore_step_on_mode_4()
+    [TestCase(Timeout = 25000)]
+    public async Task Dynamic_outer_interact_icon_and_overhead_bubble_cover_talk_open_investigate_and_ignore_step_on_mode_4()
     {
-        // Trigger 1: showDialog -> "对话" (Talk)
-        // Trigger 3: addItem -> "开启" (Open)
-        // Trigger 5: setState -> "调查" (Investigate)
+        // Trigger 1: showDialog -> Talk (💬)
+        // Trigger 3: addItem -> Open (📦)
+        // Trigger 5: setState -> Investigate (🔍)
         const string commandsJson = """
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
@@ -226,7 +249,7 @@ public sealed class MobileExplorationHudTests
             ]
             """;
 
-        // Part A: Searchable NPC (TriggerMode 1, showDialog -> "对话"), triggered by tapping bottom-right button
+        // Part A: Searchable NPC (TriggerMode 1, showDialog -> Talk 💬) triggered by tapping outer bottom-right interact icon
         using (var fixture = SyntheticCampaignFixture.Create()
             .WithCommandsJson(commandsJson)
             .WithEventObjects(
@@ -234,7 +257,7 @@ public sealed class MobileExplorationHudTests
                 new PalGlobalEventObject { OwnerId = 2, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
             .Build())
         {
-            string root = $"user://mobile-664-npc-{fixture.Guid}";
+            string root = $"user://mobile-709-npc-{fixture.Guid}";
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
             try
             {
@@ -244,19 +267,25 @@ public sealed class MobileExplorationHudTests
                     platformOverride: RuntimePlatform.Android);
 
                 using var host = new WorldBoundaryHost(config);
-                await host.WaitFor(() => host.Main.MobileExplorationHud is { IsInteractPromptVisible: true }, "npc prompt visible");
+                await host.WaitFor(() => host.Main.MobileOuterHud is { IsInteractActionVisible: true }, "npc outer interact icon visible");
 
+                host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(120, 0, 2220, 1080));
+                await host.AwaitUpdates(1);
+
+                var outerHud = host.Main.MobileOuterHud!;
                 var hud = host.Main.MobileExplorationHud!;
-                AssertThat(hud.ActiveInteractLabel).IsEqual("对话");
+                AssertThat(outerHud.ActiveInteractKind).IsEqual(ExplorationInteractKind.Talk);
                 AssertThat(hud.OverheadBubbleRect).IsNotNull();
 
-                // Tap bottom-right semantic button -> triggers NPC dialogue and hides exploration HUD
-                Vector2 btnCenter = hud.InteractButtonRect.GetCenter();
-                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, btnCenter, pressed: true);
-                await host.WaitFor(() => host.Main.Display is { IsActive: true }, "dialogue opened via interact button");
+                // Tap outer bottom-right 💬 icon -> opens NPC dialogue and hides interact icon + exploration HUD
+                Vector2 btnCenter = outerHud.InteractActionRect.GetCenter();
+                SceneRunnerInput.SendScreenTouch(host.Main, btnCenter, pressed: true, index: 0);
+                await host.WaitFor(() => host.Main.Display is { IsActive: true }, "dialogue opened via outer interact icon");
                 host.AssertHealthy();
-                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, btnCenter, pressed: false);
+                SceneRunnerInput.SendScreenTouch(host.Main, btnCenter, pressed: false, index: 0);
                 await host.AwaitUpdates(2);
+                AssertThat(outerHud.IsInteractActionVisible).IsFalse();
+                AssertThat(outerHud.IsContextActionVisible).IsFalse();
                 AssertThat(hud.Visible).IsFalse();
             }
             finally
@@ -265,7 +294,7 @@ public sealed class MobileExplorationHudTests
             }
         }
 
-        // Part B: Searchable Chest (TriggerMode 2, addItem -> "开启"), triggered by tapping overhead bubble
+        // Part B: Searchable Chest (TriggerMode 2, addItem -> Open 📦) triggered by tapping overhead bubble
         using (var fixture = SyntheticCampaignFixture.Create()
             .WithCommandsJson(commandsJson)
             .WithEventObjects(
@@ -273,7 +302,7 @@ public sealed class MobileExplorationHudTests
                 new PalGlobalEventObject { OwnerId = 2, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
             .Build())
         {
-            string root = $"user://mobile-664-chest-{fixture.Guid}";
+            string root = $"user://mobile-709-chest-{fixture.Guid}";
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
             try
             {
@@ -283,10 +312,11 @@ public sealed class MobileExplorationHudTests
                     platformOverride: RuntimePlatform.Android);
 
                 using var host = new WorldBoundaryHost(config);
-                await host.WaitFor(() => host.Main.MobileExplorationHud is { IsInteractPromptVisible: true }, "chest prompt visible");
+                await host.WaitFor(() => host.Main.MobileOuterHud is { IsInteractActionVisible: true }, "chest outer interact icon visible");
 
+                var outerHud = host.Main.MobileOuterHud!;
                 var hud = host.Main.MobileExplorationHud!;
-                AssertThat(hud.ActiveInteractLabel).IsEqual("开启");
+                AssertThat(outerHud.ActiveInteractKind).IsEqual(ExplorationInteractKind.Open);
                 AssertThat(hud.OverheadBubbleRect).IsNotNull();
                 int beforeCount = host.Main.WorldInventory!.GetAmount(101);
 
@@ -302,15 +332,15 @@ public sealed class MobileExplorationHudTests
             }
         }
 
-        // Part C: Step-on auto-trigger (TriggerMode >= 4) NEVER shows dynamic interact button
+        // Part C: Searchable Object (TriggerMode 3, setState -> Investigate 🔍)
         using (var fixture = SyntheticCampaignFixture.Create()
             .WithCommandsJson(commandsJson)
             .WithEventObjects(
-                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 4, TriggerEntry = 3, SpriteId = 10, SpriteFrames = 1 },
-                new PalGlobalEventObject { OwnerId = 2, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
+                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 2, TriggerMode = 3, TriggerEntry = 5, SpriteId = 10, SpriteFrames = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 480, Y = 480, State = 0, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
             .Build())
         {
-            string root = $"user://mobile-664-stepon-{fixture.Guid}";
+            string root = $"user://mobile-709-investigate-{fixture.Guid}";
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
             try
             {
@@ -320,12 +350,47 @@ public sealed class MobileExplorationHudTests
                     platformOverride: RuntimePlatform.Android);
 
                 using var host = new WorldBoundaryHost(config);
-                await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "stepon scene ready");
+                await host.WaitFor(() => host.Main.MobileOuterHud is { IsInteractActionVisible: true }, "investigate outer interact icon visible");
+
+                var outerHud = host.Main.MobileOuterHud!;
+                AssertThat(outerHud.ActiveInteractKind).IsEqual(ExplorationInteractKind.Investigate);
+
+                Vector2 btnCenter = outerHud.InteractActionRect.GetCenter();
+                SceneRunnerInput.TapScreenTouch(host.Main, btnCenter, index: 0);
+                await host.WaitFor(() => host.Main.Dynamic!.World.Objects.First(o => o.Id == 2).State == 1, "investigate script updated event state");
+            }
+            finally
+            {
+                CleanupUserDirectory(root);
+            }
+        }
+
+        // Part D: Step-on auto-trigger (TriggerMode >= 4) NEVER shows dynamic interact icon
+        using (var fixture = SyntheticCampaignFixture.Create()
+            .WithCommandsJson(commandsJson)
+            .WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 4, TriggerEntry = 3, SpriteId = 10, SpriteFrames = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
+            .Build())
+        {
+            string root = $"user://mobile-709-stepon-{fixture.Guid}";
+            Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+            try
+            {
+                var config = fixture.CreateConfiguration(
+                    saveDirectory: $"{root}/saves",
+                    settingsPath: $"{root}/settings.json",
+                    platformOverride: RuntimePlatform.Android);
+
+                using var host = new WorldBoundaryHost(config);
+                await host.WaitFor(() => host.Main.MobileOuterHud is { IsContextActionVisible: true }, "stepon scene ready");
                 await host.AwaitUpdates(3);
 
+                var outerHud = host.Main.MobileOuterHud!;
                 var hud = host.Main.MobileExplorationHud!;
+                AssertThat(outerHud.IsInteractActionVisible).IsFalse();
+                AssertThat(outerHud.ActiveInteractKind).IsNull();
                 AssertThat(hud.IsInteractPromptVisible).IsFalse();
-                AssertThat(hud.ActiveInteractLabel).IsNull();
                 AssertThat(hud.OverheadBubbleRect).IsNull();
             }
             finally
@@ -336,14 +401,14 @@ public sealed class MobileExplorationHudTests
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task Multitouch_joystick_plus_menu_work_concurrently_and_canceled_only_releases_one_finger()
+    public async Task Multitouch_joystick_plus_outer_menu_work_concurrently_and_canceled_or_settings_modal_leave_zero_stuck_keys()
     {
         using var fixture = SyntheticCampaignFixture.Create()
             .WithEventObjects(
                 new PalGlobalEventObject { OwnerId = 1, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 10, SpriteFrames = 1 },
                 new PalGlobalEventObject { OwnerId = 2, X = 512, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
             .Build();
-        string root = $"user://mobile-664-multi-{fixture.Guid}";
+        string root = $"user://mobile-709-multi-{fixture.Guid}";
         Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
         try
         {
@@ -353,9 +418,12 @@ public sealed class MobileExplorationHudTests
                 platformOverride: RuntimePlatform.Android);
 
             using var host = new WorldBoundaryHost(config);
-            await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile hud ready");
+            await host.WaitFor(() => host.Main.MobileOuterHud is { IsContextActionVisible: true }, "mobile outer hud ready");
 
-            var hud = host.Main.MobileExplorationHud!;
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(120, 0, 2220, 1080));
+            await host.AwaitUpdates(1);
+
+            var outerHud = host.Main.MobileOuterHud!;
             var joyHud = host.Main.MobileOuterJoystickHud!;
             var joyDown = new Vector2(joyHud.Region.DefaultCenter.X, joyHud.Region.DefaultCenter.Y);
             float dragDist = joyHud.Region.OuterRadius * 0.9f;
@@ -367,18 +435,36 @@ public sealed class MobileExplorationHudTests
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
 
             // Finger 1 receives Canceled while unrelated -> finger 0 joystick stays held!
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, new Vector2(200f, 100f), pressed: false, canceled: true);
+            SceneRunnerInput.SendScreenTouch(host.Main, new Vector2(1200f, 540f), pressed: false, index: 1, canceled: true);
             await host.AwaitUpdates(1);
             AssertThat(joyHud.Joystick.IsActive).IsTrue();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
 
-            // While finger 0 still holds joystick, finger 1 taps "菜单" -> opens menu cleanly and releases HUD slots
-            Vector2 menuCenter = hud.MenuButtonRect.GetCenter();
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, menuCenter, pressed: true);
-            await host.WaitFor(() => host.Main.Menu!.Mode != ExplorationMenuMode.Closed, "concurrent right-hand menu tap");
-            AssertThat(hud.Visible).IsFalse();
+            // Opening settings modal while holding joystick releases all touch slots atomically (zero stuck keys)
+            SceneRunnerInput.TapScreenTouch(host.Main, outerHud.SettingsGearRect.GetCenter(), index: 2);
+            await host.WaitFor(() => host.Main.IsMobileSettingsOpen, "settings opened");
+            AssertThat(joyHud.Joystick.IsActive).IsFalse();
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+            AssertThat(outerHud.IsContextActionPressed).IsFalse();
+            AssertThat(outerHud.IsInteractActionPressed).IsFalse();
+
+            // Close settings -> re-hold joystick with finger 0 and tap outer 📜 menu with finger 1 concurrently
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 2, host.Main.MobileSettingsPanel!.CloseButtonRect.GetCenter(), pressed: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 2, host.Main.MobileSettingsPanel!.CloseButtonRect.GetCenter(), pressed: false);
+            await host.WaitFor(() => !host.Main.IsMobileSettingsOpen, "settings closed");
+
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
+            await host.AwaitUpdates(2);
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
+
+            Vector2 menuCenter = outerHud.ContextActionRect.GetCenter();
+            SceneRunnerInput.SendScreenTouch(host.Main, menuCenter, pressed: true, index: 1);
+            await host.WaitFor(() => host.Main.Menu!.Mode != ExplorationMenuMode.Closed, "concurrent right-hand outer scroll menu tap");
             AssertThat(joyHud.Visible).IsFalse();
             AssertThat(joyHud.Joystick.IsActive).IsFalse();
+            AssertThat(outerHud.ActiveContextAction).IsEqual(MobileContextActionKind.Back);
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
         }
         finally
         {
@@ -387,10 +473,10 @@ public sealed class MobileExplorationHudTests
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task Settings_visibility_and_opacity_control_exploration_hud_immediately()
+    public async Task Settings_visibility_and_opacity_control_outer_right_icons_and_joystick_immediately()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
-        string root = $"user://mobile-664-settings-{fixture.Guid}";
+        string root = $"user://mobile-709-settings-{fixture.Guid}";
         Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
         try
         {
@@ -400,39 +486,40 @@ public sealed class MobileExplorationHudTests
                 platformOverride: RuntimePlatform.Android);
 
             using var host = new WorldBoundaryHost(config);
-            await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile hud ready");
+            await host.WaitFor(() => host.Main.MobileOuterHud is { IsContextActionVisible: true }, "mobile outer hud ready");
 
-            var hud = host.Main.MobileExplorationHud!;
+            var outerHud = host.Main.MobileOuterHud!;
             var joyHud = host.Main.MobileOuterJoystickHud!;
-            AssertThat(hud.AppliedOpacity).IsEqualApprox(0.80f, 0.01f);
+            AssertThat(outerHud.AppliedOpacity).IsEqualApprox(0.80f, 0.01f);
             AssertThat(joyHud.AppliedOpacity).IsEqualApprox(0.80f, 0.01f);
 
-            // Opacity 40% applies immediately
+            // Opacity 40% applies immediately to outer right icons & joystick
             host.Main.UpdateMobileSettings(host.Main.MobileSettings with { TouchHudOpacity = 40 });
             await host.AwaitUpdates(2);
-            AssertThat(hud.AppliedOpacity).IsEqualApprox(0.40f, 0.01f);
-            AssertThat(hud.Visible).IsTrue();
+            AssertThat(outerHud.AppliedOpacity).IsEqualApprox(0.40f, 0.01f);
+            AssertThat(outerHud.IsContextActionVisible).IsTrue();
             AssertThat(joyHud.AppliedOpacity).IsEqualApprox(0.40f, 0.01f);
             AssertThat(joyHud.Visible).IsTrue();
 
-            // Visibility Hidden hides HUD and ignores touch
+            // Visibility Hidden hides context/interact icons & joystick while keeping ⚙ reachable
             host.Main.UpdateMobileSettings(host.Main.MobileSettings with { TouchHudVisibility = TouchHudVisibility.Hidden });
             await host.AwaitUpdates(2);
-            AssertThat(hud.Visible).IsFalse();
-            AssertThat(hud.IsHudActive).IsFalse();
+            AssertThat(outerHud.IsGearButtonVisible).IsTrue();
+            AssertThat(outerHud.IsContextActionVisible).IsFalse();
+            AssertThat(outerHud.ActiveContextAction).IsEqual(MobileContextActionKind.None);
             AssertThat(joyHud.Visible).IsFalse();
             AssertThat(joyHud.IsHudActive).IsFalse();
 
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: true);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: false);
+            SceneRunnerInput.TapScreenTouch(host.Main, outerHud.ContextActionRect.GetCenter(), index: 0);
             await host.AwaitUpdates(2);
             AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
 
-            // Visibility Auto restores HUD immediately
+            // Visibility Auto restores outer icons & joystick immediately
             host.Main.UpdateMobileSettings(host.Main.MobileSettings with { TouchHudVisibility = TouchHudVisibility.Auto, TouchHudOpacity = 100 });
             await host.AwaitUpdates(2);
-            AssertThat(hud.Visible).IsTrue();
-            AssertThat(hud.AppliedOpacity).IsEqualApprox(1.00f, 0.01f);
+            AssertThat(outerHud.IsContextActionVisible).IsTrue();
+            AssertThat(outerHud.ActiveContextAction).IsEqual(MobileContextActionKind.SystemMenu);
+            AssertThat(outerHud.AppliedOpacity).IsEqualApprox(1.00f, 0.01f);
             AssertThat(joyHud.Visible).IsTrue();
             AssertThat(joyHud.AppliedOpacity).IsEqualApprox(1.00f, 0.01f);
         }

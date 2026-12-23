@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using Pal.Core.Events;
 using Pal.Core.Input;
 using Pal.Core.Settings;
 using Pal.Game.Mobile;
@@ -7,19 +8,38 @@ using Pal.Game.Mobile;
 namespace Pal.Game.UI;
 
 /// <summary>
-/// Outer 1:1 physical-pixel fullscreen HD HUD mounted under <see cref="Main.MobileOuterHudRoot"/> on Android (#707).
-/// Hosts the right safe-area procedural vector ⚙ settings gear entry (and provides the modular outer HUD host
-/// for downstream #708 left joystick and #709 right context/interact icons).
+/// Outer 1:1 physical-pixel fullscreen HD HUD mounted under <see cref="Main.MobileOuterHudRoot"/> on Android (#707, #709).
+/// Hosts the right safe-area pure-graphic procedural vector icon system (zero system fonts):
+/// - Top slot (<see cref="MobileViewportLayoutResult.SettingsGearSlot"/>): ⚙ Settings gear (always reachable unless scene-fade active)
+/// - Context slot (<see cref="MobileViewportLayoutResult.ContextActionSlot"/>): 📜 System Menu / ↩ Back / ⏭ Skip (hidden during plain dialogue)
+/// - Bottom slot (<see cref="MobileViewportLayoutResult.InteractActionSlot"/>): 💬 Talk / 📦 Open / 🔍 Investigate (only near searchable exploration targets)
 /// </summary>
 public sealed partial class PalMobileOuterHud : Node2D
 {
+    private readonly LogicalInputState logicalInput;
+
     private MobileSettings mobileSettings = MobileSettings.Default;
     private Rect2 settingsGearRect;
+    private Rect2 contextActionRect;
+    private Rect2 interactActionRect;
+
     private bool isGearButtonEnabled = true;
+    private MobileContextActionKind contextActionKind = MobileContextActionKind.None;
+    private ExplorationInteractKind? interactKind;
+
     private int? settingsGearFinger;
+    private int? contextActionFinger;
+    private bool contextFingerHoldsLogicalKey;
+    private int? interactActionFinger;
 
     /// <summary>Outer physical-pixel hit rectangle of the ⚙ settings gear button (<see cref="MobileViewportLayoutResult.SettingsGearSlot"/>).</summary>
     public Rect2 SettingsGearRect => settingsGearRect;
+
+    /// <summary>Outer physical-pixel hit rectangle of the right context action icon (📜 / ↩ / ⏭).</summary>
+    public Rect2 ContextActionRect => contextActionRect;
+
+    /// <summary>Outer physical-pixel hit rectangle of the bottom-right dynamic interact icon (💬 / 📦 / 🔍).</summary>
+    public Rect2 InteractActionRect => interactActionRect;
 
     /// <summary>True when the ⚙ settings gear button can be activated (disabled only during scene-transition fade frames).</summary>
     public bool IsGearButtonEnabled => isGearButtonEnabled;
@@ -30,6 +50,32 @@ public sealed partial class PalMobileOuterHud : Node2D
     /// <summary>True while a finger is currently holding the ⚙ settings gear button.</summary>
     public bool IsGearButtonPressed => settingsGearFinger.HasValue;
 
+    /// <summary>Active contextual pure-graphic icon kind shown in <see cref="ContextActionRect"/>.</summary>
+    public MobileContextActionKind ActiveContextAction => contextActionKind;
+
+    /// <summary>True when a contextual icon (📜 / ↩ / ⏭) is currently displayed in <see cref="ContextActionRect"/>.</summary>
+    public bool IsContextActionVisible =>
+        Visible
+        && contextActionKind != MobileContextActionKind.None
+        && contextActionRect.Size.X > 0f
+        && contextActionRect.Size.Y > 0f;
+
+    /// <summary>True while a finger is currently holding the contextual action icon.</summary>
+    public bool IsContextActionPressed => contextActionFinger.HasValue;
+
+    /// <summary>Active dynamic exploration interact icon kind shown in <see cref="InteractActionRect"/>, or null when away from targets.</summary>
+    public ExplorationInteractKind? ActiveInteractKind => interactKind;
+
+    /// <summary>True when the bottom-right dynamic interact icon (💬 / 📦 / 🔍) is currently displayed.</summary>
+    public bool IsInteractActionVisible =>
+        Visible
+        && interactKind.HasValue
+        && interactActionRect.Size.X > 0f
+        && interactActionRect.Size.Y > 0f;
+
+    /// <summary>True while a finger is currently holding the dynamic interact icon.</summary>
+    public bool IsInteractActionPressed => interactActionFinger.HasValue;
+
     /// <summary>Current applied HUD alpha synced live from <see cref="MobileSettings.TouchHudOpacity"/>.</summary>
     public float AppliedOpacity => Modulate.A;
 
@@ -39,8 +85,13 @@ public sealed partial class PalMobileOuterHud : Node2D
     /// <summary>Raised when the player taps the enabled ⚙ settings gear button.</summary>
     public event Action? SettingsGearPressed;
 
-    public PalMobileOuterHud()
+    /// <summary>Raised when the player taps a discrete contextual outer icon (<see cref="MobileContextActionKind.Back"/> or <see cref="MobileContextActionKind.Skip"/>).</summary>
+    public event Action<MobileContextActionKind>? ContextActionTriggered;
+
+    public PalMobileOuterHud(LogicalInputState logicalInput)
     {
+        ArgumentNullException.ThrowIfNull(logicalInput);
+        this.logicalInput = logicalInput;
         Name = "PalMobileOuterHud";
         Visible = true;
     }
@@ -48,10 +99,17 @@ public sealed partial class PalMobileOuterHud : Node2D
     public void ApplyLayout(MobileViewportLayoutResult layout)
     {
         Rect2 nextGearRect = ToRect2(layout.SettingsGearSlot);
-        if (settingsGearRect == nextGearRect)
+        Rect2 nextContextRect = ToRect2(layout.ContextActionSlot);
+        Rect2 nextInteractRect = ToRect2(layout.InteractActionSlot);
+
+        if (settingsGearRect == nextGearRect
+            && contextActionRect == nextContextRect
+            && interactActionRect == nextInteractRect)
             return;
 
         settingsGearRect = nextGearRect;
+        contextActionRect = nextContextRect;
+        interactActionRect = nextInteractRect;
         QueueRedraw();
     }
 
@@ -61,6 +119,15 @@ public sealed partial class PalMobileOuterHud : Node2D
         mobileSettings = settings.Normalize();
         float alpha = mobileSettings.TouchHudOpacity / 100f;
         Modulate = new Color(1f, 1f, 1f, alpha);
+
+        if (mobileSettings.TouchHudVisibility == TouchHudVisibility.Hidden)
+        {
+            ReleaseContextFinger();
+            ReleaseInteractFinger();
+            contextActionKind = MobileContextActionKind.None;
+            interactKind = null;
+        }
+
         QueueRedraw();
     }
 
@@ -73,6 +140,40 @@ public sealed partial class PalMobileOuterHud : Node2D
         if (!enabled && settingsGearFinger.HasValue)
             settingsGearFinger = null;
         QueueRedraw();
+    }
+
+    /// <summary>
+    /// Synchronizes the right safe-area contextual icon (📜 / ↩ / ⏭ / None) and dynamic interact icon (💬 / 📦 / 🔍 / null).
+    /// Releases any held touch slot whose backing icon changed or disappeared so no key can ever stick.
+    /// </summary>
+    public void SyncContext(MobileOuterHudContextState state)
+    {
+        MobileContextActionKind nextContext = mobileSettings.TouchHudVisibility == TouchHudVisibility.Hidden
+            ? MobileContextActionKind.None
+            : state.ContextAction;
+        ExplorationInteractKind? nextInteract = mobileSettings.TouchHudVisibility == TouchHudVisibility.Hidden
+            ? null
+            : state.InteractKind;
+
+        bool changed = false;
+
+        if (contextActionKind != nextContext)
+        {
+            ReleaseContextFinger();
+            contextActionKind = nextContext;
+            changed = true;
+        }
+
+        if (interactKind != nextInteract)
+        {
+            if (nextInteract is null)
+                ReleaseInteractFinger();
+            interactKind = nextInteract;
+            changed = true;
+        }
+
+        if (changed)
+            QueueRedraw();
     }
 
     /// <summary>
@@ -101,11 +202,34 @@ public sealed partial class PalMobileOuterHud : Node2D
     /// <summary>Atomically releases all touch finger slots owned by the outer HUD.</summary>
     public void ReleaseAllOwnedTouchSlots()
     {
-        if (!settingsGearFinger.HasValue)
-            return;
+        bool hadState = settingsGearFinger.HasValue || contextActionFinger.HasValue || interactActionFinger.HasValue;
 
         settingsGearFinger = null;
-        QueueRedraw();
+        ReleaseContextFinger();
+        ReleaseInteractFinger();
+
+        if (hadState)
+            QueueRedraw();
+    }
+
+    private void ReleaseContextFinger()
+    {
+        if (contextActionFinger is int finger)
+        {
+            if (contextFingerHoldsLogicalKey)
+                logicalInput.ReleaseTouchSlot(finger);
+            contextActionFinger = null;
+            contextFingerHoldsLogicalKey = false;
+        }
+    }
+
+    private void ReleaseInteractFinger()
+    {
+        if (interactActionFinger is int finger)
+        {
+            logicalInput.ReleaseTouchSlot(finger);
+            interactActionFinger = null;
+        }
     }
 
     private bool HandleScreenTouch(InputEventScreenTouch touch)
@@ -114,18 +238,32 @@ public sealed partial class PalMobileOuterHud : Node2D
 
         if (touch.Canceled)
         {
+            bool released = false;
             if (settingsGearFinger == finger)
             {
                 settingsGearFinger = null;
-                QueueRedraw();
-                return true;
+                released = true;
             }
-            return false;
+            if (contextActionFinger == finger)
+            {
+                ReleaseContextFinger();
+                released = true;
+            }
+            if (interactActionFinger == finger)
+            {
+                ReleaseInteractFinger();
+                released = true;
+            }
+            if (released)
+                QueueRedraw();
+            return released;
         }
 
         if (touch.Pressed)
         {
-            if (IsGearButtonVisible && settingsGearRect.HasPoint(touch.Position))
+            Vector2 pos = touch.Position;
+
+            if (IsGearButtonVisible && settingsGearRect.HasPoint(pos))
             {
                 if (isGearButtonEnabled)
                 {
@@ -136,22 +274,64 @@ public sealed partial class PalMobileOuterHud : Node2D
                 }
                 return true;
             }
+
+            if (IsContextActionVisible && !contextActionFinger.HasValue && contextActionRect.HasPoint(pos))
+            {
+                contextActionFinger = finger;
+                TriggerHapticsIfEnabled();
+                if (contextActionKind == MobileContextActionKind.SystemMenu)
+                {
+                    contextFingerHoldsLogicalKey = true;
+                    logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Cancel);
+                }
+                else
+                {
+                    contextFingerHoldsLogicalKey = false;
+                    ContextActionTriggered?.Invoke(contextActionKind);
+                }
+                QueueRedraw();
+                return true;
+            }
+
+            if (IsInteractActionVisible && !interactActionFinger.HasValue && interactActionRect.HasPoint(pos))
+            {
+                interactActionFinger = finger;
+                TriggerHapticsIfEnabled();
+                logicalInput.Press(LogicalInputSlot.Touch(finger), LogicalKey.Confirm);
+                QueueRedraw();
+                return true;
+            }
+
             return false;
         }
 
-        // Release
+        // Finger released
+        bool handled = false;
         if (settingsGearFinger == finger)
         {
             settingsGearFinger = null;
-            QueueRedraw();
-            return true;
+            handled = true;
+        }
+        if (contextActionFinger == finger)
+        {
+            ReleaseContextFinger();
+            handled = true;
+        }
+        if (interactActionFinger == finger)
+        {
+            ReleaseInteractFinger();
+            handled = true;
         }
 
-        return false;
+        if (handled)
+            QueueRedraw();
+        return handled;
     }
 
     private bool HandleScreenDrag(InputEventScreenDrag drag) =>
-        settingsGearFinger == drag.Index;
+        settingsGearFinger == drag.Index
+        || contextActionFinger == drag.Index
+        || interactActionFinger == drag.Index;
 
     private void TriggerHapticsIfEnabled()
     {
@@ -161,12 +341,40 @@ public sealed partial class PalMobileOuterHud : Node2D
 
     public override void _Draw()
     {
-        if (!Visible || settingsGearRect.Size.X <= 0f || settingsGearRect.Size.Y <= 0f)
+        if (!Visible)
             return;
 
-        bool pressed = settingsGearFinger.HasValue;
-        PalMobileOuterIconPainter.DrawCircularButtonBackdrop(this, settingsGearRect, pressed, isGearButtonEnabled);
-        PalMobileOuterIconPainter.DrawGearIcon(this, settingsGearRect, pressed, isGearButtonEnabled);
+        if (settingsGearRect.Size.X > 0f && settingsGearRect.Size.Y > 0f)
+        {
+            bool pressed = settingsGearFinger.HasValue;
+            PalMobileOuterIconPainter.DrawCircularButtonBackdrop(this, settingsGearRect, pressed, isGearButtonEnabled);
+            PalMobileOuterIconPainter.DrawGearIcon(this, settingsGearRect, pressed, isGearButtonEnabled);
+        }
+
+        if (IsContextActionVisible)
+        {
+            bool pressed = contextActionFinger.HasValue;
+            PalMobileOuterIconPainter.DrawCircularButtonBackdrop(this, contextActionRect, pressed, enabled: true);
+            switch (contextActionKind)
+            {
+                case MobileContextActionKind.SystemMenu:
+                    PalMobileOuterIconPainter.DrawScrollBagIcon(this, contextActionRect, pressed, enabled: true);
+                    break;
+                case MobileContextActionKind.Back:
+                    PalMobileOuterIconPainter.DrawBackArrowIcon(this, contextActionRect, pressed, enabled: true);
+                    break;
+                case MobileContextActionKind.Skip:
+                    PalMobileOuterIconPainter.DrawSkipIcon(this, contextActionRect, pressed, enabled: true);
+                    break;
+            }
+        }
+
+        if (IsInteractActionVisible && interactKind is { } kind)
+        {
+            bool pressed = interactActionFinger.HasValue;
+            PalMobileOuterIconPainter.DrawCircularButtonBackdrop(this, interactActionRect, pressed, enabled: true);
+            PalMobileOuterIconPainter.DrawInteractIcon(this, interactActionRect, kind, pressed, enabled: true);
+        }
     }
 
     private static Rect2 ToRect2(LayoutRect rect) =>

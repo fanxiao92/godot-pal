@@ -277,11 +277,12 @@ public partial class Main
                 mobileExplorationHud = explorationHud;
                 AddGameCanvasChild(explorationHud);
 
-                var outerHud = new PalMobileOuterHud();
+                var outerHud = new PalMobileOuterHud(logicalInput);
                 outerHud.ApplySettings(desktopSettings.Mobile);
                 if (mobileLayout is { } initialLayout)
                     outerHud.ApplyLayout(initialLayout);
                 outerHud.SettingsGearPressed += OpenMobileSettingsPanel;
+                outerHud.ContextActionTriggered += OnMobileOuterContextActionTriggered;
                 mobileOuterHud = outerHud;
                 if (mobileOuterHudRoot is not null && GodotObject.IsInstanceValid(mobileOuterHudRoot))
                     mobileOuterHudRoot.AddChild(outerHud);
@@ -2310,6 +2311,7 @@ public partial class Main
         mobileOuterHud?.ReleaseAllOwnedTouchSlots();
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
         mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
+        ClearPendingDirectTouchActions();
         pendingMobileBattleHudActions.Clear();
         ClearHeldExplorationDirections();
         logicalInput.ReleaseSource(LogicalInputSource.Touch);
@@ -2327,7 +2329,10 @@ public partial class Main
         logicalInput.ClearEdges();
         SyncSimulationHardPauseState();
         if (!IsSimulationHardPaused)
+        {
             SyncMobileExplorationHud();
+            SyncMobileOuterHudContext();
+        }
     }
 
     private void OnMobileSettingsPanelChanged(DesktopSettings updated)
@@ -2440,6 +2445,7 @@ public partial class Main
         mobileOuterHud?.ReleaseAllOwnedTouchSlots();
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
         mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
+        ClearPendingDirectTouchActions();
         pendingMobileBattleHudActions.Clear();
         ClearHeldExplorationDirections();
         logicalInput.ReleaseSource(LogicalInputSource.Touch);
@@ -2457,7 +2463,10 @@ public partial class Main
         logicalInput.ClearEdges();
         SyncSimulationHardPauseState();
         if (!IsSimulationHardPaused)
+        {
             SyncMobileExplorationHud();
+            SyncMobileOuterHudContext();
+        }
     }
 
     private void ConfirmMobileExit()
@@ -2557,6 +2566,7 @@ public partial class Main
         var outer = mobileOuterHud;
         mobileOuterHud = null;
         outer.SettingsGearPressed -= OpenMobileSettingsPanel;
+        outer.ContextActionTriggered -= OnMobileOuterContextActionTriggered;
         if (GodotObject.IsInstanceValid(outer))
         {
             outer.ReleaseAllOwnedTouchSlots();

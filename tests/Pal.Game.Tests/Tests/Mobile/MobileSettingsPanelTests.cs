@@ -517,7 +517,10 @@ public sealed class MobileSettingsPanelTests
             await host.WaitFor(() => !panel.IsPanelOpen, "panel closed");
             AssertThat(window.ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Disabled);
             AssertThat(host.Main.MobileLayout!.Value.ScaleMode).IsEqual(MobileScaleMode.Fractional);
-            AssertThat(hud.Visible).IsTrue();
+            AssertThat(host.Main.MobileOuterHud!.IsContextActionVisible).IsTrue();
+            AssertThat(host.Main.MobileOuterHud!.AppliedOpacity).IsEqualApprox(0.60f, 0.01f);
+            AssertThat(host.Main.MobileOuterJoystickHud!.Visible).IsTrue();
+            AssertThat(host.Main.MobileOuterJoystickHud!.AppliedOpacity).IsEqualApprox(0.60f, 0.01f);
             AssertThat(hud.AppliedOpacity).IsEqualApprox(0.60f, 0.01f);
         }
         finally
