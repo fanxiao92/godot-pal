@@ -35,6 +35,32 @@ public sealed class PackageAndroidTests
         Assert.True(c3 > c2, $"Expected c3 ({c3}) > c2 ({c2}).");
     }
 
+    [Fact]
+    public void UnpackAndroidBuildTemplate_WritesBuildVersionAndDisablesGradleDaemon()
+    {
+        using var fixture = new FakeRepoFixture();
+        var templatesDir = Path.Combine(fixture.RootDir, "templates");
+        Directory.CreateDirectory(templatesDir);
+        File.WriteAllText(Path.Combine(templatesDir, "version.txt"), PinnedTemplateVersion + "\n", Utf8NoBom);
+
+        var sourceZipPath = Path.Combine(templatesDir, "android_source.zip");
+        using (var archive = ZipFile.Open(sourceZipPath, ZipArchiveMode.Create))
+        {
+            var entry = archive.CreateEntry("gradle.properties");
+            using var writer = new StreamWriter(entry.Open(), Utf8NoBom);
+            writer.Write("org.gradle.jvmargs=-Xmx2048m");
+        }
+
+        var androidTempDir = Path.Combine(fixture.RootDir, "android");
+        var androidBuildDir = Path.Combine(androidTempDir, "build");
+        AndroidPackager.UnpackAndroidBuildTemplate(templatesDir, androidTempDir, androidBuildDir);
+
+        Assert.Equal(PinnedTemplateVersion, File.ReadAllText(Path.Combine(androidTempDir, ".build_version"), Utf8NoBom).Trim());
+        var gradleProps = File.ReadAllText(Path.Combine(androidBuildDir, "gradle.properties"), Utf8NoBom);
+        Assert.Contains("org.gradle.jvmargs=-Xmx2048m", gradleProps, StringComparison.Ordinal);
+        Assert.Contains("org.gradle.daemon=false", gradleProps, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
