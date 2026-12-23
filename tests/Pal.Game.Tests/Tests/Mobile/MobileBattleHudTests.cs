@@ -332,7 +332,7 @@ public sealed class MobileBattleHudTests
             int initialTaps = mobileHud.HandledTouchTapCount;
 
             // 1. Open Settings Panel -> tapping underlying battle HUD Magic button MUST be blocked
-            SceneRunnerInput.TapTouch(host.Main, settingsPanel.GearButtonRect.GetCenter());
+            SceneRunnerInput.TapScreenTouch(host.Main, host.Main.MobileOuterHud!.SettingsGearRect.GetCenter(), index: 0);
             await host.Wait(() => settingsPanel.IsPanelOpen);
 
             int tick = host.Updates;
@@ -417,7 +417,7 @@ public sealed class MobileBattleHudTests
             AssertThat(classicLayer.RenderedStatusBoxCount).IsEqual(0);
 
             // Open Settings Panel during battle
-            SceneRunnerInput.TapTouch(host.Main, settingsPanel.GearButtonRect.GetCenter());
+            SceneRunnerInput.TapScreenTouch(host.Main, host.Main.MobileOuterHud!.SettingsGearRect.GetCenter(), index: 0);
             await host.Wait(() => settingsPanel.IsPanelOpen);
 
             // Toggle TouchHudVisibility -> Hidden while settings panel stays open:
@@ -513,7 +513,7 @@ public sealed class MobileBattleHudTests
 
             // 5. Hard pause for 3200ms (> 3000ms settlement auto-advance) -> resume MUST NOT skip settlement
             var settingsPanel = host.Main.MobileSettingsPanel!;
-            SceneRunnerInput.TapTouch(host.Main, settingsPanel.GearButtonRect.GetCenter());
+            SceneRunnerInput.TapScreenTouch(host.Main, host.Main.MobileOuterHud!.SettingsGearRect.GetCenter(), index: 0);
             await host.Wait(() => settingsPanel.IsPanelOpen);
             await Task.Delay(3200);
             SceneRunnerInput.TapTouch(host.Main, settingsPanel.CloseButtonRect.GetCenter());

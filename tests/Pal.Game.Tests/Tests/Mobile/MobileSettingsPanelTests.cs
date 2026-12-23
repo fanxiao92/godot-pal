@@ -39,6 +39,7 @@ public sealed class MobileSettingsPanelTests
             await host.WaitFor(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }, "desktop startup");
 
             AssertThat(host.Main.IsMobilePlatform).IsFalse();
+            AssertThat(host.Main.MobileOuterHud).IsNull();
             AssertThat(host.Main.MobileSettingsPanel).IsNull();
             AssertThat(host.Main.IsMobileSettingsOpen).IsFalse();
             AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
@@ -63,46 +64,68 @@ public sealed class MobileSettingsPanelTests
                 platformOverride: RuntimePlatform.Android);
 
             using var host = new WorldBoundaryHost(config);
-            await host.WaitFor(() => host.Main.MobileSettingsPanel is not null, "mobile settings panel ready");
+            await host.WaitFor(() => host.Main.MobileSettingsPanel is not null && host.Main.MobileOuterHud is not null, "mobile settings panel & outer hud ready");
 
+            var outerHud = host.Main.MobileOuterHud!;
             var panel = host.Main.MobileSettingsPanel!;
-            AssertThat(panel.Visible).IsTrue();
+            var layout = host.Main.MobileLayout!.Value;
+            AssertThat(outerHud.IsGearButtonVisible).IsTrue();
+            AssertThat(outerHud.IsGearButtonEnabled).IsTrue();
+            AssertThat(outerHud.SettingsGearRect.Position.X).IsEqualApprox(layout.SettingsGearSlot.X, 0.5f);
+            AssertThat(outerHud.SettingsGearRect.Position.Y).IsEqualApprox(layout.SettingsGearSlot.Y, 0.5f);
+            AssertThat(outerHud.SettingsGearRect.Size.X).IsEqualApprox(layout.SettingsGearSlot.Width, 0.5f);
+            AssertThat(outerHud.SettingsGearRect.Size.Y).IsEqualApprox(layout.SettingsGearSlot.Height, 0.5f);
+
+            // Settings panel sits at root Main above MobileOuterHudRoot (not cropped inside SubViewport) and is hidden when closed
+            AssertThat(panel.GetParent()).IsSame(host.Main);
+            AssertThat(panel.Visible).IsFalse();
             AssertThat(panel.ZIndex).IsEqual(PalMobileSettingsPanel.PanelZIndex);
-            AssertThat(panel.ZIndex).IsGreater(PalMobileExplorationHud.HudZIndex);
-            AssertThat(panel.GearButtonRect.Position.X).IsGreaterEqual(303f);
-            AssertThat(panel.GearButtonRect.End.X).IsLessEqual(320f);
-            AssertThat(panel.IsGearButtonEnabled).IsTrue();
+            AssertThat(panel.ZIndex).IsGreater(host.Main.MobileOuterHudRoot!.ZIndex);
             AssertThat(panel.IsPanelOpen).IsFalse();
             AssertThat(host.Main.IsMobileSettingsOpen).IsFalse();
             AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
 
-            // Emulated mouse click on gear button MUST be ignored
-            Vector2 gearCenter = panel.GearButtonRect.GetCenter();
+            // Under 19.5:9 pillarbox layout, the outer gear moves into the right pillarbox; tapping the old
+            // 320x200 in-canvas 16x16 gear corner (311, 10) must NOT open settings (no duplicate gear).
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1080));
+            await host.AwaitUpdates(1);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, new Vector2(311f, 10f), pressed: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, new Vector2(311f, 10f), pressed: false);
+            await host.AwaitUpdates(2);
+            AssertThat(panel.IsPanelOpen).IsFalse();
+            host.Main.ClearMobileViewportTestOverride();
+            await host.AwaitUpdates(1);
+            layout = host.Main.MobileLayout!.Value;
+
+            // Emulated mouse click on outer gear button MUST be ignored
+            Vector2 gearCenter = outerHud.SettingsGearRect.GetCenter();
             SceneRunnerInput.SendEmulatedMouseButton(host.Main.GetViewport(), gearCenter, pressed: true);
             SceneRunnerInput.SendEmulatedMouseButton(host.Main.GetViewport(), gearCenter, pressed: false);
             await host.AwaitUpdates(2);
             AssertThat(panel.IsPanelOpen).IsFalse();
 
-            // Native touch on gear button opens centered 6-row panel rendered with bitmap font (ADR-0015)
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, gearCenter, pressed: true);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, gearCenter, pressed: false);
+            // Native outer screen touch on gear button opens centered 6-row panel rendered with bitmap font (ADR-0015)
+            SceneRunnerInput.TapScreenTouch(host.Main, gearCenter, index: 0);
             await host.WaitFor(() => panel.IsPanelOpen, "settings panel opened");
 
+            AssertThat(panel.Visible).IsTrue();
             AssertThat(host.Main.IsMobileSettingsOpen).IsTrue();
             AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
             AssertThat(panel.TextBuffer.DrawnGlyphCount).IsGreaterEqual(30);
+            AssertThat(panel.ScreenBackdropRect.Size.X).IsEqualApprox(layout.ScreenWidth, 0.5f);
+            AssertThat(panel.ScreenBackdropRect.Size.Y).IsEqualApprox(layout.ScreenHeight, 0.5f);
 
             // Tap close button ('×') closes panel and restores unpaused state
             Vector2 closeCenter = panel.CloseButtonRect.GetCenter();
             SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, closeCenter, pressed: true);
             SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, closeCenter, pressed: false);
             await host.WaitFor(() => !panel.IsPanelOpen, "settings panel closed via close button");
+            AssertThat(panel.Visible).IsFalse();
             AssertThat(host.Main.IsMobileSettingsOpen).IsFalse();
             AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
 
             // Re-open and close via tapping dim backdrop outside panel rect
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, gearCenter, pressed: true);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, gearCenter, pressed: false);
+            SceneRunnerInput.TapScreenTouch(host.Main, gearCenter, index: 0);
             await host.WaitFor(() => panel.IsPanelOpen, "settings panel reopened");
 
             var backdropPoint = new Vector2(4f, 100f);
@@ -280,23 +303,23 @@ public sealed class MobileSettingsPanelTests
 
                 using var host = new WorldBoundaryHost(config);
                 await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "fade exploration ready");
+                var outerHud = host.Main.MobileOuterHud!;
                 var panel = host.Main.MobileSettingsPanel!;
-                Vector2 gearCenter = panel.GearButtonRect.GetCenter();
+                Vector2 gearCenter = outerHud.SettingsGearRect.GetCenter();
 
                 host.Tap(Key.Space);
                 await host.WaitFor(() => host.Main.IsSceneTransitionFadeActive, "fadeOut active");
-                AssertThat(panel.IsGearButtonEnabled).IsFalse();
+                AssertThat(outerHud.IsGearButtonEnabled).IsFalse();
 
-                // Tap gear during fade -> MUST NOT open settings panel
-                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, gearCenter, pressed: true);
-                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, gearCenter, pressed: false);
+                // Tap outer gear during fade -> MUST NOT open settings panel
+                SceneRunnerInput.TapScreenTouch(host.Main, gearCenter, index: 0);
                 await host.AwaitUpdates(2);
                 AssertThat(panel.IsPanelOpen).IsFalse();
                 AssertThat(host.Main.IsMobileSettingsOpen).IsFalse();
 
                 // Wait for fade to finish -> gear re-enables and opens normally
                 await host.WaitFor(() => !host.Main.IsSceneTransitionFadeActive, "fadeOut completed", 10000);
-                AssertThat(panel.IsGearButtonEnabled).IsTrue();
+                AssertThat(outerHud.IsGearButtonEnabled).IsTrue();
                 await AssertOpenAndCloseFromGearAsync(host, "post-fade");
             }
             finally
@@ -341,10 +364,9 @@ public sealed class MobileSettingsPanelTests
                 "leader walking East");
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
 
-            // Tap gear with finger 1 while finger 0 is still holding joystick
-            Vector2 gearCenter = panel.GearButtonRect.GetCenter();
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, gearCenter, pressed: true);
-            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, gearCenter, pressed: false);
+            // Tap outer gear with finger 1 while finger 0 is still holding joystick
+            Vector2 gearCenter = host.Main.MobileOuterHud!.SettingsGearRect.GetCenter();
+            SceneRunnerInput.TapScreenTouch(host.Main, gearCenter, index: 1);
             await host.WaitFor(() => panel.IsPanelOpen, "panel opened mid-walk");
 
             // Hard pause active + ReleaseSource(Touch) cleared held touch direction and joystick
@@ -409,25 +431,28 @@ public sealed class MobileSettingsPanelTests
             using var host = new WorldBoundaryHost(config);
             await host.WaitFor(() => host.Main.MobileSettingsPanel is not null && host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile ready");
 
+            var outerHud = host.Main.MobileOuterHud!;
             var panel = host.Main.MobileSettingsPanel!;
             var hud = host.Main.MobileExplorationHud!;
             var window = host.Main.GetWindow();
 
-            // Open panel
-            TapPoint(host.Main, panel.GearButtonRect.GetCenter());
+            // Open panel via outer gear
+            SceneRunnerInput.TapScreenTouch(host.Main, outerHud.SettingsGearRect.GetCenter(), index: 0);
             await host.WaitFor(() => panel.IsPanelOpen, "panel open");
 
-            // 1. 虚拟触控 -> 隐藏 (immediately hides exploration HUD)
+            // 1. 虚拟触控 -> 隐藏 (immediately hides exploration HUD, while outer gear remains visible so settings stays reachable)
             TapPoint(host.Main, panel.TouchHiddenRect.GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.MobileSettings.TouchHudVisibility).IsEqual(TouchHudVisibility.Hidden);
             AssertThat(hud.Visible).IsFalse();
+            AssertThat(outerHud.IsGearButtonVisible).IsTrue();
 
-            // 2. 按键透明度 -> 60%
+            // 2. 按键透明度 -> 60% (live sync to both exploration HUD and outer fullscreen HUD)
             TapPoint(host.Main, panel.OpacityRects[1].GetCenter());
             await host.AwaitUpdates(1);
             AssertThat(host.Main.MobileSettings.TouchHudOpacity).IsEqual(60);
             AssertThat(hud.AppliedOpacity).IsEqualApprox(0.60f, 0.01f);
+            AssertThat(outerHud.AppliedOpacity).IsEqualApprox(0.60f, 0.01f);
 
             // 3. 触觉反馈 -> 关 (stops triggering haptics on subsequent taps)
             TapPoint(host.Main, panel.HapticsOffRect.GetCenter());
@@ -529,7 +554,7 @@ public sealed class MobileSettingsPanelTests
             host.SendRaw(Key.Right, pressed: true);
             await host.WaitFor(() => host.Main.Exploration!.Leader.X > startPos.X, "leader walks East via keyboard");
 
-            TapPoint(host.Main, panel.GearButtonRect.GetCenter());
+            SceneRunnerInput.TapScreenTouch(host.Main, host.Main.MobileOuterHud!.SettingsGearRect.GetCenter(), index: 0);
             await host.WaitFor(() => panel.IsPanelOpen, "settings opened while keyboard held");
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
 
@@ -567,6 +592,159 @@ public sealed class MobileSettingsPanelTests
         }
     }
 
+    [TestCase(Timeout = 25000)]
+    public async Task Ultrawide_19_5_9_and_tablet_4_3_place_outer_gear_in_right_safe_area_keep_modals_uncropped_and_avoid_battle_hud_overlap()
+    {
+        const string battleCommandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithCommandsJson(battleCommandsJson)
+            .WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 2, TriggerMode = 1, TriggerEntry = 1, SpriteId = 10, SpriteFrames = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
+            .Build();
+        string root = $"user://mobile-707-layouts-{fixture.Guid}";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+        try
+        {
+            var config = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: $"{root}/settings.json",
+                platformOverride: RuntimePlatform.Android);
+
+            using var host = new WorldBoundaryHost(config);
+            await host.WaitFor(() => host.Main.MobileOuterHud is not null && host.Main.MobileExplorationHud is { IsHudActive: true }, "mobile ready");
+
+            var outerHud = host.Main.MobileOuterHud!;
+            var settingsPanel = host.Main.MobileSettingsPanel!;
+            var exitDialog = host.Main.MobileExitConfirmDialog!;
+
+            // 1. 19.5:9 ultrawide phone with left camera cutout (2340x1080, safeArea=(110, 0, 2230, 1080))
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1080));
+            await host.AwaitUpdates(1);
+
+            var wideLayout = host.Main.MobileLayout!.Value;
+            Rect2 wideGear = outerHud.SettingsGearRect;
+            AssertThat(wideGear.Size.X).IsGreaterEqual(48f);
+            AssertThat(wideGear.Size.Y).IsGreaterEqual(48f);
+            // Gear sits inside right pillarbox (completely outside GameRect) and inside SafeArea
+            AssertThat(wideGear.Position.X).IsGreaterEqual(wideLayout.GameRect.Right);
+            AssertThat(wideGear.End.X).IsLessEqual(wideLayout.SafeArea.Right);
+            AssertThat(wideGear.Position.Y).IsGreaterEqual(wideLayout.SafeArea.Y);
+            AssertThat(wideGear.End.Y).IsLessEqual(wideLayout.SafeArea.Bottom);
+
+            // Tapping outer gear in right pillarbox opens settings panel
+            SceneRunnerInput.TapScreenTouch(host.Main, wideGear.GetCenter(), index: 0);
+            await host.WaitFor(() => settingsPanel.IsPanelOpen, "settings opened on 19.5:9");
+            AssertThat(settingsPanel.GetParent()).IsSame(host.Main);
+            AssertThat(settingsPanel.ZIndex).IsGreater(host.Main.MobileOuterHudRoot!.ZIndex);
+            AssertThat(settingsPanel.ScreenBackdropRect.Position).IsEqual(Vector2.Zero);
+            AssertThat(settingsPanel.ScreenBackdropRect.Size).IsEqual(new Vector2(2340f, 1080f));
+
+            // Switching to Integer scale mode live updates GameRect & modal viewport rect immediately
+            TapPoint(host.Main, settingsPanel.ScaleIntegerRect.GetCenter());
+            await host.AwaitUpdates(1);
+            var integerWideLayout = host.Main.MobileLayout!.Value;
+            AssertThat(integerWideLayout.ScaleMode).IsEqual(MobileScaleMode.Integer);
+            AssertThat(settingsPanel.ModalViewportRect.Position.X).IsEqualApprox(integerWideLayout.GameRect.X, 0.5f);
+            AssertThat(settingsPanel.ModalViewportRect.Size.X).IsEqualApprox(integerWideLayout.GameRect.Width, 0.5f);
+            AssertThat(settingsPanel.ScreenBackdropRect.Size).IsEqual(new Vector2(2340f, 1080f));
+
+            // Restore Fractional mode, then tap left pillarbox dim backdrop to close settings
+            TapPoint(host.Main, settingsPanel.ScaleFractionalRect.GetCenter());
+            await host.AwaitUpdates(1);
+            SceneRunnerInput.TapScreenTouch(host.Main, new Vector2(50f, 540f), index: 0);
+            await host.WaitFor(() => !settingsPanel.IsPanelOpen, "settings closed via pillarbox backdrop");
+
+            // Exit confirm dialog also sits at root Main above settings panel and covers full 2340x1080 backdrop
+            host.Main.Notification((int)Node.NotificationWMGoBackRequest);
+            await host.WaitFor(() => exitDialog.IsOpen, "exit confirm opened on 19.5:9");
+            AssertThat(exitDialog.GetParent()).IsSame(host.Main);
+            AssertThat(exitDialog.ZIndex).IsGreater(settingsPanel.ZIndex);
+            AssertThat(exitDialog.ScreenBackdropRect.Size).IsEqual(new Vector2(2340f, 1080f));
+            TapPoint(host.Main, exitDialog.NoButtonRect.GetCenter());
+            await host.WaitFor(() => !exitDialog.IsOpen, "exit confirm closed on 19.5:9");
+
+            // 2. 4:3 non-pillarbox tablet (1024x768) -> outer gear docks cleanly inside right safe area top
+            host.Main.SetMobileViewportTestOverride(new Vector2I(1024, 768), new Rect2I(0, 0, 1024, 768));
+            await host.AwaitUpdates(1);
+            var tabletLayout = host.Main.MobileLayout!.Value;
+            Rect2 tabletGear = outerHud.SettingsGearRect;
+            AssertThat(tabletGear.Size.X).IsGreaterEqual(36f);
+            AssertThat(tabletGear.Position.X).IsGreaterEqual(tabletLayout.SafeArea.X);
+            AssertThat(tabletGear.End.X).IsLessEqual(tabletLayout.SafeArea.Right);
+            AssertThat(tabletGear.Position.Y).IsGreaterEqual(tabletLayout.SafeArea.Y);
+
+            SceneRunnerInput.TapScreenTouch(host.Main, tabletGear.GetCenter(), index: 0);
+            await host.WaitFor(() => settingsPanel.IsPanelOpen, "settings opened on 4:3 tablet");
+            TapPoint(host.Main, settingsPanel.CloseButtonRect.GetCenter());
+            await host.WaitFor(() => !settingsPanel.IsPanelOpen, "settings closed on 4:3 tablet");
+
+            // 3. Enter battle on 19.5:9 -> outer gear stays in right pillarbox, zero overlap with battle HUD buttons, and opens settings cleanly
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1080));
+            await host.AwaitUpdates(1);
+            host.Tap(Key.Space);
+            await host.WaitFor(() => host.Main.WorldBattleActive && host.Main.MobileBattleHud is not null, "battle active");
+
+            Rect2 battleGear = outerHud.SettingsGearRect;
+            var battleLayout = host.Main.MobileLayout!.Value;
+            var battleGameRect = new Rect2(battleLayout.GameRect.X, battleLayout.GameRect.Y, battleLayout.GameRect.Width, battleLayout.GameRect.Height);
+            AssertThat(battleGear.Intersects(battleGameRect)).IsFalse();
+            await AssertOpenAndCloseFromGearAsync(host, "19.5:9-battle");
+            AssertThat(host.Main.WorldBattleActive).IsTrue();
+        }
+        finally
+        {
+            CleanupUserDirectory(root);
+        }
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Touch_cancel_releases_all_touch_slots_atomically_with_zero_stuck_input()
+    {
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 480, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 10, SpriteFrames = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 512, Y = 480, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 })
+            .Build();
+        string root = $"user://mobile-707-cancel-{fixture.Guid}";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+        try
+        {
+            var config = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: $"{root}/settings.json",
+                platformOverride: RuntimePlatform.Android);
+
+            using var host = new WorldBoundaryHost(config);
+            await host.WaitFor(() => host.Main.MobileExplorationHud is { IsHudActive: true }, "hud ready");
+
+            var joyHud = host.Main.MobileOuterJoystickHud!;
+            var joyDown = new Vector2(joyHud.Region.DefaultCenter.X, joyHud.Region.DefaultCenter.Y);
+            float dragDist = joyHud.Region.OuterRadius * 0.9f;
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);
+            SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(dragDist, 0f));
+            await host.AwaitUpdates(2);
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
+
+            // System touch cancel on finger 0 -> atomically clears touch slot and outer joystick
+            SceneRunnerInput.SendScreenTouch(host.Main, joyDown + new Vector2(dragDist, 0f), pressed: false, index: 0, canceled: true);
+            await host.AwaitUpdates(2);
+            AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+            AssertThat(joyHud.Joystick.IsActive).IsFalse();
+        }
+        finally
+        {
+            CleanupUserDirectory(root);
+        }
+    }
+
     private static void TapPoint(Main main, Vector2 point)
     {
         SceneRunnerInput.SendCanvasTouch(main, fingerIndex: 0, point, pressed: true);
@@ -575,9 +753,10 @@ public sealed class MobileSettingsPanelTests
 
     private static async Task AssertOpenAndCloseFromGearAsync(WorldBoundaryHost host, string context)
     {
+        var outerHud = host.Main.MobileOuterHud!;
         var panel = host.Main.MobileSettingsPanel!;
-        AssertThat(panel.IsGearButtonEnabled).IsTrue();
-        TapPoint(host.Main, panel.GearButtonRect.GetCenter());
+        AssertThat(outerHud.IsGearButtonEnabled).IsTrue();
+        SceneRunnerInput.TapScreenTouch(host.Main, outerHud.SettingsGearRect.GetCenter(), index: 0);
         await host.WaitFor(() => panel.IsPanelOpen, $"open settings panel during {context}");
         AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
 

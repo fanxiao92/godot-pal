@@ -277,6 +277,17 @@ public partial class Main
                 mobileExplorationHud = explorationHud;
                 AddGameCanvasChild(explorationHud);
 
+                var outerHud = new PalMobileOuterHud();
+                outerHud.ApplySettings(desktopSettings.Mobile);
+                if (mobileLayout is { } initialLayout)
+                    outerHud.ApplyLayout(initialLayout);
+                outerHud.SettingsGearPressed += OpenMobileSettingsPanel;
+                mobileOuterHud = outerHud;
+                if (mobileOuterHudRoot is not null && GodotObject.IsInstanceValid(mobileOuterHudRoot))
+                    mobileOuterHudRoot.AddChild(outerHud);
+                else
+                    AddChild(outerHud);
+
                 var outerJoystickHud = new PalMobileOuterJoystickHud(logicalInput);
                 outerJoystickHud.ApplySettings(desktopSettings.Mobile);
                 if (mobileLayout is { } activeMobileLayout)
@@ -286,18 +297,23 @@ public partial class Main
 
                 var settingsPanel = new PalMobileSettingsPanel(uiLut, dynamicFont);
                 settingsPanel.ApplySettings(desktopSettings);
-                settingsPanel.OpenRequested += OpenMobileSettingsPanel;
+                if (mobileLayout is { } settingsLayout)
+                    settingsPanel.ApplyViewportLayout(settingsLayout);
                 settingsPanel.CloseRequested += CloseMobileSettingsPanel;
                 settingsPanel.SettingsChanged += OnMobileSettingsPanelChanged;
                 mobileSettingsPanel = settingsPanel;
-                AddGameCanvasChild(settingsPanel);
+                // Mount modals directly on root Main above MobileOuterHudRoot (Z=100) so backdrops cover
+                // the full physical screen and are never cropped by MobileGameSubViewport (#707).
+                AddChild(settingsPanel);
 
                 var exitConfirm = new PalMobileExitConfirmDialog(uiLut, dynamicFont);
                 exitConfirm.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+                if (mobileLayout is { } exitLayout)
+                    exitConfirm.ApplyViewportLayout(exitLayout);
                 exitConfirm.YesRequested += ConfirmMobileExit;
                 exitConfirm.NoRequested += CloseMobileExitConfirmDialog;
                 mobileExitConfirmDialog = exitConfirm;
-                AddGameCanvasChild(exitConfirm);
+                AddChild(exitConfirm);
             }
             string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
                 ? selected.AudioManifest
@@ -326,6 +342,7 @@ public partial class Main
             FreeWorldMenuView();
             FreeWorldConfirmDialogView();
             FreeMobileExplorationHud();
+            FreeMobileOuterHud();
             FreeMobileSettingsPanel();
             FreeMobileExitConfirmDialog();
             ReleaseMobileViewportLayer();
@@ -2175,6 +2192,7 @@ public partial class Main
         FreeWorldMenuView();
         FreeWorldConfirmDialogView();
         FreeMobileExplorationHud();
+        FreeMobileOuterHud();
         FreeMobileSettingsPanel();
         FreeMobileExitConfirmDialog();
         ClearWorldMenuScript();
@@ -2289,6 +2307,7 @@ public partial class Main
         mobileSettingsPanel.ApplySettings(desktopSettings);
         mobileSettingsPanel.SetPanelOpen(true);
 
+        mobileOuterHud?.ReleaseAllOwnedTouchSlots();
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
         mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
         pendingMobileBattleHudActions.Clear();
@@ -2384,11 +2403,11 @@ public partial class Main
 
     private void SyncMobileSettingsPanel()
     {
+        mobileOuterHud?.SetGearButtonEnabled(!IsSceneTransitionFadeActive);
         if (mobileSettingsPanel is null)
             return;
 
         mobileSettingsPanel.BindFont(dynamicFont);
-        mobileSettingsPanel.SetGearButtonEnabled(!IsSceneTransitionFadeActive);
     }
 
     private void HandleAndroidGoBackRequest()
@@ -2418,6 +2437,7 @@ public partial class Main
         mobileExitConfirmDialog.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
         mobileExitConfirmDialog.SetOpen(true);
 
+        mobileOuterHud?.ReleaseAllOwnedTouchSlots();
         mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
         mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
         pendingMobileBattleHudActions.Clear();
@@ -2461,6 +2481,7 @@ public partial class Main
         isLifecycleSuspended = shouldSuspend;
         if (shouldSuspend)
         {
+            mobileOuterHud?.ReleaseAllOwnedTouchSlots();
             mobileExplorationHud?.ReleaseAllOwnedTouchSlots();
             mobileOuterJoystickHud?.ReleaseAllOwnedTouchSlots();
             pendingMobileBattleHudActions.Clear();
@@ -2520,13 +2541,27 @@ public partial class Main
             return;
         var panel = mobileSettingsPanel;
         mobileSettingsPanel = null;
-        panel.OpenRequested -= OpenMobileSettingsPanel;
         panel.CloseRequested -= CloseMobileSettingsPanel;
         panel.SettingsChanged -= OnMobileSettingsPanelChanged;
         if (GodotObject.IsInstanceValid(panel))
         {
             panel.GetParent()?.RemoveChild(panel);
             panel.Free();
+        }
+    }
+
+    private void FreeMobileOuterHud()
+    {
+        if (mobileOuterHud is null)
+            return;
+        var outer = mobileOuterHud;
+        mobileOuterHud = null;
+        outer.SettingsGearPressed -= OpenMobileSettingsPanel;
+        if (GodotObject.IsInstanceValid(outer))
+        {
+            outer.ReleaseAllOwnedTouchSlots();
+            outer.GetParent()?.RemoveChild(outer);
+            outer.Free();
         }
     }
 

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Godot;
+using Pal.Core.Input;
 using Pal.Game.Mobile;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
@@ -41,11 +42,15 @@ public sealed partial class PalMobileExitConfirmDialog : Node2D
     private readonly TextureRect textRect;
 
     private PalDialogueFont? font;
+    private Rect2 screenBackdropRect = new(0f, 0f, PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
+    private Rect2 modalViewportRect = new(0f, 0f, PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
     private bool isOpen;
     private bool hapticsEnabled = true;
     private bool textDirty = true;
     private bool disposed;
 
+    public Rect2 ScreenBackdropRect => screenBackdropRect;
+    public Rect2 ModalViewportRect => modalViewportRect;
     public Rect2 DialogRect => DefaultDialogRect;
     public Rect2 YesButtonRect => DefaultYesButtonRect;
     public Rect2 NoButtonRect => DefaultNoButtonRect;
@@ -75,13 +80,23 @@ public sealed partial class PalMobileExitConfirmDialog : Node2D
             Name = "MobileExitConfirmText",
             Position = Vector2.Zero,
             Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
-            StretchMode = TextureRect.StretchModeEnum.Keep,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
             TextureFilter = TextureFilterEnum.Nearest,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             Texture = textBuffer.Texture,
             Material = sharedLutContext.SharedTextMaterial,
         };
         AddChild(textRect);
+    }
+
+    public void ApplyViewportLayout(MobileViewportLayoutResult layout)
+    {
+        screenBackdropRect = new Rect2(0f, 0f, layout.ScreenWidth, layout.ScreenHeight);
+        modalViewportRect = new Rect2(layout.GameRect.X, layout.GameRect.Y, layout.GameRect.Width, layout.GameRect.Height);
+        textRect.Position = modalViewportRect.Position;
+        textRect.Size = modalViewportRect.Size;
+        QueueRedraw();
     }
 
     public void BindFont(PalDialogueFont? dialogueFont)
@@ -193,9 +208,12 @@ public sealed partial class PalMobileExitConfirmDialog : Node2D
         if (!Visible || !isOpen)
             return;
 
-        // 1. Full-screen dim backdrop
-        DrawRect(new Rect2(0f, 0f, PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
-            BackdropColor, filled: true);
+        // 1. Full-screen dim backdrop (uncropped across pillarbox/letterbox)
+        DrawRect(screenBackdropRect, BackdropColor, filled: true);
+
+        float scaleX = modalViewportRect.Size.X / PalOffscreenCompositor.LogicalWidth;
+        float scaleY = modalViewportRect.Size.Y / PalOffscreenCompositor.LogicalHeight;
+        DrawSetTransform(modalViewportRect.Position, 0f, new Vector2(scaleX, scaleY));
 
         // 2. Centered modal box + header divider
         DrawRect(DefaultDialogRect, DialogFillColor, filled: true);
@@ -209,6 +227,8 @@ public sealed partial class PalMobileExitConfirmDialog : Node2D
 
         DrawRect(DefaultNoButtonRect, NoFillColor, filled: true);
         DrawRect(DefaultNoButtonRect, NoBorderColor, filled: false, width: 1f);
+
+        DrawSetTransform(Vector2.Zero);
     }
 
     protected override void Dispose(bool disposing)
