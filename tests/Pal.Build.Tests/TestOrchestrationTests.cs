@@ -189,7 +189,19 @@ public sealed class TestOrchestrationTests
         Assert.Equal(command == "dotnet" ? 5 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
         Assert.Equal(command == "check-arch", calls.Any(c => c.Contains("GodotPal.sln")));
         Assert.Equal(command is "game" or "prepare", calls.Any(c => c.Contains("Lint.targets")));
+        if (command is "game" or "prepare")
+        {
+            var lint = run.GetProperty("executed").EnumerateArray().Single(x => x.GetProperty("id").GetString() == "resource-lint");
+            Assert.Equal(0, lint.GetProperty("exitCode").GetInt32());
+        }
         Assert.Equal(command is "check-arch" or "dotnet", calls.Any(c => c.Contains("export-capability-ledger")));
+        if (command is "check-arch" or "dotnet")
+        {
+            var ledger = run.GetProperty("executed").EnumerateArray().Single(x => x.GetProperty("id").GetString() == "check-ledger");
+            var exports = ledger.GetProperty("processes").EnumerateArray().ToArray();
+            Assert.Equal(["export-capability-ledger", "export-asset-consumption-ledger"], exports.Select(x => x.GetProperty("phase").GetString()));
+            Assert.All(exports, x => Assert.Equal(0, x.GetProperty("exitCode").GetInt32()));
+        }
         if (command == "game")
             Assert.Contains("--blame-hang-timeout 2m", Assert.Single(calls, c => c.StartsWith("dotnet test")));
         if (command == "check-arch")
@@ -202,6 +214,57 @@ public sealed class TestOrchestrationTests
             Assert.Equal(suites, Directory.GetFiles(Path.Combine(output, "junit"), "*.xml").Length);
             Assert.Contains(sha, File.ReadAllText(Path.Combine(output, "summary.md")));
         }
+    }
+
+    [Fact]
+    public void ColdGameImport_LintsOncePerCommandIncludingStandaloneImport()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        foreach (var project in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
+            FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, project, "project.godot"), "config_version=5\n");
+        WriteFakeSmartDotnet(fixture);
+        var godot = WriteFakeGodot(fixture);
+        var trx = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(trx, PassingTrxXml);
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trx,
+            ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+            ["GITHUB_STEP_SUMMARY"] = null,
+        });
+        foreach (var (group, command) in new[] { ("ci", "game"), ("godot", "import") })
+        {
+            var before = fixture.ReadCalls().Count;
+            var result = PalCliProcessRunner.RunCli([group, command, "--godot-path", godot, "--out", fixture.CreateArtifactDir(command)], fixture.RepoDir, env);
+            Assert.True(result.ExitCode == 0, result.StdErr);
+            var calls = fixture.ReadCalls().Skip(before).ToArray();
+            Assert.Equal(2, calls.Count(c => c.Contains("--import")));
+            Assert.Single(calls, c => c.Contains("Lint.targets"));
+        }
+    }
+
+    [Fact]
+    public void CiPreflight_LocalSummaryFailureCannotAppendPassToActions()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        var output = fixture.CreateArtifactDir();
+        Directory.CreateDirectory(Path.Combine(output, "summary.md"));
+        var actions = Path.Combine(fixture.RootDir, "actions.md");
+        File.WriteAllText(actions, "earlier step\n");
+        var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", output], fixture.RepoDir,
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = actions }));
+        Assert.Equal(1, result.ExitCode);
+        var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
+        Assert.Equal("error", summary["status"]!.GetValue<string>());
+        Assert.Equal(1, summary["exitCode"]!.GetValue<int>());
+        var published = File.ReadAllText(actions);
+        Assert.StartsWith("earlier step", published);
+        Assert.DoesNotContain("PASS", published);
+        Assert.Contains("FAIL", published);
+        Assert.Contains(summary["errorMsg"]!.GetValue<string>(), published);
+        Assert.DoesNotContain(fixture.RootDir, published + result.StdErr);
     }
 
     [Fact]
@@ -229,6 +292,75 @@ public sealed class TestOrchestrationTests
         Assert.Contains("summary", summary.GetProperty("errorMsg").GetString());
         Assert.Contains($"PAL_SUMMARY_JSON={path}", result.StdOut);
         Assert.DoesNotContain(fixture.RootDir, result.StdErr + summary.GetProperty("errorMsg").GetString());
+        var local = File.ReadAllText(Path.Combine(output, "summary.md"));
+        Assert.DoesNotContain("PASS", local);
+        Assert.Contains("FAIL", local);
+        Assert.Contains(summary.GetProperty("errorMsg").GetString()!, local);
+    }
+
+    [Fact]
+    public void ColdGameImport_ReportsFailedImportWithoutStartingTests()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "src/Pal.Game/project.godot"), "config_version=5\n");
+        WriteFakeSmartDotnet(fixture);
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["ci", "game", "--godot-path", WriteFakeGodot(fixture, 23), "--out", output],
+            fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+            }));
+        Assert.Equal(1, result.ExitCode);
+        Assert.Single(fixture.ReadCalls(), c => c.Contains("--import"));
+        Assert.DoesNotContain(fixture.ReadCalls(), c => c.StartsWith("dotnet test"));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var step = doc.RootElement.GetProperty("verification").GetProperty("executed").EnumerateArray().Last();
+        Assert.Equal("godot-import:src/Pal.Game", step.GetProperty("failedPhase").GetString());
+        Assert.Equal(23, step.GetProperty("exitCode").GetInt32());
+        Assert.Contains("exit 23", File.ReadAllText(Path.Combine(output, "summary.md")));
+    }
+
+    [Fact]
+    public void CiPreflight_PrivatePathReportsOnlyHygieneCodeAcrossChannels()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        const string sentinel = "private-home-sentinel";
+        File.AppendAllText(Path.Combine(fixture.RepoDir, "docs/README.md"), $"[note](/home/{sentinel}/note.md)\n");
+        var output = fixture.CreateArtifactDir();
+        var actions = Path.Combine(fixture.RootDir, "actions.md");
+        var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", output], fixture.RepoDir,
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = actions }));
+        Assert.Equal(1, result.ExitCode);
+        foreach (var channel in new[] { result.StdErr, File.ReadAllText(Path.Combine(output, "run-summary.json")),
+            File.ReadAllText(Path.Combine(output, "summary.md")), File.ReadAllText(actions) })
+        {
+            Assert.DoesNotContain(sentinel, channel);
+            Assert.Contains("[hygiene:private-path]", channel);
+        }
+    }
+
+    [Fact]
+    public void CiPreflight_MsbuildFailureKeepsChildExitAndStopsAtMap()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        File.AppendAllText(Path.Combine(fixture.RepoDir, "GodotPal.sln"),
+            "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"Pal.Core\", \"src/Pal.Core/Pal.Core.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject\n");
+        fixture.WriteFakeDotnet(23);
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("msbuild", Assert.Single(fixture.ReadCalls()));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var summary = doc.RootElement;
+        Assert.Equal(1, summary.GetProperty("exitCode").GetInt32());
+        var step = summary.GetProperty("verification").GetProperty("executed").EnumerateArray().Last();
+        Assert.Equal("check-map", step.GetProperty("id").GetString());
+        Assert.Equal("msbuild", step.GetProperty("failedPhase").GetString());
+        Assert.Equal(23, step.GetProperty("exitCode").GetInt32());
+        Assert.Contains("exit 23", File.ReadAllText(Path.Combine(output, "summary.md")));
     }
 
     [Fact]
@@ -293,6 +425,7 @@ public sealed class TestOrchestrationTests
     [InlineData("case")]
     [InlineData("count")]
     [InlineData("unverified")]
+    [InlineData("build-exit")]
     public void VerificationReport_CannotPublishPassWhenBoundTrxIsMissingOrContradicted(string problem)
     {
         using var fixture = new FakeRepoFixture();
@@ -312,6 +445,7 @@ public sealed class TestOrchestrationTests
         {
             case "missing": File.Delete(Path.Combine(output, "trx/Pal.Analyzers.Tests.trx")); break;
             case "exit": analyzer["exitCode"] = 9; break;
+            case "build-exit": run["executed"]!.AsArray().Single(s => s!["id"]!.GetValue<string>() == "solution-build")!["exitCode"] = null; break;
             case "case": analyzer["cases"]![0]!["outcome"] = "Failed"; break;
             case "count": summary["counts"]!["failed"] = 1; break;
             case "unverified": run["unverified"]!.AsArray().Add("analyzers-unit"); break;
@@ -377,6 +511,37 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
+    public void VerificationReport_NoTestsCannotBecomePassButStandalonePreflightCanPass()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--base", "HEAD", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        Assert.Equal(0, result.ExitCode);
+        var path = Path.Combine(output, "run-summary.json");
+        var summary = JsonNode.Parse(File.ReadAllText(path))!;
+        Assert.Equal("no-tests", summary["status"]!.GetValue<string>());
+        Assert.Contains("NO-TESTS", PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir).StdOut);
+        summary["status"] = "passed";
+        File.WriteAllText(path, summary.ToJsonString());
+        var report = PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir);
+        Assert.Equal(1, report.ExitCode);
+        Assert.DoesNotContain("PASS", report.StdOut);
+
+        var preflight = fixture.CreateArtifactDir("preflight");
+        Assert.Equal(0, PalCliProcessRunner.RunCli(["ci", "preflight", "--out", preflight], fixture.RepoDir, fixture.CreateIsolatedEnv()).ExitCode);
+        using var preflightDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(preflight, "run-summary.json")));
+        var checks = preflightDoc.RootElement.GetProperty("verification").GetProperty("executed").EnumerateArray().ToArray();
+        Assert.Equal(JsonValueKind.Null, checks.Single(c => c.GetProperty("id").GetString() == "unit-boundary").GetProperty("exitCode").ValueKind);
+        var hygiene = checks.Single(c => c.GetProperty("id").GetString() == "repo-hygiene");
+        Assert.Contains(hygiene.GetProperty("processes").EnumerateArray(), p =>
+            p.GetProperty("phase").GetString() == "git-grep-checkout" && p.GetProperty("exitCode").GetInt32() == 1);
+        var valid = PalCliProcessRunner.RunCli(["report", "--from", preflight], fixture.RepoDir);
+        Assert.Equal(0, valid.ExitCode);
+        Assert.Contains("PASS", valid.StdOut);
+    }
+
+    [Fact]
     public void Verification_RejectsCommitChangeDuringExecution()
     {
         using var fixture = new FakeRepoFixture();
@@ -428,6 +593,44 @@ public sealed class TestOrchestrationTests
         var run = doc.RootElement.GetProperty("verification");
         Assert.Equal("L2", run.GetProperty("plan").GetProperty("level").GetString());
         Assert.Contains("game:Map|Smoke", run.GetProperty("unverified").ToString());
+    }
+
+    [Theory]
+    [InlineData("passedButRunAborted=\"1\"", 1)]
+    [InlineData("passedButRunAborted=\"invalid\"", 1)]
+    [InlineData("passedButRunAborted=\"0\"", 0)]
+    public void VerificationCounters_CheckPlatformSkipAndStopBeforeSolutionBuild(string counter, int expected)
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        WriteFakeSmartDotnet(fixture);
+        var source = Path.Combine(fixture.RootDir, "skip.trx");
+        var xml = PassingTrxXml.Replace("</Results>", "<UnitTestResult testName=\"PlatformCase\" outcome=\"NotExecuted\" /></Results>")
+            .Replace("total=\"1\"", $"total=\"2\" notExecuted=\"0\" {counter}")
+            .Replace("</ResultSummary>", "<RunInfos><RunInfo outcome=\"Warning\" /></RunInfos></ResultSummary>");
+        FakeRepoFixture.WriteFile(source, xml);
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "check-arch", "--out", output], fixture.RepoDir,
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
+        Assert.Equal(expected, result.ExitCode);
+        Assert.Equal(expected == 0, fixture.ReadCalls().Any(c => c.Contains("GodotPal.sln")));
+        var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
+        Assert.Equal(1, summary["counts"]!["skipped"]!.GetValue<int>());
+        var step = summary["verification"]!["executed"]!.AsArray().Single(x => x!["id"]!.GetValue<string>() == "analyzers-unit")!;
+        Assert.Equal(0, step["exitCode"]!.GetValue<int>());
+        Assert.Equal(expected == 0 ? "passed" : "failed", step["status"]!.GetValue<string>());
+        if (expected != 0) return;
+
+        var replay = PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir);
+        Assert.Equal(0, replay.ExitCode);
+        Assert.Contains("PASS", replay.StdOut);
+        var trx = Path.Combine(output, step["trx"]!.GetValue<string>());
+        File.WriteAllText(trx, xml.Replace(counter, "passedButRunAborted=\"1\""));
+        step["trxSha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(trx)));
+        File.WriteAllText(Path.Combine(output, "run-summary.json"), summary.ToJsonString());
+        var contradicted = PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir);
+        Assert.Equal(1, contradicted.ExitCode);
+        Assert.DoesNotContain("PASS", contradicted.StdOut);
     }
 
     [Theory]
@@ -521,6 +724,73 @@ public sealed class TestOrchestrationTests
         Assert.Contains("--collect:XPlat Code Coverage", calls[0], StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("unit", "core")]
+    [InlineData("integration", "extract")]
+    public void DirectFilter_ReportsOnlyTheSelectedProjectAndNeverPublishesTheExpression(string command, string project)
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var source = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(source, PassingTrxXml);
+        var output = fixture.CreateArtifactDir();
+        const string filter = "FullyQualifiedName~PrivateFilterSentinel";
+        var result = PalCliProcessRunner.RunCli(["test", command, "--project", project, "--filter", filter, "--out", output],
+            fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(filter, Assert.Single(fixture.ReadCalls()));
+        var json = File.ReadAllText(Path.Combine(output, "run-summary.json"));
+        var report = PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir);
+        Assert.Equal(0, report.ExitCode);
+        Assert.DoesNotContain("PASS", report.StdOut);
+        Assert.Contains("FILTERED", report.StdOut);
+        Assert.Contains(project, report.StdOut);
+        Assert.DoesNotContain("PrivateFilterSentinel", json + report.StdOut + report.StdErr);
+        var summary = JsonNode.Parse(json)!;
+        Assert.Equal("passed", summary["status"]!.GetValue<string>());
+        var scope = summary["testScope"]!;
+        Assert.Equal(project, scope["project"]!.GetValue<string>());
+        Assert.True(scope["filtered"]!.GetValue<bool>());
+        Assert.Equal(64, scope["filterSha256"]!.GetValue<string>().Length);
+    }
+
+    [Fact]
+    public void DirectFilter_NeverPublishesPrivateParametersFromFailedTrx()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var source = Path.Combine(fixture.RootDir, "fail.trx");
+        FakeRepoFixture.WriteFile(source, FailingTrxXml.Replace("Boom assertion failed", "PrivateFilterSentinel"));
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "unit", "--project", "core", "--filter", "DisplayName~PrivateFilterSentinel", "--out", output],
+            fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
+        Assert.Equal(1, result.ExitCode);
+        var report = PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir);
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("FAIL", report.StdOut);
+        Assert.DoesNotContain("PrivateFilterSentinel", report.StdOut);
+    }
+
+    [Fact]
+    public void DirectFilter_ZeroCasesCannotProveAReproduction()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var source = Path.Combine(fixture.RootDir, "empty.trx");
+        FakeRepoFixture.WriteFile(source, """
+            <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+              <Results />
+              <ResultSummary outcome="Completed"><Counters total="0" executed="0" passed="0" failed="0" /></ResultSummary>
+            </TestRun>
+            """);
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["test", "unit", "--project", "core", "--filter", "NoCase", "--out", output],
+            fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("TRX", result.StdErr);
+        Assert.Single(fixture.ReadCalls());
+    }
+
     [Fact]
     public void TestUnit_MissingTrxOnExitZero_FailsClosedWithNoRetry()
     {
@@ -600,6 +870,11 @@ public sealed class TestOrchestrationTests
         Assert.Contains("TestCategory!=RealAssets", testCall, StringComparison.Ordinal);
         Assert.Contains("TestCategory!=E2E", testCall, StringComparison.Ordinal);
         Assert.Contains("ENV:PAL_ASSETS_PACK_DIR=", calls);
+        var report = PalCliProcessRunner.RunCli(["report", "--from", outDir], fixture.RepoDir);
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("FILTERED", report.StdOut);
+        Assert.Contains("Smoke", report.StdOut);
+        Assert.DoesNotContain("PASS", report.StdOut);
 
         // Engine lock contention fails closed
         using var holder = CrossProcessLockHolder.Start(lockPath, "other-game-run");
@@ -883,12 +1158,12 @@ public sealed class TestOrchestrationTests
         Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string WriteFakeGodot(FakeRepoFixture fixture)
+    private static string WriteFakeGodot(FakeRepoFixture fixture, int exitCode = 0)
     {
         fixture.WriteFakeExecutable(
             "godot-mono",
-            $"@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo {PinnedGodotVersion}\r\n  exit /b 0\r\n)\r\n>> \"%PAL_TEST_CALLS_LOG%\" echo godot %*\r\nexit /b 0\r\n",
-            $"#!/usr/bin/env sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"{PinnedGodotVersion}\"\n  exit 0\nfi\nprintf 'godot %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"\nexit 0\n");
+            $"@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo {PinnedGodotVersion}\r\n  exit /b 0\r\n)\r\n>> \"%PAL_TEST_CALLS_LOG%\" echo godot %*\r\nexit /b {exitCode}\r\n",
+            $"#!/usr/bin/env sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"{PinnedGodotVersion}\"\n  exit 0\nfi\nprintf 'godot %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"\nexit {exitCode}\n");
         return Path.Combine(fixture.BinDir, OperatingSystem.IsWindows() ? "godot-mono.cmd" : "godot-mono");
     }
 

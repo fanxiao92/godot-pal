@@ -7,12 +7,18 @@ using Pal.Build.Core;
 
 namespace Pal.Build.Testing;
 
+internal sealed record VerificationProcess(string Phase, int ExitCode);
+
 internal sealed class VerificationStep(string id)
 {
     public string Id { get; } = id;
     public string Status { get; set; } = "failed";
     public double DurationSec { get; set; }
     public int? ExitCode { get; set; }
+    public List<VerificationProcess> Processes { get; } = [];
+
+    public void RecordProcess(string phase, int exitCode) => Processes.Add(new(phase, exitCode));
+
     public string? Trx { get; set; }
     public string? TrxSha256 { get; set; }
 
@@ -74,6 +80,10 @@ internal static class VerificationExecutor
                 {
                     step.FailedPhase = $"[boundary:{boundary.Code}]";
                 }
+                else if (ex is PrivatePathException)
+                {
+                    step.FailedPhase = "[hygiene:private-path]";
+                }
                 step.Error = ex.GetType().Name;
                 ctx.FailureStatusOverride = "failed";
                 throw;
@@ -110,12 +120,12 @@ internal static class VerificationExecutor
             case "repo-hygiene":
                 logger?.LogInformation("CI guard: verifying repo hygiene (--all-docs)");
                 if (arch) output.WriteLine("==> [check-arch 2/5] Repo hygiene (--all-docs)");
-                await RepoHygieneChecker.VerifyAsync(root, allDocs: true, output: output, cancellationToken: token).ConfigureAwait(false);
+                await RepoHygieneChecker.VerifyAsync(root, allDocs: true, output: output, cancellationToken: token, processExited: step.RecordProcess).ConfigureAwait(false);
                 break;
             case "check-map":
                 logger?.LogInformation("CI guard: verifying affected map self-check");
                 if (arch) output.WriteLine("==> [check-arch 3/5] Affected map self-check");
-                var map = await AffectedSelector.CheckMapIntegrityAsync(root, cancellationToken: token).ConfigureAwait(false);
+                var map = await AffectedSelector.CheckMapIntegrityAsync(root, cancellationToken: token, processExited: step.RecordProcess).ConfigureAwait(false);
                 if (!map.Passed) throw new InvalidOperationException("Affected map self-check failed: " + string.Join("; ", map.Errors));
                 output.WriteLine($"PASS map self-check: {map.CheckedProjects} solution projects verified.");
                 break;
@@ -123,7 +133,8 @@ internal static class VerificationExecutor
                 logger?.LogInformation("CI guard: verifying capability ledger zero-drift");
                 if (arch) output.WriteLine("==> [check-arch 4/5] Capability ledger zero-drift");
                 await CapabilityLedgerChecker.VerifyOrUpdateAsync(root, update: false, output: output, cancellationToken: token,
-                    logger: ctx.Io.LoggerFactory.CreateLogger(typeof(CapabilityLedgerChecker).FullName!), pathRedactor: ctx.Io.PathRedactor).ConfigureAwait(false);
+                    logger: ctx.Io.LoggerFactory.CreateLogger(typeof(CapabilityLedgerChecker).FullName!), pathRedactor: ctx.Io.PathRedactor,
+                    exporter: new DotnetPalExtractLedgerExporter { ProcessExited = step.RecordProcess }).ConfigureAwait(false);
                 break;
             case "solution-build":
                 var exit = await ProcessRunner.RunStreamingAsync("dotnet",

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using Pal.Build.Arch;
 using Pal.Build.Core;
@@ -11,6 +13,17 @@ internal sealed record VerificationOptions(
     [property: JsonIgnore] string? GodotPath)
 {
     public bool Filtered => !string.IsNullOrWhiteSpace(Filter);
+    public string? FilterSha256 => FilterDigest(Filter);
+
+    internal static string? FilterDigest(string? filter) => string.IsNullOrWhiteSpace(filter)
+        ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(filter)));
+}
+
+internal sealed record DirectTestScope(string Project, string? FilterSha256)
+{
+    public string[] Categories { get; init; } = [];
+    public bool IncludeRealAssets { get; init; }
+    public bool Filtered => FilterSha256 != null || Categories.Length > 0;
 }
 
 internal sealed record VerificationPlan(

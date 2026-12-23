@@ -576,7 +576,8 @@ public static class AffectedSelector
     public static async Task<AffectedMapCheckResult> CheckMapIntegrityAsync(
         string repositoryRoot,
         string mapPath = DefaultMapPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string, int>? processExited = null)
     {
         var errors = new List<string>();
         var fullMapPath = ResolvePathUnderRoot(repositoryRoot, mapPath);
@@ -604,12 +605,11 @@ public static class AffectedSelector
                 repositoryRoot,
                 cancellationToken).ConfigureAwait(false);
 
-            var combinedRaw = msbuildRes.StdOut + (string.IsNullOrEmpty(msbuildRes.StdErr) ? string.Empty : "\n" + msbuildRes.StdErr);
+            processExited?.Invoke("msbuild", msbuildRes.ExitCode);
             if (msbuildRes.ExitCode != 0)
-            {
-                errors.Add($"MSBuild evaluation failed for {proj}: {combinedRaw.Trim()}");
-                continue;
-            }
+                throw new CheckProcessException("msbuild", msbuildRes.ExitCode, $"MSBuild evaluation failed for {proj} (exit {msbuildRes.ExitCode}).");
+
+            var combinedRaw = msbuildRes.StdOut + (string.IsNullOrEmpty(msbuildRes.StdErr) ? string.Empty : "\n" + msbuildRes.StdErr);
 
             var jsonStart = msbuildRes.StdOut.IndexOf('{');
             if (jsonStart < 0)

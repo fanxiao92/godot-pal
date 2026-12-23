@@ -59,6 +59,10 @@ public sealed class RunSummary
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? ExitCode { get; set; }
 
+    [JsonPropertyName("testScope")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? TestScope { get; set; }
+
     [JsonPropertyName("verification")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? Verification { get; set; }

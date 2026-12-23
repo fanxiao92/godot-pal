@@ -56,7 +56,8 @@ public static class TestOrchestrator
         var started = Stopwatch.GetTimestamp();
         try
         {
-            await LintCommandModule.RunResourceLintAsync(context.RepoRoot, configuration, cancellationToken).ConfigureAwait(false);
+            var exit = await LintCommandModule.RunResourceLintAsync(context.RepoRoot, configuration, cancellationToken, context.Io).ConfigureAwait(false);
+            if (context.Verification?.Executed.LastOrDefault() is { Id: "resource-lint" } step) step.ExitCode = exit;
             context.ResourceLintConfiguration = configuration;
         }
         finally
@@ -80,8 +81,7 @@ public static class TestOrchestrator
             return;
         }
 
-        await EnsureLintOnceAsync(context, "Debug", cancellationToken).ConfigureAwait(false);
-        await GodotCommandModule.RunGodotImportWarmupAsync(context.RepoRoot, godotPath, cancellationToken).ConfigureAwait(false);
+        await GodotCommandModule.RunGodotImportWarmupAsync(context, godotPath, cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task RunDotnetTestStepAsync(
@@ -242,7 +242,8 @@ public static class TestOrchestrator
                 evidence.Trx = context.TrxFiles[^1];
                 evidence.TrxSha256 = VerificationStep.Digest(trxPath);
             }
-            trxCounts = TestReportEngine.ReadTrxSummary(trxPath, evidence, options.EmitJunit ? context.Verification?.Timings : null);
+            trxCounts = TestReportEngine.ReadTrxSummary(trxPath, evidence, options.EmitJunit ? context.Verification?.Timings : null,
+                requireCases: context.TestScope != null);
             context.Counts.Total += trxCounts.Total;
             context.Counts.Passed += trxCounts.Passed;
             context.Counts.Failed += trxCounts.Failed;
@@ -406,6 +407,8 @@ public static class TestOrchestrator
                     $"Unknown unit project '{projectScope}'. Allowed: core, analyzers, extract, solver, build.");
         }
 
+        if (context.Verification == null)
+            context.TestScope = new(scope.Length == 0 ? "all" : scope, VerificationOptions.FilterDigest(filter));
         foreach (var item in selected)
         {
             await RunDotnetTestStepAsync(
@@ -442,6 +445,8 @@ public static class TestOrchestrator
                 $"Unknown integration project '{projectScope}'. Allowed: extract, solver, prepare, build."),
         };
 
+        if (context.Verification == null)
+            context.TestScope = new(scope.Length == 0 ? "all" : scope, VerificationOptions.FilterDigest(filter));
         if (selected.Contains("solver", StringComparer.Ordinal))
         {
             await RunDotnetTestStepAsync(
@@ -515,6 +520,14 @@ public static class TestOrchestrator
         var parts = new List<string>();
         var explicitRealAssets = includeRealAssets || categories.Any(c => string.Equals(c, "RealAssets", StringComparison.OrdinalIgnoreCase));
         var explicitE2E = categories.Any(c => string.Equals(c, "E2E", StringComparison.OrdinalIgnoreCase));
+        if (context.Verification == null)
+        {
+            context.TestScope = new("game", VerificationOptions.FilterDigest(filter))
+            {
+                Categories = categories.Select(c => c.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-') ? c : "<redacted>").ToArray(),
+                IncludeRealAssets = explicitRealAssets,
+            };
+        }
 
         if (categories.Count > 0)
         {

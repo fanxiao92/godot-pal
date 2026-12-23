@@ -104,7 +104,7 @@ public static class TestReportEngine
 
     public static TrxSummary ReadTrxSummary(string trxPath) => ReadTrxSummary(trxPath, null);
 
-    internal static TrxSummary ReadTrxSummary(string trxPath, VerificationStep? evidence, TrxTimingReport? timings = null)
+    internal static TrxSummary ReadTrxSummary(string trxPath, VerificationStep? evidence, TrxTimingReport? timings = null, bool requireCases = false)
     {
         var (doc, ns) = OpenTrxDocument(trxPath);
         timings?.Add(doc, ns);
@@ -115,20 +115,34 @@ public static class TestReportEngine
         }
 
         var summary = doc.SelectSingleNode("//t:ResultSummary", ns) as XmlElement;
-        var total = ParseIntAttr(counters, "total");
-        var passed = ParseIntAttr(counters, "passed");
-        var failed = ParseIntAttr(counters, "failed")
-            + ParseIntAttr(counters, "error")
-            + ParseIntAttr(counters, "timeout")
-            + ParseIntAttr(counters, "aborted");
-        var executed = ParseIntAttr(counters, "executed");
+        var invalid = false;
+        int Count(string name, bool optional = false)
+        {
+            if (optional && !counters.HasAttribute(name)) return 0;
+            if (int.TryParse(counters.GetAttribute(name), NumberStyles.None, CultureInfo.InvariantCulture, out var value)) return value;
+            invalid = true;
+            return 0;
+        }
+
+        var total = Count("total");
+        var passed = Count("passed");
+        var failed = (long)Count("failed") + Count("error", true) + Count("timeout", true) + Count("aborted", true);
+        var executed = Count("executed");
         var skipped = Math.Max(0, total - executed);
         var outcome = summary?.GetAttribute("outcome") ?? "Unknown";
 
-        if (evidence != null)
+        // VSTest can leave notExecuted at zero even when platform skips are present.
+        var notExecuted = Count("notExecuted", true);
+        var warning = Count("warning", true);
+        if (new[] { "passedButRunAborted", "inconclusive", "notRunnable", "disconnected", "inProgress", "pending", "completed" }
+                .Any(name => Count(name, true) != 0) || invalid || warning > total || failed > total || executed > total ||
+            (notExecuted != 0 && notExecuted != skipped))
+            outcome = "IncompleteOrContradictory";
+
+        if (evidence != null || requireCases)
         {
             var cases = doc.SelectNodes("//t:Results/t:UnitTestResult", ns)!.OfType<XmlElement>().Select(VerificationCase.Read).ToArray();
-            evidence.Cases = cases;
+            if (evidence != null) evidence.Cases = cases;
             var runError = doc.SelectNodes("//t:ResultSummary/t:RunInfos/t:RunInfo", ns)!.OfType<XmlElement>()
                 .Any(info => IsTrxFailureOutcome(info.GetAttribute("outcome")));
             if (runError || passed <= 0 || executed != passed || total != cases.Length ||
@@ -138,7 +152,7 @@ public static class TestReportEngine
             }
         }
 
-        return new TrxSummary(total, passed, failed, skipped, outcome);
+        return new TrxSummary(total, passed, (int)Math.Min(int.MaxValue, failed), skipped, outcome);
     }
 
     public static IReadOnlyList<TrxFailure> ReadTrxFailures(string trxPath) => ReadTrxFailures(trxPath, null);
@@ -396,6 +410,13 @@ public static class TestReportEngine
         IReadOnlyList<TrxFailure>? trxFailures = null)
     {
         var lines = new List<string>();
+        static string ReportStatus(JsonElement summary)
+        {
+            var status = TryGetString(summary, "status") ?? "error";
+            return status == "passed" && summary.TryGetProperty("testScope", out var scope) && scope.GetProperty("filtered").GetBoolean()
+                ? "filtered" : status;
+        }
+
         var states = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var runs = new List<JsonElement>();
         var containsPresentation = false;
@@ -403,8 +424,7 @@ public static class TestReportEngine
 
         foreach (var s in summaries)
         {
-            var status = TryGetString(s, "status") ?? "error";
-            states.Add(status);
+            states.Add(ReportStatus(s));
             if (s.TryGetProperty("verification", out var run)) runs.Add(run);
 
             totalDuration += TryGetDouble(s, "durationSec") ?? 0.0;
@@ -475,7 +495,15 @@ public static class TestReportEngine
         foreach (var s in summaries)
         {
             var command = TryGetString(s, "command") ?? string.Empty;
-            var status = TryGetString(s, "status") ?? "error";
+            if (s.TryGetProperty("testScope", out var scope))
+            {
+                command += $" / {scope.GetProperty("project")}";
+                var categories = scope.GetProperty("categories");
+                if (categories.GetArrayLength() > 0) command += " / " + string.Join(", ", categories.EnumerateArray().Select(c => c.GetString()));
+                if (scope.GetProperty("includeRealAssets").GetBoolean()) command += " / +RealAssets";
+                if (scope.GetProperty("filterSha256").GetString() is { } digest) command += $" / filter:{digest[..12]}";
+            }
+            var status = ReportStatus(s);
             var st = string.Equals(status, "passed", StringComparison.OrdinalIgnoreCase)
                 ? "PASS"
                 : status.ToUpperInvariant();
@@ -766,12 +794,6 @@ public static class TestReportEngine
         var ns = new XmlNamespaceManager(doc.NameTable);
         ns.AddNamespace("t", TrxNamespace);
         return (doc, ns);
-    }
-
-    private static int ParseIntAttr(XmlElement element, string attrName)
-    {
-        var raw = element.GetAttribute(attrName);
-        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val) ? val : 0;
     }
 
     private static string CollapseNewlines(string text)

@@ -154,6 +154,8 @@ public static class PalCliProcessRunner
             psi.ArgumentList.Add(arg);
         }
 
+        // A nested CLI may publish only to an explicitly supplied test file, never to the parent job.
+        psi.Environment.Remove("GITHUB_STEP_SUMMARY");
         if (environmentOverrides is not null)
         {
             foreach (var (key, value) in environmentOverrides)

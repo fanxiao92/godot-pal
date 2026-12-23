@@ -76,6 +76,7 @@ public sealed class PalCommandContext
     internal string? ResourceLintConfiguration { get; set; }
 
     internal VerificationRun? Verification { get; set; }
+    internal DirectTestScope? TestScope { get; set; }
     internal string SuccessStatus { get; set; } = "passed";
 
     public string? FailureStatusOverride { get; set; }
@@ -83,6 +84,16 @@ public sealed class PalCommandContext
     public bool SuppressSummaryJsonLine { get; set; }
 
     public PalCliIo Io { get; init; } = PalCliIo.Null;
+
+    internal void RecordPublicationFailure(RunSummary summary, string phase, Exception error)
+    {
+        var message = $"CI {phase} publication failed ({error.GetType().Name}).";
+        Io.StdErr.WriteLine(message);
+        summary.ErrorMsg = summary.ErrorMsg == null ? message : $"{summary.ErrorMsg} {message}";
+        if (summary.ExitCode == 0) summary.Status = "error";
+        summary.ExitCode = 1;
+        RunSummaryWriter.Write(ArtifactsDir, summary);
+    }
 }
 
 public sealed class PalCliExitException : Exception
@@ -198,7 +209,8 @@ public sealed class PalCommandExecutor
             TrxFiles = context.TrxFiles,
             CoverageFiles = context.CoverageFiles,
             Coverage = context.Coverage,
-            ArtifactsDir = verification ? VerificationRun.OutputLabel(repoRoot, artifactsDir) : RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
+            TestScope = context.TestScope == null ? null : JsonSerializer.SerializeToElement(context.TestScope, JsonSerializerOptions.Web),
+            ArtifactsDir = verification || context.TestScope != null ? VerificationRun.OutputLabel(repoRoot, artifactsDir) : RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
             E2E = context.E2E,
             ExitCode = exitCode,
             Verification = context.Verification is null ? null : JsonSerializer.SerializeToElement(context.Verification, JsonSerializerOptions.Web),
@@ -213,14 +225,9 @@ public sealed class PalCommandExecutor
             }
             catch (Exception ex) when (verification)
             {
-                // Keep the executed checks and their TRX in the same bundle even when CI publication fails.
-                var publicationError = $"CI summary publication failed ({ex.GetType().Name}).";
-                _io.StdErr.WriteLine(publicationError);
-                summary.ErrorMsg = summary.ErrorMsg == null ? publicationError : $"{summary.ErrorMsg} {publicationError}";
-                if (exitCode == 0) summary.Status = "error";
-                summary.ExitCode = exitCode = 1;
-                RunSummaryWriter.Write(artifactsDir, summary);
+                context.RecordPublicationFailure(summary, "summary", ex);
             }
+            exitCode = summary.ExitCode ?? exitCode;
         }
 
         if (emitJson && !context.SuppressSummaryJsonLine)

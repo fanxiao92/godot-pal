@@ -38,7 +38,7 @@ public sealed class LintCommandModule : IPalCommandModule
         rootCommand.Subcommands.Add(rootLintGuardAlias);
     }
 
-    public static async Task RunResourceLintAsync(
+    public static async Task<int> RunResourceLintAsync(
         string repoRoot,
         string configuration = "Debug",
         CancellationToken cancellationToken = default,
@@ -80,6 +80,7 @@ public sealed class LintCommandModule : IPalCommandModule
         {
             throw new CheckProcessException("build", exitCode, $"lint failed: resource-loading compile guard (exit {exitCode}).");
         }
+        return exitCode;
     }
 
     public static string ResolveLintTargetsPath(string repoRoot)

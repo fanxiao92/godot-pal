@@ -92,24 +92,39 @@ public sealed class CiCommandModule : IPalCommandModule
         CancellationToken cancellationToken)
     {
         var commitSha = context.Verification?.TestedCommit ?? string.Empty;
-        var summaryPath = Path.Combine(context.ArtifactsDir, "run-summary.json");
-        using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Encoding.UTF8));
-        var md = TestReportEngine.FormatMarkdownReport([doc.RootElement], commitSha, "summary")
+        string Markdown() => TestReportEngine.FormatMarkdownReport([JsonSerializer.SerializeToElement(summary)], commitSha, "summary")
             + context.Verification?.Timings.Markdown();
+
+        var local = Path.Combine(context.ArtifactsDir, "summary.md");
+        var md = Markdown();
+        var localWritten = false;
+        try
+        {
+            File.WriteAllText(local, md, Utf8NoBom);
+            localWritten = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            context.RecordPublicationFailure(summary, "local summary", ex);
+            md = Markdown();
+        }
 
         var ghStepSummary = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
         if (!string.IsNullOrWhiteSpace(ghStepSummary))
         {
-            var parent = Path.GetDirectoryName(ghStepSummary);
-            if (!string.IsNullOrWhiteSpace(parent))
+            try
             {
-                Directory.CreateDirectory(parent);
+                var parent = Path.GetDirectoryName(ghStepSummary);
+                if (!string.IsNullOrWhiteSpace(parent)) Directory.CreateDirectory(parent);
+                File.AppendAllText(ghStepSummary, md, Utf8NoBom);
             }
-
-            File.AppendAllText(ghStepSummary, md, Utf8NoBom);
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                context.RecordPublicationFailure(summary, "Actions summary", ex);
+                if (localWritten) File.WriteAllText(local, Markdown(), Utf8NoBom);
+            }
         }
 
-        File.WriteAllText(Path.Combine(context.ArtifactsDir, "summary.md"), md, Utf8NoBom);
         return Task.CompletedTask;
     }
 }
