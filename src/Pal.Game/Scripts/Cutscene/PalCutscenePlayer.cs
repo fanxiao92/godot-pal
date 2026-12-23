@@ -76,6 +76,13 @@ public sealed class PalCutscenePlayer : IDisposable
     public bool IsVideoPlaying => activeVideoPlaying;
     public string? ActiveVideoName => activeVideoName;
     public VideoStreamPlayer? VideoPlayer => videoPlayer;
+
+    /// <summary>Pauses or resumes active cutscene video playback during hard pause or lifecycle suspend.</summary>
+    public void SetVideoPaused(bool paused)
+    {
+        if (videoPlayer is not null && GodotObject.IsInstanceValid(videoPlayer) && activeVideoPlaying)
+            videoPlayer.Paused = paused;
+    }
     public int ActiveRngMovieId => activeRngMovieId;
     public bool IsRngPlaying => rngFade is not null || activeRngSession is { IsCompleted: false };
     public bool IsRngFadingIn => rngFade is not null;

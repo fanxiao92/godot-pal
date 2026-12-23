@@ -45,7 +45,9 @@ public sealed record PalAudioHostSnapshot(
     double SfxVolume = 1.0,
     bool MusicMuted = false,
     bool SoundMuted = false,
-    bool BgmUsesRixSynth = false);
+    bool BgmUsesRixSynth = false,
+    bool LifecycleSuspended = false,
+    bool BgmStreamPaused = false);
 
 /// <summary>Godot audio playback host consuming <see cref="AudioStateMachine"/> and <see cref="NativeAudioManifest"/>.
 /// Drives one BGM <see cref="AudioStreamPlayer"/> (track switching, seamless loop, fade-in/out volume)
@@ -80,6 +82,7 @@ public partial class PalAudioHost : Node
     private int lastSfxId;
     private AudioStreamPlayer? lastSfxVoice;
     private long totalSfxDispatched;
+    private bool lifecycleSuspended;
 
     public AudioStateMachine? StateMachine { get; private set; }
     public NativeAudioManifest? Manifest { get; private set; }
@@ -91,6 +94,8 @@ public partial class PalAudioHost : Node
     public double SfxVolume { get; private set; } = 1.0;
     public bool MusicMuted { get; private set; }
     public bool SoundMuted { get; private set; }
+    /// <summary>True while the system lifecycle audio suspend layer is active (mutes Master bus and pauses streams without mutating user settings).</summary>
+    public bool IsLifecycleSuspended => lifecycleSuspended;
 
     public PalAudioHost() : this(DefaultSfxPoolSize, DefaultRecentSfxCapacity)
     {
@@ -135,7 +140,27 @@ public partial class PalAudioHost : Node
 
     public override void _Process(double delta)
     {
+        if (lifecycleSuspended)
+            return;
         FillRixBuffer();
+    }
+
+    /// <summary>Activates or releases the independent system lifecycle audio suspend layer (#669).
+    /// Mutes the Master bus and sets <see cref="AudioStreamPlayer.StreamPaused"/> on BGM/SFX voices
+    /// to preserve exact playback breakpoints without mutating persisted volume or mute settings.</summary>
+    public void SetLifecycleSuspended(bool suspended)
+    {
+        if (lifecycleSuspended == suspended)
+            return;
+
+        lifecycleSuspended = suspended;
+        ApplyMasterBusVolume();
+        bgmPlayer.StreamPaused = suspended;
+        for (int i = 0; i < sfxPool.Length; i++)
+            sfxPool[i].StreamPaused = suspended;
+
+        if (!suspended)
+            FillRixBuffer();
     }
 
     /// <summary>Binds this host to a Core <see cref="AudioStateMachine"/> and an optional native <see cref="NativeAudioManifest"/>.
@@ -219,7 +244,7 @@ public partial class PalAudioHost : Node
     /// to the concurrent <see cref="SfxPlayers"/> pool.</summary>
     public void Sync(double deltaSeconds)
     {
-        if (StateMachine is null)
+        if (StateMachine is null || lifecycleSuspended)
             return;
 
         if (deltaSeconds > 0.0)
@@ -284,18 +309,27 @@ public partial class PalAudioHost : Node
             SfxVolume: SfxVolume,
             MusicMuted: MusicMuted,
             SoundMuted: SoundMuted,
-            BgmUsesRixSynth: activeRixPlayer is not null);
+            BgmUsesRixSynth: activeRixPlayer is not null,
+            LifecycleSuspended: lifecycleSuspended,
+            BgmStreamPaused: bgmPlayer.StreamPaused);
     }
 
     public override void _ExitTree()
     {
         bgmPlayer.Finished -= OnBgmPlayerFinished;
+        if (lifecycleSuspended)
+        {
+            lifecycleSuspended = false;
+            ApplyMasterBusVolume();
+        }
+        bgmPlayer.StreamPaused = false;
         activeRixPlayer = null;
         activeRixPlayback = null;
         if (bgmPlayer.Playing)
             bgmPlayer.Stop();
         for (int i = 0; i < sfxPool.Length; i++)
         {
+            sfxPool[i].StreamPaused = false;
             if (sfxPool[i].Playing)
                 sfxPool[i].Stop();
         }
@@ -578,7 +612,7 @@ public partial class PalAudioHost : Node
         if (AudioServer.BusCount <= 0)
             return;
         AudioServer.SetBusVolumeDb(0, GainToDb(MasterVolume));
-        AudioServer.SetBusMute(0, MasterVolume <= 0.0001);
+        AudioServer.SetBusMute(0, lifecycleSuspended || MasterVolume <= 0.0001);
     }
 
     private void ApplySfxPoolVolume()

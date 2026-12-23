@@ -281,6 +281,13 @@ public sealed class ClassicBattleLifecycleSession
     /// <summary>True when the party member is alive, responsive, and not silenced.</summary>
     public bool CanCastMagic(int partyIndex) => activeCombat?.CanCastMagic(partyIndex) ?? false;
 
+    /// <summary>True when the party member can initiate cooperative magic with at least one healthy partner.</summary>
+    public bool CanCooperate(int partyIndex) => activeCombat?.CanCooperate(partyIndex) ?? false;
+
+    /// <summary>Enumerates side-effect-free direct-intent options for <paramref name="partyIndex"/>.</summary>
+    public BattleDirectIntentCatalog QueryDirectIntent(int partyIndex) =>
+        activeCombat?.QueryDirectIntent(partyIndex) ?? BattleDirectIntentCatalog.Empty;
+
     /// <summary>Binds optional runtime inventory, trigger script runner, object-script writeback, and live role state.</summary>
     public void BindCommandContext(
         InventoryLiveState? inventory = null,

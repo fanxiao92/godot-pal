@@ -5,6 +5,7 @@ config/name="godot-pal"
 config/icon="res://icon.svg"
 run/main_scene="res://Scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
+config/quit_on_go_back=false
 
 [display]
 window/size/viewport_width=320

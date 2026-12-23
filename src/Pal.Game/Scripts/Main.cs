@@ -10,13 +10,16 @@ using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Core.Settings;
 using Pal.Core.State;
 using Pal.Game.Audio;
 using Pal.Game.Battle;
 using Pal.Game.Dialogue;
 using Pal.Game.Logging;
+using Pal.Game.Mobile;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using Pal.Game.UI;
@@ -25,12 +28,6 @@ namespace Pal.Game;
 
 public partial class Main : Node2D
 {
-    private static readonly string[] DirectionActions =
-        ["exploration_south", "exploration_west", "exploration_north", "exploration_east"];
-    // Matches ExplorationKey order: primary/alternate pairs for each direction action.
-    private static readonly Key[] DirectionKeys =
-        [Key.Down, Key.S, Key.Left, Key.A, Key.Up, Key.W, Key.Right, Key.D];
-
     // Configuration retains its ulong spelling; the original generator uses its low 32 bits.
     // Missing configuration seeds once at startup, outside the deterministic Core generator.
     private static OriginalBattleRandom CreateBattleRandom(ulong? seed)
@@ -51,14 +48,22 @@ public partial class Main : Node2D
     private Guid dynamicBoundDisplay;
 
     private RoleLiveState? roleLiveState;
+    private readonly LogicalInputState logicalInput = new();
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
-    private MenuFrameInputLatch pendingMenuInput;
-    private (Key Physical, ExplorationMenuKey Verb)? heldMenuNavigation;
+    private PalMobileExplorationHud? mobileExplorationHud;
+    private PalMobileSettingsPanel? mobileSettingsPanel;
+    private PalMobileExitConfirmDialog? mobileExitConfirmDialog;
+    private bool isMobileSettingsOpen;
+    private bool isExitConfirmOpen;
+    private bool isLifecycleSuspended;
+    private bool isAppPaused;
+    private bool hasAppFocus = true;
+    private bool wasSimulationHardPaused;
+    private uint hardPauseStartedMs;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
     internal Guid shopRequestId;
-    private MenuFrameInputLatch pendingShopInput;
     private GameSceneConfiguration? configuration;
     private bool initializationAttempted;
     private bool exited;
@@ -72,6 +77,7 @@ public partial class Main : Node2D
     private bool appliedFullscreen;
     private Vector2I? savedWindowedPosition;
     private Vector2I? savedWindowedSize;
+    private Window.ContentScaleStretchEnum? previousContentScaleStretch;
     private PlayerSaveStorage? storySaveStorage;
     private GameLoggingHost? ownedLoggingHost;
     private ILoggerFactory? loggerFactory;
@@ -80,12 +86,22 @@ public partial class Main : Node2D
     protected ILoggerFactory ActiveLoggerFactory => loggerFactory ?? NullLoggerFactory.Instance;
 
     public DynamicEventSession? Dynamic => dynamicSession;
+    /// <summary>Unified pure-.NET logical input state shared across keyboard and touch sources.</summary>
+    public LogicalInputState LogicalInput => logicalInput;
     public PalAudioHost? AudioHost => audioHost;
     public PalAudioHostSnapshot? AudioSnapshot => audioHost?.GetSnapshot();
-    /// <summary>Atomic desktop-settings storage (<c>user://settings.json</c> by default), shared by M10-A11 audio and M10-A12 fullscreen.</summary>
+    /// <summary>Resolved runtime platform (Desktop vs Android).</summary>
+    public RuntimePlatform ActivePlatform { get; private set; } = RuntimePlatform.Desktop;
+    /// <summary>True when running in Android mobile platform mode.</summary>
+    public bool IsMobilePlatform => ActivePlatform == RuntimePlatform.Android;
+    /// <summary>Atomic settings storage (<c>user://settings.json</c> by default).</summary>
     public DesktopSettingsStorage? DesktopSettingsStorage => desktopSettingsStorage;
-    /// <summary>Current in-memory desktop settings (audio volumes/mutes + fullscreen).</summary>
+    /// <summary>Current in-memory settings (common audio + pc fullscreen + mobile preferences).</summary>
     public DesktopSettings DesktopSettings => desktopSettings;
+    /// <summary>Three-section application settings view.</summary>
+    public AppSettings AppSettings => desktopSettings.ToAppSettings();
+    /// <summary>Current mobile-section settings.</summary>
+    public MobileSettings MobileSettings => desktopSettings.Mobile;
     /// <summary>Current persisted fullscreen preference hook for M10-A12.</summary>
     public bool Fullscreen => desktopSettings.Fullscreen;
     public string? Failure { get; private set; }
@@ -134,6 +150,26 @@ public partial class Main : Node2D
     public PalDialogueDisplay? Display { get; private set; }
     public ExplorationMenuSession? Menu => menu;
     public PalMenuView? MenuView => menuView;
+    /// <summary>Android exploration touch HUD (null on Desktop platforms).</summary>
+    public PalMobileExplorationHud? MobileExplorationHud => mobileExplorationHud;
+    /// <summary>Android shell-level gear button &amp; centered 6-row settings panel (null on Desktop platforms).</summary>
+    public PalMobileSettingsPanel? MobileSettingsPanel => mobileSettingsPanel;
+    /// <summary>Android system back-gesture exit confirmation modal (null on Desktop platforms).</summary>
+    public PalMobileExitConfirmDialog? MobileExitConfirmDialog => mobileExitConfirmDialog;
+    /// <summary>True while the Android Mobile Settings Panel is open.</summary>
+    public bool IsMobileSettingsOpen => isMobileSettingsOpen;
+    /// <summary>True while the Android system back exit confirmation modal is open.</summary>
+    public bool IsExitConfirmOpen => isExitConfirmOpen;
+    /// <summary>True while Android foreground/background/focus lifecycle suspension is active.</summary>
+    public bool IsLifecycleSuspended => isLifecycleSuspended;
+    /// <summary>True while Android application pause notification is active.</summary>
+    public bool IsAppPaused => isAppPaused;
+    /// <summary>True while Android application window/activity holds focus.</summary>
+    public bool HasAppFocus => hasAppFocus;
+    /// <summary>Shared simulation hard-pause gate (reused by #668 settings panel and #669 exit confirm / lifecycle suspend).</summary>
+    public bool IsSimulationHardPaused => isLifecycleSuspended || isMobileSettingsOpen || isExitConfirmOpen;
+    /// <summary>Last atomic write result emitted by the mobile settings panel, if any.</summary>
+    public DesktopSettingsWriteResult? LastMobileSettingsWriteResult { get; private set; }
     public ExplorationShopSession? Shop => shop;
     public PalShopView? ShopView => shopView;
     public RoleLiveState? RoleLiveState => roleLiveState;
@@ -145,6 +181,8 @@ public partial class Main : Node2D
         if (initializationAttempted || exited || Failure is not null) return;
         EnsureLoggingInitialized();
         initializationAttempted = true;
+        if (GetTree() is { } tree)
+            tree.QuitOnGoBack = false;
         string mode = "unconfigured";
         string? assetsRoot = null;
         try
@@ -170,52 +208,92 @@ public partial class Main : Node2D
         }
     }
 
-    private static ExplorationMenuKey DirectionMenuKey(int direction) => direction switch
-    {
-        0 => ExplorationMenuKey.Down,
-        1 => ExplorationMenuKey.Left,
-        2 => ExplorationMenuKey.Up,
-        _ => ExplorationMenuKey.Right,
-    };
-
-    private static ExplorationMenuKey? ExtraMenuKey(Key key) => key switch
-    {
-        Key.Kp8 => ExplorationMenuKey.Up,
-        Key.Kp2 => ExplorationMenuKey.Down,
-        Key.Kp4 => ExplorationMenuKey.Left,
-        Key.Kp6 => ExplorationMenuKey.Right,
-        Key.Pageup or Key.Kp9 => ExplorationMenuKey.PageUp,
-        Key.Pagedown or Key.Kp3 => ExplorationMenuKey.PageDown,
-        Key.Home or Key.Kp7 => ExplorationMenuKey.Home,
-        Key.End or Key.Kp1 => ExplorationMenuKey.End,
-        _ => null,
-    };
-
     private static Color[] Palette(PalSceneData scene) => Enumerable.Range(0, 256).Select(i =>
         new Color(scene.Palette.Rgb[i * 3] / 255f, scene.Palette.Rgb[i * 3 + 1] / 255f, scene.Palette.Rgb[i * 3 + 2] / 255f)).ToArray();
 
-    private void QueueMenuNavigation(InputEventKey key, ExplorationMenuKey verb)
-    {
-        if (key.Pressed && !key.Echo)
-        {
-            pendingMenuInput.Record(verb);
-            heldMenuNavigation = (key.Keycode, verb);
-        }
-        GetViewport().SetInputAsHandled();
-    }
-
     public override void _Notification(int what)
     {
-        if (what is (int)NotificationApplicationFocusOut or (int)NotificationWMWindowFocusOut)
-            heldMenuNavigation = null;
+        if (!IsMobilePlatform)
+        {
+            if (what is (int)NotificationApplicationFocusOut or (int)NotificationWMWindowFocusOut)
+                logicalInput.ClearHeldNavigation();
+            return;
+        }
+
+        if (Failure is not null || exited)
+            return;
+
+        switch (what)
+        {
+            case (int)NotificationWMGoBackRequest:
+                HandleAndroidGoBackRequest();
+                break;
+            case (int)NotificationApplicationPaused:
+                isAppPaused = true;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationApplicationResumed:
+                isAppPaused = false;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationApplicationFocusOut:
+                hasAppFocus = false;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationApplicationFocusIn:
+                hasAppFocus = true;
+                SyncLifecycleSuspensionState();
+                break;
+            case (int)NotificationWMWindowFocusOut:
+                logicalInput.ClearHeldNavigation();
+                break;
+        }
     }
 
     public override void _Input(InputEvent @event)
     {
-        if (Failure is not null || exited || @event is not InputEventKey key) return;
-        if (!key.Pressed && heldMenuNavigation?.Physical == key.Keycode) heldMenuNavigation = null;
+        if (Failure is not null || exited) return;
+        if (IsMobilePlatform)
+        {
+            if (TouchInputGuard.IsEmulatedMouse(@event))
+                return;
+            if (@event is InputEventScreenTouch or InputEventScreenDrag)
+            {
+                if (isLifecycleSuspended)
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (mobileExitConfirmDialog is not null && mobileExitConfirmDialog.HandleInput(@event))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (mobileSettingsPanel is not null && mobileSettingsPanel.HandleInput(@event))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (IsSimulationHardPaused)
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (HandleMobileDirectTouchEvent(@event))
+                    return;
+                if (mobileBattleHud is not null && mobileBattleHud.HandleInput(@event))
+                {
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+                if (mobileExplorationHud is not null && mobileExplorationHud.HandleInput(@event))
+                    GetViewport().SetInputAsHandled();
+                return;
+            }
+        }
+        if (@event is not InputEventKey key) return;
         // Global F11 borderless fullscreen toggle (M10-A12): works across all modes and never
-        // repurposes Key.Alt (preserved as original kKeyMenu).
+        // repurposes Key.Alt (preserved as original kKeyMenu). Stays in engine shell outside LogicalInputState.
         if (key.Keycode == Key.F11)
         {
             if (key.Pressed)
@@ -225,99 +303,27 @@ public partial class Main : Node2D
             }
             return;
         }
+        if (IsSimulationHardPaused)
+        {
+            if (key.Pressed)
+                GetViewport().SetInputAsHandled();
+            else
+                KeyboardLogicalInputAdapter.Apply(logicalInput, key, battleMode: WorldBattleActive);
+            return;
+        }
 #if DEBUG
         if (presentationRequest is not null)
         {
-            try { HandleBattlePresentationKey(key); }
-            catch (Exception error) { Fail("Battle presentation input failed: " + error.Message); }
+            KeyboardLogicalInputAdapter.Apply(logicalInput, key, battleMode: WorldBattleActive);
+            if (key.Pressed) GetViewport().SetInputAsHandled();
             return;
         }
 #endif
         if (Exploration is null) return;
         try
         {
-            if (HandlePrivateBattleAnyKey(key)) return;
-            if (HandleWorldInput(key)) return;
-            if (shop is { Mode: ExplorationShopMode.SellList } && ExtraMenuKey(key.Keycode) is { } sellKey
-                && sellKey is ExplorationMenuKey.PageUp or ExplorationMenuKey.PageDown or ExplorationMenuKey.Home or ExplorationMenuKey.End)
-            {
-                if (key.Pressed && !key.Echo) pendingShopInput.Record(sellKey);
-                GetViewport().SetInputAsHandled();
-                return;
-            }
-            if (IsMenuInteractive && ExtraMenuKey(key.Keycode) is { } navigation)
-            {
-                QueueMenuNavigation(key, navigation);
-                return;
-            }
-            for (int i = 0; i < DirectionKeys.Length; i++)
-            {
-                if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-                if (IsShopOpen)
-                {
-                    if (key.Pressed)
-                    {
-                        if (!key.Echo) pendingShopInput.Record(DirectionMenuKey(i / 2));
-                        GetViewport().SetInputAsHandled();
-                    }
-                    else dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (IsMenuScriptRunning)
-                {
-                    if (key.Pressed) GetViewport().SetInputAsHandled();
-                    else dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (IsMenuOpen)
-                {
-                    QueueMenuNavigation(key, DirectionMenuKey(i / 2));
-                    if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
-                if (dynamicSession is { } dynamic)
-                {
-                    if (key.Pressed) dynamic.Press((ExplorationKey)i, key.Echo);
-                    else dynamic.Release((ExplorationKey)i);
-                }
-                return;
-            }
-            if (key.Pressed && !key.Echo && IsConfirmKey(key))
-            {
-                if (IsShopOpen)
-                {
-                    pendingShopInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                    return;
-                }
-                if (IsMenuScriptRunning)
-                    return;
-                if (IsMenuOpen)
-                {
-                    pendingMenuInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (dynamicSession is { Phase: DynamicEventPhase.Exploring })
-                {
-                    pendingMenuInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                }
-                return;
-            }
-            if (key.Pressed && !key.Echo && IsCancelKey(key))
-            {
-                if (IsShopOpen)
-                {
-                    pendingShopInput.Record(ExplorationMenuKey.Cancel);
-                    GetViewport().SetInputAsHandled();
-                    return;
-                }
-                if (menu is not null && !IsMenuScriptRunning)
-                {
-                    pendingMenuInput.Record(ExplorationMenuKey.Cancel);
-                    GetViewport().SetInputAsHandled();
-                }
-            }
+            KeyboardLogicalInputAdapter.Apply(logicalInput, key, battleMode: WorldBattleActive);
+            if (key.Pressed) GetViewport().SetInputAsHandled();
         }
         catch (Exception error) { Fail($"Exploration input failed: {error.Message}"); }
     }
@@ -341,6 +347,15 @@ public partial class Main : Node2D
             if (Failure is not null || exited) return;
             try
             {
+                if (BattlePresentationPendingCheckpoint is not null)
+                {
+                    if (logicalInput.HasEdge(LogicalKey.Confirm))
+                    {
+                        BattlePresentationPendingCheckpoint = null;
+                        presentationCheckpointIndex++;
+                    }
+                    logicalInput.ClearEdges();
+                }
                 if (!BattlePresentationCompleted && BattlePresentationPendingCheckpoint is null)
                 {
                     ProcessBattlePresentation();
@@ -348,6 +363,7 @@ public partial class Main : Node2D
                     StepAudioHost();
                 }
                 HoldBattlePresentationCheckpoint();
+                logicalInput.ClearEdges();
                 UpdateCompleted?.Invoke();
             }
             catch (Exception error) { Fail("Battle presentation update failed: " + error.Message); }
@@ -359,7 +375,23 @@ public partial class Main : Node2D
         {
             if (worldManifest is not null)
             {
+                SyncSimulationHardPauseState();
+                if (IsSimulationHardPaused)
+                {
+                    SyncMobileSettingsPanel();
+                    SyncMobileExitConfirmDialog();
+                    // Keep audio live while modal settings panel / exit confirm is open (real-time volume/mute preview),
+                    // but freeze audio ticks while system lifecycle suspend is active (#669).
+                    if (!isLifecycleSuspended)
+                        StepAudioHost();
+                    UpdateCompleted?.Invoke();
+                    return;
+                }
                 ProcessWorldScene();
+                SyncMobileExplorationHud();
+                SyncMobileDirectTouchOverlay();
+                SyncMobileSettingsPanel();
+                SyncMobileExitConfirmDialog();
                 PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec()));
                 StepAudioHost();
                 UpdateCompleted?.Invoke();
@@ -386,15 +418,9 @@ public partial class Main : Node2D
     private static bool IsHeadlessDisplay() =>
         DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsConfirmKey(InputEventKey key) =>
-        key.Keycode is Key.Enter or Key.Space or Key.KpEnter
-        || (key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right);
-
-    private static bool IsCancelKey(InputEventKey key) =>
-        key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0;
-
     private void ClearHeldExplorationDirections()
     {
+        logicalInput.ClearHeldDirections();
         dynamicSession?.ClearHeldDirections();
     }
 
@@ -439,16 +465,63 @@ public partial class Main : Node2D
         }
     }
 
-    /// <summary>Applies and atomically persists updated <see cref="DesktopSettings"/> (audio + fullscreen).</summary>
+    public static RuntimePlatform ResolveRuntimePlatform(RuntimePlatform? platformOverride) =>
+        platformOverride ?? (OS.HasFeature("android") ? RuntimePlatform.Android : RuntimePlatform.Desktop);
+
+    private void ApplyViewportScaleMode()
+    {
+        if (GetWindow() is not { } window || !GodotObject.IsInstanceValid(window))
+            return;
+
+        Window.ContentScaleStretchEnum targetStretch =
+            ActivePlatform == RuntimePlatform.Android && desktopSettings.Mobile.ScaleMode == MobileScaleMode.Fractional
+                ? Window.ContentScaleStretchEnum.Fractional
+                : Window.ContentScaleStretchEnum.Integer;
+
+        if (window.ContentScaleStretch == targetStretch)
+            return;
+
+        previousContentScaleStretch ??= window.ContentScaleStretch;
+        window.ContentScaleStretch = targetStretch;
+    }
+
+    private void RestoreViewportScaleMode()
+    {
+        if (previousContentScaleStretch is not { } previous)
+            return;
+
+        previousContentScaleStretch = null;
+        if (GetWindow() is { } window && GodotObject.IsInstanceValid(window))
+            window.ContentScaleStretch = previous;
+    }
+
+    /// <summary>Applies and atomically persists updated <see cref="DesktopSettings"/> (common audio + pc + mobile).</summary>
     public DesktopSettingsWriteResult UpdateDesktopSettings(DesktopSettings updated)
     {
         ArgumentNullException.ThrowIfNull(updated);
         desktopSettings = updated.Normalize();
         audioHost?.ApplySettings(desktopSettings);
         menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
-        ApplyFullscreenMode(desktopSettings.Fullscreen);
+        mobileExplorationHud?.ApplySettings(desktopSettings.Mobile);
+        mobileDirectTouchOverlay?.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
+        mobileSettingsPanel?.ApplySettings(desktopSettings);
+        mobileExitConfirmDialog?.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
+        if (IsMobilePlatform)
+            SyncMobileDirectTouchOverlay();
+        if (WorldBattleActive && WorldBattleMode is { } battleMode && worldBattleView is not null)
+            PresentWorldBattleFrame(battleMode);
+        ApplyViewportScaleMode();
+        if (!IsMobilePlatform)
+            ApplyFullscreenMode(desktopSettings.Fullscreen);
         return desktopSettingsStorage?.Save(desktopSettings)
             ?? new DesktopSettingsWriteResult(false, "storage-not-initialized");
+    }
+
+    /// <summary>Applies and atomically persists updated <see cref="MobileSettings"/>.</summary>
+    public DesktopSettingsWriteResult UpdateMobileSettings(MobileSettings mobile)
+    {
+        ArgumentNullException.ThrowIfNull(mobile);
+        return UpdateDesktopSettings(desktopSettings with { Mobile = mobile.Normalize() });
     }
 
     private static ExplorationSystemAudioSettings ToMenuAudioSettings(DesktopSettings settings) => new(
@@ -546,6 +619,7 @@ public partial class Main : Node2D
     public override void _ExitTree()
     {
         exited = true;
+        RestoreViewportScaleMode();
         DisconnectRuntime();
         ReleaseAudioHost();
         ReleaseWorld();

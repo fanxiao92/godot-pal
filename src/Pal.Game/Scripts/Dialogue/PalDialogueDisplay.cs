@@ -40,6 +40,15 @@ public partial class PalDialogueDisplay : Control
     private int _portraitId;
     private bool _advancePressed;
     private bool _acceleratePressed;
+    private bool _simulationPaused;
+    private bool _skipNextFrameDelta;
+
+    public void SetSimulationPaused(bool paused)
+    {
+        if (_simulationPaused && !paused)
+            _skipNextFrameDelta = true;
+        _simulationPaused = paused;
+    }
     private int _lastPaletteRotation;
     private string _box = "upper";
     private (Texture2D Texture, Vector2 Position)[]? collectedItemLayers;
@@ -61,6 +70,19 @@ public partial class PalDialogueDisplay : Control
     public event Action<Exception>? Failed;
     public DialogueDisplaySession? Session => _session;
     public DialogueDisplaySnapshot? Current => _session?.Current;
+    /// <summary>True while a dialogue session is active and not yet completed.</summary>
+    public bool IsActive => _session is not null && _session.Current.Phase != DialogueDisplayPhase.Completed;
+    /// <summary>True when the active dialogue accepts an advance press (waiting for advance or centerWindow).</summary>
+    public bool AcceptsAdvance => _session is not null
+        && (_session.Current.Phase == DialogueDisplayPhase.WaitingForAdvance || _box == "centerWindow");
+
+    /// <summary>Explicitly feeds logical advance/accelerate input from <see cref="Main"/>'s single-frame pipeline.</summary>
+    public void SubmitInput(bool advance, bool accelerate)
+    {
+        if (!IsActive) return;
+        _advancePressed |= advance;
+        _acceleratePressed |= accelerate;
+    }
 
     public PalDialogueDisplay(PalUiLutContext sharedLutContext)
     {
@@ -248,6 +270,12 @@ public partial class PalDialogueDisplay : Control
 
     public override void _Process(double delta)
     {
+        if (_simulationPaused) return;
+        if (_skipNextFrameDelta)
+        {
+            _skipNextFrameDelta = false;
+            delta = 0.0;
+        }
         if (_session is null || _session.Current.Phase == DialogueDisplayPhase.Completed) return;
         if (failed) return;
         try
