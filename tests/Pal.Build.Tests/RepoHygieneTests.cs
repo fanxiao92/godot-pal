@@ -1,4 +1,5 @@
 using System.Text;
+using Pal.Build.Arch;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -72,6 +73,26 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     private static string Combined(ProcessRunResult result) => result.StdOut + "\n" + result.StdErr;
+
+    [Fact]
+    public async Task LfsCheckout_RequiresResolvedBuildFilesButAllowsPointersInIndexAndReference()
+    {
+        const string icon = "src/Pal.Game/Icons/Android/main.png";
+        var pointer = $"version https://git-lfs.github.com/spec/v1\noid sha256:{new string('a', 64)}\nsize 8\n";
+        Put(icon, pointer);
+        Put("reference/example.png", pointer);
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["init", "-q"], _root).ExitCode);
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", "src", "reference"], _root).ExitCode);
+
+        // Reproduce the checkout boundary without needing an LFS server.
+        File.WriteAllBytes(Path.Combine(_root, icon), [137, 80, 78, 71, 13, 10, 26, 10]);
+        await RepoHygieneChecker.VerifyLfsCheckoutAsync(_root);
+
+        Put(icon, pointer);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyLfsCheckoutAsync(_root));
+        Assert.Contains(icon, error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("reference/example.png", error.Message, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void ValidLinksAnchorsAndExemptArchive_Pass()

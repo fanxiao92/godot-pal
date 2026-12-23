@@ -145,6 +145,28 @@ public static class RepoHygieneChecker
         ".cs", ".ps1", ".psm1", ".psd1", ".yaml", ".yml", ".json", ".gd", ".tscn", ".tres", ".cfg", ".csproj", ".md",
     };
 
+    public static async Task VerifyLfsCheckoutAsync(string repositoryRoot, CancellationToken cancellationToken = default)
+    {
+        // LFS keeps pointers in the index even after checkout. Check the files the build actually reads.
+        var result = await ProcessRunner.RunCaptureAsync(
+            "git",
+            ["grep", "-l", "-e", "^version https://git-lfs", "--", "src", "tests", "tools"],
+            repositoryRoot,
+            cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode == 1)
+        {
+            return;
+        }
+
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"git grep failed with exit {result.ExitCode}.");
+        }
+
+        var paths = result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        throw new InvalidOperationException($"Unresolved Git LFS pointers in the working tree: {string.Join(", ", paths)}");
+    }
+
     public static async Task VerifyAsync(
         string repositoryRoot,
         bool allDocs = false,

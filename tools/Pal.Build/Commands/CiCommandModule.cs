@@ -33,25 +33,8 @@ public sealed class CiCommandModule : IPalCommandModule
             async (ctx, token) =>
             {
                 var logger = ctx.Io.CreateLogger<CiCommandModule>();
-                logger.LogInformation("CI guard: verifying no Git LFS pointers in committable trees (src/tests/tools)");
-                var lfsPointerPattern = "^version " + "https://git-lfs";
-                var grepRes = await ProcessRunner.RunCaptureAsync(
-                    "git",
-                    ["grep", "--cached", "-l", "-e", lfsPointerPattern, "--", "src", "tests", "tools"],
-                    ctx.RepoRoot,
-                    token).ConfigureAwait(false);
-                if (grepRes.ExitCode > 1)
-                {
-                    throw new InvalidOperationException($"git grep failed with exit {grepRes.ExitCode}.");
-                }
-
-                var pointers = grepRes.StdOut
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (grepRes.ExitCode == 0 && pointers.Length > 0)
-                {
-                    throw new InvalidOperationException(
-                        $"LFS pointers inside committable trees (src/tests/tools): {string.Join(", ", pointers)}");
-                }
+                logger.LogInformation("CI guard: verifying Git LFS checkout in src/tests/tools");
+                await RepoHygieneChecker.VerifyLfsCheckoutAsync(ctx.RepoRoot, token).ConfigureAwait(false);
 
                 logger.LogInformation("CI guard: verifying unit boundary");
                 UnitBoundaryChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
