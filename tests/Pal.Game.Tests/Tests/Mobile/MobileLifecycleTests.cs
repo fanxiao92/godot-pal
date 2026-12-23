@@ -105,8 +105,8 @@ public sealed class MobileLifecycleTests
             // Start walking East with finger 0 on joystick
             var startPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
             var joyDown = new Vector2(60f, 150f);
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
             await host.WaitFor(
                 () => host.Main.Exploration!.Leader.X > startPos.X && host.Main.Exploration!.Leader.Y > startPos.Y,
                 "leader walking East");
@@ -140,8 +140,8 @@ public sealed class MobileLifecycleTests
             host.SendRaw(Key.Right, pressed: false);
 
             // Release finger 0 and tap "否" -> closes dialog, clears residual edges, resumes gameplay
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
-            TapPoint(host.Main.GetViewport(), dialog.NoButtonRect.GetCenter());
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            TapPoint(host.Main, dialog.NoButtonRect.GetCenter());
             await host.WaitFor(() => !dialog.IsOpen, "exit confirm closed via No");
             AssertThat(host.Main.IsExitConfirmOpen).IsFalse();
             AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
@@ -150,10 +150,10 @@ public sealed class MobileLifecycleTests
             AssertThat(quitCount).IsEqual(0);
 
             // Verify leader resumes walking immediately
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
             await host.WaitFor(() => host.Main.Exploration!.Leader.X > frozenPos.X, "leader walks again after No");
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
 
             // Second back gesture while exit confirm is already open cancels it (prevents accidental double-swipe quit)
             host.Main.Notification((int)Node.NotificationWMGoBackRequest);
@@ -166,7 +166,7 @@ public sealed class MobileLifecycleTests
             // Re-open and tap "是" -> raises QuitRequested gracefully (PAL0009)
             host.Main.Notification((int)Node.NotificationWMGoBackRequest);
             await host.WaitFor(() => dialog.IsOpen, "exit confirm opened for quit");
-            TapPoint(host.Main.GetViewport(), dialog.YesButtonRect.GetCenter());
+            TapPoint(host.Main, dialog.YesButtonRect.GetCenter());
             await host.WaitFor(() => quitCount == 1, "QuitRequested raised on Yes");
             AssertThat(quitCount).IsEqual(1);
         }
@@ -241,7 +241,7 @@ public sealed class MobileLifecycleTests
                 var exitDialog = host.Main.MobileExitConfirmDialog!;
 
                 // Open Settings Panel first, then trigger Android back -> Exit Confirm stacks on top (ZIndex 250 > 240)
-                TapPoint(host.Main.GetViewport(), settingsPanel.GearButtonRect.GetCenter());
+                TapPoint(host.Main, settingsPanel.GearButtonRect.GetCenter());
                 await host.WaitFor(() => settingsPanel.IsPanelOpen, "settings panel opened");
 
                 host.Main.Notification((int)Node.NotificationWMGoBackRequest);
@@ -250,14 +250,14 @@ public sealed class MobileLifecycleTests
                 AssertThat(exitDialog.ZIndex).IsGreater(settingsPanel.ZIndex);
 
                 // Tapping "否" closes exit confirm while keeping settings panel open & paused
-                TapPoint(host.Main.GetViewport(), exitDialog.NoButtonRect.GetCenter());
+                TapPoint(host.Main, exitDialog.NoButtonRect.GetCenter());
                 await host.WaitFor(() => !exitDialog.IsOpen, "exit confirm closed above settings panel");
                 AssertThat(settingsPanel.IsPanelOpen).IsTrue();
                 AssertThat(host.Main.IsMobileSettingsOpen).IsTrue();
                 AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
 
                 // Close settings panel
-                TapPoint(host.Main.GetViewport(), settingsPanel.CloseButtonRect.GetCenter());
+                TapPoint(host.Main, settingsPanel.CloseButtonRect.GetCenter());
                 await host.WaitFor(() => !settingsPanel.IsPanelOpen, "settings panel closed");
 
                 // System Menu: back opens exit confirm without closing menu
@@ -417,8 +417,8 @@ public sealed class MobileLifecycleTests
 
             // Hold both keyboard direction and touch joystick simultaneously
             var joyDown = new Vector2(60f, 150f);
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
             host.SendRaw(Key.Up, pressed: true);
             await host.AwaitUpdates(2);
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNotNull();
@@ -467,7 +467,7 @@ public sealed class MobileLifecycleTests
 
             // Release held inputs cleanly before full foreground resume
             host.SendRaw(Key.Up, pressed: false);
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
 
             // 4. Full resume (FocusIn while already Resumed) -> restores audio from breakpoint & resumes gameplay
             host.Main.Notification((int)Node.NotificationApplicationFocusIn);
@@ -497,15 +497,15 @@ public sealed class MobileLifecycleTests
             AssertThat(host.Main.AudioSnapshot!.CurrentGain - gainBeforeSuspend).IsLess(0.10);
 
             // Verify leader can move again after resume
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
             await host.WaitFor(() => host.Main.Exploration!.Leader.X > frozenPos.X, "leader walks after resume");
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f), pressed: false);
 
             // 5. Modal preservation across suspend/resume: open Settings Panel + Exit Confirm, suspend & resume
             var settingsPanel = host.Main.MobileSettingsPanel!;
             var exitDialog = host.Main.MobileExitConfirmDialog!;
-            TapPoint(host.Main.GetViewport(), settingsPanel.GearButtonRect.GetCenter());
+            TapPoint(host.Main, settingsPanel.GearButtonRect.GetCenter());
             await host.WaitFor(() => settingsPanel.IsPanelOpen, "settings opened before suspend");
             host.Main.Notification((int)Node.NotificationWMGoBackRequest);
             await host.WaitFor(() => exitDialog.IsOpen, "exit confirm opened before suspend");
@@ -546,16 +546,16 @@ public sealed class MobileLifecycleTests
         AssertThat(host.Main.IsExitConfirmOpen).IsTrue();
         AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
 
-        TapPoint(host.Main.GetViewport(), dialog.NoButtonRect.GetCenter());
+        TapPoint(host.Main, dialog.NoButtonRect.GetCenter());
         await host.WaitFor(() => !dialog.IsOpen, $"exit confirm closed in {context}");
         AssertThat(host.Main.IsExitConfirmOpen).IsFalse();
         AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
     }
 
-    private static void TapPoint(Viewport viewport, Vector2 pos, int fingerIndex = 0)
+    private static void TapPoint(Main main, Vector2 pos, int fingerIndex = 0)
     {
-        SceneRunnerInput.SendTouch(viewport, fingerIndex, pos, pressed: true);
-        SceneRunnerInput.SendTouch(viewport, fingerIndex, pos, pressed: false);
+        SceneRunnerInput.SendCanvasTouch(main, fingerIndex, pos, pressed: true);
+        SceneRunnerInput.SendCanvasTouch(main, fingerIndex, pos, pressed: false);
     }
 
     private static string ReadText(string userUri)

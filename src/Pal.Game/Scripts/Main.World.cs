@@ -177,7 +177,9 @@ public partial class Main
         desktopSettingsStorage = settingsStorage;
         desktopSettings = settingsStorage.Load(DesktopSettings.Default);
         ApplyViewportScaleMode();
-        if (!IsMobilePlatform)
+        if (IsMobilePlatform)
+            InitializeMobileViewportLayer();
+        else
             ApplyFullscreenMode(desktopSettings.Fullscreen, forceOnStartup: true);
         SelectedLanguage = selected.Language;
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
@@ -264,16 +266,16 @@ public partial class Main
             WorldLoadFailureTerminal = false;
             WorldLoadFailure = null;
 
-            AddChild(scope.MapScene);
-            AddChild(compositor);
-            if (display is not null) AddChild(display);
-            AddChild(confirmView);
+            AddGameCanvasChild(scope.MapScene);
+            AddGameCanvasChild(compositor);
+            if (display is not null) AddGameCanvasChild(display);
+            AddGameCanvasChild(confirmView);
             if (IsMobilePlatform)
             {
                 var explorationHud = new PalMobileExplorationHud(logicalInput, uiLut, dynamicFont);
                 explorationHud.ApplySettings(desktopSettings.Mobile);
                 mobileExplorationHud = explorationHud;
-                AddChild(explorationHud);
+                AddGameCanvasChild(explorationHud);
 
                 var settingsPanel = new PalMobileSettingsPanel(uiLut, dynamicFont);
                 settingsPanel.ApplySettings(desktopSettings);
@@ -281,14 +283,14 @@ public partial class Main
                 settingsPanel.CloseRequested += CloseMobileSettingsPanel;
                 settingsPanel.SettingsChanged += OnMobileSettingsPanelChanged;
                 mobileSettingsPanel = settingsPanel;
-                AddChild(settingsPanel);
+                AddGameCanvasChild(settingsPanel);
 
                 var exitConfirm = new PalMobileExitConfirmDialog(uiLut, dynamicFont);
                 exitConfirm.SetHapticsEnabled(desktopSettings.Mobile.HapticsEnabled);
                 exitConfirm.YesRequested += ConfirmMobileExit;
                 exitConfirm.NoRequested += CloseMobileExitConfirmDialog;
                 mobileExitConfirmDialog = exitConfirm;
-                AddChild(exitConfirm);
+                AddGameCanvasChild(exitConfirm);
             }
             string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
                 ? selected.AudioManifest
@@ -319,6 +321,7 @@ public partial class Main
             FreeMobileExplorationHud();
             FreeMobileSettingsPanel();
             FreeMobileExitConfirmDialog();
+            ReleaseMobileViewportLayer();
             worldEquipMenu = null;
             worldEquipmentObjects = null;
             if (display is not null && GodotObject.IsInstanceValid(display))
@@ -894,12 +897,12 @@ public partial class Main
             oldScope.Dispose();
             ActiveSceneDisposedCount++;
         }
-        AddChild(mapScene);
-        if (worldCompositor is not null) MoveChild(worldCompositor, GetChildCount() - 1);
-        if (menuView is not null && GodotObject.IsInstanceValid(menuView)) MoveChild(menuView, GetChildCount() - 1);
-        if (Display is not null) MoveChild(Display, GetChildCount() - 1);
+        AddGameCanvasChild(mapScene);
+        if (worldCompositor is not null) MoveGameCanvasChildToFront(worldCompositor);
+        if (menuView is not null && GodotObject.IsInstanceValid(menuView)) MoveGameCanvasChildToFront(menuView);
+        if (Display is not null) MoveGameCanvasChildToFront(Display);
         if (worldConfirmDialogView is not null && GodotObject.IsInstanceValid(worldConfirmDialogView))
-            MoveChild(worldConfirmDialogView, GetChildCount() - 1);
+            MoveGameCanvasChildToFront(worldConfirmDialogView);
     }
 
     private static int ResolveRoleSpriteId(NativeWorldManifest manifest, DynamicEventWorld world, int roleId, int fallback = 0) =>
@@ -1546,11 +1549,11 @@ public partial class Main
             equipFbp1: worldCutsceneManifest?.LoadFbpImage(1),
             portraits: ResolveMenuPortraits(),
             objectTable: worldManifest?.ObjectTable);
-        AddChild(menuView);
+        AddGameCanvasChild(menuView);
         if (Display is not null && GodotObject.IsInstanceValid(Display))
-            MoveChild(Display, GetChildCount() - 1);
+            MoveGameCanvasChildToFront(Display);
         if (worldConfirmDialogView is not null && GodotObject.IsInstanceValid(worldConfirmDialogView))
-            MoveChild(worldConfirmDialogView, GetChildCount() - 1);
+            MoveGameCanvasChildToFront(worldConfirmDialogView);
     }
 
     private PalDialogueIndexedImage? ResolveWorldPortrait(int id)
@@ -2184,6 +2187,7 @@ public partial class Main
             worldCompositor.Free();
         }
         worldCompositor = null;
+        ReleaseMobileViewportLayer();
         worldRandom?.Dispose();
         worldRandom = null;
         worldManifest = null;
