@@ -601,6 +601,20 @@ public static partial class AndroidPackager
         Directory.CreateDirectory(androidBuildDir);
         ZipFile.ExtractToDirectory(sourceZipPath, androidBuildDir, overwriteFiles: true);
 
+        var versionFilePath = Path.Combine(templatesDir, "version.txt");
+        var templateVersion = File.Exists(versionFilePath)
+            ? File.ReadAllText(versionFilePath, PackagingHelper.Utf8NoBom).Trim()
+            : string.Empty;
+        if (string.IsNullOrWhiteSpace(templateVersion))
+        {
+            templateVersion = GodotToolchain.PinnedTemplateVersionDirName;
+        }
+
+        File.WriteAllText(
+            Path.Combine(androidTempDir, ".build_version"),
+            templateVersion,
+            PackagingHelper.Utf8NoBom);
+
         if (!OperatingSystem.IsWindows())
         {
             var gradlewPath = Path.Combine(androidBuildDir, "gradlew");

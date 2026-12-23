@@ -189,6 +189,7 @@ public sealed class PackageAndroidTests
         Assert.Contains(calls, c => c.Contains("--export-debug", StringComparison.Ordinal) && c.Contains("Android", StringComparison.Ordinal));
         Assert.DoesNotContain(calls, c => c.Contains("--export-release", StringComparison.Ordinal));
         Assert.Contains(calls, c => c.Contains("EXPORT_ANDROID_BUILD_GRADLE_EXISTS=1", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c == $"EXPORT_ANDROID_BUILD_VERSION={PinnedTemplateVersion}");
         Assert.Contains(calls, c => c.Contains("audit-apk", StringComparison.Ordinal) && c.Contains("--mode shell", StringComparison.Ordinal));
 
         // During export, version/code and version/name were injected into Android preset.
@@ -197,7 +198,8 @@ public sealed class PackageAndroidTests
         Assert.Contains("version/code=42001", duringExportPresets, StringComparison.Ordinal);
         Assert.Contains("version/name=\"v1.2.3\"", duringExportPresets, StringComparison.Ordinal);
 
-        // After completion, temporary Gradle build dir is deleted and export_presets.cfg is restored byte-for-byte.
+        // After completion, temporary Gradle build dir (including .build_version) is deleted and export_presets.cfg is restored byte-for-byte.
+        Assert.False(File.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "android", ".build_version")));
         Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "android")));
         Assert.Equal(originalPresetsBytes, File.ReadAllBytes(exportPresetsPath));
         Assert.False(File.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Pal.Game.sln")));
@@ -493,6 +495,7 @@ public sealed class PackageAndroidTests
         var calls = fixture.ReadCalls();
         Assert.Contains(calls, c => c.Contains("EXPORT_ASSETS_EXISTS=1", StringComparison.Ordinal));
         Assert.Contains(calls, c => c.Contains("EXPORT_ANDROID_BUILD_GRADLE_EXISTS=1", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c == $"EXPORT_ANDROID_BUILD_VERSION={PinnedTemplateVersion}");
         Assert.Contains(calls, c => c.Contains("audit-apk", StringComparison.Ordinal) && c.Contains("--mode embedded", StringComparison.Ordinal));
 
         // During export, Android preset had Assets/* removed from exclude_filter while Win64 kept it.
@@ -739,6 +742,12 @@ public sealed class PackageAndroidTests
                 ") else (",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ANDROID_BUILD_GRADLE_EXISTS=0",
                 ")",
+                "if exist \"!PROJ_DIR!\\android\\.build_version\" (",
+                "  set /p BUILD_VER=<\"!PROJ_DIR!\\android\\.build_version\"",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ANDROID_BUILD_VERSION=!BUILD_VER!",
+                ") else (",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ANDROID_BUILD_VERSION=MISSING",
+                ")",
                 "if exist \"!PROJ_DIR!\\Assets\\World\\WorldManifest.tres\" (",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=1",
                 ") else (",
@@ -792,6 +801,12 @@ public sealed class PackageAndroidTests
                 "    printf 'EXPORT_ANDROID_BUILD_GRADLE_EXISTS=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
                 "  else",
                 "    printf 'EXPORT_ANDROID_BUILD_GRADLE_EXISTS=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  fi",
+                "  if [ -f \"$PROJ_DIR/android/.build_version\" ]; then",
+                "    BUILD_VER=$(tr -d '\\r\\n' < \"$PROJ_DIR/android/.build_version\")",
+                "    printf 'EXPORT_ANDROID_BUILD_VERSION=%s\\n' \"$BUILD_VER\" >> \"$PAL_TEST_CALLS_LOG\"",
+                "  else",
+                "    printf 'EXPORT_ANDROID_BUILD_VERSION=MISSING\\n' >> \"$PAL_TEST_CALLS_LOG\"",
                 "  fi",
                 "  if [ -f \"$PROJ_DIR/Assets/World/WorldManifest.tres\" ]; then",
                 "    printf 'EXPORT_ASSETS_EXISTS=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
