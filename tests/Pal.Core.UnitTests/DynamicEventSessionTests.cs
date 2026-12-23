@@ -361,6 +361,149 @@ public class DynamicEventSessionTests
         Assert.Equal(third, walker.CurrentFrame);
     }
 
+    private static DynamicEventSession SmoothSessionOnOpenMap() =>
+        new(SceneSearchTests.Rules([]), DynamicFixture.Leader(), new DynamicFixture().Load(), Language(), 1, 0, 0)
+            { MovementMode = ExplorationMovementMode.Smooth };
+
+    [Theory]
+    [InlineData(30, 30)]
+    [InlineData(60, 60)]
+    [InlineData(120, 120)]
+    [InlineData(120, 60)]
+    public void Smooth_hold_walks_ten_steps_in_one_second_even_when_sampling_changes_mid_step(int initialFps, int finalFps)
+    {
+        var session = SmoothSessionOnOpenMap();
+        var world = session.World;
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        // Switch cadence at 450 ms. Deliver alternate landings 1 ms late, not a full frame late.
+        for (int tick = 120 / initialFps; tick < 120; tick += 120 / (tick < 54 ? initialFps : finalFps))
+        {
+            uint now = (uint)(tick * 1000 / 120);
+            if (now % 200 == 100) now++;
+            session.Update(now);
+            if (now == 400) Assert.Equal((384, 352), (world.Leader.X, world.Leader.Y));
+            if (now == 600) Assert.Equal((416, 368), (world.Leader.X, world.Leader.Y));
+            uint frame = world.FrameNumber;
+            session.SampleLeader(now);
+            session.SampleLeader(now + 1);
+            Assert.Equal(frame, world.FrameNumber);
+        }
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(1000);
+        Assert.Equal((480, 400, 2), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.False(session.IsStepping);
+        session.Update(1100);
+        Assert.Equal((480, 400), (world.Leader.X, world.Leader.Y));
+    }
+
+    [Fact]
+    public void Smooth_hold_resumes_after_a_300_ms_stall_without_catching_up_missed_steps()
+    {
+        var session = SmoothSessionOnOpenMap();
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(unchecked((uint)-50));
+        session.Update(250);
+        Assert.Equal((336, 328, 2u), (session.World.Leader.X, session.World.Leader.Y, session.World.FrameNumber));
+        Assert.Equal((336, 328), (session.SampleLeader(250).X, session.SampleLeader(250).Y));
+        session.Update(251);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(349);
+        Assert.Equal((336, 328), (session.Current.Leader.X, session.Current.Leader.Y));
+        session.Update(350);
+        Assert.Equal((352, 336, 3u), (session.World.Leader.X, session.World.Leader.Y, session.World.FrameNumber));
+        Assert.False(session.IsStepping);
+    }
+
+    [Theory]
+    [InlineData(ExplorationKey.EastPrimary, 3, 352, 336)]
+    [InlineData(ExplorationKey.NorthPrimary, 2, 352, 320)]
+    [InlineData(ExplorationKey.WestPrimary, 1, 320, 320)]
+    public void Smooth_two_taps_50_ms_apart_turn_only_at_landing_and_stop_after_two_steps(
+        ExplorationKey next, int direction, int x, int y)
+    {
+        var session = SmoothSessionOnOpenMap();
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(30);
+        session.Press(next);
+        session.Update(50);
+        session.Release(next);
+        session.Update(70);
+        Assert.Equal((320, 320, 3), (session.Current.Leader.X, session.Current.Leader.Y, session.Current.Leader.Direction));
+        Assert.Equal((328, 324), (session.SampleLeader(50).X, session.SampleLeader(50).Y));
+        session.Update(100);
+        Assert.Equal((336, 328, direction), (session.Current.Leader.X, session.Current.Leader.Y, session.Current.Leader.Direction));
+        Assert.True(session.IsStepping);
+        session.Update(200);
+        Assert.Equal((x, y, 2), (session.World.Leader.X, session.World.Leader.Y, session.World.Leader.StepPhase));
+        Assert.False(session.IsStepping);
+        session.Update(300);
+        Assert.Equal((x, y, 2), (session.World.Leader.X, session.World.Leader.Y, session.World.Leader.StepPhase));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Smooth_blocked_turn_retries_only_while_held_when_the_auto_script_opens_the_way(bool hold)
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[16] = Command(16, """{"op":"setState","eventObjectId":6,"state":2}""");
+        fixture.Commands[17] = Command(17, """{"op":"setState","eventObjectId":6,"state":1}""");
+        var gate = fixture.Rules().Objects.Single(o => o.Id == 6) with { State = 2 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([gate]), DynamicFixture.Leader(),
+            fixture.Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        var world = session.World;
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Press(ExplorationKey.NorthPrimary);
+        session.Update(50);
+        session.Update(100);
+        Assert.Equal((336, 328, 2, 1), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        Assert.False(session.IsStepping);
+        Assert.False(world.IsPartyWalking);
+        var trail = world.PartyTrail.ToArray();
+        if (!hold) session.Release(ExplorationKey.NorthPrimary);
+        session.Update(199);
+        session.Update(200);
+        Assert.Equal(1, world.Objects[0].State);
+        Assert.Equal(hold, session.IsStepping);
+        Assert.Equal(trail, world.PartyTrail);
+        session.Release(ExplorationKey.NorthPrimary);
+        session.Update(300);
+        Assert.Equal(hold ? (352, 320, 2) : (336, 328, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.False(session.IsStepping);
+    }
+
+    [Fact]
+    public void Smooth_rapid_taps_keep_only_the_last_new_direction_and_ignore_repeats()
+    {
+        var session = SmoothSessionOnOpenMap();
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Press(ExplorationKey.WestPrimary);
+        session.Release(ExplorationKey.WestPrimary);
+        session.Update(20);
+        session.Press(ExplorationKey.SouthPrimary);
+        session.Release(ExplorationKey.SouthPrimary);
+        session.Update(40);
+        session.Press(ExplorationKey.NorthPrimary);
+        session.Release(ExplorationKey.NorthPrimary);
+        session.Update(60);
+        session.Press(ExplorationKey.WestPrimary, repeat: true);
+        session.Update(100);
+        Assert.Equal((336, 328, 2), (session.Current.Leader.X, session.Current.Leader.Y, session.Current.Leader.Direction));
+        session.Press(ExplorationKey.NorthPrimary, repeat: true);
+        session.Update(200);
+        Assert.False(session.IsStepping);
+        session.Update(300);
+        session.Update(400);
+        Assert.Equal((352, 320, 2), (session.World.Leader.X, session.World.Leader.Y, session.World.Leader.StepPhase));
+    }
+
     [Fact]
     public void Smooth_press_released_before_the_next_update_still_takes_one_step()
     {

@@ -52,13 +52,16 @@ public sealed class ExplorationInput
         directionOrder.Clear();
     }
 
-    public void SetDirection(int? direction)
+    public void SetDirection(int? direction, int? pressed = null)
     {
-        ClearHeldDirections();
+        if (direction is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(direction));
+        if (pressed is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(pressed));
+        // A new held snapshot is not a modal reset: keep the latest tap until a step can consume it.
+        pressedDirection = pressed ?? pressedDirection;
+        heldKeys = 0;
+        directionOrder.Clear();
         if (direction is int dir)
         {
-            if (dir is < 0 or > 3)
-                throw new ArgumentOutOfRangeException(nameof(direction));
             heldKeys = 1 << (dir * 2);
             directionOrder.Add(dir);
         }
@@ -69,7 +72,7 @@ public sealed class ExplorationInput
 
     private int? Direction => directionOrder.Count == 0 ? null : directionOrder[^1];
 
-    // Smooth input samples every display frame, including a tap already released on that frame.
+    // At rest or landing, prefer the current held group (including release fallback) to a released tap.
     internal int? TakeSmoothDirection()
     {
         int? sampled = Direction ?? pressedDirection;

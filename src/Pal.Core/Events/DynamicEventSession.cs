@@ -1882,7 +1882,7 @@ public sealed class DynamicEventSession
     public void Press(ExplorationKey key, bool repeat = false) => input.Press(key, repeat);
     public void Release(ExplorationKey key) => input.Release(key);
     public void ClearHeldDirections() => input.ClearHeldDirections();
-    public void SetDirection(int? direction) => input.SetDirection(direction);
+    public void SetDirection(int? direction, int? pressed = null) => input.SetDirection(direction, pressed);
     // Each delivered search key-down (including OS repeat) is a transient press.
     public void PressSearch() => searchPressed = true;
 
@@ -1947,26 +1947,33 @@ public sealed class DynamicEventSession
     {
         bool changed = UpdateWorld(ticksMilliseconds);
         if (MovementMode != ExplorationMovementMode.Smooth) return changed;
-        int? direction = input.TakeSmoothDirection();
         if (BlocksSceneUpdates || world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
         {
+            input.TakeSmoothDirection();
             smoothStep = null;
             return changed;
         }
-        return UpdateSmoothStep(ticksMilliseconds, direction) || changed;
+        return UpdateSmoothStep(ticksMilliseconds) || changed;
     }
 
-    private bool UpdateSmoothStep(uint now, int? direction)
+    private bool UpdateSmoothStep(uint now)
     {
+        uint elapsed = smoothStep is null ? 0 : unchecked(now - smoothStep.StartedAt);
+        if (smoothStep is not null && elapsed < SmoothStepMilliseconds) return false;
+        int? direction = input.TakeSmoothDirection();
         if (smoothStep is { } step)
         {
-            if (unchecked(now - step.StartedAt) < SmoothStepMilliseconds) return false;
             smoothStep = null;
             if (world.Leader.X != step.Start.X || world.Leader.Y != step.Start.Y) return true;
             exploration.Step(step.Target.Direction);
             CommitPartyStep(step.Start);
-            if (direction is null) StandWithoutAdvancingPhase();
-            return true;
+            if (direction is null || !Current.IsWalking)
+            {
+                StandWithoutAdvancingPhase();
+                return true;
+            }
+            // Preserve sub-step lateness, but discard whole missed steps after a stall.
+            if (elapsed < 2 * SmoothStepMilliseconds) now = unchecked(step.StartedAt + SmoothStepMilliseconds);
         }
         if (direction is not int facing) return false;
         var target = exploration.StepTarget(facing);

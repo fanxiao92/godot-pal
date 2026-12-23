@@ -627,6 +627,7 @@ public partial class Main
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
             var direction = logicalInput.CurrentDirection;
+            LogicalDirection? pressedDirection = null;
             if (!IsWorldRngPlaying && !IsWaitingForWorldAnyKey())
             {
                 // PAL_StartFrame: menu wins over search. Resolve both edges before a search
@@ -634,7 +635,7 @@ public partial class Main
                 var action = logicalInput.ConsumeMenuAction();
                 // A press and release can both arrive before this display frame.
                 if (dynamic.MovementMode == ExplorationMovementMode.Smooth && !dynamic.BlocksSceneUpdates)
-                    direction ??= action switch
+                    pressedDirection = action switch
                     {
                         ExplorationMenuKey.Down => LogicalDirection.South,
                         ExplorationMenuKey.Left => LogicalDirection.West,
@@ -646,7 +647,7 @@ public partial class Main
                 if (action == ExplorationMenuKey.Confirm && dynamic.Phase == DynamicEventPhase.Exploring)
                     dynamic.PressSearch();
             }
-            dynamic.SetDirection((int?)direction);
+            dynamic.SetDirection((int?)direction, (int?)pressedDirection);
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();

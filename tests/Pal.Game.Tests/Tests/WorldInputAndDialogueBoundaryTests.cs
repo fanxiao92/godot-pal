@@ -56,6 +56,69 @@ public class WorldInputAndDialogueBoundaryTests
     }
 
     [TestCase(Timeout = 20000)]
+    public async Task Smooth_second_tap_during_the_first_step_turns_at_landing_then_stops() =>
+        await AssertSmoothTurn(held: false, camera: (32, 0),
+            (160, 112, 3, true), (176, 120, 2, true), (192, 112, 2, false));
+
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_held_turn_uses_release_fallback_without_an_extra_step_from_echo() =>
+        await AssertSmoothTurn(held: true, camera: (48, 8),
+            (160, 112, 3, true), (176, 120, 2, true), (192, 112, 3, true), (208, 120, 3, false));
+
+    private static async Task AssertSmoothTurn(bool held, (int X, int Y) camera,
+        params (int X, int Y, int Direction, bool Stepping)[] expected)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
+        uint startFrame = world.FrameNumber;
+        uint? released = null;
+        var states = new List<(int X, int Y, int Direction, bool Stepping)>();
+        (int, int, int, bool) afterTurnInput = default;
+        (int, int, int, bool) Pose() => (world.Leader.X, world.Leader.Y, world.Leader.Direction, main.Dynamic.IsStepping);
+
+        // A single runner poll can span a whole step. Send the next input at the production boundary.
+        void Observe()
+        {
+            var pose = Pose();
+            if (states.Count > 0 && states[^1] == pose) return;
+            states.Add(pose);
+            if (states.Count == 1)
+            {
+                if (held) host.Press(Key.Up);
+                else host.Tap(Key.Up);
+                host.SendRaw(Key.Right, pressed: true, echo: true);
+                afterTurnInput = Pose();
+            }
+            else if (held && states.Count == 2) host.Release(Key.Up);
+            else if (held && states.Count == 3)
+            {
+                host.SendRaw(Key.Right, pressed: true, echo: true);
+                host.Release(Key.Right);
+                released = world.FrameNumber;
+            }
+        }
+
+        main.UpdateCompleted += Observe;
+        try
+        {
+            if (held) host.Press(Key.Right);
+            else host.Tap(Key.Right);
+            await host.WaitFor(() => released is uint frame ? world.FrameNumber - frame >= 3 : world.FrameNumber - startFrame >= 4,
+                "turn and movement settled");
+        }
+        finally { main.UpdateCompleted -= Observe; }
+        host.AssertHealthy();
+        AssertThat(afterTurnInput).IsEqual((160, 112, 3, true));
+        AssertThat(states.ToArray()).ContainsExactly(expected);
+        AssertThat((main.WorldRenderPlan!.CameraX, main.WorldRenderPlan.CameraY)).IsEqual(camera);
+        AssertThat(main.Dynamic.IsStepping).IsFalse();
+    }
+
+    [TestCase(Timeout = 20000)]
     public async Task Direction_groups_use_latest_press_priority_and_release_fallback()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
