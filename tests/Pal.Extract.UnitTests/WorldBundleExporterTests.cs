@@ -106,4 +106,51 @@ public sealed class WorldBundleExporterTests
         Assert.Equal([0, 4, 5, 8], WorldBundleExporter.EndingPaletteIds);
         Assert.Throws<InvalidDataException>(() => WorldBundleExporter.HasEndingScript(new byte[7]));
     }
+
+    [Fact]
+    public void DecodeSprite_skips_invalid_trailing_slot_but_keeps_valid_trailing_slot_and_strict_nominal_frames()
+    {
+        // Build a sprite with 1 nominal frame (slot 0) and 1 trailing slot (slot 1):
+        // Table words = 2 => count = 1, slots = 2 when includeTrailingSlot is true.
+        // Offset table is 4 bytes (2 words): slot0 -> byte 4 (word 2), slot1 -> byte 10 (word 5).
+        byte[] validTrailing =
+        [
+            0x02, 0x00, // slot 0 word offset = 2 (byte 4)
+            0x05, 0x00, // slot 1 word offset = 5 (byte 10)
+            // slot 0: 1x1 RLE (width=1, height=1, run=1 opaque pixel 0x2A, 1 padding byte)
+            0x01, 0x00, 0x01, 0x00, 0x01, 0x2A,
+            // slot 1: 1x1 RLE (width=1, height=1, run=1 opaque pixel 0x3B)
+            0x01, 0x00, 0x01, 0x00, 0x01, 0x3B,
+        ];
+
+        SceneSprite withValidTrailing = WorldBundleExporter.DecodeSprite(35, validTrailing, includeTrailingSlot: true);
+        Assert.Equal(1, withValidTrailing.FrameCount);
+        Assert.Equal(2, withValidTrailing.Frames.Count);
+        Assert.Equal([0, 1], withValidTrailing.Frames.Select(f => f.FrameIndex).ToArray());
+
+        // Same layout, except trailing slot 1 points to zero-dimension header (width=0, height=0).
+        byte[] invalidTrailing =
+        [
+            0x02, 0x00,
+            0x05, 0x00,
+            0x01, 0x00, 0x01, 0x00, 0x01, 0x2A,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+
+        SceneSprite skippedTrailing = WorldBundleExporter.DecodeSprite(35, invalidTrailing, includeTrailingSlot: true);
+        Assert.Equal(1, skippedTrailing.FrameCount);
+        Assert.Single(skippedTrailing.Frames);
+        Assert.Equal(0, skippedTrailing.Frames[0].FrameIndex);
+
+        // Corrupt nominal frame (slot 0 has width=0, height=0) must still fail strictly.
+        byte[] invalidNominal =
+        [
+            0x02, 0x00,
+            0x05, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x01, 0x00, 0x01, 0x00, 0x01, 0x3B,
+        ];
+
+        Assert.Throws<InvalidDataException>(() => WorldBundleExporter.DecodeSprite(35, invalidNominal, includeTrailingSlot: true));
+    }
 }
