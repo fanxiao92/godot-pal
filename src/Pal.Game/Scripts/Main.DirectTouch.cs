@@ -1,5 +1,6 @@
 using System;
 using Godot;
+using Pal.Core.Events;
 using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Core.Settings;
@@ -9,12 +10,13 @@ using Pal.Game.Mobile;
 
 namespace Pal.Game;
 
-/// <summary>Android direct-touch interaction pipeline (#665) for dialogue, cutscenes, title screen,
+/// <summary>Android direct-touch interaction pipeline (#665, #709) for dialogue, cutscenes, title screen,
 /// confirm dialogs, exploration system menu, and shop. Strictly inactive on Desktop.</summary>
 public partial class Main
 {
     private MobileDirectTouchOverlay? mobileDirectTouchOverlay;
     private (int FingerIndex, Vector2 Position)? pendingDirectTouchTap;
+    private MobileContextActionKind? pendingOuterContextAction;
     private bool? pendingDirectConfirmDecision;
 
     /// <summary>Active Android direct-touch overlay (null on Desktop).</summary>
@@ -34,7 +36,7 @@ public partial class Main
 
     private void FreeMobileDirectTouchOverlay()
     {
-        pendingDirectTouchTap = null;
+        ClearPendingDirectTouchActions();
         pendingDirectConfirmDecision = null;
         if (mobileDirectTouchOverlay is not null && GodotObject.IsInstanceValid(mobileDirectTouchOverlay))
         {
@@ -43,6 +45,34 @@ public partial class Main
         }
         mobileDirectTouchOverlay = null;
     }
+
+    private void ClearPendingDirectTouchActions()
+    {
+        pendingDirectTouchTap = null;
+        pendingOuterContextAction = null;
+    }
+
+    private void OnMobileOuterContextActionTriggered(MobileContextActionKind kind)
+    {
+        if (!IsMobilePlatform || IsSimulationHardPaused)
+            return;
+
+        if (kind is MobileContextActionKind.Back or MobileContextActionKind.Skip)
+            pendingOuterContextAction = kind;
+    }
+
+    private bool ConsumePendingOuterContextAction(MobileContextActionKind expected)
+    {
+        if (pendingOuterContextAction != expected)
+            return false;
+
+        pendingOuterContextAction = null;
+        return true;
+    }
+
+    private bool ConsumePendingDirectTouchOrSkip() =>
+        ConsumePendingOuterContextAction(MobileContextActionKind.Skip)
+        || ConsumePendingDirectTouchTap() is not null;
 
     private bool HandleMobileDirectTouchEvent(InputEvent @event, bool insideGameRect)
     {
@@ -67,7 +97,7 @@ public partial class Main
         if (!IsDirectTouchModalActive())
             return false;
 
-        // Letterbox / pillarbox out-of-bounds blocking (#705): tapping black bars outside GameRect
+        // Letterbox / pillarbox out-of-bounds blocking (#705, #709): tapping black bars outside GameRect
         // must never penetrate to dialogue advance, confirm boxes, menus, or shop rows.
         if (!insideGameRect)
         {
@@ -87,6 +117,13 @@ public partial class Main
                 cursor.ChoicePending
                 || cursor.Display is not null
                 || cursor.Transition is { Kind: "waitForAnyKey" or "showCollectedItem" }
+                || cursor.Transition?.RngPlayback is not null)));
+
+    private bool IsBattleSkippableDirectTouch() =>
+        WorldBattleActive && (
+            WorldBattleMode == StoryBattlePresentation.Settlement
+            || (WorldBattleMode == StoryBattlePresentation.HookDialogue && worldBattleCursor is { } cursor && (
+                cursor.Transition is { Kind: "waitForAnyKey" or "showCollectedItem" }
                 || cursor.Transition?.RngPlayback is not null)));
 
     private bool IsDirectTouchModalActive() =>
@@ -114,20 +151,30 @@ public partial class Main
     {
         if (!IsMobilePlatform || !WorldLoadFailureTerminal)
             return;
-        if (ConsumePendingDirectTouchTap() is not null)
+        if (ConsumePendingOuterContextAction(MobileContextActionKind.Back) || ConsumePendingDirectTouchTap() is not null)
             logicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Cancel);
     }
 
     private void ApplyDirectTouchToTitleMenu(PalTitleMenuController title)
     {
-        if (!IsMobilePlatform || ConsumePendingDirectTouchTap() is not { } point)
+        if (!IsMobilePlatform)
             return;
 
         if (title.IsPlayingVideo || title.Phase is TitleMenuPhase.IntroLogo or TitleMenuPhase.IntroTitleSplash or TitleMenuPhase.NewGameIntro)
         {
-            logicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
+            if (ConsumePendingDirectTouchOrSkip())
+                logicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
             return;
         }
+
+        if (title.Phase == TitleMenuPhase.LoadSlotSelect && ConsumePendingOuterContextAction(MobileContextActionKind.Back))
+        {
+            title.PressCancel();
+            return;
+        }
+
+        if (ConsumePendingDirectTouchTap() is not { } point)
+            return;
 
         if (title.Phase == TitleMenuPhase.MainMenu && worldTitleMenuOverlay is not null)
         {
@@ -138,11 +185,6 @@ public partial class Main
 
         if (title.Phase == TitleMenuPhase.LoadSlotSelect && worldTitleMenuOverlay is not null)
         {
-            if (mobileDirectTouchOverlay?.HitTestTopAction(point) == true)
-            {
-                title.PressCancel();
-                return;
-            }
             if (worldTitleMenuOverlay.TryHitTestLoadSlot(point, out int slot))
                 _ = title.SelectAndConfirmLoadSlot(slot);
         }
@@ -150,7 +192,7 @@ public partial class Main
 
     private void ApplyDirectTouchToEnding()
     {
-        if (!IsMobilePlatform || ConsumePendingDirectTouchTap() is null)
+        if (!IsMobilePlatform || !ConsumePendingDirectTouchOrSkip())
             return;
         logicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
     }
@@ -159,14 +201,15 @@ public partial class Main
     {
         if (!IsMobilePlatform || shop is not { Mode: not ExplorationShopMode.Closed })
             return;
-        if (ConsumePendingDirectTouchTap() is not { } point)
-            return;
 
-        if (mobileDirectTouchOverlay?.HitTestTopAction(point) == true)
+        if (ConsumePendingOuterContextAction(MobileContextActionKind.Back))
         {
             shop.Press(ExplorationMenuKey.Cancel);
             return;
         }
+
+        if (ConsumePendingDirectTouchTap() is not { } point)
+            return;
 
         if (shop.Mode is ExplorationShopMode.BuyConfirm or ExplorationShopMode.SellConfirm)
         {
@@ -237,15 +280,15 @@ public partial class Main
 
         if (WorldConfirmDialogActive)
         {
-            if (ConsumePendingDirectTouchTap() is not { } point)
-                return;
-
-            if (mobileDirectTouchOverlay?.HitTestTopAction(point) == true)
+            if (ConsumePendingOuterContextAction(MobileContextActionKind.Back))
             {
                 WorldConfirmSelectionIsYes = false;
                 pendingDirectConfirmDecision = false;
                 return;
             }
+
+            if (ConsumePendingDirectTouchTap() is not { } point)
+                return;
 
             if (worldConfirmDialogView is not null)
             {
@@ -266,7 +309,16 @@ public partial class Main
             return;
         }
 
-        if (Display is { IsActive: true } || IsWorldRngPlaying || IsWaitingForWorldAnyKey())
+        if (IsWorldRngPlaying || IsWaitingForWorldAnyKey())
+        {
+            if (ConsumePendingDirectTouchOrSkip())
+                logicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
+            return;
+        }
+
+        // Plain dialogue (no overlaid skippable cutscene): tap inside 320x200 game canvas advances dialogue;
+        // no skip icon is shown and black-bar taps are blocked before reaching pendingDirectTouchTap.
+        if (Display is { IsActive: true })
         {
             if (ConsumePendingDirectTouchTap() is not null)
                 logicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
@@ -279,14 +331,15 @@ public partial class Main
             return false;
         if (menu.PendingSave is not null || menu.PendingLoad is not null)
             return false;
-        if (ConsumePendingDirectTouchTap() is not { } point)
-            return false;
 
-        if (mobileDirectTouchOverlay?.HitTestTopAction(point) == true)
+        if (ConsumePendingOuterContextAction(MobileContextActionKind.Back))
         {
             menu.Press(ExplorationMenuKey.Cancel);
             return true;
         }
+
+        if (ConsumePendingDirectTouchTap() is not { } point)
+            return false;
 
         if (menu.Mode == ExplorationMenuMode.Status)
         {
@@ -327,8 +380,48 @@ public partial class Main
         };
     }
 
+    private void SyncMobileOuterHudContext()
+    {
+        if (mobileOuterHud is null || !GodotObject.IsInstanceValid(mobileOuterHud))
+            return;
+
+        bool pureExploration = IsPureExplorationMode();
+        ExplorationInteractKind? searchInteractKind = pureExploration
+            ? dynamicSession?.PeekSearchTarget()?.InteractKind
+            : null;
+
+        bool titleActive = worldTitleMenu is { Phase: not TitleMenuPhase.Playing };
+        bool titleSkippable = titleActive && worldTitleMenu is { } title && (
+            title.IsPlayingVideo
+            || title.Phase is TitleMenuPhase.IntroLogo or TitleMenuPhase.IntroTitleSplash or TitleMenuPhase.NewGameIntro);
+        bool titleLoadSlotSelect = titleActive && worldTitleMenu is { Phase: TitleMenuPhase.LoadSlotSelect };
+
+        var resolved = MobileOuterHudContextResolver.Resolve(new MobileOuterHudPhaseInput
+        {
+            HudVisibility = desktopSettings.Mobile.TouchHudVisibility,
+            IsLoadFailureTerminal = WorldLoadFailureTerminal,
+            IsTitleMenuActive = titleActive,
+            IsTitleSkippable = titleSkippable,
+            IsTitleLoadSlotSelect = titleLoadSlotSelect,
+            IsWorldEndingActive = WorldEndingActive,
+            IsShopOpen = IsShopOpen,
+            IsConfirmDialogActive = WorldConfirmDialogActive,
+            IsWorldRngPlaying = IsWorldRngPlaying,
+            IsWaitingForWorldAnyKey = IsWaitingForWorldAnyKey(),
+            IsBattleSkippableDirectTouch = IsBattleSkippableDirectTouch(),
+            IsDialogueActive = Display is { IsActive: true },
+            IsMenuInteractive = IsMenuInteractive,
+            IsPureExploration = pureExploration,
+            SearchTargetInteractKind = searchInteractKind,
+        });
+
+        mobileOuterHud.SyncContext(resolved);
+    }
+
     private void SyncMobileDirectTouchOverlay()
     {
+        SyncMobileOuterHudContext();
+
         if (mobileDirectTouchOverlay is null || !GodotObject.IsInstanceValid(mobileDirectTouchOverlay))
             return;
 
@@ -341,51 +434,16 @@ public partial class Main
         mobileDirectTouchOverlay.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
 
         bool english = string.Equals(SelectedLanguage, "en", StringComparison.OrdinalIgnoreCase);
-        string skipLabel = english ? "SKIP" : "跳过";
-        string backLabel = english ? "BACK" : "返回";
         string pgPrevLabel = english ? "PG-" : "上页";
         string pgNextLabel = english ? "PG+" : "下页";
         string buyLabel = english ? "BUY" : "买";
         string sellLabel = english ? "SELL" : "卖";
-
-        if (WorldLoadFailureTerminal)
-        {
-            mobileDirectTouchOverlay.Present(showTopAction: true, topActionLabel: backLabel);
-            return;
-        }
-
-        if (worldTitleMenu is { Phase: not TitleMenuPhase.Playing } title)
-        {
-            if (title.IsPlayingVideo || title.Phase is TitleMenuPhase.IntroLogo or TitleMenuPhase.IntroTitleSplash or TitleMenuPhase.NewGameIntro)
-            {
-                mobileDirectTouchOverlay.Present(showTopAction: true, topActionLabel: skipLabel);
-                return;
-            }
-            if (title.Phase == TitleMenuPhase.LoadSlotSelect)
-            {
-                mobileDirectTouchOverlay.Present(
-                    showTopAction: true,
-                    topActionLabel: backLabel,
-                    topActionRect: MobileDirectTouchOverlay.LoadSlotBackRect);
-                return;
-            }
-            mobileDirectTouchOverlay.HideOverlay();
-            return;
-        }
-
-        if (WorldEndingActive)
-        {
-            mobileDirectTouchOverlay.Present(showTopAction: true, topActionLabel: skipLabel);
-            return;
-        }
 
         if (IsShopOpen && shop is not null)
         {
             bool inList = shop.Mode is ExplorationShopMode.BuyList or ExplorationShopMode.SellList;
             bool showPages = inList && (shopView?.LastTotalRowCount ?? 0) > 9;
             mobileDirectTouchOverlay.Present(
-                showTopAction: true,
-                topActionLabel: backLabel,
                 showPageButtons: showPages,
                 pagePrevLabel: pgPrevLabel,
                 pageNextLabel: pgNextLabel,
@@ -394,18 +452,6 @@ public partial class Main
                 shopBuyEnabled: shop.CanSwitchToBuy,
                 shopBuyLabel: buyLabel,
                 shopSellLabel: sellLabel);
-            return;
-        }
-
-        if (WorldConfirmDialogActive)
-        {
-            mobileDirectTouchOverlay.Present(showTopAction: true, topActionLabel: backLabel);
-            return;
-        }
-
-        if (Display is { IsActive: true } || IsWorldRngPlaying || IsWaitingForWorldAnyKey() || IsBattleDirectTouchInteractive())
-        {
-            mobileDirectTouchOverlay.Present(showTopAction: true, topActionLabel: skipLabel);
             return;
         }
 
@@ -420,8 +466,6 @@ public partial class Main
                 _ => false,
             };
             mobileDirectTouchOverlay.Present(
-                showTopAction: true,
-                topActionLabel: backLabel,
                 showPageButtons: showPages,
                 pagePrevLabel: pgPrevLabel,
                 pageNextLabel: pgNextLabel);

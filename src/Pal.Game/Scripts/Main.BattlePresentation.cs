@@ -159,7 +159,7 @@ public partial class Main
         }
         bool skipBattleRng = logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Confirm)
             || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel)
-            || (IsMobilePlatform && ConsumePendingDirectTouchTap() is not null);
+            || (IsMobilePlatform && ConsumePendingDirectTouchOrSkip());
         logicalInput.ClearEdges();
         if (skipBattleRng)
         {
@@ -610,7 +610,7 @@ public partial class Main
                     }
                     bool anyKey = logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Confirm)
                         || logicalInput.HasEdge(Pal.Core.Input.LogicalKey.Cancel)
-                        || (IsMobilePlatform && ConsumePendingDirectTouchTap() is not null);
+                        || (IsMobilePlatform && ConsumePendingDirectTouchOrSkip());
                     logicalInput.ClearEdges();
                     if (!anyKey) return true;
                 }

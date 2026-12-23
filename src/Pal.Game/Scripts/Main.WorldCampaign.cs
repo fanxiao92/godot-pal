@@ -992,7 +992,7 @@ public partial class Main
             }
 
             case StoryBattlePresentation.Settlement:
-                bool settlementTap = IsMobilePlatform && ConsumePendingDirectTouchTap() is not null;
+                bool settlementTap = IsMobilePlatform && ConsumePendingDirectTouchOrSkip();
                 bool advanceSettlement = confirm || settlementTap;
                 bool bossRewards = worldBattleRequest.IsBoss && worldBattleSettlementPages![worldBattleSettlementStage] is StoryBattleSettlementPage.Rewards;
                 if (advanceSettlement || unchecked(now - worldBattleSettlementShownAt) >= (bossRewards ? 5500u : 3000u))
