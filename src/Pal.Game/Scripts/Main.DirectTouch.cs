@@ -28,7 +28,7 @@ public partial class Main
         var overlay = new MobileDirectTouchOverlay(worldUiLutContext);
         overlay.BindFont(dynamicFont);
         overlay.SetOpacityPercent(desktopSettings.Mobile.TouchHudOpacity);
-        AddChild(overlay);
+        AddGameCanvasChild(overlay);
         mobileDirectTouchOverlay = overlay;
     }
 
@@ -44,7 +44,7 @@ public partial class Main
         mobileDirectTouchOverlay = null;
     }
 
-    private bool HandleMobileDirectTouchEvent(InputEvent @event)
+    private bool HandleMobileDirectTouchEvent(InputEvent @event, bool insideGameRect)
     {
         if (!IsMobilePlatform)
             return false;
@@ -66,6 +66,14 @@ public partial class Main
 
         if (!IsDirectTouchModalActive())
             return false;
+
+        // Letterbox / pillarbox out-of-bounds blocking (#705): tapping black bars outside GameRect
+        // must never penetrate to dialogue advance, confirm boxes, menus, or shop rows.
+        if (!insideGameRect)
+        {
+            GetViewport().SetInputAsHandled();
+            return true;
+        }
 
         pendingDirectTouchTap = (press.Index, press.Position);
         GetViewport().SetInputAsHandled();

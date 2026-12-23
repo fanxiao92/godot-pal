@@ -4,7 +4,9 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Core.Dialogue;
 using Pal.Core.Events;
+using Pal.Core.Input;
 using Pal.Core.Settings;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
@@ -37,6 +39,10 @@ public sealed class MobilePlatformAndScalingTests
 
             AssertThat(host.Main.ActivePlatform).IsEqual(RuntimePlatform.Desktop);
             AssertThat(host.Main.IsMobilePlatform).IsFalse();
+            AssertThat(host.Main.MobileGameSubViewport).IsNull();
+            AssertThat(host.Main.MobileGameDisplayRect).IsNull();
+            AssertThat(host.Main.MobileOuterHudRoot).IsNull();
+            AssertThat(host.Main.MobileLayout).IsNull();
 
             var window = host.Main.GetWindow();
             var oldSize = window.Size;
@@ -95,46 +101,55 @@ public sealed class MobilePlatformAndScalingTests
 
                 var window = host.Main.GetWindow();
                 var oldSize = window.Size;
-                var oldStretch = window.ContentScaleStretch;
                 try
                 {
-                    AssertThat(window.ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Viewport);
-                    AssertThat(window.ContentScaleAspect).IsEqual(Window.ContentScaleAspectEnum.Keep);
-                    AssertThat(window.ContentScaleStretch).IsEqual(Window.ContentScaleStretchEnum.Fractional);
+                    AssertThat(window.ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Disabled);
+                    AssertThat(host.Main.MobileGameSubViewport).IsNotNull();
+                    AssertThat(host.Main.MobileGameSubViewport!.Size).IsEqual(new Vector2I(320, 200));
+                    AssertThat(host.Main.MobileGameSubViewport!.CanvasItemDefaultTextureFilter)
+                        .IsEqual(Viewport.DefaultCanvasItemTextureFilter.Nearest);
+                    AssertThat(host.Main.MobileGameSubViewport!.HandleInputLocally).IsFalse();
+                    AssertThat(host.Main.MobileGameDisplayRect).IsNotNull();
+                    AssertThat(host.Main.MobileGameDisplayRect!.TextureFilter).IsEqual(CanvasItem.TextureFilterEnum.Nearest);
+                    AssertThat(host.Main.MobileOuterHudRoot).IsNotNull();
 
                     // Exact 16:10 non-integer size (3.5x): fills 100% with zero margins.
                     window.Size = new Vector2I(1120, 700);
                     await host.AwaitUpdates(3);
-                    AssertThat(window.GetVisibleRect().Size).IsEqual(new Vector2(320, 200));
-                    var fillTransform = window.GetFinalTransform();
-                    AssertThat(fillTransform.X.X).IsEqualApprox(3.5f, 0.001f);
-                    AssertThat(fillTransform.Y.Y).IsEqualApprox(3.5f, 0.001f);
-                    AssertThat(fillTransform.Origin.X).IsEqualApprox(0f, 0.001f);
-                    AssertThat(fillTransform.Origin.Y).IsEqualApprox(0f, 0.001f);
+                    AssertThat(host.Main.MobileLayout).IsNotNull();
+                    var fillLayout = host.Main.MobileLayout!.Value;
+                    AssertThat(fillLayout.Scale).IsEqualApprox(3.5f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Position.X).IsEqualApprox(0f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Position.Y).IsEqualApprox(0f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Size.X).IsEqualApprox(1120f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Size.Y).IsEqualApprox(700f, 0.001f);
 
                     // Wider aspect ratio (1100x500): keeps 16:10 (2.5x -> 800x500) with symmetric pillarbox (150px each side).
                     window.Size = new Vector2I(1100, 500);
                     await host.AwaitUpdates(3);
-                    var pillarboxTransform = window.GetFinalTransform();
-                    AssertThat(pillarboxTransform.X.X).IsEqualApprox(2.5f, 0.001f);
-                    AssertThat(pillarboxTransform.Y.Y).IsEqualApprox(2.5f, 0.001f);
-                    AssertThat(pillarboxTransform.Origin.X).IsEqualApprox(150f, 0.001f);
-                    AssertThat(pillarboxTransform.Origin.Y).IsEqualApprox(0f, 0.001f);
+                    var pillarboxLayout = host.Main.MobileLayout!.Value;
+                    AssertThat(pillarboxLayout.Scale).IsEqualApprox(2.5f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Position.X).IsEqualApprox(150f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Position.Y).IsEqualApprox(0f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Size.X).IsEqualApprox(800f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Size.Y).IsEqualApprox(500f, 0.001f);
 
-                    // Switch to integer scale mode at runtime and verify immediate viewport update + persistence.
+                    // Switch to integer scale mode at runtime and verify immediate display rect update + persistence.
                     var write = host.Main.UpdateMobileSettings(
                         host.Main.MobileSettings with { ScaleMode = MobileScaleMode.Integer, TouchHudOpacity = 60 });
                     AssertThat(write.Published).IsTrue();
                     await host.AwaitUpdates(3);
-                    AssertThat(window.ContentScaleStretch).IsEqual(Window.ContentScaleStretchEnum.Integer);
-                    var integerTransform = window.GetFinalTransform();
-                    AssertThat(integerTransform.X).IsEqual(new Vector2(2, 0));
-                    AssertThat(integerTransform.Y).IsEqual(new Vector2(0, 2));
+                    var integerLayout = host.Main.MobileLayout!.Value;
+                    AssertThat(integerLayout.ScaleMode).IsEqual(MobileScaleMode.Integer);
+                    AssertThat(integerLayout.Scale).IsEqualApprox(2f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Position.X).IsEqualApprox(230f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Position.Y).IsEqualApprox(50f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Size.X).IsEqualApprox(640f, 0.001f);
+                    AssertThat(host.Main.MobileGameDisplayRect!.Size.Y).IsEqualApprox(400f, 0.001f);
                 }
                 finally
                 {
                     window.Size = oldSize;
-                    window.ContentScaleStretch = oldStretch;
                 }
             }
 
@@ -144,7 +159,8 @@ public sealed class MobilePlatformAndScalingTests
                 await restarted.WaitFor(() => restarted.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }, "android restart");
                 AssertThat(restarted.Main.MobileSettings.ScaleMode).IsEqual(MobileScaleMode.Integer);
                 AssertThat(restarted.Main.MobileSettings.TouchHudOpacity).IsEqual(60);
-                AssertThat(restarted.Main.GetWindow().ContentScaleStretch).IsEqual(Window.ContentScaleStretchEnum.Integer);
+                AssertThat(restarted.Main.GetWindow().ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Disabled);
+                AssertThat(restarted.Main.MobileLayout!.Value.ScaleMode).IsEqual(MobileScaleMode.Integer);
             }
         }
         finally
@@ -193,7 +209,8 @@ public sealed class MobilePlatformAndScalingTests
             AssertThat(host.Main.DesktopSettings.SoundMuted).IsFalse();
             AssertThat(host.Main.DesktopSettings.Fullscreen).IsTrue();
             AssertThat(host.Main.MobileSettings).IsEqual(MobileSettings.Default);
-            AssertThat(host.Main.GetWindow().ContentScaleStretch).IsEqual(Window.ContentScaleStretchEnum.Fractional);
+            AssertThat(host.Main.GetWindow().ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Disabled);
+            AssertThat(host.Main.MobileLayout!.Value.ScaleMode).IsEqual(MobileScaleMode.Fractional);
 
             // Saving updates disk file to 3-section schema while keeping migrated common + pc values intact.
             var write = host.Main.UpdateMobileSettings(host.Main.MobileSettings with { HapticsEnabled = false });
@@ -211,6 +228,112 @@ public sealed class MobilePlatformAndScalingTests
         {
             CleanupUserDirectory(root);
         }
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Android_dual_layer_layout_handles_19_5_by_9_cutout_and_4_3_tablet_via_test_seam()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var config = fixture.CreateConfiguration(
+            language: "en",
+            battleSeed: 1,
+            platformOverride: RuntimePlatform.Android);
+
+        using var host = new WorldBoundaryHost(config);
+        await host.WaitFor(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }, "android startup");
+
+        // Inject 19.5:9 cutout phone (2340x1080 with 110px left camera cutout & 40px bottom gesture bar)
+        host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1040));
+
+        var phoneLayout = host.Main.MobileLayout!.Value;
+        AssertThat(phoneLayout.GameRect.X).IsEqualApprox(306f, 0.01f);
+        AssertThat(phoneLayout.GameRect.Y).IsEqualApprox(0f, 0.01f);
+        AssertThat(phoneLayout.GameRect.Width).IsEqualApprox(1728f, 0.01f);
+        AssertThat(phoneLayout.GameRect.Height).IsEqualApprox(1080f, 0.01f);
+        AssertThat(host.Main.MobileGameDisplayRect!.Position).IsEqual(new Vector2(306f, 0f));
+        AssertThat(host.Main.MobileGameDisplayRect!.Size).IsEqual(new Vector2(1728f, 1080f));
+        AssertThat(phoneLayout.LeftJoystick.DefaultCenter.X - phoneLayout.LeftJoystick.OuterRadius >= 110f).IsTrue();
+        AssertThat(phoneLayout.LeftJoystick.DefaultCenter.X + phoneLayout.LeftJoystick.OuterRadius <= 306f).IsTrue();
+        AssertThat(phoneLayout.SettingsGearSlot.X >= phoneLayout.GameRect.Right).IsTrue();
+        AssertThat(phoneLayout.InteractActionSlot.Bottom <= 1040f).IsTrue();
+
+        // Inject 4:3 tablet (1024x768)
+        host.Main.SetMobileViewportTestOverride(new Vector2I(1024, 768), new Rect2I(0, 24, 1024, 720));
+        var tabletLayout = host.Main.MobileLayout!.Value;
+        AssertThat(tabletLayout.GameRect.X).IsEqualApprox(0f, 0.01f);
+        AssertThat(tabletLayout.GameRect.Y).IsEqualApprox(64f, 0.01f);
+        AssertThat(tabletLayout.GameRect.Width).IsEqualApprox(1024f, 0.01f);
+        AssertThat(tabletLayout.GameRect.Height).IsEqualApprox(640f, 0.01f);
+        AssertThat(tabletLayout.HasSidePillarbox).IsFalse();
+        AssertThat(tabletLayout.SettingsGearSlot.Right <= 1024f).IsTrue();
+        AssertThat(tabletLayout.InteractActionSlot.Bottom <= 744f).IsTrue();
+
+        host.Main.ClearMobileViewportTestOverride();
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 25000)]
+    public async Task Android_19_5_by_9_screen_touch_maps_accurately_to_game_canvas_and_blocks_letterbox_penetration()
+    {
+        const string dialogueAndConfirmScript = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0002","op":"confirmNoJump","to":"L0004","next":"L0003","source":{"index":2,"opcode":10,"operands":[4,0,0]}},
+              {"label":"L0003","op":"changeHp","scope":1,"amount":-7,"next":"L0004","source":{"index":3,"opcode":27,"operands":[1,65529,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithCommandsJson(dialogueAndConfirmScript)
+            .WithEventObject1Trigger(1)
+            .Build();
+
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration(
+            language: "en",
+            platformOverride: RuntimePlatform.Android));
+        await host.AwaitUpdates(1);
+        await host.WaitFor(
+            () => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring } && host.Main.ActiveWorldTransition is null,
+            "android startup");
+
+        host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1040));
+
+        // Trigger NPC dialogue
+        host.Main.LogicalInput.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
+        await host.WaitFor(() => host.Main.Display is { IsActive: true }, "dialogue started");
+        await host.WaitFor(() => host.Main.Display!.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance, "dialogue waiting");
+
+        // Tapping left or right pillarbox black bars MUST NOT advance dialogue
+        SceneRunnerInput.TapScreenTouch(host.Main, new Vector2(150f, 540f));
+        SceneRunnerInput.TapScreenTouch(host.Main, new Vector2(2200f, 540f));
+        await host.AwaitUpdates(3);
+        AssertThat(host.Main.Display!.IsActive).IsTrue();
+        AssertThat(host.Main.WorldConfirmDialogActive).IsFalse();
+
+        // Tapping inside centered 16:10 GameRect advances dialogue -> opens confirm dialog
+        Vector2 screenCenter = host.Main.MapGameCanvasToScreen(new Vector2(160f, 100f));
+        AssertThat(screenCenter.X).IsEqualApprox(1170f, 0.5f);
+        AssertThat(screenCenter.Y).IsEqualApprox(540f, 0.5f);
+        SceneRunnerInput.TapScreenTouch(host.Main, screenCenter);
+        await host.WaitFor(() => host.Main.WorldConfirmDialogActive, "confirm dialog opened");
+
+        // Tapping left/right pillarbox during confirm dialog MUST NOT trigger Yes/No
+        SceneRunnerInput.TapScreenTouch(host.Main, new Vector2(120f, 540f));
+        SceneRunnerInput.TapScreenTouch(host.Main, new Vector2(2220f, 540f));
+        await host.AwaitUpdates(3);
+        AssertThat(host.Main.WorldConfirmDialogActive).IsTrue();
+
+        // Tapping exact mapped screen coordinate of YesButtonRect accurately confirms Yes (HP: 100 -> 93)
+        Rect2I yesRect = host.Main.WorldConfirmDialogView!.YesButtonRect;
+        Vector2 yesCanvasCenter = new(yesRect.Position.X + yesRect.Size.X / 2f, yesRect.Position.Y + yesRect.Size.Y / 2f);
+        Vector2 yesScreenPoint = host.Main.MapGameCanvasToScreen(yesCanvasCenter);
+        SceneRunnerInput.TapScreenTouch(host.Main, yesScreenPoint);
+        await host.WaitFor(() => !host.Main.WorldConfirmDialogActive, "confirm dialog resolved");
+        AssertThat(host.Main.RoleLiveState!.Roles[0].Hp).IsEqual(93);
+
+        host.AssertHealthy();
     }
 
     private static void CleanupUserDirectory(string userDir)

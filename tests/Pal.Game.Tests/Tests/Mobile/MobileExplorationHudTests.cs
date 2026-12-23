@@ -80,9 +80,9 @@ public sealed class MobileExplorationHudTests
             AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
 
             // Real native screen touch on "菜单" button opens exploration menu
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, menuCenter, pressed: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, menuCenter, pressed: true);
             await host.WaitFor(() => host.Main.Menu!.Mode != ExplorationMenuMode.Closed, "touch opens menu");
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, menuCenter, pressed: false);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, menuCenter, pressed: false);
             await host.AwaitUpdates(2);
             // Entering menu automatically hides exploration HUD
             AssertThat(hud.Visible).IsFalse();
@@ -118,21 +118,21 @@ public sealed class MobileExplorationHudTests
 
             // 1. Touch-down in bottom-left 110x95 zone relocates joystick center
             var downPos = new Vector2(68f, 152f);
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, downPos, pressed: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, downPos, pressed: true);
             await host.AwaitUpdates(1);
             AssertThat(hud.Joystick.IsActive).IsTrue();
             AssertThat(hud.Joystick.CenterX).IsEqualApprox(68f, 0.01f);
             AssertThat(hud.Joystick.CenterY).IsEqualApprox(152f, 0.01f);
 
             // 2. Drag within 6px deadzone produces no direction and no movement
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, downPos + new Vector2(4f, 0f));
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, downPos + new Vector2(4f, 0f));
             await host.AwaitUpdates(3);
             AssertThat(hud.Joystick.CurrentDirection).IsNull();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
             AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y)).IsEqual(startPos);
 
             // 3. Drag right beyond deadzone -> East movement
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, downPos + new Vector2(20f, 0f));
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, downPos + new Vector2(20f, 0f));
             await host.WaitFor(
                 () => host.Main.Exploration!.Leader.X > startPos.X && host.Main.Exploration!.Leader.Y > startPos.Y,
                 "leader walks East (SE isometric)");
@@ -140,14 +140,14 @@ public sealed class MobileExplorationHudTests
 
             // 4. Seamless slide to North without lifting finger
             var afterEast = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, downPos + new Vector2(0f, -20f));
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, downPos + new Vector2(0f, -20f));
             await host.WaitFor(
                 () => host.Main.Exploration!.Leader.X > afterEast.X && host.Main.Exploration!.Leader.Y < afterEast.Y,
                 "leader switches smoothly to North (NE isometric)");
             AssertThat(hud.Joystick.CurrentDirection).IsEqual(LogicalDirection.North);
 
             // 5. Release springs back to default center and clears direction
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, downPos + new Vector2(0f, -20f), pressed: false);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, downPos + new Vector2(0f, -20f), pressed: false);
             await host.AwaitUpdates(2);
             AssertThat(hud.Joystick.IsActive).IsFalse();
             AssertThat(hud.Joystick.CenterX).IsEqualApprox(TouchJoystickController.DefaultCenterX, 0.01f);
@@ -204,10 +204,10 @@ public sealed class MobileExplorationHudTests
 
                 // Tap bottom-right semantic button -> triggers NPC dialogue and hides exploration HUD
                 Vector2 btnCenter = hud.InteractButtonRect.GetCenter();
-                SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, btnCenter, pressed: true);
+                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, btnCenter, pressed: true);
                 await host.WaitFor(() => host.Main.Display is { IsActive: true }, "dialogue opened via interact button");
                 host.AssertHealthy();
-                SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, btnCenter, pressed: false);
+                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, btnCenter, pressed: false);
                 await host.AwaitUpdates(2);
                 AssertThat(hud.Visible).IsFalse();
             }
@@ -244,9 +244,9 @@ public sealed class MobileExplorationHudTests
 
                 // Tap overhead pixel bubble directly -> triggers addItem script
                 Vector2 bubbleCenter = hud.OverheadBubbleRect!.Value.GetCenter();
-                SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, bubbleCenter, pressed: true);
+                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, bubbleCenter, pressed: true);
                 await host.WaitFor(() => host.Main.WorldInventory!.GetAmount(101) == beforeCount + 1, "chest opened via overhead bubble");
-                SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, bubbleCenter, pressed: false);
+                SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, bubbleCenter, pressed: false);
             }
             finally
             {
@@ -311,20 +311,20 @@ public sealed class MobileExplorationHudTests
             var joyDown = new Vector2(50f, 155f);
 
             // Finger 0 holds joystick East
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, joyDown, pressed: true);
-            SceneRunnerInput.SendDrag(host.Main.GetViewport(), fingerIndex: 0, joyDown + new Vector2(20f, 0f));
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, joyDown, pressed: true);
+            SceneRunnerInput.SendCanvasDrag(host.Main, fingerIndex: 0, joyDown + new Vector2(20f, 0f));
             await host.AwaitUpdates(2);
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
 
             // Finger 1 receives Canceled while unrelated -> finger 0 joystick stays held!
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 1, new Vector2(200f, 100f), pressed: false, canceled: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, new Vector2(200f, 100f), pressed: false, canceled: true);
             await host.AwaitUpdates(1);
             AssertThat(hud.Joystick.IsActive).IsTrue();
             AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
 
             // While finger 0 still holds joystick, finger 1 taps "菜单" -> opens menu cleanly and releases HUD slots
             Vector2 menuCenter = hud.MenuButtonRect.GetCenter();
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 1, menuCenter, pressed: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 1, menuCenter, pressed: true);
             await host.WaitFor(() => host.Main.Menu!.Mode != ExplorationMenuMode.Closed, "concurrent right-hand menu tap");
             AssertThat(hud.Visible).IsFalse();
             AssertThat(hud.Joystick.IsActive).IsFalse();
@@ -366,8 +366,8 @@ public sealed class MobileExplorationHudTests
             AssertThat(hud.Visible).IsFalse();
             AssertThat(hud.IsHudActive).IsFalse();
 
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: true);
-            SceneRunnerInput.SendTouch(host.Main.GetViewport(), fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: false);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: true);
+            SceneRunnerInput.SendCanvasTouch(host.Main, fingerIndex: 0, hud.MenuButtonRect.GetCenter(), pressed: false);
             await host.AwaitUpdates(2);
             AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
 
