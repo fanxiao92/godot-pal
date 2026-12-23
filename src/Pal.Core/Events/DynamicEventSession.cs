@@ -1573,6 +1573,7 @@ public sealed class DynamicEventSession
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<DynamicEventSession> _logger;
     private bool searchPressed;
+    private bool autoPartyMovementPending;
     private readonly ScriptUpdateClock updateClock = new();
     private uint returnDeadline;
     private int? resumeTouchIndex;
@@ -1614,6 +1615,7 @@ public sealed class DynamicEventSession
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
     public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring
+        || (MovementMode == ExplorationMovementMode.Smooth && autoPartyMovementPending)
         || PendingAutoTransition is not null || PendingAutoLostReload is not null
         || PendingAutoEnding is not null || PendingAutoShopRequest is not null;
 
@@ -1982,15 +1984,28 @@ public sealed class DynamicEventSession
     /// <summary>Redraw signal. Smooth player steps do not consume the world clock.</summary>
     public bool Update(uint ticksMilliseconds)
     {
+        bool wasStepping = IsStepping;
         bool changed = UpdateWorld(ticksMilliseconds);
         if (MovementMode != ExplorationMovementMode.Smooth) return changed;
-        int? direction = input.TakeSmoothDirection();
-        if (BlocksSceneUpdates || world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
+        // PublishLeader can correct the committed position without a WorldChanged notification.
+        if (SmoothStepDisplaced) ApplyWorld();
+        if (BlocksSceneUpdates || world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
+            || (wasStepping && !IsStepping))
         {
-            smoothStep = null;
-            return changed;
+            InterruptSmoothMovement();
+            return changed || wasStepping;
         }
-        return UpdateSmoothStep(ticksMilliseconds, direction) || changed;
+        return UpdateSmoothStep(ticksMilliseconds, input.TakeSmoothDirection()) || changed;
+    }
+
+    private bool SmoothStepDisplaced => smoothStep is { } step && (world.Leader.X != step.Start.X
+        || world.Leader.Y != step.Start.Y || world.Leader.Layer != step.Start.Layer);
+
+    private void InterruptSmoothMovement()
+    {
+        smoothStep = null;
+        searchPressed = false;
+        input.TakeSmoothDirection(); // Discard the transient press, not a physically held direction.
     }
 
     private bool UpdateSmoothStep(uint now, int? direction)
@@ -1999,7 +2014,6 @@ public sealed class DynamicEventSession
         {
             if (unchecked(now - step.StartedAt) < SmoothStepMilliseconds) return false;
             smoothStep = null;
-            if (world.Leader.X != step.Start.X || world.Leader.Y != step.Start.Y) return true;
             exploration.Step(step.Target.Direction);
             CommitPartyStep(step.Start);
             if (direction is null) StandWithoutAdvancingPhase();
@@ -2209,7 +2223,7 @@ public sealed class DynamicEventSession
 
         if (MovementMode == ExplorationMovementMode.Smooth)
         {
-            if (searchPressed && smoothStep is null)
+            if (searchPressed && smoothStep is null && !autoPartyMovementPending)
             {
                 searchPressed = false;
                 TrySearch();
@@ -2231,6 +2245,8 @@ public sealed class DynamicEventSession
     private bool TryFinishExploringWorldFrame(int nextObject)
     {
         if (!RunWorldTouchPass(nextObject) || world.EnteringScene || world.PendingMapReload is not null) return false;
+        // An unfinished auto walk or ride owns player input between world ticks, not the world clock.
+        autoPartyMovementPending = false;
         RunAutoScripts(runTriggers: true);
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
@@ -2536,6 +2552,7 @@ public sealed class DynamicEventSession
                     };
                     if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
                         throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                    autoPartyMovementPending |= outcome.AutoPartyMovementPending;
                     if (outcome.LostReload is { } reload)
                     {
                         PendingAutoLostReload = reload;
@@ -2596,6 +2613,9 @@ public sealed class DynamicEventSession
 
     private void ApplyWorld()
     {
+        // A host may commit a replacement map before the next Update, even at the same coordinates.
+        if (SmoothStepDisplaced || (IsStepping && (world.PendingSceneChange is not null || world.PendingMapReload is not null)))
+            InterruptSmoothMovement();
         var rules = BuildRules();
         world.ActiveRules = rules;
         exploration.ReplaceRules(rules, world.Leader);

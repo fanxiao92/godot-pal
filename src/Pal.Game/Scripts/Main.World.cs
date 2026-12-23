@@ -647,6 +647,7 @@ public partial class Main
                     dynamic.PressSearch();
             }
             dynamic.SetDirection((int?)direction);
+            bool wasStepping = dynamic.IsStepping;
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
@@ -656,6 +657,10 @@ public partial class Main
             CompleteWorldAutoTransition();
             restoredThisTick |= DrainWorldScreenBufferOperations(world);
             SyncWorldCutsceneClearAndOverlay(world);
+
+            // Battle takes over before the ordinary redraw. Freeze the committed pose, not a half-step.
+            if (wasStepping && dynamic.Trigger?.PendingBattle is not null)
+                RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
 
             // Start 0x00A0 ending, 0x004E lost reload, 0x0007 battle, or 0x0026/0x0027 shop immediately if the tick just parked on one
             if (ProcessWorldEndingIfActive())
@@ -1907,7 +1912,7 @@ public partial class Main
     private void CompleteWorldSave(ExplorationMenuSaveRequest pending)
     {
         var gate = worldSaveGate!;
-        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu);
+        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu, dynamicSession);
         // uigame.c reads all five slots at confirmation, not just the loaded save.
         worldSlotSavedTimes = ReadWorldSlotSavedTimes();
         int highest = worldSlotSavedTimes.Max();
