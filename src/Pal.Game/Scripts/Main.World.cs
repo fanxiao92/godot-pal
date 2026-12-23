@@ -622,11 +622,12 @@ public partial class Main
         // 4. Advance Core session when menu is closed
         bool changed = false;
         bool restoredThisTick = false;
-        bool menuOpenPressed = false;
+        bool openMenu = false;
         uint frameBeforeUpdate = world.FrameNumber;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
             var direction = logicalInput.CurrentDirection;
+            bool menuOpenPressed = false;
             LogicalDirection? pressedDirection = null;
             if (!IsWorldRngPlaying && !IsWaitingForWorldAnyKey())
             {
@@ -649,7 +650,7 @@ public partial class Main
             }
             dynamic.SetDirection((int?)direction, (int?)pressedDirection);
             bool wasStepping = dynamic.IsStepping;
-            changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
+            changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()), menuOpenPressed, out openMenu);
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
             if (Display is not null) BindDynamicDisplay();
@@ -701,7 +702,7 @@ public partial class Main
 
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
-        ApplyWorldMenuInput(menuOpenPressed);
+        ApplyWorldMenuInput(openMenu);
         logicalInput.ClearEdges();
         if (Failure is not null || WorldLoadFailureTerminal) return;
 

@@ -1767,6 +1767,7 @@ public sealed class DynamicEventSession
         // An outer 0x0009 can still own the next tick. Never resume an old scene's touch pass.
         Phase = Trigger is null ? DynamicEventPhase.Exploring : DynamicEventPhase.Trigger;
         resumeTouchIndex = null;
+        landingContacts.Clear();
         searchPressed = false;
         exploration.ReplaceRules(world.ProjectRules(newSceneRules), world.Leader);
         return true;
@@ -1938,10 +1939,12 @@ public sealed class DynamicEventSession
         return trigger;
     }
 
+    private enum LandingAction { None, Search, Menu }
     private const int SmoothStepMilliseconds = 100;
     private sealed record SmoothStep(StaticLeader Start, StaticLeader Target, uint StartedAt,
         PartyMemberPose[] StartMembers, IReadOnlyList<PartyMemberPose> TargetMembers)
     {
+        public LandingAction Action { get; set; }
         public int Elapsed(uint now) => Math.Clamp(unchecked((int)(now - StartedAt)), 0, SmoothStepMilliseconds);
         public static int Sample(int from, int to, int elapsed) =>
             from + (int)Math.Round((to - from) * (double)elapsed / SmoothStepMilliseconds);
@@ -1982,9 +1985,19 @@ public sealed class DynamicEventSession
     }
 
     /// <summary>Redraw signal. Smooth player steps do not consume the world clock.</summary>
-    public bool Update(uint ticksMilliseconds)
+    public bool Update(uint ticksMilliseconds) => Update(ticksMilliseconds, false, out _);
+
+    /// <summary>Defer the host's menu edge with the step so an interruption discards both.</summary>
+    public bool Update(uint ticksMilliseconds, bool menuPressed, out bool openMenu)
     {
         bool wasStepping = IsStepping;
+        openMenu = menuPressed && !wasStepping;
+        if (smoothStep is { } step)
+        {
+            if (menuPressed) step.Action = LandingAction.Menu;
+            else if (searchPressed && step.Action == LandingAction.None) step.Action = LandingAction.Search;
+            searchPressed = false;
+        }
         bool changed = UpdateWorld(ticksMilliseconds);
         if (MovementMode != ExplorationMovementMode.Smooth) return changed;
         // PublishLeader can correct the committed position without a WorldChanged notification.
@@ -1995,7 +2008,7 @@ public sealed class DynamicEventSession
             InterruptSmoothMovement();
             return changed || wasStepping;
         }
-        return UpdateSmoothStep(ticksMilliseconds) || changed;
+        return UpdateSmoothStep(ticksMilliseconds, ref openMenu) || changed;
     }
 
     private bool SmoothStepDisplaced => smoothStep is { } step && (world.Leader.X != step.Start.X
@@ -2008,7 +2021,7 @@ public sealed class DynamicEventSession
         input.TakeSmoothDirection(); // Discard the transient press, not a physically held direction.
     }
 
-    private bool UpdateSmoothStep(uint now)
+    private bool UpdateSmoothStep(uint now, ref bool openMenu)
     {
         uint elapsed = smoothStep is null ? 0 : unchecked(now - smoothStep.StartedAt);
         if (smoothStep is not null && elapsed < SmoothStepMilliseconds) return false;
@@ -2018,9 +2031,13 @@ public sealed class DynamicEventSession
             smoothStep = null;
             exploration.Step(step.Target.Direction);
             CommitPartyStep(step.Start);
-            if (direction is null || !Current.IsWalking)
+            bool landed = Current.IsWalking;
+            if (landed && TryLandingTouch()) return true;
+            if (step.Action != LandingAction.None || direction is null || !landed)
             {
                 StandWithoutAdvancingPhase();
+                openMenu = landed && step.Action == LandingAction.Menu;
+                if (landed && step.Action == LandingAction.Search) TrySearch();
                 return true;
             }
             // Preserve sub-step lateness, but discard whole missed steps after a stall.
@@ -2159,9 +2176,27 @@ public sealed class DynamicEventSession
         FinishWaitTick(trigger, wait);
     }
 
+    // A landing is not a suspended world pass. Retained scripts rearm only after contact ends.
+    private readonly HashSet<DynamicEventObject> landingContacts = [];
+
+    private bool TryLandingTouch()
+    {
+        if (landingContacts.Count != 0) landingContacts.RemoveWhere(obj => !IsTouching(obj));
+        foreach (var obj in world.Objects)
+        {
+            if (!TryPrepareTouch(obj, landing: true)) continue;
+            landingContacts.Add(obj);
+            PendingTrigger = CreateTriggerRequest(obj);
+            Phase = DynamicEventPhase.Trigger;
+            return true;
+        }
+        return false;
+    }
+
     // Keep upkeep interleaved with Touch: a suspended script has not visited later objects yet.
     private bool RunWorldTouchPass(int startIndex)
     {
+        if (landingContacts.Count != 0) landingContacts.RemoveWhere(obj => !IsTouching(obj));
         for (int i = startIndex; i < world.Objects.Count; i++)
         {
             var obj = world.Objects[i];
@@ -2193,22 +2228,24 @@ public sealed class DynamicEventSession
         return true;
     }
 
-    // Touch alone never advances the object or world clocks, nor schedules a world-pass resume.
-    private bool TryPrepareTouch(DynamicEventObject obj)
-    {
-        if (obj.VanishTime != 0 || obj.State <= 0 || obj.TriggerMode < 4) return false;
-        int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
-        int threshold = (obj.TriggerMode - 4) * 32 + 16;
-        if (Math.Abs(xOffset) + Math.Abs(yOffset) * 2 >= threshold) return false;
+    private bool IsTouching(DynamicEventObject obj) =>
+        obj.VanishTime == 0 && obj.State > 0 && obj.TriggerMode >= 4
+        && Math.Abs(world.Leader.X - obj.X) + Math.Abs(world.Leader.Y - obj.Y) * 2 < (obj.TriggerMode - 4) * 32 + 16;
 
+    // Touch alone never advances the object or world clocks, nor schedules a world-pass resume.
+    private bool TryPrepareTouch(DynamicEventObject obj, bool landing = false)
+    {
+        if (!IsTouching(obj) || landingContacts.Contains(obj)) return false;
         if (obj.Initial.SpriteFrames > 0)
         {
+            int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
             obj.CurrentFrame = 0;
             obj.Direction = xOffset > 0 ? (yOffset > 0 ? 3 : 2) : (yOffset > 0 ? 0 : 1);
-            world.ResetPartyGesturesToStanding(exploration.Rules);
+            if (!landing) world.ResetPartyGesturesToStanding(exploration.Rules);
         }
         searchPressed = false; // PAL_ClearKeyState, even for a zero entry.
         if (obj.TriggerEntry == 0) return false;
+        if (landing) world.UpdatePartyGestures(false, exploration.Rules);
         ApplyWorld();
         return true;
     }
