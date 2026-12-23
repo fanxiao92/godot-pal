@@ -3,7 +3,18 @@ using System.Text;
 
 namespace Pal.Build.Tests.Fixtures;
 
-public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr);
+public sealed record ProcessRunTimings(
+    TimeSpan ProcessExitDuration,
+    TimeSpan OutputDrainDuration,
+    TimeSpan TotalDuration)
+{
+    public static ProcessRunTimings Empty { get; } = new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
+}
+
+public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr)
+{
+    public ProcessRunTimings Timings { get; init; } = ProcessRunTimings.Empty;
+}
 
 public static class PalCliProcessRunner
 {
@@ -60,8 +71,72 @@ public static class PalCliProcessRunner
         string fileName,
         IEnumerable<string> arguments,
         string workingDirectory,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null,
         TimeSpan? timeout = null)
+    {
+        var psi = CreateProcessStartInfo(fileName, arguments, workingDirectory, environmentOverrides);
+
+        using var process = new Process { StartInfo = psi };
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                stdout.AppendLine(e.Data);
+            }
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                stderr.AppendLine(e.Data);
+            }
+        };
+
+        var totalSw = Stopwatch.StartNew();
+        var exitSw = Stopwatch.StartNew();
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process '{fileName}'.");
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        var effectiveTimeout = timeout ?? DefaultTimeout;
+        if (!process.WaitForExit((int)effectiveTimeout.TotalMilliseconds))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Best effort cleanup on timeout.
+            }
+
+            throw new TimeoutException($"Process '{fileName}' timed out after {effectiveTimeout.TotalSeconds:0.#}s.");
+        }
+
+        exitSw.Stop();
+        var drainSw = Stopwatch.StartNew();
+        process.WaitForExit();
+        drainSw.Stop();
+        totalSw.Stop();
+
+        return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString())
+        {
+            Timings = new ProcessRunTimings(exitSw.Elapsed, drainSw.Elapsed, totalSw.Elapsed),
+        };
+    }
+
+    public static ProcessStartInfo CreateProcessStartInfo(
+        string fileName,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -94,50 +169,7 @@ public static class PalCliProcessRunner
             }
         }
 
-        using var process = new Process { StartInfo = psi };
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-
-        process.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                stdout.AppendLine(e.Data);
-            }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                stderr.AppendLine(e.Data);
-            }
-        };
-
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start process '{fileName}'.");
-        }
-
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        var effectiveTimeout = timeout ?? DefaultTimeout;
-        if (!process.WaitForExit((int)effectiveTimeout.TotalMilliseconds))
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Best effort cleanup on timeout.
-            }
-
-            throw new TimeoutException($"Process '{fileName}' timed out after {effectiveTimeout.TotalSeconds:0.#}s.");
-        }
-
-        process.WaitForExit();
-        return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString());
+        return psi;
     }
 
     private static string GetRealDotnetPath()

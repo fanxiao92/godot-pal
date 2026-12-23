@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Text;
+using Pal.Build.Arch;
 using Pal.Build.Commands;
 using Pal.Build.Core;
 using Pal.Build.Testing;
@@ -9,14 +10,21 @@ namespace Pal.Build.Cli;
 public static class PalCliApp
 {
     public static Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default) =>
-        RunAsync(args, PalCliIo.Null, cancellationToken);
+        RunAsync(args, PalCliIo.Null, ledgerExporter: null, cancellationToken);
 
-    public static async Task<int> RunAsync(string[] args, PalCliIo? io, CancellationToken cancellationToken = default)
+    public static Task<int> RunAsync(string[] args, PalCliIo? io, CancellationToken cancellationToken = default) =>
+        RunAsync(args, io, ledgerExporter: null, cancellationToken);
+
+    public static async Task<int> RunAsync(
+        string[] args,
+        PalCliIo? io,
+        ICapabilityLedgerExporter? ledgerExporter,
+        CancellationToken cancellationToken = default)
     {
         var effectiveIo = io ?? PalCliIo.Null;
         var globalOptions = new PalGlobalOptions();
         var executor = new PalCommandExecutor(globalOptions, effectiveIo);
-        var rootCommand = BuildRootCommand(globalOptions, executor);
+        var rootCommand = BuildRootCommand(globalOptions, executor, ledgerExporter);
 
         var parseResult = rootCommand.Parse(args);
         if (parseResult.Errors.Count > 0)
@@ -34,7 +42,10 @@ public static class PalCliApp
         }
     }
 
-    public static RootCommand BuildRootCommand(PalGlobalOptions globalOptions, PalCommandExecutor executor)
+    public static RootCommand BuildRootCommand(
+        PalGlobalOptions globalOptions,
+        PalCommandExecutor executor,
+        ICapabilityLedgerExporter? ledgerExporter = null)
     {
         var rootCommand = new RootCommand("Cross-platform engineering CLI for godot-pal.");
         globalOptions.RegisterOn(rootCommand);
@@ -42,7 +53,7 @@ public static class PalCliApp
         IPalCommandModule[] modules =
         [
             new LintCommandModule(),
-            new ArchAndAffectedCommandModule(new OrchestratedAffectedTargetRunner()),
+            new ArchAndAffectedCommandModule(new OrchestratedAffectedTargetRunner(), ledgerExporter),
             new GodotCommandModule(),
             new TestOrchestrationCommandModule(),
             new CiCommandModule(),
