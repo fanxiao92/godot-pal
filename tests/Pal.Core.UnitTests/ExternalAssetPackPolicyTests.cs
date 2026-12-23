@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using Pal.Core;
 using Xunit;
 
@@ -165,17 +166,17 @@ public class ExternalAssetPackPolicyTests
         Assert.Equal("pal-assets.pck", plan.Packs[0].PackFileName);
         Assert.True(plan.Packs[0].Required);
         Assert.Equal("assets", plan.Packs[0].ExpectedPackKind);
-        Assert.Equal("res://Assets/Pal/Packs/pal-assets.manifest.tres", plan.Packs[0].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-assets.manifest.tres", plan.Packs[0].ManifestUri);
 
         Assert.Equal("pal-audio.pck", plan.Packs[1].PackFileName);
         Assert.True(plan.Packs[1].Required);
         Assert.Equal("audio", plan.Packs[1].ExpectedPackKind);
-        Assert.Equal("res://Assets/Pal/Packs/pal-audio.manifest.tres", plan.Packs[1].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-audio.manifest.tres", plan.Packs[1].ManifestUri);
 
         Assert.Equal("pal-patch-01-base.pck", plan.Packs[2].PackFileName);
         Assert.False(plan.Packs[2].Required);
         Assert.Equal("patch", plan.Packs[2].ExpectedPackKind);
-        Assert.Equal("res://Assets/Pal/Packs/pal-patch-01-base.manifest.tres", plan.Packs[2].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-patch-01-base.manifest.tres", plan.Packs[2].ManifestUri);
 
         Assert.Equal("pal-patch-02-dialogue.pck", plan.Packs[3].PackFileName);
         Assert.Equal("pal-patch-10-hotfix.pck", plan.Packs[4].PackFileName);
@@ -186,7 +187,7 @@ public class ExternalAssetPackPolicyTests
     {
         var requiredEntry = new ExternalAssetPackEntry(
             "pal-assets.pck",
-            "res://Assets/Pal/Packs/pal-assets.manifest.tres",
+            "res://Assets/Packs/pal-assets.manifest.tres",
             Required: true,
             ExpectedPackKind: "assets");
 
@@ -222,7 +223,7 @@ public class ExternalAssetPackPolicyTests
     {
         var patchEntry = new ExternalAssetPackEntry(
             "pal-patch-01.pck",
-            "res://Assets/Pal/Packs/pal-patch-01.manifest.tres",
+            "res://Assets/Packs/pal-patch-01.manifest.tres",
             Required: false,
             ExpectedPackKind: "patch");
 
@@ -248,5 +249,174 @@ public class ExternalAssetPackPolicyTests
         var corruptError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(patchEntry, null, manifestResourceExists: true));
         Assert.Contains("pal-patch-01.pck", corruptError.Message);
+    }
+
+    [Fact]
+    public void BuildAndroidExternalPacksDir_ResolvesAppPrivateExternalStoragePacksSubdir()
+    {
+        Assert.Equal(
+            "/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs",
+            ExternalAssetPackPolicy.BuildAndroidExternalPacksDir());
+
+        Assert.Equal(
+            "/sdcard/Android/data/io.github.fanxiao92.godotpal/files/packs",
+            ExternalAssetPackPolicy.BuildAndroidExternalPacksDir("/sdcard/"));
+    }
+
+    [Fact]
+    public void ResolveLocation_AndroidIgnoresCliAndEnvAndResolvesFixedPacksDirectory()
+    {
+        var resolvedDefault = ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: "D:/cli-packs",
+            envAssetsPackDir: "D:/env-packs",
+            isTemplateBuild: true,
+            executableDir: "D:/exe-dir",
+            worktreeLocalPackDir: "D:/wt/.artifacts/asset-packs",
+            isAndroid: true);
+        Assert.Equal(ExternalAssetPackSource.AndroidExternalPacksDirectory, resolvedDefault.Source);
+        Assert.Equal(
+            "/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs",
+            resolvedDefault.LocationPath);
+
+        // Even whitespace CLI/env values are ignored on Android (zero-CLI / zero-env policy)
+        var resolvedCustom = ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: "   ",
+            envAssetsPackDir: "   ",
+            isTemplateBuild: false,
+            executableDir: null,
+            worktreeLocalPackDir: null,
+            isAndroid: true,
+            androidExternalPacksDir: "/sdcard/Android/data/io.github.fanxiao92.godotpal/files/packs");
+        Assert.Equal(ExternalAssetPackSource.AndroidExternalPacksDirectory, resolvedCustom.Source);
+        Assert.Equal(
+            "/sdcard/Android/data/io.github.fanxiao92.godotpal/files/packs",
+            resolvedCustom.LocationPath);
+
+        Assert.Throws<InvalidDataException>(() => ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: null,
+            envAssetsPackDir: null,
+            isTemplateBuild: true,
+            executableDir: null,
+            worktreeLocalPackDir: null,
+            isAndroid: true,
+            androidExternalPacksDir: "   "));
+    }
+
+    [Fact]
+    public void BuildMountPlan_AndroidShellMissingPacksUsesAndroidRemediationWithoutDesktopFlags()
+    {
+        var location = new ExternalAssetPackLocation(
+            ExternalAssetPackSource.AndroidExternalPacksDirectory,
+            "/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs");
+
+        var error = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.BuildMountPlan(location, locationExists: false, []));
+
+        Assert.Contains("Android external packs directory", error.Message);
+        Assert.Contains("/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs", error.Message);
+        Assert.Contains("adb push", error.Message);
+        Assert.Contains("make assets-pack", error.Message);
+        Assert.DoesNotContain("will not fall back", error.Message);
+        Assert.DoesNotContain("--assets-pck-dir", error.Message);
+        Assert.DoesNotContain("PAL_ASSETS_PACK_DIR", error.Message);
+    }
+
+    [Fact]
+    public void BuildOverlayMountPlan_ReturnsEmptyWhenDefaultDirectoryMissingOrContainsOnlyHostPack()
+    {
+        var androidLocation = new ExternalAssetPackLocation(
+            ExternalAssetPackSource.AndroidExternalPacksDirectory,
+            "/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs");
+
+        var missingAndroidPlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            androidLocation,
+            locationExists: false,
+            []);
+        Assert.Same(androidLocation, missingAndroidPlan.Location);
+        Assert.Empty(missingAndroidPlan.Packs);
+
+        var exeLocation = new ExternalAssetPackLocation(
+            ExternalAssetPackSource.ExecutableDirectory,
+            "D:/embedded-win64");
+        var missingExePlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            exeLocation,
+            locationExists: false,
+            []);
+        Assert.Same(exeLocation, missingExePlan.Location);
+        Assert.Empty(missingExePlan.Packs);
+
+        var worktreeLocation = new ExternalAssetPackLocation(
+            ExternalAssetPackSource.WorktreeLocalDirectory,
+            "D:/wt/.artifacts/asset-packs");
+        var missingWorktreePlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            worktreeLocation,
+            locationExists: false,
+            []);
+        Assert.Same(worktreeLocation, missingWorktreePlan.Location);
+        Assert.Empty(missingWorktreePlan.Packs);
+
+        var hostOnlyPlan = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            exeLocation,
+            locationExists: true,
+            ["Pal.Game.pck", "pal-patch-.pck", "README.txt"]);
+        Assert.Empty(hostOnlyPlan.Packs);
+    }
+
+    [Fact]
+    public void BuildOverlayMountPlan_FailsClosedWhenExplicitCliOrEnvOverrideDirectoryMissing()
+    {
+        var cliLocation = new ExternalAssetPackLocation(ExternalAssetPackSource.CliArgument, "D:/missing-overlay-cli");
+        var cliError = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.BuildOverlayMountPlan(cliLocation, locationExists: false, []));
+        Assert.Contains("--assets-pck-dir", cliError.Message);
+        Assert.Contains("D:/missing-overlay-cli", cliError.Message);
+        Assert.Contains("will not fall back", cliError.Message);
+
+        var envLocation = new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, "D:/missing-overlay-env");
+        var envError = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.BuildOverlayMountPlan(envLocation, locationExists: false, []));
+        Assert.Contains("PAL_ASSETS_PACK_DIR", envError.Message);
+        Assert.Contains("D:/missing-overlay-env", envError.Message);
+        Assert.Contains("will not fall back", envError.Message);
+    }
+
+    [Fact]
+    public void BuildOverlayMountPlan_OrdersOptionalOverlaysDeterministicallyAndAllowsPatchOnly()
+    {
+        var location = new ExternalAssetPackLocation(
+            ExternalAssetPackSource.AndroidExternalPacksDirectory,
+            "/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs");
+
+        var patchOnly = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            location,
+            locationExists: true,
+            ["pal-patch-02-fix.pck", "pal-patch-01-base.pck", "Pal.Game.pck"]);
+        Assert.Equal(2, patchOnly.Packs.Count);
+        Assert.Equal("pal-patch-01-base.pck", patchOnly.Packs[0].PackFileName);
+        Assert.False(patchOnly.Packs[0].Required);
+        Assert.Equal(ExternalAssetPackPolicy.PatchPackKind, patchOnly.Packs[0].ExpectedPackKind);
+        Assert.Equal("pal-patch-02-fix.pck", patchOnly.Packs[1].PackFileName);
+        Assert.False(patchOnly.Packs[1].Required);
+
+        var fullOverlay = ExternalAssetPackPolicy.BuildOverlayMountPlan(
+            location,
+            locationExists: true,
+            ["pal-patch-10.pck", "pal-audio.pck", "pal-patch-02.pck", "pal-assets.pck", "Pal.Game.pck"]);
+        Assert.Equal(
+            ["pal-assets.pck", "pal-audio.pck", "pal-patch-02.pck", "pal-patch-10.pck"],
+            fullOverlay.Packs.Select(p => p.PackFileName).ToArray());
+        Assert.All(fullOverlay.Packs, entry => Assert.False(entry.Required));
+        Assert.Equal(ExternalAssetPackPolicy.AssetsPackKind, fullOverlay.Packs[0].ExpectedPackKind);
+        Assert.Equal(ExternalAssetPackPolicy.AudioPackKind, fullOverlay.Packs[1].ExpectedPackKind);
+        Assert.Equal(ExternalAssetPackPolicy.PatchPackKind, fullOverlay.Packs[2].ExpectedPackKind);
+    }
+
+    [Fact]
+    public void EmbeddedCoreAssetMarkerUris_ReferenceCanonicalResAssetsManifests()
+    {
+        Assert.Contains("res://Assets/World/WorldManifest.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
+        Assert.Contains("res://Assets/CampaignData/PalCampaignData.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
+        Assert.Contains("res://Assets/Audio/PalAudioManifest.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
+        Assert.Contains("res://Assets/Cutscenes/PalCutsceneManifest.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
     }
 }

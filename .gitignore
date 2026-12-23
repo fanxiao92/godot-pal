@@ -33,8 +33,13 @@ mono_crash.*.json
 
 # Export outputs
 *.exe
+*.keystore
+*.jks
 # Uncomment if your project does not version PCK files as runtime dependencies.
 # *.pck
+
+# Temporary Godot Android Gradle build source (unpacked on demand during package-android, never committed).
+src/Pal.Game/android/
 
 # Project settings
 # 原版游戏数据(版权属于大宇/软星,不入库)

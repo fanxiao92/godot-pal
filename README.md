@@ -28,19 +28,26 @@ make godot-locate
 make godot-install
 ```
 
-### 生成外部双 `.pck` 资产包
+### 准备共享缓存与外部双 `.pck` 资产包
 
-将 `PAL_RAW_DATA_DIR` 指向本地原始 98 柔情版数据目录，运行离线提取、导入与闭环审计并输出只读外部双包（默认生成至 `.artifacts/asset-packs/`）：
+将 `PAL_RAW_DATA_DIR` 指向本地原始 98 柔情版数据目录，运行离线提取、导入与闭环审计：
 
 ```bash
-make assets-pack
-make assets-status
+make assets-stage   # 准备并闭环审计 12 域共享本地现代资产缓存（供打包与本地内嵌共用）
+make assets-pack    # 输出只读外部双包（默认生成至 .artifacts/asset-packs/）
+make assets-status  # 校验外部双包就绪状态
 ```
 
-### 运行游戏
+### 运行与打包游戏
 
 - **Godot 编辑器 / 命令行开发运行**：确保 `.artifacts/asset-packs/` 下已生成 `pal-assets.pck` 与 `pal-audio.pck`（或通过 `PAL_ASSETS_PACK_DIR` / `--assets-pck-dir <dir>` 指定路径），直接运行 `src/Pal.Game`。
-- **导出 Windows x64 纯引擎空壳包**：执行 `make package-win64`（可选 `PREPARE_ASSETS=1`），将生成的 `pal-assets.pck` 与 `pal-audio.pck` 放置于可执行文件同级目录即可启动。
+- **导出 Windows x64 发行包**：
+  - 纯引擎空壳包：`make package-win64`（可选 `PREPARE_ASSETS=1`），将 `pal-assets.pck` 与 `pal-audio.pck` 放置于可执行文件同级目录即可启动。
+  - 本地自用内嵌包（严禁分发）：先运行 `make assets-stage`，再执行 `make package-win64 EMBED_ASSETS=1`。
+- **导出 Android arm64-v8a APK**：
+  - 先运行只读环境巡检：`make android-doctor`（校验 JDK 17、Android SDK 36 与 Godot 导出模板）。
+  - 纯引擎空壳 APK：`make package-android`（可选 `SIGNING=debug|release`、`VERSION_CODE=<正整数>`；将双包通过 `adb push` 放入设备 `/storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs/`）。
+  - 本地自用内嵌 APK（严禁分发）：先运行 `make assets-stage`，再执行 `make package-android EMBED_ASSETS=1`（同样支持 `SIGNING=debug|release` 与 `VERSION_CODE=<正整数>`）。
 
 ### 常用构建与验证入口
 

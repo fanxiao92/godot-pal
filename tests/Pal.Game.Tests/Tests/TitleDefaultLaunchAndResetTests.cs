@@ -35,21 +35,21 @@ public class TitleDefaultLaunchAndResetTests
     public void DefaultConfigurationResolvesToCanonicalPalTitleMenuAndDerivesAllTwelveDomains()
     {
         var defaults = GameSceneConfiguration.Default;
-        AssertThat(defaults.AssetRootUri).IsEqual("res://Assets/Pal");
+        AssertThat(defaults.AssetRootUri).IsEqual("res://Assets");
         AssertThat(defaults.TitleMenu).IsTrue();
         AssertThat(defaults.Language).IsEqual("zh-Hans");
-        AssertThat(defaults.WorldManifest).IsEqual("res://Assets/Pal/World/WorldManifest.tres");
-        AssertThat(defaults.WorldDialogueDirectory).IsEqual("res://Assets/Pal/Dialogue/Dialogue");
-        AssertThat(defaults.AudioManifest).IsEqual("res://Assets/Pal/Audio/PalAudioManifest.tres");
-        AssertThat(defaults.CutsceneManifest).IsEqual("res://Assets/Pal/Cutscenes/PalCutsceneManifest.tres");
-        AssertThat(defaults.VideoDirectory).IsEqual("res://Assets/Pal/CutsceneVideos");
-        AssertThat(defaults.CampaignData).IsEqual("res://Assets/Pal/CampaignData/PalCampaignData.tres");
-        AssertThat(defaults.BattleEnemySprites).IsEqual("res://Assets/Pal/EnemySprites");
-        AssertThat(defaults.BattleFighterSprites).IsEqual("res://Assets/Pal/FighterSprites");
-        AssertThat(defaults.BattleFireSprites).IsEqual("res://Assets/Pal/FireEffects");
-        AssertThat(defaults.BattleEffectSprites).IsEqual("res://Assets/Pal/EffectSprite");
-        AssertThat(defaults.BattleUiSprites).IsEqual("res://Assets/Pal/UiSprite");
-        AssertThat(defaults.ItemBitmaps).IsEqual("res://Assets/Pal/ItemBitmaps");
+        AssertThat(defaults.WorldManifest).IsEqual("res://Assets/World/WorldManifest.tres");
+        AssertThat(defaults.WorldDialogueDirectory).IsEqual("res://Assets/Dialogue/Dialogue");
+        AssertThat(defaults.AudioManifest).IsEqual("res://Assets/Audio/PalAudioManifest.tres");
+        AssertThat(defaults.CutsceneManifest).IsEqual("res://Assets/Cutscenes/PalCutsceneManifest.tres");
+        AssertThat(defaults.VideoDirectory).IsEqual("res://Assets/CutsceneVideos");
+        AssertThat(defaults.CampaignData).IsEqual("res://Assets/CampaignData/PalCampaignData.tres");
+        AssertThat(defaults.BattleEnemySprites).IsEqual("res://Assets/EnemySprites");
+        AssertThat(defaults.BattleFighterSprites).IsEqual("res://Assets/FighterSprites");
+        AssertThat(defaults.BattleFireSprites).IsEqual("res://Assets/FireEffects");
+        AssertThat(defaults.BattleEffectSprites).IsEqual("res://Assets/EffectSprite");
+        AssertThat(defaults.BattleUiSprites).IsEqual("res://Assets/UiSprite");
+        AssertThat(defaults.ItemBitmaps).IsEqual("res://Assets/ItemBitmaps");
 
         // Strict 98 fidelity (#325 Q3): only "新的故事" (NewGame) and "旧的回忆" (LoadGame) — no Exit option.
         var titleOptions = Enum.GetValues<TitleMenuOption>();

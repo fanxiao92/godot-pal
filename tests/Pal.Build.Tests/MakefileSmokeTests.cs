@@ -35,7 +35,13 @@ public sealed class MakefileSmokeTests
         "OUT_DIR",
         "ASSETS_PCK_DIR",
         "VERSION",
+        "VERSION_CODE",
+        "SIGNING",
         "PREPARE_ASSETS",
+        "EMBED_ASSETS",
+        "JDK_HOME",
+        "ANDROID_SDK",
+        "TEMPLATES_DIR",
         "ARGS",
     ];
 
@@ -101,12 +107,15 @@ public sealed class MakefileSmokeTests
         Assert.Contains("solve-battle", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("oracle", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("sync-skills", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("assets-stage", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-prepare", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-pack", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-status", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-audit", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-inspect", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("package-win64", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("package-android", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("android-doctor", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
@@ -116,7 +125,13 @@ public sealed class MakefileSmokeTests
         Assert.Contains("DESTINATION", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("ORACLE_ACTION", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("VERSION", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("VERSION_CODE", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("SIGNING", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PREPARE_ASSETS", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("EMBED_ASSETS", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("JDK_HOME", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("ANDROID_SDK", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("TEMPLATES_DIR", result.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -380,6 +395,17 @@ public sealed class MakefileSmokeTests
     [Fact]
     public void MakeDryRun_AssetsTargets_ExpandPalCliSubcommandsAndOptionalVariables()
     {
+        var stageDefault = RunMake("-n", "assets-stage");
+        Assert.Equal(0, stageDefault.ExitCode);
+        Assert.Contains("tools/Pal.Build/Pal.Build.csproj", stageDefault.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- assets stage", stageDefault.StdOut, StringComparison.Ordinal);
+
+        var stageCustom = RunMake("-n", "assets-stage", "GODOT_PATH=/tmp/godot-bin", "ARGS=--json");
+        Assert.Equal(0, stageCustom.ExitCode);
+        Assert.Contains("-- assets stage", stageCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", stageCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", stageCustom.StdOut, StringComparison.Ordinal);
+
         var prepareDefault = RunMake("-n", "assets-prepare");
         Assert.Equal(0, prepareDefault.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", prepareDefault.StdOut, StringComparison.Ordinal);
@@ -439,6 +465,70 @@ public sealed class MakefileSmokeTests
         Assert.Contains("--out \"/tmp/pkg-out\"", customRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", customRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("--timeout-seconds 900", customRes.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_AndroidDoctor_ExpandsPalCliCommandAndOptionalVariables()
+    {
+        var defaultRes = RunMake("-n", "android-doctor");
+        Assert.Equal(0, defaultRes.ExitCode);
+        Assert.Contains("tools/Pal.Build/Pal.Build.csproj", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- android doctor", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--jdk-home", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--android-sdk", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--templates-dir", defaultRes.StdOut, StringComparison.Ordinal);
+
+        var customRes = RunMake(
+            "-n",
+            "android-doctor",
+            "JDK_HOME=/tmp/jdk-17",
+            "ANDROID_SDK=/tmp/android-sdk",
+            "TEMPLATES_DIR=/tmp/templates",
+            "ARGS=--json");
+        Assert.Equal(0, customRes.ExitCode);
+        Assert.Contains("-- android doctor", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--jdk-home \"/tmp/jdk-17\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--android-sdk \"/tmp/android-sdk\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--templates-dir \"/tmp/templates\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", customRes.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_PackageAndroid_ExpandsPalCliCommandAndOptionalVariables()
+    {
+        var defaultRes = RunMake("-n", "package-android");
+        Assert.Equal(0, defaultRes.ExitCode);
+        Assert.Contains("tools/Pal.Build/Pal.Build.csproj", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- package android", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--signing debug", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--embed-assets", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--version-code", defaultRes.StdOut, StringComparison.Ordinal);
+
+        var customRes = RunMake(
+            "-n",
+            "package-android",
+            "VERSION=v1.2.3",
+            "VERSION_CODE=42001",
+            "SIGNING=release",
+            "EMBED_ASSETS=1",
+            "OUT_DIR=/tmp/android-out",
+            "GODOT_PATH=/tmp/godot-bin",
+            "JDK_HOME=/tmp/jdk-17",
+            "ANDROID_SDK=/tmp/android-sdk",
+            "TEMPLATES_DIR=/tmp/templates",
+            "ARGS=--timeout-seconds 1200");
+        Assert.Equal(0, customRes.ExitCode);
+        Assert.Contains("-- package android", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--version \"v1.2.3\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--version-code \"42001\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--signing release", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--embed-assets", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--out \"/tmp/android-out\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--jdk-home \"/tmp/jdk-17\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--android-sdk \"/tmp/android-sdk\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--templates-dir \"/tmp/templates\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--timeout-seconds 1200", customRes.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]

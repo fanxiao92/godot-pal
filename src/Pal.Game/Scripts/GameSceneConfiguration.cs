@@ -38,11 +38,11 @@ public sealed partial class GameSceneConfiguration
         PlatformOverride = platformOverride;
     }
 
-    /// <summary>Canonical formal 98柔情版 Intro &amp; Title Menu configuration rooted at <c>res://Assets/Pal</c>.</summary>
+    /// <summary>Canonical formal 98柔情版 Intro &amp; Title Menu configuration rooted at <c>res://Assets</c>.</summary>
     public static GameSceneConfiguration Default => Create();
 
     /// <summary>Single required Godot <c>res://</c> virtual root for all 12 campaign asset domains
-    /// (always <c>res://Assets/Pal</c> in formal runtime).</summary>
+    /// (always <c>res://Assets</c> in formal runtime).</summary>
     public string AssetRootUri { get; }
 
     // 12 deterministically derived domain URIs (11 required + 1 conditional CutsceneVideos)

@@ -20,7 +20,13 @@ ONLY ?= all
 OUT_DIR ?=
 ASSETS_PCK_DIR ?=
 VERSION ?=
+VERSION_CODE ?=
+SIGNING ?= debug
 PREPARE_ASSETS ?=
+EMBED_ASSETS ?=
+JDK_HOME ?=
+ANDROID_SDK ?=
+TEMPLATES_DIR ?=
 ARGS ?=
 
 PAL_BUILD_PROJ := tools/Pal.Build/Pal.Build.csproj
@@ -107,10 +113,42 @@ else
 VERSION_ARG :=
 endif
 
+ifneq ($(strip $(VERSION_CODE)),)
+VERSION_CODE_ARG := --version-code "$(VERSION_CODE)"
+else
+VERSION_CODE_ARG :=
+endif
+
+SIGNING_ARG := --signing $(SIGNING)
+
 ifeq ($(filter 1 true TRUE yes YES,$(strip $(PREPARE_ASSETS))),)
 PREPARE_ASSETS_ARG :=
 else
 PREPARE_ASSETS_ARG := --prepare-assets
+endif
+
+ifeq ($(filter 1 true TRUE yes YES,$(strip $(EMBED_ASSETS))),)
+EMBED_ASSETS_ARG :=
+else
+EMBED_ASSETS_ARG := --embed-assets
+endif
+
+ifneq ($(strip $(JDK_HOME)),)
+JDK_HOME_ARG := --jdk-home "$(JDK_HOME)"
+else
+JDK_HOME_ARG :=
+endif
+
+ifneq ($(strip $(ANDROID_SDK)),)
+ANDROID_SDK_ARG := --android-sdk "$(ANDROID_SDK)"
+else
+ANDROID_SDK_ARG :=
+endif
+
+ifneq ($(strip $(TEMPLATES_DIR)),)
+TEMPLATES_DIR_ARG := --templates-dir "$(TEMPLATES_DIR)"
+else
+TEMPLATES_DIR_ARG :=
 endif
 
 UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
@@ -123,7 +161,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -155,12 +193,15 @@ help:
 	$(info   make solve-battle             Validate arguments and run offline battle solver CLI)
 	$(info   make oracle                   Run out-of-repo Reference Oracle comparison/sync/review (ORACLE_ACTION=...))
 	$(info   make sync-skills              Idempotently bridge .claude/skills -> .agents/skills)
+	$(info   make assets-stage             Stage and closure-audit 12-domain modern assets into shared local cache)
 	$(info   make assets-prepare           Prepare 12-domain offline native assets (with raw-asset closure audit) or single domain)
 	$(info   make assets-pack              Build canonical external .pck asset packs (ONLY=assets|audio|all))
 	$(info   make assets-status            Validate external .pck packs and report readiness status)
 	$(info   make assets-audit             Run pure-.NET raw-asset campaign closure audit against raw archives)
 	$(info   make assets-inspect           Inspect PAL_RAW_DATA_DIR archive inventory with strict path redaction)
-	$(info   make package-win64            Build, audit, and smoke-test Windows x64 pure-engine shell package)
+	$(info   make package-win64            Build, audit, and smoke-test Windows x64 shell or local embedded package (EMBED_ASSETS=1))
+	$(info   make package-android          Build and audit Android arm64-v8a shell or local embedded APK (EMBED_ASSETS=1, SIGNING=debug|release))
+	$(info   make android-doctor           Read-only check for Android CLI toolchain (JDK 17, SDK 36, Godot templates))
 	$(info )
 	$(info Variables:)
 	$(info   CONFIG=Debug|Release   Build/test configuration (default: Debug))
@@ -178,10 +219,16 @@ help:
 	$(info   DESTINATION=<dir>      Target directory for godot-install / godot-install-templates)
 	$(info   ORACLE_ACTION=<action> Oracle subcommand: status|sync-save|compose-review|validate-review|render-review)
 	$(info   ONLY=assets|audio|all  Pack subset for assets-pack (default: all))
-	$(info   OUT_DIR=<dir>          Output directory for assets-pack / package-win64)
+	$(info   OUT_DIR=<dir>          Output directory for assets-pack / package-win64 / package-android)
 	$(info   ASSETS_PCK_DIR=<dir>   Explicit external pack directory for assets-status / assets-audit)
-	$(info   VERSION=<ver>          Package version tag for package-win64 (default: v0.0.0-dev.<sha>))
-	$(info   PREPARE_ASSETS=1       Auto-prepare offline native assets before package-win64)
+	$(info   VERSION=<ver>          Package version tag for package-win64 / package-android (default: v0.0.0-dev.<sha>))
+	$(info   VERSION_CODE=<int>     Explicit Android versionCode for package-android (default: UTC monotonic positive int))
+	$(info   SIGNING=debug|release  Android signing mode for package-android (default: debug; release fails closed))
+	$(info   PREPARE_ASSETS=1       Auto-prepare offline native assets before package-win64 (shell mode only))
+	$(info   EMBED_ASSETS=1         Embed pre-staged 12-domain modern assets into local-only package-win64 / package-android (DO NOT DISTRIBUTE))
+	$(info   JDK_HOME=<dir>         Explicit JDK 17 home for android-doctor / package-android)
+	$(info   ANDROID_SDK=<dir>      Explicit Android SDK root for android-doctor / package-android)
+	$(info   TEMPLATES_DIR=<dir>    Explicit Godot export templates dir for android-doctor / package-android)
 	$(info   ARGS=<extra args>      Pass additional CLI arguments through)
 
 lint:
@@ -253,6 +300,9 @@ oracle:
 sync-skills:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- sync-skills $(ARGS)
 
+assets-stage:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets stage $(GODOT_PATH_ARG) $(ARGS)
+
 assets-prepare:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets prepare $(GODOT_PATH_ARG) $(ARGS)
 
@@ -269,7 +319,13 @@ assets-inspect:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets inspect $(ARGS)
 
 package-win64:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
+
+package-android:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package android $(VERSION_ARG) $(VERSION_CODE_ARG) $(SIGNING_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
+
+android-doctor:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- android doctor $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
 
 ifeq ($(strip $(PROJECT)),)
 unit:

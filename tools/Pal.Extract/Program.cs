@@ -416,7 +416,7 @@ if (args.Length is 5 or 7 or 9 && args[0] == "audit-campaign-closure")
     }
 }
 
-if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
+if (args.Length is 7 or 9 or 11 && args[0] == "audit-shell-package")
 {
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     for (int i = 1; i < args.Length; i += 2)
@@ -425,23 +425,28 @@ if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
             || !options.TryAdd(args[i], args[i + 1])) break;
     }
     int expectedCount = (args.Length - 1) / 2;
+    Win64PackageAuditMode auditMode = Win64PackageAuditMode.Shell;
+    bool modeValid = !options.TryGetValue("--mode", out var modeText)
+        || ShellPackageAuditor.TryParseMode(modeText, out auditMode);
     if (options.Count == expectedCount
+        && modeValid
         && options.TryGetValue("--export-dir", out var exportDir)
         && options.TryGetValue("--zip", out var zipPath)
         && options.TryGetValue("--top-level", out var topLevelDir)
-        && options.Keys.All(k => k is "--export-dir" or "--zip" or "--top-level" or "--manifest-out"))
+        && options.Keys.All(k => k is "--export-dir" or "--zip" or "--top-level" or "--manifest-out" or "--mode"))
     {
+        string prefix = auditMode == Win64PackageAuditMode.Embedded ? "Embedded Package Audit" : "Shell Package Audit";
         try
         {
             options.TryGetValue("--manifest-out", out var manifestOut);
-            ShellPackageAuditResult result = ShellPackageAuditor.AuditFiles(exportDir, zipPath, topLevelDir, manifestOut);
+            ShellPackageAuditResult result = ShellPackageAuditor.AuditFiles(exportDir, zipPath, topLevelDir, manifestOut, auditMode);
             if (result.Passed)
             {
                 int pckEntries = result.PckManifest?.Entries.Count ?? 0;
-                stdout.WriteLine($"Shell Package Audit: PASS (pckBytes={result.PckByteLength}, pckEntries={pckEntries}, zipEntries={result.ZipEntries.Count})");
+                stdout.WriteLine($"{prefix}: PASS (pckBytes={result.PckByteLength}, pckEntries={pckEntries}, zipEntries={result.ZipEntries.Count})");
                 return 0;
             }
-            stderr.WriteLine($"Shell Package Audit: FAIL ({result.Violations.Count} violation(s)):");
+            stderr.WriteLine($"{prefix}: FAIL ({result.Violations.Count} violation(s)):");
             foreach (string violation in result.Violations)
                 stderr.WriteLine($" - {violation}");
             return 1;
@@ -456,6 +461,48 @@ if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
     }
 }
 
+if (args.Length is 5 or 7 && args[0] == "audit-apk")
+{
+    var options = new Dictionary<string, string>(StringComparer.Ordinal);
+    for (int i = 1; i < args.Length; i += 2)
+    {
+        if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal)
+            || !options.TryAdd(args[i], args[i + 1])) break;
+    }
+    int expectedCount = (args.Length - 1) / 2;
+    if (options.Count == expectedCount
+        && options.TryGetValue("--apk", out var apkPath)
+        && options.TryGetValue("--mode", out var modeText)
+        && ApkPackageAuditor.TryParseMode(modeText, out var auditMode)
+        && options.Keys.All(k => k is "--apk" or "--mode" or "--manifest-out"))
+    {
+        string modeLabel = auditMode == ApkAuditMode.Shell ? "shell" : "embedded";
+        try
+        {
+            options.TryGetValue("--manifest-out", out var manifestOut);
+            ApkPackageAuditResult result = ApkPackageAuditor.AuditFile(apkPath, auditMode, manifestOut);
+            string signingLabel = result.SigningSchemes.Count == 0 ? "none" : string.Join(",", result.SigningSchemes);
+            if (result.Passed)
+            {
+                stdout.WriteLine($"APK Package Audit ({modeLabel}): PASS (apkBytes={result.ApkByteLength}, shellAssetsBytes={result.ShellAssetsByteLength}, entries={result.ApkEntries.Count}, nestedPcks={result.NestedPcks.Count}, signing={signingLabel})");
+                return 0;
+            }
+            stderr.WriteLine($"APK Package Audit ({modeLabel}): FAIL ({result.Violations.Count} violation(s)):");
+            foreach (string violation in result.Violations)
+                stderr.WriteLine($" - {violation}");
+            return 1;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            var redactor = LogPathRedactor.CreateFromEnvironment();
+            stderr.WriteLine(exception is InvalidDataException
+                ? $"APK package audit failed: {redactor.RedactText(exception.Message)}"
+                : $"APK package audit failed: unable to read input or write output ({exception.GetType().Name}).");
+            return 1;
+        }
+    }
+}
+
 if (args.Length == 1 && args[0] == "export-asset-baseline")
 {
     stdout.WriteLine(Win95AssetBaseline.ToJson().ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -464,7 +511,7 @@ if (args.Length == 1 && args[0] == "export-asset-baseline")
 
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    stderr.WriteLine(args[0] is "export-map" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "export-data" or "export-campaign-data" or "export-battle-images" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "export-asset-consumption-ledger" or "export-asset-baseline" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
+    stderr.WriteLine(args[0] is "export-map" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "export-data" or "export-campaign-data" or "export-battle-images" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "export-asset-consumption-ledger" or "export-asset-baseline" or "audit-campaign-closure" or "audit-shell-package" or "audit-apk" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
     stderr.WriteLine("Use --help for usage.");
     return 2;
@@ -487,7 +534,8 @@ stdout.WriteLine("""
            pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids default|all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
            pal-extract export-asset-baseline
            pal-extract audit-campaign-closure --raw <raw-directory> (--prepared <prepared-directory> | --pck-dir <packs-directory>) [--templates <templates-directory>] [--output <report.json>]
-           pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--manifest-out <pck-manifest.txt>]
+           pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--mode <shell|embedded>] [--manifest-out <pck-manifest.txt>]
+           pal-extract audit-apk --apk <file.apk> --mode <shell|embedded> [--manifest-out <apk-manifest.txt>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
            pal-extract export-asset-consumption-ledger --output <markdown-file> [--repo-root <directory>]
       --help  Show this help message.

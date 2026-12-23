@@ -247,6 +247,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
                 (errors ??= []).Add(ex);
             }
         }
+        PrepareProcessRunner.PruneEmptyPrepareParents(Path.Combine(repo, "src", "Pal.Game"));
         if (errors is { Count: > 0 })
             throw new AggregateException("Failed to clean up one or more WorldPrepareProcessTests staging directories.", errors);
     }

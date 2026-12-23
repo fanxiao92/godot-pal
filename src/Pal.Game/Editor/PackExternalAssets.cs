@@ -28,7 +28,7 @@ public sealed record PackExternalAssetsResult(
 
 /// <summary>Headless Godot PckPacker entry point for <c>make assets-pack</c> (ADR-0017).
 /// Packs prepared staging assets into canonical domain packs (<c>pal-assets.pck</c>, <c>pal-audio.pck</c>)
-/// under <c>res://Assets/Pal/...</c>, enforces the strict 12-domain whitelist with zero <c>.import</c>/<c>.ctex</c>
+/// under <c>res://Assets/...</c>, enforces the strict 12-domain whitelist with zero <c>.import</c>/<c>.ctex</c>
 /// residue, embeds versionless <see cref="Pal.Game.Resources.PalAssetPackManifest"/> (<c>.tres</c>),
 /// and excludes preparation-only metadata (<c>.gdignore</c>, <c>.stamps/*</c>, <c>cache-manifest.json</c>).</summary>
 public partial class PackExternalAssets : Node

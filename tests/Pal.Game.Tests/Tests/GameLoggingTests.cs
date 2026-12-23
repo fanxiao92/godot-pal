@@ -91,7 +91,7 @@ public class GameLoggingTests
             "Loaded {Pack} from {Worktree} with {Virtual}",
             @"D:\Private\PalAssets\pal-assets.pck",
             @"F:\Repos\godot-pal\src\Pal.Game",
-            "res://Assets/Pal/World/manifest.tres");
+            "res://Assets/World/manifest.tres");
 
         serilogLogger.Error(
             new IOException(@"Cannot access C:\Users\alice\AppData\Roaming\Godot\settings.json"),
@@ -101,7 +101,7 @@ public class GameLoggingTests
         AssertThat(prints.Count).IsEqual(1);
         AssertThat(prints[0].Contains("<external-assets>/pal-assets.pck", StringComparison.Ordinal)).IsTrue();
         AssertThat(prints[0].Contains("<worktree>/src/Pal.Game", StringComparison.Ordinal)).IsTrue();
-        AssertThat(prints[0].Contains("res://Assets/Pal/World/manifest.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(prints[0].Contains("res://Assets/World/manifest.tres", StringComparison.Ordinal)).IsTrue();
         AssertThat(prints[0].Contains(@"D:\Private\PalAssets", StringComparison.OrdinalIgnoreCase)).IsFalse();
         AssertThat(prints[0].Contains(@"F:\Repos\godot-pal", StringComparison.OrdinalIgnoreCase)).IsFalse();
 

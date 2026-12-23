@@ -14,7 +14,7 @@
 - [战斗系统、离线求解器与表现验证](design/battle-and-solver.md) — `Pal.Core` 战斗状态机与原版 LCG、`BattleSetup` 边界、离线求解与 `#431` 战斗表现模式架构
   - 离线求解器完整 CLI 契约见 [tools/Pal.BattleSolver.Cli/README.md](../tools/Pal.BattleSolver.Cli/README.md)
 - [渲染、字库与音视频管线](design/rendering-and-audio.md) — 索引调色板分层渲染与共享 256×1 LUT、四类点阵字库、RIX/OPL2 实时合成与 FBP/RNG/AVI 演出链路
-- [外部 `.pck` 与三层资产闭环](design/assets-and-pck.md) — 单一虚拟根 `res://Assets/Pal`、12 域离线打包管线与三层防遗漏资产闭环护栏
+- [外部 `.pck` 与三层资产闭环](design/assets-and-pck.md) — 单一虚拟根 `res://Assets`、12 域离线打包管线与三层防遗漏资产闭环护栏
 
 ## 3. 开发与验证指南
 

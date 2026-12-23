@@ -15,7 +15,7 @@ using static GdUnit4.Assertions;
 namespace Pal.Game.Tests;
 
 /// <summary>Game integration tests verifying real PckPacker + ProjectSettings.LoadResourcePack
-/// mounting under <c>res://Assets/Pal/...</c>, versionless <see cref="PalAssetPackManifest"/>
+/// mounting under <c>res://Assets/...</c>, versionless <see cref="PalAssetPackManifest"/>
 /// validation, ascending <c>pal-patch-*.pck</c> ordering, single-CLI <c>--assets-pck-dir</c>
 /// fail-closed gating, and headless fail-closed exit (never blocking on OS.Alert).</summary>
 [TestSuite, RequireGodotRuntime]
@@ -94,7 +94,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         var pair = campaign.BuildPckPair(staging.DirectoryPath);
         var files = ReadPack(pair.AssetsPackPath);
-        string uri = "res://Assets/Pal/" + relative;
+        string uri = "res://Assets/" + relative;
         AssertThat(files.Remove(uri)).IsTrue();
         Repack(pair.AssetsPackPath, files);
 
@@ -131,7 +131,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-mount");
         // Optional patch without manifest -> allowed
-        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Pal/Packs/patch01-marker.txt", "p1");
+        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Packs/patch01-marker.txt", "p1");
         // Optional patch with valid versionless manifest -> allowed
         staging.WritePack(
             "pal-patch-02-valid.pck",
@@ -153,7 +153,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         var pair = campaign.BuildPckPair(staging.DirectoryPath);
         var files = ReadPack(pair.AssetsPackPath);
-        const string uri = "res://Assets/Pal/World/GlobalEventObjects.tres";
+        const string uri = "res://Assets/World/GlobalEventObjects.tres";
         files[uri] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(files[uri])
             .Replace(campaign.SourceIdentity, new string('b', 64), StringComparison.Ordinal));
         Repack(pair.AssetsPackPath, files);
@@ -339,7 +339,7 @@ public class ExternalAssetPackMountTests
         try { ExternalAssetPackMounter.Mount(fresh.DirectoryPath, null, false, null); }
         catch (InvalidDataException error) { overlap = error; }
         AssertThat(overlap).IsNotNull();
-        AssertThat(overlap!.Message).Contains("res://Assets/Pal");
+        AssertThat(overlap!.Message).Contains("res://Assets");
         AssertThat(overlap.Message).Contains("before mounting");
         AssertThat(ResourceLoader.Exists(GameSceneConfiguration.Default.WorldManifest)).IsFalse();
 
@@ -416,6 +416,195 @@ public class ExternalAssetPackMountTests
         AssertThat(badKindErr).IsNotNull();
         AssertThat(badKindErr!.Message.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
         AssertThat(badKindErr.Message.Contains("make assets-pack", StringComparison.Ordinal)).IsTrue();
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task EmbeddedCoreAssetsStartDirectlyWithoutExternalPacks()
+    {
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
+
+        // No CLI arg and stripped PAL_ASSETS_PACK_DIR (default directory has no packs)
+        var direct = await embeddedProject.RunHeadless();
+        AssertThat(direct.ExitCode).IsEqual(0);
+        AssertThat(direct.Text).Contains("PAL_WORLD_MANIFEST_LOADED:");
+        AssertThat(direct.Text).Contains("scene=1; map=1;");
+        AssertThat(direct.Text).Contains("PAL_GAME_READY:Core ready");
+        AssertThat(direct.Text.Contains("ERROR:", StringComparison.Ordinal)).IsFalse();
+
+        // Existing empty external overlay directory is optional in embedded mode and does not block startup
+        string emptyOverlayDir = Path.Combine(embeddedProject.ScratchDirectory, "empty-overlay");
+        Directory.CreateDirectory(emptyOverlayDir);
+        var emptyOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", emptyOverlayDir);
+        AssertThat(emptyOverlay.ExitCode).IsEqual(0);
+        AssertThat(emptyOverlay.Text).Contains("scene=1; map=1;");
+        AssertThat(emptyOverlay.Text).Contains("PAL_GAME_READY:Core ready");
+
+        // Explicit CLI override pointing to a missing overlay directory fails closed
+        string missingOverlayDir = Path.Combine(embeddedProject.ScratchDirectory, "missing-overlay");
+        var missingOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", missingOverlayDir);
+        AssertThat(missingOverlay.ExitCode).IsEqual(1);
+        AssertThat(missingOverlay.Text).Contains("--assets-pck-dir");
+        AssertThat(missingOverlay.Text).Contains("will not fall back");
+        AssertThat(missingOverlay.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task EmbeddedCoreAssetsWithRemappedMarkersStartDirectlyWithoutExternalPacks()
+    {
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
+
+        // Simulate Godot 4 exported package where .tres markers are replaced by .tres.remap + remapped resource
+        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        foreach (string markerUri in ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris)
+        {
+            string relPath = markerUri["res://".Length..].Replace('/', Path.DirectorySeparatorChar);
+            string originalFile = Path.Combine(embeddedProject.ProjectDirectory, relPath);
+            AssertThat(File.Exists(originalFile)).IsTrue();
+
+            string remappedUri = markerUri[..^".tres".Length] + ".exported.tres";
+            string remappedFile = Path.Combine(
+                embeddedProject.ProjectDirectory,
+                remappedUri["res://".Length..].Replace('/', Path.DirectorySeparatorChar));
+            File.Move(originalFile, remappedFile);
+            File.WriteAllText(
+                originalFile + ".remap",
+                $"[remap]\n\npath=\"{remappedUri}\"\n",
+                utf8NoBom);
+            AssertThat(File.Exists(originalFile)).IsFalse();
+        }
+
+        var direct = await embeddedProject.RunHeadless();
+        AssertThat(direct.ExitCode).IsEqual(0);
+        AssertThat(direct.Text).Contains("PAL_WORLD_MANIFEST_LOADED:");
+        AssertThat(direct.Text).Contains("scene=1; map=1;");
+        AssertThat(direct.Text).Contains("PAL_GAME_READY:Core ready");
+        AssertThat(direct.Text.Contains("ERROR:", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task EmbeddedCoreAssetsApplyExternalOverlayPacksInDeterministicOrder()
+    {
+        using var embeddedCampaign = SyntheticCampaignFixture.Create().Build();
+        using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(embeddedCampaign);
+        using var overlayStaging = new SyntheticPackDirectoryFixture();
+
+        using var map2Campaign = SyntheticCampaignFixture.Create()
+            .WithScenes(scenes => scenes[0] = scenes[0] with { MapId = 2 })
+            .Build();
+        using var map3Campaign = SyntheticCampaignFixture.Create()
+            .WithScenes(scenes => scenes[0] = scenes[0] with { MapId = 3 })
+            .Build();
+
+        WriteWorldOverlayPatch(map2Campaign, Path.Combine(overlayStaging.DirectoryPath, "pal-patch-01-map2.pck"), embeddedProject.ScratchDirectory);
+        var singleOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", overlayStaging.DirectoryPath);
+        AssertThat(singleOverlay.ExitCode).IsEqual(0);
+        AssertThat(singleOverlay.Text).Contains("scene=1; map=2;");
+        AssertThat(singleOverlay.Text).Contains("PAL_GAME_READY:Core ready");
+
+        WriteWorldOverlayPatch(map3Campaign, Path.Combine(overlayStaging.DirectoryPath, "pal-patch-02-map3.pck"), embeddedProject.ScratchDirectory);
+        var orderedOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", overlayStaging.DirectoryPath);
+        AssertThat(orderedOverlay.ExitCode).IsEqual(0);
+        AssertThat(orderedOverlay.Text).Contains("scene=1; map=3;");
+        AssertThat(orderedOverlay.Text).Contains("PAL_GAME_READY:Core ready");
+    }
+
+    private static void WriteWorldOverlayPatch(
+        SyntheticCampaignFixture sourceCampaign,
+        string outputPatchPath,
+        string scratchDir)
+    {
+        string tempDir = Path.Combine(scratchDir, "patch-src-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var pair = sourceCampaign.BuildPckPair(tempDir, "sig-overlay-src");
+        var worldFiles = ReadPack(pair.AssetsPackPath)
+            .Where(kv => kv.Key.StartsWith("res://Assets/World/", StringComparison.Ordinal))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+        Repack(outputPatchPath, worldFiles);
+    }
+
+    private sealed class SyntheticEmbeddedProjectFixture : IDisposable
+    {
+        private readonly string rootDir;
+
+        public string ProjectDirectory { get; }
+        public string ScratchDirectory { get; }
+
+        private SyntheticEmbeddedProjectFixture(string rootDir)
+        {
+            this.rootDir = rootDir;
+            ProjectDirectory = Path.Combine(rootDir, "project");
+            ScratchDirectory = Path.Combine(rootDir, "scratch");
+            Directory.CreateDirectory(ProjectDirectory);
+            Directory.CreateDirectory(ScratchDirectory);
+            File.WriteAllText(Path.Combine(rootDir, ".gdignore"), string.Empty, new UTF8Encoding(false));
+        }
+
+        public static SyntheticEmbeddedProjectFixture CreateFrom(SyntheticCampaignFixture campaign)
+        {
+            string rootDir = Path.Combine(
+                ProjectSettings.GlobalizePath("res://"),
+                "Assets",
+                "RuntimeTests",
+                "embedded-host-" + Guid.NewGuid().ToString("N"));
+            var fixture = new SyntheticEmbeddedProjectFixture(rootDir);
+
+            string gameRoot = GameProjectMount.GameProjectRoot;
+            File.Copy(Path.Combine(gameRoot, "project.godot"), Path.Combine(fixture.ProjectDirectory, "project.godot"), overwrite: true);
+            CopyDirectoryRecursive(Path.Combine(gameRoot, "Scenes"), Path.Combine(fixture.ProjectDirectory, "Scenes"));
+            CopyDirectoryRecursive(Path.Combine(gameRoot, "Scripts"), Path.Combine(fixture.ProjectDirectory, "Scripts"));
+            string monoDir = Path.Combine(gameRoot, ".godot", "mono");
+            if (Directory.Exists(monoDir))
+                CopyDirectoryRecursive(monoDir, Path.Combine(fixture.ProjectDirectory, ".godot", "mono"));
+
+            string pckScratch = Path.Combine(fixture.ScratchDirectory, "base-pcks");
+            Directory.CreateDirectory(pckScratch);
+            var pair = campaign.BuildPckPair(pckScratch, "sig-embedded");
+            foreach (string packPath in new[] { pair.AssetsPackPath, pair.AudioPackPath })
+            {
+                foreach ((string uri, byte[] bytes) in ReadPack(packPath))
+                {
+                    if (!uri.StartsWith("res://Assets/", StringComparison.Ordinal))
+                        continue;
+                    if (uri.StartsWith(ExternalAssetPackPolicy.ManifestDirectoryUri + "/", StringComparison.Ordinal))
+                        continue;
+                    string relPath = uri["res://".Length..].Replace('/', Path.DirectorySeparatorChar);
+                    string targetPath = Path.Combine(fixture.ProjectDirectory, relPath);
+                    Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+                    File.WriteAllBytes(targetPath, bytes);
+                }
+            }
+
+            return fixture;
+        }
+
+        public Task<MainProcessTests.ProcessResult> RunHeadless(params string[] userArgs) =>
+            MainProcessTests.Run(
+                ["--headless", "--path", ProjectDirectory, "--quit-after", "4", "--", .. userArgs]);
+
+        private static void CopyDirectoryRecursive(string sourceDir, string destinationDir)
+        {
+            Directory.CreateDirectory(destinationDir);
+            foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(sourceDir, file);
+                string target = Path.Combine(destinationDir, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target, overwrite: true);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (!Directory.Exists(rootDir))
+                return;
+            var errors = new List<Exception>();
+            try { Directory.Delete(rootDir, recursive: true); }
+            catch (Exception ex) { errors.Add(ex); }
+            if (errors.Count > 0)
+                throw new AggregateException($"Failed to clean up synthetic embedded project fixture '{rootDir}'.", errors);
+        }
     }
 
     private sealed class SyntheticPackDirectoryFixture : IDisposable

@@ -198,7 +198,8 @@
       "name": "linked-battle-projection-fixture",
       "paths": [
         "tests/Pal.Extract.UnitTests/Fixtures/BattleProjectionFixture.cs",
-        "tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs"
+        "tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs",
+        "tests/Pal.Extract.UnitTests/Fixtures/ApkTestFixture.cs"
       ],
       "targets": [
         "extract-unit",

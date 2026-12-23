@@ -96,6 +96,8 @@ public static class RepoHygieneChecker
         "tests/Pal.Game.Tests/Tests/Fixtures",
     ];
 
+    private const string RetiredAssetRootLiteral = "res://Assets/" + "Pal";
+
     private static readonly string[] RetiredLiterals =
     [
         "Assets/" + "T3Real",
@@ -104,11 +106,12 @@ public static class RepoHygieneChecker
         "--story-" + "profile",
         "--dynamic-" + "profile",
         "--world-" + "manifest",
+        RetiredAssetRootLiteral,
     ];
 
     private static readonly Regex RetiredLiteralRegex = new(
         string.Join('|', RetiredLiterals.Select(Regex.Escape)),
-        RegexOptions.Compiled);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly HashSet<string> GodotProjectExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -379,6 +382,12 @@ public static class RepoHygieneChecker
             if (privMatch.Success)
             {
                 failures.Add($"[hygiene:private-path] {relDoc} contains machine-specific user path '{privMatch.Value}'");
+            }
+
+            if (!ArchiveDocExemptRegex.IsMatch(relDoc) &&
+                rawText.Contains(RetiredAssetRootLiteral, StringComparison.OrdinalIgnoreCase))
+            {
+                failures.Add($"[hygiene:retired-literal] {relDoc} references retired virtual asset root literal '{RetiredAssetRootLiteral}'");
             }
 
             var text = StripFencedCodeBlocks(rawText);
@@ -871,13 +880,45 @@ public static class RepoHygieneChecker
         if (File.Exists(exportCfg))
         {
             var cfgTxt = File.ReadAllText(exportCfg, Encoding.UTF8);
-            if (!cfgTxt.Contains("export_path=\"\"", StringComparison.Ordinal) ||
-                !cfgTxt.Contains("binary_format/embed_pck=false", StringComparison.Ordinal) ||
-                !cfgTxt.Contains("codesign/enable=false", StringComparison.Ordinal) ||
-                !cfgTxt.Contains("exclude_filter=\"Assets/*, Editor/*, Samples/*, gdunit4_testadapter_v5/*\"", StringComparison.Ordinal) ||
-                DrivePathRegex.IsMatch(cfgTxt))
+            var cfgLines = cfgTxt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+            var hasBasicInvariants =
+                cfgTxt.Contains("export_path=\"\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("binary_format/embed_pck=false", StringComparison.Ordinal) &&
+                cfgTxt.Contains("codesign/enable=false", StringComparison.Ordinal) &&
+                cfgTxt.Contains("exclude_filter=\"Assets/*, Editor/*, Samples/*, gdunit4_testadapter_v5/*\"", StringComparison.Ordinal) &&
+                !DrivePathRegex.IsMatch(cfgTxt);
+
+            var hasBadPresetHeader = cfgLines.Any(line =>
+                (line.StartsWith("export_path=", StringComparison.Ordinal) && !string.Equals(line.Trim(), "export_path=\"\"", StringComparison.Ordinal)) ||
+                (line.StartsWith("exclude_filter=", StringComparison.Ordinal) && !string.Equals(line.Trim(), "exclude_filter=\"Assets/*, Editor/*, Samples/*, gdunit4_testadapter_v5/*\"", StringComparison.Ordinal)));
+
+            var hasAndroidPreset = cfgTxt.Contains("name=\"Android\"", StringComparison.Ordinal) &&
+                                   cfgTxt.Contains("platform=\"Android\"", StringComparison.Ordinal);
+            var androidValid = !hasAndroidPreset || (
+                cfgTxt.Contains("package/unique_name=\"io.github.fanxiao92.godotpal\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("architectures/armeabi-v7a=false", StringComparison.Ordinal) &&
+                cfgTxt.Contains("architectures/arm64-v8a=true", StringComparison.Ordinal) &&
+                cfgTxt.Contains("architectures/x86=false", StringComparison.Ordinal) &&
+                cfgTxt.Contains("architectures/x86_64=false", StringComparison.Ordinal) &&
+                cfgTxt.Contains("gradle_build/use_gradle_build=true", StringComparison.Ordinal) &&
+                cfgTxt.Contains("gradle_build/min_sdk=\"29\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("gradle_build/target_sdk=\"36\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("screen/orientation=4", StringComparison.Ordinal) &&
+                cfgTxt.Contains("screen/immersive_mode=true", StringComparison.Ordinal) &&
+                cfgTxt.Contains("texture_format/s3tc_bptc=false", StringComparison.Ordinal) &&
+                cfgTxt.Contains("texture_format/etc2_astc=true", StringComparison.Ordinal) &&
+                cfgTxt.Contains("keystore/debug=\"\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("keystore/debug_user=\"\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("keystore/debug_password=\"\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("keystore/release=\"\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("keystore/release_user=\"\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("keystore/release_password=\"\"", StringComparison.Ordinal) &&
+                cfgTxt.Contains("permissions/custom_permissions=PackedStringArray()", StringComparison.Ordinal) &&
+                !cfgLines.Any(line => line.StartsWith("permissions/", StringComparison.Ordinal) && line.TrimEnd().EndsWith("=true", StringComparison.Ordinal)));
+
+            if (!hasBasicInvariants || hasBadPresetHeader || !androidValid)
             {
-                failures.Add("[hygiene:export-presets] src/Pal.Game/export_presets.cfg violated shell-only export preset or zero-local-path invariant");
+                failures.Add("[hygiene:export-presets] src/Pal.Game/export_presets.cfg violated shell-only export preset, Android security/platform contract, or zero-local-path invariant");
             }
         }
 
@@ -1072,7 +1113,7 @@ public static class RepoHygieneChecker
             var litText = File.ReadAllText(litFile, Encoding.UTF8);
             foreach (Match lm in RetiredLiteralRegex.Matches(litText))
             {
-                failures.Add($"[hygiene:retired-literal] {relLit} references retired M15 contract literal '{lm.Value}'");
+                failures.Add($"[hygiene:retired-literal] {relLit} references retired contract literal '{lm.Value}'");
                 break;
             }
         }

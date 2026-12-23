@@ -1,4 +1,4 @@
-name: Package Windows x64 Shell
+name: Package Pure-Engine Shells
 
 on:
   workflow_dispatch:
@@ -15,6 +15,7 @@ on:
       - 'src/Pal.Core/**'
       - 'global.json'
       - 'tools/Pal.Build/**'
+      - 'tools/Pal.Extract/**'
       - 'Makefile'
       - '.github/workflows/package.yml'
   push:
@@ -25,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-win64-${{ github.event.pull_request.number || github.ref }}
+  group: package-shells-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
@@ -183,66 +184,354 @@ jobs:
             ${{ runner.temp }}/pal-package-win64/SHA256SUMS.txt
             ${{ runner.temp }}/pal-package-win64/pck-manifest.txt
 
+  package-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      package_version: ${{ steps.resolve-version.outputs.version }}
+      artifact_name: ${{ steps.resolve-version.outputs.artifact_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          lfs: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'global.json', 'NuGet.Config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Configure preinstalled JDK 17 and Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          jdk17="${JAVA_HOME_17_X64:-}"
+          if [ -z "$jdk17" ] || [ ! -x "$jdk17/bin/javac" ]; then
+            for cand in /usr/lib/jvm/temurin-17-jdk-amd64 /usr/lib/jvm/java-17-openjdk-amd64 /usr/lib/jvm/*17*; do
+              if [ -x "$cand/bin/javac" ]; then
+                jdk17="$cand"
+                break
+              fi
+            done
+          fi
+          if [ -z "$jdk17" ] || [ ! -x "$jdk17/bin/javac" ]; then
+            echo "::error::Preinstalled JDK 17 not found on ubuntu-24.04 runner."
+            exit 1
+          fi
+
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$sdk_root" ]; then
+            echo "::error::Preinstalled Android SDK directory not found: $sdk_root"
+            exit 1
+          fi
+
+          {
+            echo "JAVA_HOME=$jdk17"
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+          } >> "$GITHUB_ENV"
+          echo "$jdk17/bin" >> "$GITHUB_PATH"
+          echo "Configured preinstalled JDK 17 and Android SDK."
+
+      - name: Cache Android SDK 36 packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-36
+            ${{ env.ANDROID_HOME }}/build-tools/36.1.0
+          key: ${{ runner.os }}-android-sdk-36-bt-36.1.0-${{ hashFiles('tools/Pal.Build/Core/AndroidToolchain.cs') }}
+
+      - name: Ensure Android SDK 36 and Build Tools 36.1.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then
+            missing+=("platforms;android-36")
+          fi
+          if [ ! -x "$ANDROID_HOME/build-tools/36.1.0/aapt2" ] || [ ! -x "$ANDROID_HOME/build-tools/36.1.0/zipalign" ] || [ ! -x "$ANDROID_HOME/build-tools/36.1.0/apksigner" ]; then
+            missing+=("build-tools;36.1.0")
+          fi
+          if [ ! -x "$ANDROID_HOME/platform-tools/adb" ]; then
+            missing+=("platform-tools")
+          fi
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "Android SDK 36, build-tools 36.1.0, and platform-tools already present."
+            exit 0
+          fi
+
+          sdkmanager_bin="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager_bin" ]; then
+            sdkmanager_bin="$(command -v sdkmanager || true)"
+          fi
+          if [ -z "$sdkmanager_bin" ] || [ ! -x "$sdkmanager_bin" ]; then
+            echo "::error::Android sdkmanager not found under ANDROID_HOME or PATH."
+            exit 1
+          fi
+
+          yes | "$sdkmanager_bin" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$sdkmanager_bin" --sdk_root="$ANDROID_HOME" --install "${missing[@]}"
+
+      - name: Cache Gradle wrapper and dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('tools/Pal.Build/Core/GodotToolchain.cs', 'src/Pal.Game/export_presets.cfg') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Cache pinned Godot 4.7.2 .NET (linux)
+        id: cache-godot-linux
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/godot-4.7.2-linux
+          key: godot-linux-4.7.2-stable-mono-${{ hashFiles('tools/Pal.Build/Core/GodotToolchain.cs') }}
+
+      - name: Ensure pinned Godot 4.7.2 .NET (linux)
+        shell: bash
+        env:
+          GODOT_CACHE_HIT: ${{ steps.cache-godot-linux.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          godot_dest="$RUNNER_TEMP/godot-4.7.2-linux"
+          engine_dir="$godot_dest/engine"
+          if [ "$GODOT_CACHE_HIT" = "true" ] && [ -d "$engine_dir" ]; then
+            mapfile -t cached_exes < <(find "$engine_dir" -type f -name 'Godot_v4.7.2-stable_mono_linux.x86_64')
+            if [ "${#cached_exes[@]}" -eq 1 ]; then
+              exe="${cached_exes[0]}"
+              chmod +x "$exe"
+              if dotnet run --project tools/Pal.Build/Pal.Build.csproj -- godot locate --godot-path "$exe" --out "$RUNNER_TEMP/pal-godot-locate"; then
+                echo "GODOT_BIN=$exe" >> "$GITHUB_ENV"
+                echo "Using cached Godot 4.7.2 .NET Linux binary."
+                exit 0
+              fi
+              echo "::warning::Cached Godot Linux binary failed version verification; reinstalling cleanly."
+            fi
+          fi
+
+          rm -rf "$godot_dest"
+          dotnet run --project tools/Pal.Build/Pal.Build.csproj -- godot install --platform linux --destination "$godot_dest" --out "$RUNNER_TEMP/pal-godot-install"
+
+      - name: Cache Godot 4.7.2 .NET export templates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/godot/export_templates/4.7.2.stable.mono
+          key: godot-templates-linux-4.7.2-stable-mono-${{ hashFiles('tools/Pal.Build/Core/GodotToolchain.cs') }}
+
+      - name: Ensure Godot 4.7.2 .NET export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tools/Pal.Build/Pal.Build.csproj -- godot install-templates --out "$RUNNER_TEMP/pal-godot-templates"
+
+      - name: Verify Android toolchain via android doctor
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tools/Pal.Build/Pal.Build.csproj -- android doctor
+
+      - name: Resolve package version
+        id: resolve-version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ] && [[ "$REF_FULL" == refs/tags/v* ]]; then
+            ver="$(printf '%s' "$REF_NAME" | xargs)"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$(printf '%s' "$INPUT_VERSION" | xargs)" ]; then
+            ver="$(printf '%s' "$INPUT_VERSION" | xargs)"
+          else
+            ver="v0.0.0-dev.${COMMIT_SHA:0:7}"
+          fi
+
+          if ! [[ "$ver" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || [[ "$ver" == *".."* ]]; then
+            echo "::error::Invalid resolved package version '$ver'. Expected ^[A-Za-z0-9][A-Za-z0-9._-]*$ without '..'."
+            exit 1
+          fi
+
+          artifact_name="godot-pal-${ver}-android-arm64-engine"
+          {
+            echo "version=$ver"
+            echo "artifact_name=$artifact_name"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved package version: $ver"
+
+      - name: Build and audit Android pure-engine shell APK (debug signing)
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          dotnet run --project tools/Pal.Build/Pal.Build.csproj -- package android --version "$PACKAGE_VERSION" --signing debug --out "$RUNNER_TEMP/pal-package-android"
+
+      - name: Write workflow step summary
+        if: always()
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          out_dir="$RUNNER_TEMP/pal-package-android"
+          sha_path="$out_dir/SHA256SUMS.txt"
+          manifest_path="$out_dir/apk-manifest.txt"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "## Android arm64 Pure-Engine Shell APK (\`${PACKAGE_VERSION}\`)"
+              echo ""
+              if [ -f "$sha_path" ]; then
+                echo "### SHA256SUMS.txt"
+                echo '```text'
+                cat "$sha_path"
+                echo '```'
+                echo ""
+              fi
+              if [ -f "$manifest_path" ]; then
+                total_lines="$(wc -l < "$manifest_path" | xargs)"
+                echo "### apk-manifest.txt (total lines: ${total_lines})"
+                echo '```text'
+                head -n 20 "$manifest_path"
+                echo '```'
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Android shell artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: ${{ steps.resolve-version.outputs.artifact_name }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/pal-package-android/godot-pal-${{ steps.resolve-version.outputs.version }}-android-arm64-engine.apk
+            ${{ runner.temp }}/pal-package-android/SHA256SUMS.txt
+            ${{ runner.temp }}/pal-package-android/apk-manifest.txt
+
   release:
-    needs: package-win64
+    needs: [package-win64, package-android]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - name: Download package artifacts
+      - name: Download Windows x64 shell artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.package-win64.outputs.artifact_name }}
-          path: ${{ runner.temp }}/release-assets
+          path: ${{ runner.temp }}/release-assets/win64
+
+      - name: Download Android shell artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.package-android.outputs.artifact_name }}
+          path: ${{ runner.temp }}/release-assets/android
 
       - name: Create GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
-          PACKAGE_VERSION: ${{ needs.package-win64.outputs.package_version }}
+          WIN64_VERSION: ${{ needs.package-win64.outputs.package_version }}
+          ANDROID_VERSION: ${{ needs.package-android.outputs.package_version }}
           ASSETS_DIR: ${{ runner.temp }}/release-assets
         run: |
           $ErrorActionPreference = 'Stop'
           $tag = $env:RELEASE_TAG
-          $ver = $env:PACKAGE_VERSION
-          $zipPath = Join-Path $env:ASSETS_DIR "godot-pal-$ver-win-x64-engine.zip"
-          $shaPath = Join-Path $env:ASSETS_DIR 'SHA256SUMS.txt'
-
-          if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
-            throw "Expected release archive not found: $zipPath"
+          if ($env:WIN64_VERSION -ne $env:ANDROID_VERSION) {
+            throw "Package version mismatch between win64 ('$($env:WIN64_VERSION)') and android ('$($env:ANDROID_VERSION)')."
           }
-          if (-not (Test-Path -LiteralPath $shaPath -PathType Leaf)) {
-            throw "Expected SHA256SUMS.txt not found: $shaPath"
+          $ver = $env:WIN64_VERSION
+          $winDir = Join-Path $env:ASSETS_DIR 'win64'
+          $androidDir = Join-Path $env:ASSETS_DIR 'android'
+          $zipPath = Join-Path $winDir "godot-pal-$ver-win-x64-engine.zip"
+          $apkPath = Join-Path $androidDir "godot-pal-$ver-android-arm64-engine.apk"
+          $winShaPath = Join-Path $winDir 'SHA256SUMS.txt'
+          $androidShaPath = Join-Path $androidDir 'SHA256SUMS.txt'
+
+          foreach ($required in @($zipPath, $apkPath, $winShaPath, $androidShaPath)) {
+            if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+              throw "Expected release artifact not found: $required"
+            }
+          }
+
+          $stageDir = Join-Path $env:ASSETS_DIR 'staged'
+          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+          $stagedZip = Join-Path $stageDir (Split-Path -Leaf $zipPath)
+          $stagedApk = Join-Path $stageDir (Split-Path -Leaf $apkPath)
+          Copy-Item -LiteralPath $zipPath -Destination $stagedZip -Force
+          Copy-Item -LiteralPath $apkPath -Destination $stagedApk -Force
+
+          $combinedLines = [Collections.Generic.List[string]]::new()
+          foreach ($shaFile in @($winShaPath, $androidShaPath)) {
+            foreach ($line in [IO.File]::ReadAllLines($shaFile, [Text.Encoding]::UTF8)) {
+              if (-not [string]::IsNullOrWhiteSpace($line)) {
+                $combinedLines.Add($line.TrimEnd())
+              }
+            }
+          }
+          $combinedShaPath = Join-Path $stageDir 'SHA256SUMS.txt'
+          [IO.File]::WriteAllText($combinedShaPath, (($combinedLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+
+          Push-Location $stageDir
+          try {
+            & sha256sum -c 'SHA256SUMS.txt'
+            if ($LASTEXITCODE -ne 0) {
+              throw "SHA256SUMS.txt verification failed (exit $LASTEXITCODE)."
+            }
+          } finally {
+            Pop-Location
           }
 
           $notesHeader = @'
           ## Zero-Copyright Notice / 零版权声明
 
-          This release distributes **only the pure-engine Windows x64 shell package** (`godot-pal-<version>-win-x64-engine.zip`).
-          It contains **zero** original copyrighted game archives (`*.MKF`, `*.SLF`, `M.MSG`, `WORD.DAT`) and **zero** derived assets, audio, or videos.
+          This release distributes **only pure-engine shell packages** for Windows x64 (`godot-pal-<version>-win-x64-engine.zip`) and Android `arm64-v8a` (`godot-pal-<version>-android-arm64-engine.apk`, debug-signed for open-source sideloading).
+          They contain **zero** original copyrighted game archives (`*.MKF`, `*.SLF`, `M.MSG`, `WORD.DAT`) and **zero** derived assets, audio, or videos.
 
-          本发行包仅包含 **godot-pal 纯引擎 Windows x64 空壳客户端**，不含任何原版游戏数据文件或派生美术、音频、过场视频资产。
+          本发行版仅包含 **godot-pal Windows x64 与 Android (`arm64-v8a`) 双平台纯引擎空壳客户端**，不含任何原版游戏数据文件或派生美术、音频、过场视频资产。
 
-          ## External Native `.pck` Preparation / 外部原生资产包准备步骤
+          ## External Native `.pck` Preparation / 双平台正式外部资产包准备步骤
 
           1. From a local `godot-pal` checkout, set `PAL_RAW_DATA_DIR` to your legally obtained original game data directory and run:
              ```bash
              make assets-pack
              ```
-          2. Place the generated `pal-assets.pck` and `pal-audio.pck` (from `.artifacts/asset-packs/`) next to `Pal.Game.exe`, or point the client to them via `--assets-pck-dir <dir>` or `PAL_ASSETS_PACK_DIR`.
-          3. Optional incremental override packs named `pal-patch-*.pck` in the same directory are mounted automatically in ascending filename order.
-          4. Verify archive integrity with `SHA256SUMS.txt` before extracting.
+             This generates `pal-assets.pck` and `pal-audio.pck` under `.artifacts/asset-packs/`.
+          2. **Windows x64**: Place `pal-assets.pck` and `pal-audio.pck` next to `Pal.Game.exe`, or point the client to them via `--assets-pck-dir <dir>` or `PAL_ASSETS_PACK_DIR`.
+          3. **Android (`arm64-v8a`, Android 10+)**: Install `godot-pal-<version>-android-arm64-engine.apk` (e.g. `adb install -r godot-pal-<version>-android-arm64-engine.apk`), then push the external packs into the app-private external `packs` directory:
+             ```bash
+             adb shell mkdir -p /storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs
+             adb push .artifacts/asset-packs/pal-assets.pck /storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs/
+             adb push .artifacts/asset-packs/pal-audio.pck /storage/emulated/0/Android/data/io.github.fanxiao92.godotpal/files/packs/
+             ```
+          4. Optional incremental override packs named `pal-patch-*.pck` in the same directory are mounted automatically in ascending filename order on both platforms.
+          5. Verify archive/APK integrity with `SHA256SUMS.txt` before extracting or installing.
 
           ---
           '@
 
           $ghArgs = [Collections.Generic.List[string]]::new()
           $ghArgs.Add($tag)
-          $ghArgs.Add($zipPath)
-          $ghArgs.Add($shaPath)
+          $ghArgs.Add($stagedZip)
+          $ghArgs.Add($stagedApk)
+          $ghArgs.Add($combinedShaPath)
           $ghArgs.Add('--repo')
           $ghArgs.Add($env:GITHUB_REPOSITORY)
           $ghArgs.Add('--verify-tag')

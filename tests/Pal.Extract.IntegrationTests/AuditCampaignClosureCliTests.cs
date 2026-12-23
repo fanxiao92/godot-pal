@@ -186,18 +186,18 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         Directory.CreateDirectory(pckDir);
         var assetsFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         {
-            ["res://Assets/Pal/Packs/pal-assets.manifest.tres"] = Encoding.UTF8.GetBytes(
+            ["res://Assets/Packs/pal-assets.manifest.tres"] = Encoding.UTF8.GetBytes(
                 "[gd_resource type=\"Resource\" script_class=\"PalAssetPackManifest\" format=3]\n[resource]\nPackKind = \"assets\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n"),
         };
         var audioFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         {
-            ["res://Assets/Pal/Packs/pal-audio.manifest.tres"] = Encoding.UTF8.GetBytes(
+            ["res://Assets/Packs/pal-audio.manifest.tres"] = Encoding.UTF8.GetBytes(
                 "[gd_resource type=\"Resource\" script_class=\"PalAssetPackManifest\" format=3]\n[resource]\nPackKind = \"audio\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n"),
         };
         foreach (string file in Directory.EnumerateFiles(preparedDir, "*", SearchOption.AllDirectories))
         {
             string rel = Path.GetRelativePath(preparedDir, file).Replace('\\', '/');
-            string uri = "res://Assets/Pal/" + rel;
+            string uri = "res://Assets/" + rel;
             byte[] bytes = File.ReadAllBytes(file);
             if (rel.StartsWith("Audio/", StringComparison.OrdinalIgnoreCase))
                 audioFiles[uri] = bytes;
@@ -214,7 +214,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         Assert.True(pckJson["passed"]!.GetValue<bool>());
 
         // Inject .import residue into pal-assets.pck -> must fail-closed with structural violation
-        assetsFiles["res://Assets/Pal/World/Tiles.png.import"] = Encoding.UTF8.GetBytes("[remap]\n");
+        assetsFiles["res://Assets/World/Tiles.png.import"] = Encoding.UTF8.GetBytes("[remap]\n");
         WriteMinimalGdpc(Path.Combine(pckDir, "pal-assets.pck"), assetsFiles);
         string pckBadReportPath = Path.Combine(root, "report-pck-bad.json");
         var pckBadRes = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--pck-dir", pckDir, "--output", pckBadReportPath);

@@ -266,5 +266,6 @@ public sealed class ItemBitmapsPrepareProcessTests : IDisposable
     {
         if (Directory.Exists(root)) Directory.Delete(root, true);
         if (Directory.Exists(output)) Directory.Delete(output, true);
+        PrepareProcessRunner.PruneEmptyPrepareParents(Project);
     }
 }

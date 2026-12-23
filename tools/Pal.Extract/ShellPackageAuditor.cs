@@ -15,12 +15,19 @@ public sealed record GdpcManifest(
     IReadOnlyList<GdpcEntry> Entries,
     ulong FileBase = 0);
 
+public enum Win64PackageAuditMode
+{
+    Shell,
+    Embedded,
+}
+
 public sealed record ShellPackageAuditResult(
     bool Passed,
     long PckByteLength,
     GdpcManifest? PckManifest,
     IReadOnlyList<string> ZipEntries,
-    IReadOnlyList<string> Violations);
+    IReadOnlyList<string> Violations,
+    Win64PackageAuditMode Mode = Win64PackageAuditMode.Shell);
 
 /// <summary>Pure .NET GDPC and ZipFile zero-copyright auditor for Windows x64 shell exports (M11-4 #360).</summary>
 public static class ShellPackageAuditor
@@ -42,9 +49,34 @@ public static class ShellPackageAuditor
         "data_Pal.Game_windows_x86_64/GodotSharp.dll",
     ];
 
-    private static readonly string[] ForbiddenDirectorySegments = ["Assets", "Samples", "Editor"];
-    private static readonly string[] ForbiddenExtensions = [".mkf", ".slf", ".ogg", ".wav", ".ogv"];
-    private static readonly string[] ForbiddenExactFileNames = ["m.msg", "word.dat"];
+    public static readonly string[] EmbeddedRequiredRelativeFiles =
+    [
+        "Pal.Game.exe",
+        "Pal.Game.console.exe",
+        "Pal.Game.pck",
+        "README-LOCAL-EMBEDDED.txt",
+        "data_Pal.Game_windows_x86_64/Pal.Game.dll",
+        "data_Pal.Game_windows_x86_64/Pal.Core.dll",
+        "data_Pal.Game_windows_x86_64/GodotSharp.dll",
+    ];
+
+    public static bool TryParseMode(string? value, out Win64PackageAuditMode mode)
+    {
+        if (string.Equals(value, "shell", StringComparison.OrdinalIgnoreCase))
+        {
+            mode = Win64PackageAuditMode.Shell;
+            return true;
+        }
+
+        if (string.Equals(value, "embedded", StringComparison.OrdinalIgnoreCase))
+        {
+            mode = Win64PackageAuditMode.Embedded;
+            return true;
+        }
+
+        mode = default;
+        return false;
+    }
 
     public static GdpcManifest ReadGdpc(Stream stream)
     {
@@ -157,55 +189,19 @@ public static class ShellPackageAuditor
         return buffer;
     }
 
-    public static string? MatchForbiddenPath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
+    public static string? MatchForbiddenPath(string path) =>
+        PackageAuditRules.MatchShellForbiddenPath(path);
 
-        string normalized = path.Replace('\\', '/');
-        if (normalized.StartsWith("res://", StringComparison.OrdinalIgnoreCase))
-            normalized = normalized["res://".Length..];
-
-        bool isDirectoryOnly = normalized.EndsWith('/');
-        string[] segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0)
-            return null;
-
-        int dirSegmentLimit = isDirectoryOnly ? segments.Length : segments.Length - 1;
-        for (int i = 0; i < dirSegmentLimit; i++)
-        {
-            foreach (string forbiddenDir in ForbiddenDirectorySegments)
-            {
-                if (string.Equals(segments[i], forbiddenDir, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden directory '{forbiddenDir}/'";
-            }
-        }
-
-        if (!isDirectoryOnly)
-        {
-            string fileName = segments[^1];
-            foreach (string forbiddenExact in ForbiddenExactFileNames)
-            {
-                if (string.Equals(fileName, forbiddenExact, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden file '{forbiddenExact}'";
-            }
-
-            foreach (string forbiddenExt in ForbiddenExtensions)
-            {
-                if (fileName.EndsWith(forbiddenExt, StringComparison.OrdinalIgnoreCase))
-                    return $"forbidden extension '*{forbiddenExt}'";
-            }
-        }
-
-        return null;
-    }
+    public static string? MatchEmbeddedForbiddenPath(string path) =>
+        PackageAuditRules.MatchEmbeddedForbiddenPath(path);
 
     public static ShellPackageAuditResult Audit(
         IReadOnlyList<string> exportRelativeFiles,
         Stream pckStream,
         long pckByteLength,
         Stream zipStream,
-        string expectedTopLevelDir)
+        string expectedTopLevelDir,
+        Win64PackageAuditMode mode = Win64PackageAuditMode.Shell)
     {
         ArgumentNullException.ThrowIfNull(exportRelativeFiles);
         ArgumentNullException.ThrowIfNull(pckStream);
@@ -215,6 +211,8 @@ public static class ShellPackageAuditor
 
         var violations = new List<string>();
         string topPrefix = expectedTopLevelDir.Trim().Trim('/') + "/";
+        string[] requiredFiles = mode == Win64PackageAuditMode.Embedded ? EmbeddedRequiredRelativeFiles : RequiredRelativeFiles;
+        Func<string, string?> matchForbidden = mode == Win64PackageAuditMode.Embedded ? MatchEmbeddedForbiddenPath : MatchForbiddenPath;
 
         // 1. Export directory checks
         var normalizedExportSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -222,12 +220,12 @@ public static class ShellPackageAuditor
         {
             string rel = rawRel.Replace('\\', '/').TrimStart('/');
             normalizedExportSet.Add(rel);
-            string? forbidden = MatchForbiddenPath(rel);
+            string? forbidden = matchForbidden(rel);
             if (forbidden is not null)
                 violations.Add($"Export directory contains {forbidden}: '{rel}'");
         }
 
-        foreach (string required in RequiredRelativeFiles)
+        foreach (string required in requiredFiles)
         {
             if (!normalizedExportSet.Contains(required))
                 violations.Add($"Export directory is missing required file: '{required}'");
@@ -236,9 +234,9 @@ public static class ShellPackageAuditor
         // 2. Pal.Game.pck size + GDPC directory audit
         if (pckByteLength <= 0)
         {
-            violations.Add($"Shell Pal.Game.pck must be non-empty (got {pckByteLength} bytes).");
+            violations.Add($"Pal.Game.pck must be non-empty (got {pckByteLength} bytes).");
         }
-        else if (pckByteLength >= MaxShellPckBytes)
+        else if (mode == Win64PackageAuditMode.Shell && pckByteLength >= MaxShellPckBytes)
         {
             violations.Add(
                 $"Shell Pal.Game.pck size {pckByteLength} bytes exceeds the < 10 MB ({MaxShellPckBytes} bytes) limit.");
@@ -248,11 +246,25 @@ public static class ShellPackageAuditor
         try
         {
             pckManifest = ReadGdpc(pckStream);
+            var virtualAssetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (GdpcEntry entry in pckManifest.Entries)
             {
-                string? forbidden = MatchForbiddenPath(entry.Path);
+                string? forbidden = matchForbidden(entry.Path);
                 if (forbidden is not null)
                     violations.Add($"Pal.Game.pck contains {forbidden}: '{entry.Path}'");
+
+                if (mode == Win64PackageAuditMode.Embedded)
+                {
+                    string virtualPath = entry.Path.StartsWith("res://", StringComparison.OrdinalIgnoreCase)
+                        ? entry.Path["res://".Length..]
+                        : entry.Path.TrimStart('/');
+                    virtualAssetPaths.Add(virtualPath);
+                }
+            }
+
+            if (mode == Win64PackageAuditMode.Embedded)
+            {
+                PackageAuditRules.ValidateEmbeddedCoreAssets(virtualAssetPaths, "Embedded Pal.Game.pck", "res://", violations);
             }
         }
         catch (InvalidDataException ex)
@@ -294,7 +306,7 @@ public static class ShellPackageAuditor
                         zipRelativeFiles.Add(relInZip);
                         if (string.Equals(relInZip, "Pal.Game.pck", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (entry.Length >= MaxShellPckBytes)
+                            if (mode == Win64PackageAuditMode.Shell && entry.Length >= MaxShellPckBytes)
                             {
                                 violations.Add(
                                     $"Zip archive Pal.Game.pck size {entry.Length} bytes exceeds the < 10 MB ({MaxShellPckBytes} bytes) limit.");
@@ -307,12 +319,12 @@ public static class ShellPackageAuditor
                         }
                     }
 
-                    string? forbidden = MatchForbiddenPath(fullName);
+                    string? forbidden = matchForbidden(fullName);
                     if (forbidden is not null)
                         violations.Add($"Zip archive contains {forbidden}: '{fullName}'");
                 }
 
-                foreach (string required in RequiredRelativeFiles)
+                foreach (string required in requiredFiles)
                 {
                     if (!zipRelativeFiles.Contains(required))
                         violations.Add($"Zip archive is missing required file: '{topPrefix}{required}'");
@@ -330,17 +342,24 @@ public static class ShellPackageAuditor
             PckByteLength: pckByteLength,
             PckManifest: pckManifest,
             ZipEntries: zipEntries,
-            Violations: violations);
+            Violations: violations,
+            Mode: mode);
     }
 
     public static string FormatPckManifest(ShellPackageAuditResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
+        string modeLabel = result.Mode == Win64PackageAuditMode.Embedded ? "embedded" : "shell";
         var sb = new StringBuilder();
-        sb.AppendLine("# godot-pal Windows x64 shell package PCK manifest (redacted)");
+        sb.AppendLine(result.Mode == Win64PackageAuditMode.Embedded
+            ? "# godot-pal Windows x64 local embedded package PCK manifest (redacted)"
+            : "# godot-pal Windows x64 shell package PCK manifest (redacted)");
+        sb.AppendLine($"Mode: {modeLabel}");
         sb.AppendLine($"Status: {(result.Passed ? "PASSED" : "FAILED")}");
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"PckSizeBytes: {result.PckByteLength}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"MaxAllowedBytes: {MaxShellPckBytes}"));
+        sb.AppendLine(result.Mode == Win64PackageAuditMode.Embedded
+            ? "MaxAllowedBytes: unbounded"
+            : string.Create(CultureInfo.InvariantCulture, $"MaxAllowedBytes: {MaxShellPckBytes}"));
         if (result.PckManifest is not null)
         {
             GdpcManifest m = result.PckManifest;
@@ -363,7 +382,8 @@ public static class ShellPackageAuditor
         string exportDir,
         string zipPath,
         string expectedTopLevelDir,
-        string? manifestOutPath = null)
+        string? manifestOutPath = null,
+        Win64PackageAuditMode mode = Win64PackageAuditMode.Shell)
     {
         if (string.IsNullOrWhiteSpace(exportDir) || !Directory.Exists(exportDir))
             throw new InvalidDataException($"Export directory does not exist: '{exportDir}'.");
@@ -384,7 +404,7 @@ public static class ShellPackageAuditor
         using (var pckStream = File.OpenRead(pckPath))
         using (var zipStream = File.OpenRead(zipPath))
         {
-            result = Audit(exportRelativeFiles, pckStream, pckStream.Length, zipStream, expectedTopLevelDir);
+            result = Audit(exportRelativeFiles, pckStream, pckStream.Length, zipStream, expectedTopLevelDir, mode);
         }
 
         if (!string.IsNullOrWhiteSpace(manifestOutPath))
