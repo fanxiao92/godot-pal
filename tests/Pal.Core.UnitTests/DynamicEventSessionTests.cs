@@ -590,6 +590,67 @@ public class DynamicEventSessionTests
     }
 
     [Fact]
+    public void Smooth_landing_commits_once_when_the_obstacle_clears_before_the_deadline()
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[16] = Command(16, """{"op":"setState","eventObjectId":6,"state":2}""");
+        fixture.Commands[17] = Command(17, """{"op":"setState","eventObjectId":6,"state":1}""");
+        var gate = fixture.Rules().Objects.Single(o => o.Id == 6) with { X = 336, Y = 328, State = 1 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([gate]), DynamicFixture.Leader(),
+            fixture.Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        var world = session.World;
+        session.Update(0);
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(3);
+        session.Update(25);
+        session.SetDirection(null);
+        session.Update(100);
+        Assert.Equal(2, world.Objects[0].State);
+        Assert.True(session.IsStepping);
+        session.CreateScriptSession().StartAtAddress(17, 6);
+        session.Update(124);
+        Assert.Equal(1, world.Objects[0].State);
+        Assert.Equal(trail, world.PartyTrail);
+        session.Update(125);
+        Assert.Equal((336, 328, 1, 2u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.False(session.IsStepping);
+        session.Update(200);
+        Assert.Equal(new PartyTrailSlot(320, 320, 3), world.PartyTrail[0]);
+        Assert.Equal(trail.Take(4), world.PartyTrail.Skip(1));
+        Assert.Equal((336, 328, 1, 3u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+    }
+
+    [Fact]
+    public void Smooth_failed_landing_discards_the_search_even_when_the_target_is_in_reach_from_the_start()
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[16] = Command(16, """{"op":"setState","eventObjectId":6,"state":2}""");
+        fixture.Commands[17] = Command(17, """{"op":"end","mode":"keep"}""");
+        var objects = fixture.Rules().Objects;
+        var searchable = objects[0] with { X = 336, Y = 328, State = 1 };
+        var blocker = objects[1] with { X = 336, Y = 328, State = 1 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([searchable, blocker]), DynamicFixture.Leader(),
+            fixture.Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(30);
+        Assert.Equal(5, session.PeekSearchTarget()?.ObjectId);
+        session.PressSearch();
+        session.Update(70);
+        session.Update(100);
+        Assert.True(session.IsStepping);
+        Assert.Null(session.PendingTrigger);
+        session.Update(150);
+        session.Update(200);
+        Assert.Null(session.PendingTrigger);
+        Assert.Equal((320, 320, 3u), (session.World.Leader.X, session.World.Leader.Y, session.World.FrameNumber));
+        session.PressSearch();
+        session.Update(300);
+        Assert.Equal(5, session.PendingTrigger?.Caller);
+    }
+
+    [Fact]
     public void Smooth_press_released_before_the_next_update_still_takes_one_step()
     {
         var session = NewSession(new DynamicFixture(), ExplorationMovementMode.Smooth);

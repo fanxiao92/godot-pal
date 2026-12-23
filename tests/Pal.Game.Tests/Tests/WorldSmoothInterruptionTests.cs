@@ -17,6 +17,86 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldSmoothInterruptionTests
 {
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_party_and_camera_return_together_then_a_fresh_tap_can_reach_the_touch_event()
+    {
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithFollowerSprites(20)
+            .WithScenes(s => s[0] = s[0] with { WScriptOnEnter = 1 })
+            .WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 368, Y = 248, State = 1, AutoEntry = 5 },
+                new PalGlobalEventObject { OwnerId = 2, X = 368, Y = 248, State = 1, TriggerMode = 4, TriggerEntry = 9 })
+            .WithCommandsJson("""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":3,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,3]}},
+                  {"label":"L0002","op":"setFollower","spriteNum0":20,"spriteNum1":0,"next":"L0003","source":{"index":2,"opcode":152,"operands":[20,0,0]}},
+                  {"label":"L0003","op":"setPartyPos","x":12,"y":16,"h":0,"next":"L0004","source":{"index":3,"opcode":70,"operands":[12,16,0]}},
+                  {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0005","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0006","source":{"index":5,"opcode":9,"operands":[3,0,0]}},
+                  {"label":"L0006","op":"setState","eventObjectId":1,"state":2,"next":"L0007","source":{"index":6,"opcode":73,"operands":[1,2,0]}},
+                  {"label":"L0007","op":"setState","eventObjectId":1,"state":1,"next":"L0008","source":{"index":7,"opcode":73,"operands":[1,1,0]}},
+                  {"label":"L0008","op":"end","mode":"keep","next":"L0009","source":{"index":8,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0009","op":"changeCash","amount":1,"to":"L0000","next":"L000A","source":{"index":9,"opcode":30,"operands":[1,0,0]}},
+                  {"label":"L000A","op":"setState","eventObjectId":2,"state":0,"next":"L000B","source":{"index":10,"opcode":73,"operands":[2,0,0]}},
+                  {"label":"L000B","op":"end","mode":"keep","next":null,"source":{"index":11,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """).Build();
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var session = main.Dynamic!;
+        var world = session.World;
+        uint cash = main.WorldCash!.Cash;
+        PartyTrailSlot[]? trail = null;
+        var samples = new List<(int State, bool Moving, bool Uncommitted, StaticScenePlan Plan)>();
+        void Capture()
+        {
+            if (trail is null)
+            {
+                if (world.Objects[0].AutoEntry != 6 || main.IsSceneTransitionFadeActive) return;
+                trail = world.PartyTrail.ToArray();
+                host.Tap(Key.Left);
+            }
+            samples.Add((world.Objects[0].State, session.IsStepping,
+                world.Leader is { X: 384, Y: 256, StepPhase: 0 } && world.PartyTrail.SequenceEqual(trail), main.WorldRenderPlan!));
+        }
+        main.UpdateCompleted += Capture;
+        try { await host.WaitFor(() => world.FrameNumber >= 6, "gate closed during the step and reopened"); }
+        finally { main.UpdateCompleted -= Capture; }
+        host.AssertHealthy();
+        AssertThat(samples.Any(s => s.State == 1 && s.Moving)).IsTrue();
+        AssertThat(samples.Any(s => s.State == 2 && s.Moving)).IsTrue();
+        AssertThat(samples.All(s => s.Uncommitted)).IsTrue();
+        AssertThat(main.WorldCash.Cash).IsEqual(cash);
+        static SceneDrawCommand Actor(StaticScenePlan plan, int id) => plan.Commands.Single(c =>
+            c.Source == SceneDrawSource.Leader && c.ResourceId == id);
+        bool sawReturn = false;
+        int previousX = 224;
+        foreach (var (_, moving, _, plan) in samples)
+        {
+            if (moving && plan.CameraX > previousX && plan.CameraX < 224) sawReturn = true;
+            previousX = plan.CameraX;
+            int dx = 224 - plan.CameraX, dy = 144 - plan.CameraY;
+            AssertThat((Actor(plan, 2).Left, Actor(plan, 3).Left, Actor(plan, 20).Left)).IsEqual((168 + dx, 184, 200));
+            AssertThat((Actor(plan, 2).Top, Actor(plan, 20).Top)).IsEqual((84 + dy, 68 + 2 * dy));
+        }
+        AssertThat(sawReturn).IsTrue();
+        var returned = samples[^1];
+        AssertThat((returned.Moving, returned.Plan.CameraX, returned.Plan.CameraY, Actor(returned.Plan, 3).Top))
+            .IsEqual((false, 224, 144, 76));
+
+        uint frame = world.FrameNumber;
+        host.Tap(Key.Left);
+        await host.WaitFor(() => world.FrameNumber >= frame + 3, "second tap settled on the open tile");
+        host.AssertHealthy();
+        AssertThat((world.Leader.X, world.Leader.Y, world.Leader.StepPhase)).IsEqual(((short)368, (short)248, 1));
+        AssertThat((main.WorldRenderPlan!.CameraX, main.WorldRenderPlan.CameraY)).IsEqual((208, 136));
+        AssertThat(world.PartyTrail[0]).IsEqual(new PartyTrailSlot(384, 256, 1));
+        AssertThat(world.PartyTrail.Skip(1).SequenceEqual(trail!.Take(4))).IsTrue();
+        AssertThat(main.WorldCash.Cash).IsEqual(cash + 1);
+    }
+
     [TestCase("partyWalkTo", 122, 144, Timeout = 20000)]
     [TestCase("rideEventObject", 68, 176, Timeout = 20000)]
     public async Task Auto_movement_owns_each_script_step_and_the_display_frames_between_them(
