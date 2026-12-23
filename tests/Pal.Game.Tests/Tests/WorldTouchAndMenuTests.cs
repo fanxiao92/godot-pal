@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Events;
+using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
@@ -16,6 +17,160 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldTouchAndMenuTests
 {
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_menu_wins_over_search_during_the_step_and_opens_only_at_landing()
+    {
+        using var fixture = LandingCampaign();
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var session = main.Dynamic!;
+        var world = session.World;
+        bool sent = false, openedEarly = false;
+        void Observe()
+        {
+            if (world.Leader.X == 160 && main.Menu!.Mode != ExplorationMenuMode.Closed) openedEarly = true;
+            if (sent || !session.IsStepping) return;
+            sent = true;
+            host.Tap(Key.Enter);
+            host.Tap(Key.Escape);
+        }
+        main.UpdateCompleted += Observe;
+        try
+        {
+            host.Press(Key.Right);
+            await host.WaitFor(() => world.Leader.X != 160 || openedEarly || world.FrameNumber >= 4, "first step resolved");
+        }
+        finally
+        {
+            main.UpdateCompleted -= Observe;
+            host.Release(Key.Right);
+        }
+        AssertThat((sent, openedEarly)).IsEqual((true, false));
+        AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+        AssertThat((world.Leader.X, world.Leader.Y, session.IsStepping)).IsEqual(((short)176, (short)120, false));
+        AssertThat((main.WorldRenderPlan!.CameraX, main.WorldRenderPlan.CameraY)).IsEqual((16, 8));
+        host.Tap(Key.Escape);
+        uint landed = world.FrameNumber;
+        await host.WaitFor(() => world.FrameNumber > landed, "closed menu returned to exploration");
+        AssertThat(main.Menu.Mode).IsEqual(ExplorationMenuMode.Closed);
+        AssertThat(session.PendingTrigger).IsNull();
+        AssertThat(main.WorldCash!.Cash).IsEqual(0u);
+        AssertThat(session.IsStepping).IsFalse();
+        host.AssertHealthy();
+    }
+
+    [TestCase(true, Timeout = 20000)]
+    [TestCase(false, Timeout = 20000)]
+    public async Task Smooth_search_after_a_turn_tap_rechecks_the_landing_objects_even_when_none_remain(bool secondChest)
+    {
+        using var fixture = LandingCampaign(secondChest);
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var session = main.Dynamic!;
+        var world = session.World;
+        int sent = 0;
+        (int X, int Y, int Direction, bool Stepping, int State, int? Caller)? landing = null;
+        bool earlyTrigger = false;
+        void Observe()
+        {
+            if (world.Leader.X != 160)
+            {
+                landing ??= (world.Leader.X, world.Leader.Y, world.Leader.Direction, session.IsStepping,
+                    world.Objects[0].State, session.PendingTrigger?.Caller);
+                return;
+            }
+            earlyTrigger |= session.PendingTrigger is not null || main.WorldCash!.Cash != 0;
+            if (!session.IsStepping || sent >= 2 || world.Objects[0].State != 1) return;
+            host.Tap(sent++ == 0 ? Key.Up : Key.Enter);
+        }
+        main.UpdateCompleted += Observe;
+        try
+        {
+            host.Tap(Key.Right);
+            await host.WaitFor(() => world.FrameNumber >= 4 || earlyTrigger, "world advanced beyond the landing");
+        }
+        finally { main.UpdateCompleted -= Observe; }
+        AssertThat((sent, earlyTrigger)).IsEqual((2, false));
+        AssertThat(landing!.Value).IsEqual((176, 120, 3, false, 0, secondChest ? (int?)2 : null));
+        AssertThat(main.WorldCash!.Cash).IsEqual(secondChest ? 10u : 0u);
+        AssertThat(session.PendingTrigger).IsNull();
+        AssertThat((world.Leader.X, world.Leader.Y, session.IsStepping)).IsEqual(((short)176, (short)120, false));
+        host.AssertHealthy();
+    }
+
+    [TestCase(true, Timeout = 20000)]
+    [TestCase(false, Timeout = 20000)]
+    public async Task Smooth_landing_teleport_preempts_the_buffered_menu_or_search_and_leaves_no_old_input(bool menu)
+    {
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithAdditionalScene(new(2, 2, WEventObjectIndex: 2, NextEventObjectIndex: 3, SpriteIds: [10, 11]))
+            .WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 176, Y = 120, State = 1, TriggerMode = 4, TriggerEntry = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 192, Y = 128, State = 1, TriggerMode = 1, TriggerEntry = 3 },
+                new PalGlobalEventObject { OwnerId = 3, X = 176, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 3 })
+            .WithCommandsJson("""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"changeScene","sceneId":2,"next":"L0002","source":{"index":1,"opcode":89,"operands":[2,0,0]}},
+                  {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0003","op":"changeCash","amount":10,"to":"L0000","next":"L0004","source":{"index":3,"opcode":30,"operands":[10,0,0]}},
+                  {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """).Build();
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
+            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        var main = host.Main;
+        var session = main.Dynamic!;
+        var world = session.World;
+        bool sent = false, opened = false, continued = false;
+        (uint Frame, int? Caller)? landing = null;
+        void Observe()
+        {
+            opened |= main.Menu!.Mode != ExplorationMenuMode.Closed;
+            if (world.Leader.X != 160)
+            {
+                landing ??= (world.FrameNumber, session.PendingTrigger?.Caller);
+                continued |= session.IsStepping;
+            }
+            if (sent || !session.IsStepping) return;
+            sent = true;
+            host.Tap(menu ? Key.Escape : Key.Enter);
+        }
+        main.UpdateCompleted += Observe;
+        try
+        {
+            host.Tap(Key.Right);
+            await host.WaitFor(() => opened || world.FrameNumber >= 4, "two free frames after the entrance");
+        }
+        finally { main.UpdateCompleted -= Observe; }
+        AssertThat((sent, opened, continued)).IsEqual((true, false, false));
+        AssertThat(landing!.Value).IsEqual((2u, (int?)1));
+        AssertThat((world.SceneId, world.Leader.X, world.Leader.Y)).IsEqual((2, (short)176, (short)120));
+        AssertThat(main.WorldCash!.Cash).IsEqual(0u);
+        AssertThat(session.BlocksSceneUpdates).IsFalse();
+        host.AssertHealthy();
+    }
+
+    private static SyntheticCampaignFixture LandingCampaign(bool secondChest = true) => SyntheticCampaignFixture.Create()
+        .WithEventObjects(
+            new PalGlobalEventObject { OwnerId = 1, X = 176, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 1 },
+            new PalGlobalEventObject { OwnerId = 2, X = 192, Y = 128, State = 1, TriggerMode = secondChest ? 1 : 0,
+                TriggerEntry = 3, AutoEntry = 5 })
+        .WithCommandsJson("""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"changeCash","amount":1,"to":"L0000","next":"L0002","source":{"index":1,"opcode":30,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"changeCash","amount":10,"to":"L0000","next":"L0004","source":{"index":3,"opcode":30,"operands":[10,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"end","mode":"advance","next":"L0006","source":{"index":5,"opcode":1,"operands":[0,0,0]}},
+              {"label":"L0006","op":"setState","eventObjectId":1,"state":0,"next":"L0007","source":{"index":6,"opcode":73,"operands":[1,0,0]}},
+              {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """).Build();
+
     [TestCase(0, 0, Timeout = 20000)]
     [TestCase(1, 1, Timeout = 20000)]
     [TestCase(2, 3, Timeout = 20000)]

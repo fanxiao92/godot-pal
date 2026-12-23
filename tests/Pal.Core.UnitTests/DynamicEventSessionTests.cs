@@ -590,6 +590,67 @@ public class DynamicEventSessionTests
     }
 
     [Fact]
+    public void Smooth_landing_commits_once_when_the_obstacle_clears_before_the_deadline()
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[16] = Command(16, """{"op":"setState","eventObjectId":6,"state":2}""");
+        fixture.Commands[17] = Command(17, """{"op":"setState","eventObjectId":6,"state":1}""");
+        var gate = fixture.Rules().Objects.Single(o => o.Id == 6) with { X = 336, Y = 328, State = 1 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([gate]), DynamicFixture.Leader(),
+            fixture.Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        var world = session.World;
+        session.Update(0);
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(3);
+        session.Update(25);
+        session.SetDirection(null);
+        session.Update(100);
+        Assert.Equal(2, world.Objects[0].State);
+        Assert.True(session.IsStepping);
+        session.CreateScriptSession().StartAtAddress(17, 6);
+        session.Update(124);
+        Assert.Equal(1, world.Objects[0].State);
+        Assert.Equal(trail, world.PartyTrail);
+        session.Update(125);
+        Assert.Equal((336, 328, 1, 2u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.False(session.IsStepping);
+        session.Update(200);
+        Assert.Equal(new PartyTrailSlot(320, 320, 3), world.PartyTrail[0]);
+        Assert.Equal(trail.Take(4), world.PartyTrail.Skip(1));
+        Assert.Equal((336, 328, 1, 3u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+    }
+
+    [Fact]
+    public void Smooth_failed_landing_discards_the_search_even_when_the_target_is_in_reach_from_the_start()
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[16] = Command(16, """{"op":"setState","eventObjectId":6,"state":2}""");
+        fixture.Commands[17] = Command(17, """{"op":"end","mode":"keep"}""");
+        var objects = fixture.Rules().Objects;
+        var searchable = objects[0] with { X = 336, Y = 328, State = 1 };
+        var blocker = objects[1] with { X = 336, Y = 328, State = 1 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([searchable, blocker]), DynamicFixture.Leader(),
+            fixture.Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(30);
+        Assert.Equal(5, session.PeekSearchTarget()?.ObjectId);
+        session.PressSearch();
+        session.Update(70);
+        session.Update(100);
+        Assert.True(session.IsStepping);
+        Assert.Null(session.PendingTrigger);
+        session.Update(150);
+        session.Update(200);
+        Assert.Null(session.PendingTrigger);
+        Assert.Equal((320, 320, 3u), (session.World.Leader.X, session.World.Leader.Y, session.World.FrameNumber));
+        session.PressSearch();
+        session.Update(300);
+        Assert.Equal(5, session.PendingTrigger?.Caller);
+    }
+
+    [Fact]
     public void Smooth_press_released_before_the_next_update_still_takes_one_step()
     {
         var session = NewSession(new DynamicFixture(), ExplorationMovementMode.Smooth);
@@ -651,6 +712,102 @@ public class DynamicEventSessionTests
         session.Update(50);
         Assert.Equal((endX, endY), ((int)session.Current.Leader.X, (int)session.Current.Leader.Y));
         Assert.Equal(session.Current.Leader, session.SampleLeader(51));
+    }
+
+    [Fact]
+    public void Smooth_landing_touch_preempts_search_without_repeating_the_world_pass_or_the_contact()
+    {
+        var fixture = new DynamicFixture();
+        var touch = fixture.Rules().Objects[0] with { X = 336, State = 1, TriggerMode = 4, TriggerEntry = 9 };
+        var walker = fixture.Rules().Objects[1] with { State = 1 };
+        var hidden = SceneSearchTests.Object(7, 416, 384) with { VanishTime = 9 };
+        var chest = SceneSearchTests.Object(8, 352, 336) with { TriggerMode = 1, TriggerEntry = 1 };
+        var rules = SceneSearchTests.Rules([touch, walker, hidden, chest]);
+        var session = new DynamicEventSession(rules, DynamicFixture.Leader(), fixture.Load(), Language(), 1, 0, 0)
+            { MovementMode = ExplorationMovementMode.Smooth };
+        var world = session.World;
+        session.SetDirection(null, pressed: 3);
+        session.Update(0);
+        session.PressSearch();
+        session.SetDirection(null, pressed: 2);
+        session.Update(70);
+        session.Update(100);
+        var request = Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger);
+        Assert.Equal(5, request.Caller);
+        Assert.False(session.IsStepping);
+        Assert.Equal((336, 328, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(new PartyTrailSlot(320, 320, 3), world.PartyTrail[0]);
+        Assert.Equal((2u, 65534, 7, 346), (world.FrameNumber, world.ChaseSpeedChangeCycles,
+            world.Objects[2].VanishTime, world.Objects[1].X));
+        session.StartTrigger(request.Id);
+        session.Update(200);
+        Assert.Equal((2u, 65534, 7, 346), (world.FrameNumber, world.ChaseSpeedChangeCycles,
+            world.Objects[2].VanishTime, world.Objects[1].X));
+        session.Update(300);
+        Assert.Null(session.PendingTrigger);
+        Assert.Equal((3u, 65533, 6, 340), (world.FrameNumber, world.ChaseSpeedChangeCycles,
+            world.Objects[2].VanishTime, world.Objects[1].X));
+
+        session.SetDirection(null, pressed: 1);
+        session.Update(301);
+        session.Update(401);
+        session.SetDirection(null, pressed: 3);
+        session.Update(402);
+        session.Update(502);
+        Assert.Equal(5, Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger).Caller);
+    }
+
+    [Fact]
+    public void Smooth_search_survives_an_empty_touch_at_the_departure_on_a_due_world_tick()
+    {
+        var empty = SceneSearchTests.Object(5, 320, 320) with { State = 1, TriggerMode = 4, TriggerEntry = 0 };
+        var chest = SceneSearchTests.Object(6, 352, 336) with { TriggerMode = 1, TriggerEntry = 9 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([empty, chest]), DynamicFixture.Leader(),
+            new DynamicFixture().Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Update(0);
+        session.SetDirection(null, pressed: 3);
+        session.Update(10);
+        session.PressSearch();
+        session.Update(100);
+        Assert.Null(session.PendingTrigger);
+        session.Update(110);
+        Assert.Equal(6, Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger).Caller);
+        Assert.Equal(2u, session.World.FrameNumber);
+    }
+
+    [Fact]
+    public void Smooth_search_at_70_ms_opens_the_chest_once_from_the_landing_and_cancels_the_turn()
+    {
+        var chest = SceneSearchTests.Object(5, 352, 336) with { TriggerMode = 1, TriggerEntry = 9 };
+        var session = new DynamicEventSession(SceneSearchTests.Rules([chest]), DynamicFixture.Leader(),
+            new DynamicFixture().Load(), Language(), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        var world = session.World;
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(30);
+        var half = session.SampleLeader(50);
+        Assert.Equal((328, 324), (half.X, half.Y));
+        Assert.Equal((320, 320), (world.Leader.X, world.Leader.Y));
+        session.SetDirection(null, pressed: 2);
+        session.Update(60);
+        session.PressSearch();
+        session.Update(70);
+        session.Update(99);
+        Assert.Null(session.PendingTrigger);
+        Assert.Equal((320, 320, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+
+        session.Update(100);
+        var request = Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger);
+        Assert.Equal(5, request.Caller);
+        Assert.Equal((336, 328, 3, 1), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        Assert.False(session.IsStepping);
+        session.StartTrigger(request.Id);
+        session.Update(200);
+        session.Update(300);
+        Assert.Null(session.PendingTrigger);
+        Assert.False(session.IsStepping);
+        Assert.Equal((336, 328), (world.Leader.X, world.Leader.Y));
     }
 
     [Fact]
