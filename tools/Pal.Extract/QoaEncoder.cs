@@ -80,8 +80,7 @@ public static class QoaEncoder
         for (int frameStart = 0; frameStart < totalSamples;)
         {
             int frameLen = Math.Min(FrameLength, totalSamples - frameStart);
-            int slices = (frameLen + SliceLength - 1) / SliceLength;
-            int frameSize = FrameHeaderBytes + LmsStateBytesPerChannel + slices * 8;
+            int frameSize = ComputeMonoFrameLayout(frameLen).ByteLength;
 
             // 8-byte frame header
             ulong frameHeader = ((ulong)1 << 56)

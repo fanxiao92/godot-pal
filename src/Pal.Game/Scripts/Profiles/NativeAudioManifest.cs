@@ -18,6 +18,10 @@ public sealed class NativeAudioManifest
     public const int DefaultMaxCachedSfxTracks = 64;
     public const long DefaultMaxCachedSfxBytes = 16 * 1024 * 1024;
 
+    private enum TrackKind { Bgm, Sfx }
+
+    private static string TrackLabel(TrackKind kind) => kind == TrackKind.Sfx ? "SFX" : "BGM";
+
     private readonly BoundedLruCache<int, Resource> loadedBgmStreams;
     private readonly BoundedLruCache<int, AudioStreamWav> loadedSfxStreams;
 
@@ -86,8 +90,8 @@ public sealed class NativeAudioManifest
         Require(manifest.BgmStreamUris is not null && manifest.SfxStreamUris is not null, manifestUri + ": BgmStreamUris and SfxStreamUris are required");
         Require(manifest.BgmTracks.Count > 0 || manifest.SfxTracks.Count > 0, manifestUri + ": manifest must contain at least one BGM or SFX track");
 
-        var bgmById = ValidateTrackCollection(manifest.BgmTracks, manifest.BgmStreamUris, manifestUri, "BGM");
-        var sfxById = ValidateTrackCollection(manifest.SfxTracks, manifest.SfxStreamUris, manifestUri, "SFX");
+        var bgmById = ValidateTrackCollection(manifest.BgmTracks, manifest.BgmStreamUris, manifestUri, TrackKind.Bgm);
+        var sfxById = ValidateTrackCollection(manifest.SfxTracks, manifest.SfxStreamUris, manifestUri, TrackKind.Sfx);
 
         return new NativeAudioManifest(
             manifestUri,
@@ -114,7 +118,7 @@ public sealed class NativeAudioManifest
         if (loadedBgmStreams.TryGet(musicId, out var cached))
             return cached as AudioStreamWav;
 
-        var stream = LoadAndVerifyStream(record, "BGM");
+        var stream = LoadAndVerifyStream(record, TrackKind.Bgm);
         loadedBgmStreams.Set(musicId, stream, stream.Data?.Length ?? 0);
         return stream;
     }
@@ -140,7 +144,7 @@ public sealed class NativeAudioManifest
         if (loadedSfxStreams.TryGet(soundId, out var cached))
             return cached;
 
-        var stream = LoadAndVerifyStream(record, "SFX");
+        var stream = LoadAndVerifyStream(record, TrackKind.Sfx);
         loadedSfxStreams.Set(soundId, stream, stream.Data?.Length ?? 0);
         return stream;
     }
@@ -163,15 +167,15 @@ public sealed class NativeAudioManifest
         return track;
     }
 
-    private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, string kind)
+    private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, TrackKind trackKind)
     {
-        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native {kind} AudioStreamWav resource");
+        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native {TrackLabel(trackKind)} AudioStreamWav resource");
         var stream = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as AudioStreamWav;
         Require(stream is not null, $"{record.StreamUri}: expected AudioStreamWav");
         Require(!stream.Stereo, $"{record.StreamUri}: AudioStreamWav must be mono");
         Require(stream.MixRate == record.SampleRate, $"{record.StreamUri}: MixRate mismatch ({stream.MixRate} != {record.SampleRate})");
 
-        if (kind == "SFX")
+        if (trackKind == TrackKind.Sfx)
         {
             Require(stream.Format == AudioStreamWav.FormatEnum.Qoa, $"{record.StreamUri}: AudioStreamWav must use QOA format");
             QoaContainer.ValidateMonoContainer(stream.Data, record.SampleRate, record.SampleCount);
@@ -200,8 +204,9 @@ public sealed class NativeAudioManifest
         Godot.Collections.Array<PalAudioTrackRecord> tracks,
         Godot.Collections.Dictionary<int, string> uriMap,
         string manifestUri,
-        string kind)
+        TrackKind trackKind)
     {
+        string kind = TrackLabel(trackKind);
         var byId = new Dictionary<int, PalAudioTrackRecord>(tracks.Count);
         foreach (var record in tracks)
         {
@@ -213,10 +218,10 @@ public sealed class NativeAudioManifest
             NativeContentDependencies.ValidateUri(record.StreamUri);
             Require(record.SampleRate > 0, $"{manifestUri}: {kind} track {record.TrackId} SampleRate must be positive");
             Require(record.SampleCount >= 0, $"{manifestUri}: {kind} track {record.TrackId} SampleCount must be non-negative");
-            if (kind == "SFX")
+            if (trackKind == TrackKind.Sfx)
             {
-                Require(record.Format == "qoa", $"{manifestUri}: SFX track {record.TrackId} must use QOA format");
-                Require(record.SampleCount > 0, $"{manifestUri}: SFX track {record.TrackId} must have samples");
+                Require(record.Format == "qoa", $"{manifestUri}: {kind} track {record.TrackId} must use QOA format");
+                Require(record.SampleCount > 0, $"{manifestUri}: {kind} track {record.TrackId} must have samples");
             }
             Require(record.LoopBeginSample >= 0 && record.LoopEndSample >= record.LoopBeginSample && record.LoopEndSample <= record.SampleCount,
                 $"{manifestUri}: {kind} track {record.TrackId} has invalid loop bounds ({record.LoopBeginSample}..{record.LoopEndSample} / {record.SampleCount})");

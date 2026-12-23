@@ -191,21 +191,14 @@ public class AudioPipelineAndHostTests
     [TestCase(Timeout = 15000)]
     public async Task PrepareAudio_and_PalAudioHost_preserve_qoa_sfx_loop_points_play_natively_and_reject_corrupt_qoa()
     {
-        string root = Path.Combine(Path.GetTempPath(), "pal-qoa-sfx-test-" + Guid.NewGuid().ToString("N"));
-        string input = Path.Combine(root, "in");
-        string outputRel = "PrepareTests/QoaSfx-" + Guid.NewGuid().ToString("N");
-        string outputFull = Path.Combine(ProjectSettings.GlobalizePath("res://Assets"), outputRel);
-        try
+        using (var staging = new PrepareAudioStagingScope())
         {
-            Directory.CreateDirectory(Path.Combine(input, "sfx"));
-
+            string input = staging.InputDir;
             const int sampleRate = 22050;
             const int sampleCount = 4410;
             const int loopBegin = 512;
             const int loopEnd = 4096;
-            byte[] sfxWav = EncodeMono16Wav(sampleRate, sampleCount, 660.0);
-            File.WriteAllBytes(Path.Combine(input, "sfx", "sfx_0045.wav"), sfxWav);
-            string sfxSha = Convert.ToHexStringLower(SHA256.HashData(sfxWav));
+            object sfxRecord = WriteSfxRecord(input, sampleRate, sampleCount, 660.0, loopBegin, loopEnd);
 
             File.WriteAllText(Path.Combine(input, "audio-manifest.json"), JsonSerializer.Serialize(new
             {
@@ -217,27 +210,11 @@ public class AudioPipelineAndHostTests
                 },
                 bgm = Array.Empty<object>(),
                 emptyBgmIds = Array.Empty<int>(),
-                sfx = new object[]
-                {
-                    new
-                    {
-                        id = 45,
-                        wavPath = "sfx/sfx_0045.wav",
-                        format = "pcm_s16le",
-                        sampleRate,
-                        channels = 1,
-                        bitsPerSample = 16,
-                        sampleCount,
-                        loop = new { mode = "forward", beginSample = loopBegin, endSample = loopEnd },
-                        sourceArchive = "sounds.mkf",
-                        sourceSha256 = new string('c', 64),
-                        wavSha256 = sfxSha
-                    }
-                },
+                sfx = new[] { sfxRecord },
                 emptySfxIds = Array.Empty<int>()
             }));
 
-            PrepareAudioResult prep = PrepareAudio.Prepare(input, outputFull);
+            PrepareAudioResult prep = PrepareAudio.Prepare(input, staging.OutputDir);
             var manifest = NativeAudioManifest.Load(prep.ManifestUri);
             AudioStreamWav sfx = manifest.LoadSfxStream(45)!;
             AssertThat(sfx.Format).IsEqual(AudioStreamWav.FormatEnum.Qoa);
@@ -298,32 +275,20 @@ public class AudioPipelineAndHostTests
             manifest.ClearTransientCache();
             AssertThrown(() => manifest.LoadSfxStream(45)).IsInstanceOf<InvalidDataException>();
         }
-        finally
-        {
-            if (Directory.Exists(root)) Directory.Delete(root, true);
-            if (Directory.Exists(outputFull)) Directory.Delete(outputFull, true);
-        }
     }
 
     [TestCase(Timeout = 15000)]
     public async Task PrepareAudio_and_PalAudioHost_support_v2_rix_bgm_streaming_and_compressed_sfx()
     {
-        string root = Path.Combine(Path.GetTempPath(), "pal-rix-audio-test-" + Guid.NewGuid().ToString("N"));
-        string input = Path.Combine(root, "in");
-        string outputRel = "PrepareTests/RixAudio-" + Guid.NewGuid().ToString("N");
-        string outputFull = Path.Combine(ProjectSettings.GlobalizePath("res://Assets"), outputRel);
-        try
+        using (var staging = new PrepareAudioStagingScope())
         {
+            string input = staging.InputDir;
             Directory.CreateDirectory(Path.Combine(input, "bgm"));
-            Directory.CreateDirectory(Path.Combine(input, "sfx"));
 
             byte[] rixBytes = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, 112, 0x8000); // Eight updates per loop.
-            byte[] sfxWav = EncodeMono16Wav(22050, 1102, 880.0);
             File.WriteAllBytes(Path.Combine(input, "bgm", "bgm_0005.rix"), rixBytes);
-            File.WriteAllBytes(Path.Combine(input, "sfx", "sfx_0045.wav"), sfxWav);
-
             string rixSha = Convert.ToHexStringLower(SHA256.HashData(rixBytes));
-            string sfxSha = Convert.ToHexStringLower(SHA256.HashData(sfxWav));
+            object sfxRecord = WriteSfxRecord(input, 22050, 1102, 880.0);
 
             File.WriteAllText(Path.Combine(input, "audio-manifest.json"), JsonSerializer.Serialize(new
             {
@@ -351,27 +316,11 @@ public class AudioPipelineAndHostTests
                     }
                 },
                 emptyBgmIds = Array.Empty<int>(),
-                sfx = new object[]
-                {
-                    new
-                    {
-                        id = 45,
-                        wavPath = "sfx/sfx_0045.wav",
-                        format = "pcm_s16le",
-                        sampleRate = 22050,
-                        channels = 1,
-                        bitsPerSample = 16,
-                        sampleCount = 1102,
-                        loop = new { mode = "none", beginSample = 0, endSample = 0 },
-                        sourceArchive = "sounds.mkf",
-                        sourceSha256 = new string('c', 64),
-                        wavSha256 = sfxSha
-                    }
-                },
+                sfx = new[] { sfxRecord },
                 emptySfxIds = Array.Empty<int>()
             }));
 
-            PrepareAudioResult prep = PrepareAudio.Prepare(input, outputFull);
+            PrepareAudioResult prep = PrepareAudio.Prepare(input, staging.OutputDir);
             var manifest = NativeAudioManifest.Load(prep.ManifestUri);
             AssertThat(manifest.Manifest.FormatVersion).IsEqual(2);
             AssertThat(manifest.HasBgm(5)).IsTrue();
@@ -404,11 +353,6 @@ public class AudioPipelineAndHostTests
             AssertThat(host.BgmPlayer.Stream).IsInstanceOf<AudioStreamGenerator>();
             AssertThat(snap.TotalSfxDispatched).IsEqual(1L);
             AssertThat(snap.RecentSfxEvents[0].StreamLoaded).IsTrue();
-        }
-        finally
-        {
-            if (Directory.Exists(root)) Directory.Delete(root, true);
-            if (Directory.Exists(outputFull)) Directory.Delete(outputFull, true);
         }
     }
 
@@ -771,6 +715,29 @@ public class AudioPipelineAndHostTests
         return data;
     }
 
+    private static object WriteSfxRecord(string input, int sampleRate, int sampleCount, double freqHz,
+        int loopBegin = 0, int loopEnd = 0)
+    {
+        const string wavPath = "sfx/sfx_0045.wav";
+        byte[] wav = EncodeMono16Wav(sampleRate, sampleCount, freqHz);
+        Directory.CreateDirectory(Path.Combine(input, "sfx"));
+        File.WriteAllBytes(Path.Combine(input, wavPath), wav);
+        return new
+        {
+            id = 45,
+            wavPath,
+            format = "pcm_s16le",
+            sampleRate,
+            channels = 1,
+            bitsPerSample = 16,
+            sampleCount,
+            loop = new { mode = loopEnd > 0 ? "forward" : "none", beginSample = loopBegin, endSample = loopEnd },
+            sourceArchive = "sounds.mkf",
+            sourceSha256 = new string('c', 64),
+            wavSha256 = Convert.ToHexStringLower(SHA256.HashData(wav))
+        };
+    }
+
     private static byte[] EncodeMono16Wav(int sampleRate, int sampleCount, double freqHz)
     {
         int dataBytes = sampleCount * 2;
@@ -1075,6 +1042,42 @@ public class AudioPipelineAndHostTests
         AssertThat(stream.Data.AsSpan().SequenceEqual(QoaEncoder.EncodeMono16Pcm(wav.AsSpan(44), stream.MixRate))).IsTrue();
     }
 
+    private static string AudioStagingPath(string id)
+    {
+        // PrepareAudio requires input outside res:// (tests/Pal.Game.Tests), but still under tests/.
+        string projectRoot = Path.TrimEndingDirectorySeparator(ProjectSettings.GlobalizePath("res://"));
+        string testsDir = Directory.GetParent(projectRoot)?.FullName
+            ?? throw new InvalidOperationException("Cannot resolve tests/ parent directory.");
+        return Path.Combine(testsDir, ".audio-staging-" + id);
+    }
+
+    private sealed class PrepareAudioStagingScope : IDisposable
+    {
+        public string InputDir { get; }
+        public string OutputUri { get; }
+        public string OutputDir { get; }
+
+        public PrepareAudioStagingScope(string? outputUri = null)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            InputDir = AudioStagingPath(id);
+            OutputUri = outputUri ?? ("res://Assets/RuntimeTests/audio-" + id);
+            OutputDir = ProjectSettings.GlobalizePath(OutputUri);
+        }
+
+        public void Dispose()
+        {
+            var errors = new List<Exception>();
+            foreach (string dir in new[] { InputDir, OutputDir })
+            {
+                try { Directory.Delete(dir, recursive: true); }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception ex) { errors.Add(ex); }
+            }
+            if (errors.Count > 0) throw new AggregateException(errors);
+        }
+    }
+
     private sealed class ExportAudioStagingScope : IDisposable
     {
         private readonly string rootDir;
@@ -1085,11 +1088,7 @@ public class AudioPipelineAndHostTests
         public ExportAudioStagingScope()
         {
             string id = Guid.NewGuid().ToString("N");
-            // Stage under tests/ (outside res:// == tests/Pal.Game.Tests) so PrepareAudio accepts it as an external input.
-            string projectRoot = Path.TrimEndingDirectorySeparator(ProjectSettings.GlobalizePath("res://"));
-            string testsDir = Directory.GetParent(projectRoot)?.FullName
-                ?? throw new InvalidOperationException($"Cannot resolve tests/ parent directory from '{projectRoot}'.");
-            rootDir = Path.Combine(testsDir, ".world-audio-staging-" + id);
+            rootDir = AudioStagingPath(id);
             ArchivesDir = Directory.CreateDirectory(Path.Combine(rootDir, "mkf")).FullName;
             ExportDir = Path.Combine(rootDir, "export");
             SavesUri = "user://world-audio-" + id;
@@ -1344,10 +1343,9 @@ public class AudioPipelineAndHostTests
     /// <summary>100% synthetic WAV + audio-manifest.json fixture run through production PrepareAudio.Prepare.</summary>
     private sealed class SyntheticAudioFixture : IDisposable
     {
-        private readonly string inputDir;
-        private readonly string outputDir;
+        private readonly PrepareAudioStagingScope staging;
 
-        public string OutputUri { get; }
+        public string OutputUri => staging.OutputUri;
         public string ManifestUri => PrepareResult.ManifestUri;
         public PrepareAudioResult PrepareResult { get; }
         public Dictionary<int, byte[]> ExpectedBgmPcm { get; } = new();
@@ -1358,11 +1356,22 @@ public class AudioPipelineAndHostTests
             (int Id, int SampleRate, int SampleCount)[] sfxSpecs,
             string? outputUri = null)
         {
-            string id = Guid.NewGuid().ToString("N");
-            inputDir = Path.Combine(Path.GetTempPath(), "pal-audio-game-test-" + id);
-            OutputUri = outputUri ?? ("res://Assets/RuntimeTests/audio-" + id);
-            outputDir = ProjectSettings.GlobalizePath(OutputUri);
-            if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+            staging = new PrepareAudioStagingScope(outputUri);
+            if (outputUri is not null && Directory.Exists(staging.OutputDir)) Directory.Delete(staging.OutputDir, true);
+            try { PrepareResult = Prepare(bgmSpecs, sfxSpecs); }
+            catch (Exception failure)
+            {
+                try { staging.Dispose(); }
+                catch (AggregateException cleanup) { throw new AggregateException(failure, cleanup); }
+                throw;
+            }
+        }
+
+        private PrepareAudioResult Prepare(
+            (int Id, int SampleRate, int SampleCount, int LoopBegin, int LoopEnd)[] bgmSpecs,
+            (int Id, int SampleRate, int SampleCount)[] sfxSpecs)
+        {
+            string inputDir = staging.InputDir;
 
             Directory.CreateDirectory(Path.Combine(inputDir, "bgm"));
             Directory.CreateDirectory(Path.Combine(inputDir, "sfx"));
@@ -1451,7 +1460,7 @@ public class AudioPipelineAndHostTests
                 }
             }));
 
-            PrepareResult = PrepareAudio.Prepare(inputDir, outputDir);
+            return PrepareAudio.Prepare(inputDir, staging.OutputDir);
         }
 
         private static (byte[] Wav, byte[] Pcm) BuildSyntheticWav(int sampleRate, int sampleCount, double freqHz)
@@ -1482,19 +1491,7 @@ public class AudioPipelineAndHostTests
             return (wav, pcm);
         }
 
-        public void Dispose()
-        {
-            var errors = new List<Exception>();
-            foreach (string dir in new[] { inputDir, outputDir })
-            {
-                try
-                {
-                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
-                }
-                catch (Exception ex) { errors.Add(ex); }
-            }
-            if (errors.Count > 0) throw new AggregateException(errors);
-        }
+        public void Dispose() => staging.Dispose();
     }
 
     /// <summary>Minimal synthetic single-scene PalWorldManifest fixture for testing the 5 audio opcodes in Main.</summary>

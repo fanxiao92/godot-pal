@@ -117,7 +117,7 @@ public partial class PrepareAudio : Node
                 }
                 else
                 {
-                    var stream = BuildAudioStreamWav(entry);
+                    var stream = BuildAudioStreamWav(entry, AudioStreamWav.FormatEnum.Format16Bits, entry.PayloadBytes);
                     Require(ResourceSaver.Save(stream, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
                         "could not save native BGM AudioStreamWav: " + streamUri);
                 }
@@ -154,7 +154,7 @@ public partial class PrepareAudio : Node
                 byte[] qoaBytes = QoaEncoder.EncodeMono16Pcm(entry.PayloadBytes, entry.SampleRate);
                 expectedSfxQoa[entry.Id] = qoaBytes;
 
-                var stream = BuildQoaAudioStreamWav(entry, qoaBytes);
+                var stream = BuildAudioStreamWav(entry, AudioStreamWav.FormatEnum.Qoa, qoaBytes);
                 Require(ResourceSaver.Save(stream, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
                     "could not save native SFX AudioStreamWav: " + streamUri);
                 publishedFiles.Add(diskPath);
@@ -240,23 +240,12 @@ public partial class PrepareAudio : Node
         }
     }
 
-    private static AudioStreamWav BuildAudioStreamWav(AudioTrackInput entry) => new()
+    private static AudioStreamWav BuildAudioStreamWav(AudioTrackInput entry, AudioStreamWav.FormatEnum format, byte[] payload) => new()
     {
-        Format = AudioStreamWav.FormatEnum.Format16Bits,
+        Format = format,
         Stereo = false,
         MixRate = entry.SampleRate,
-        Data = entry.PayloadBytes,
-        LoopMode = entry.LoopForward ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled,
-        LoopBegin = entry.LoopForward ? entry.LoopBeginSample : 0,
-        LoopEnd = entry.LoopForward ? entry.LoopEndSample : 0,
-    };
-
-    private static AudioStreamWav BuildQoaAudioStreamWav(AudioTrackInput entry, byte[] qoaBytes) => new()
-    {
-        Format = AudioStreamWav.FormatEnum.Qoa,
-        Stereo = false,
-        MixRate = entry.SampleRate,
-        Data = qoaBytes,
+        Data = payload,
         LoopMode = entry.LoopForward ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled,
         LoopBegin = entry.LoopForward ? entry.LoopBeginSample : 0,
         LoopEnd = entry.LoopForward ? entry.LoopEndSample : 0,

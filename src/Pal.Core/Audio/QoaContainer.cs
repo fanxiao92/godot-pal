@@ -13,12 +13,21 @@ public static class QoaContainer
     public const int FrameLength = 256 * SliceLength;
     public const int MaxSampleRate = 0xFFFFFF;
 
+    public static (int SliceCount, int ByteLength) ComputeMonoFrameLayout(int sampleCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleCount);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(sampleCount, FrameLength);
+        int slices = (sampleCount + SliceLength - 1) / SliceLength;
+        return (slices, FrameHeaderBytes + LmsStateBytesPerChannel + slices * sizeof(ulong));
+    }
+
     public static int ComputeMonoEncodedByteLength(int sampleCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleCount);
-        int frames = 1 + (sampleCount - 1) / FrameLength;
-        int slices = 1 + (sampleCount - 1) / SliceLength;
-        return checked(FileHeaderBytes + frames * (FrameHeaderBytes + LmsStateBytesPerChannel) + slices * 8);
+        int precedingFrames = (sampleCount - 1) / FrameLength;
+        int lastFrameSamples = sampleCount - precedingFrames * FrameLength;
+        return checked(FileHeaderBytes + precedingFrames * ComputeMonoFrameLayout(FrameLength).ByteLength
+            + ComputeMonoFrameLayout(lastFrameSamples).ByteLength);
     }
 
     public static void ValidateMonoContainer(ReadOnlySpan<byte> data, int expectedSampleRate, int expectedSampleCount)
@@ -37,8 +46,7 @@ public static class QoaContainer
         for (int remaining = expectedSampleCount; remaining > 0; remaining -= FrameLength)
         {
             int samples = Math.Min(remaining, FrameLength);
-            int slices = (samples + SliceLength - 1) / SliceLength;
-            int size = FrameHeaderBytes + LmsStateBytesPerChannel + slices * 8;
+            (int slices, int size) = ComputeMonoFrameLayout(samples);
             if (data[0] != 1)
                 throw new InvalidDataException("QOA frame must be mono.");
             if ((BinaryPrimitives.ReadUInt32BigEndian(data) & MaxSampleRate) != expectedSampleRate)
