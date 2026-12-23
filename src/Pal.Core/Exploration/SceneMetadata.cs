@@ -76,3 +76,49 @@ public sealed record SceneDrawCommand(SceneDrawSource Source, int ResourceId, in
 
 public sealed record StaticScenePlan(int CameraX, int CameraY, int LeaderFrameIndex,
     int StepPhase, IReadOnlyList<SceneDrawCommand> Commands);
+
+/// <summary>Immutable screen-space plan. A renderer can retain the original tile batch and
+/// translate it as a unit; inspecting Commands still returns exact screen coordinates.</summary>
+public sealed class SceneDrawLayers : IReadOnlyList<SceneDrawCommand>
+{
+    internal (SceneMap Map, int Left, int Right, int Top, int Bottom) Window { get; }
+    internal int OriginX { get; }
+    internal int OriginY { get; }
+    public IReadOnlyList<SceneDrawCommand> Background { get; }
+    public int BackgroundOffsetX { get; }
+    public int BackgroundOffsetY { get; }
+    private readonly SceneDrawCommand[] foreground;
+
+    internal SceneDrawLayers((SceneMap Map, int Left, int Right, int Top, int Bottom) window,
+        IReadOnlyList<SceneDrawCommand> background, int originX, int originY, int cameraX, int cameraY,
+        IEnumerable<SceneDrawCommand> foreground)
+    {
+        Window = window;
+        Background = background;
+        OriginX = originX;
+        OriginY = originY;
+        BackgroundOffsetX = originX - cameraX;
+        BackgroundOffsetY = originY - cameraY;
+        this.foreground = foreground.ToArray();
+    }
+
+    public int Count => Background.Count + foreground.Length;
+    public SceneDrawCommand this[int index]
+    {
+        get
+        {
+            if (index >= Background.Count) return foreground[index - Background.Count];
+            var tile = Background[index];
+            if (BackgroundOffsetX == 0 && BackgroundOffsetY == 0) return tile;
+            int top = tile.Top + BackgroundOffsetY;
+            return tile with { Left = tile.Left + BackgroundOffsetX, Top = top, SortY = top };
+        }
+    }
+
+    public IEnumerator<SceneDrawCommand> GetEnumerator()
+    {
+        for (int i = 0; i < Count; i++) yield return this[i];
+    }
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
