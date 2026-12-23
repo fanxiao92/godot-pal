@@ -330,24 +330,7 @@ public static class WorldBundleExporter
                 SceneSprite sprite = DecodeResource("mgo.mkf", spriteId, () =>
                 {
                     byte[] raw = Yj2Decoder.Decode(mgoArchive.ReadChunk(spriteId, 8 * 1024 * 1024), 8 * 1024 * 1024);
-                    int count = SpriteDecoder.GetFrameCount(raw, strictOffsets: false);
-                    if (count is < 1 or > 4096)
-                        throw new InvalidDataException("Sprite frame count is empty or exceeds the resource limit.");
-                    // Scripts can select the last offset slot after entry. It is not part of the nominal cycle.
-                    int slots = eventSpriteIds.Contains(spriteId) ? count + 1 : count;
-                    int remainingPixels = IndexedImage.MaxPixels;
-                    var frames = new List<IndexedImage>();
-                    foreach (int index in Enumerable.Range(0, slots))
-                    {
-                        var frame = DecodeResource("frame", index, () =>
-                            SpriteDecoder.TryDecodeFrame(raw, index, out var decoded, remainingPixels, allowTrailingData: true) ? decoded : null);
-                        if (frame is null) continue;
-                        remainingPixels -= frame.Pixels.Length;
-                        frames.Add(frame);
-                    }
-                    if (frames.Count == 0)
-                        throw new InvalidDataException("Sprite contains no decodable frames.");
-                    return new SceneSprite(spriteId, raw.Length, count, frames);
+                    return DecodeSprite(spriteId, raw, includeTrailingSlot: eventSpriteIds.Contains(spriteId));
                 });
                 decodedSprites.Add(spriteId, sprite);
             }
@@ -651,6 +634,46 @@ public static class WorldBundleExporter
         };
     }
 
+    public static SceneSprite DecodeSprite(int spriteId, byte[] raw, bool includeTrailingSlot)
+    {
+        int count = SpriteDecoder.GetFrameCount(raw, strictOffsets: false);
+        if (count is < 1 or > 4096)
+            throw new InvalidDataException("Sprite frame count is empty or exceeds the resource limit.");
+        // Scripts can select the last offset slot after entry. It is not part of the nominal cycle.
+        int slots = includeTrailingSlot ? count + 1 : count;
+        int remainingPixels = IndexedImage.MaxPixels;
+        var frames = new List<IndexedImage>();
+        foreach (int index in Enumerable.Range(0, slots))
+        {
+            IndexedImage? frame;
+            if (index >= count)
+            {
+                try
+                {
+                    frame = SpriteDecoder.TryDecodeFrame(raw, index, out var decoded, remainingPixels, allowTrailingData: true) ? decoded : null;
+                }
+                catch (InvalidDataException)
+                {
+                    // Trailing non-nominal slot in some Win95 MGO chunks (e.g. chunk 35) points to
+                    // empty-dimension or non-RLE tail data rather than a decodable frame.
+                    continue;
+                }
+            }
+            else
+            {
+                frame = DecodeResource("frame", index, () =>
+                    SpriteDecoder.TryDecodeFrame(raw, index, out var decoded, remainingPixels, allowTrailingData: true) ? decoded : null);
+            }
+
+            if (frame is null) continue;
+            remainingPixels -= frame.Pixels.Length;
+            frames.Add(frame);
+        }
+        if (frames.Count == 0)
+            throw new InvalidDataException("Sprite contains no decodable frames.");
+        return new SceneSprite(spriteId, raw.Length, count, frames);
+    }
+
     private static void ValidateScriptChunk(byte[] scriptChunk)
     {
         if (scriptChunk.Length % ScriptRecordBytes != 0)
@@ -686,4 +709,4 @@ public static class WorldBundleExporter
     private sealed record ArtifactIdentity(string Path, long ByteLength, string Sha256);
 }
 
-internal sealed record SceneSprite(int Id, int DecodedByteLength, int FrameCount, List<IndexedImage> Frames);
+public sealed record SceneSprite(int Id, int DecodedByteLength, int FrameCount, List<IndexedImage> Frames);
