@@ -68,6 +68,37 @@ public static class DesktopExtensionUiStrings
             new("title.slot_occupied", "desktop-title-status", "有存档", "SAVED"),
             new("title.slot_empty", "desktop-title-status", "空", "EMPTY"),
             new("title.load_failed", "desktop-title-status", "读取失败", "LOAD FAILED"),
+
+            // Mobile settings panel (#668 / #707)
+            new("mobile.settings.title", "mobile-settings", "设置", "SETTINGS"),
+            new("mobile.settings.touch_hud", "mobile-settings", "虚拟触控", "TOUCH HUD"),
+            new("mobile.settings.touch_auto", "mobile-settings", "自动", "AUTO"),
+            new("mobile.settings.touch_hidden", "mobile-settings", "隐藏", "HIDDEN"),
+            new("mobile.settings.opacity", "mobile-settings", "按键透明度", "OPACITY"),
+            new("mobile.settings.haptics", "mobile-settings", "触觉反馈", "HAPTICS"),
+            new("mobile.settings.scale_mode", "mobile-settings", "画面缩放", "SCALING"),
+            new("mobile.settings.scale_fractional", "mobile-settings", "等比铺满", "FILL"),
+            new("mobile.settings.scale_integer", "mobile-settings", "整数像素", "INTEGER"),
+            new("mobile.settings.audio_toggle", "mobile-settings", "声音开关", "AUDIO"),
+            new("mobile.settings.music_on", "mobile-settings", "音乐:开", "MUSIC:ON"),
+            new("mobile.settings.music_off", "mobile-settings", "音乐:关", "MUSIC:OFF"),
+            new("mobile.settings.sound_on", "mobile-settings", "音效:开", "SOUND:ON"),
+            new("mobile.settings.sound_off", "mobile-settings", "音效:关", "SOUND:OFF"),
+            new("mobile.settings.master_volume", "mobile-settings", "主音量", "MASTER"),
+
+            // Mobile exit confirmation dialog (#669)
+            new("mobile.exit.prompt", "mobile-exit", "是否退出游戏？", "QUIT GAME?"),
+            new("mobile.exit.yes", "mobile-exit", "是", "YES"),
+            new("mobile.exit.no", "mobile-exit", "否", "NO"),
+
+            // Mobile battle HUD and direct-touch controls (#665 / #666)
+            new("mobile.battle.no_options", "mobile-battle", "无可选项", "NO OPTIONS"),
+            new("mobile.battle.dead", "mobile-battle", "阵亡", "DEAD"),
+            new("mobile.battle.status_tags", "mobile-battle", "防毒疯定眠封", "DEF PSN CNF PAR SLP SIL"),
+            new("mobile.touch.page_prev", "mobile-touch", "上页", "PG-"),
+            new("mobile.touch.page_next", "mobile-touch", "下页", "PG+"),
+            new("mobile.touch.buy", "mobile-touch", "买", "BUY"),
+            new("mobile.touch.sell", "mobile-touch", "卖", "SELL"),
         ];
     }
 
