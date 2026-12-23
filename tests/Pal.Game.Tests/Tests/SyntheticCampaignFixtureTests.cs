@@ -64,8 +64,8 @@ public class SyntheticCampaignFixtureTests
         AudioStreamWav sfx = SyntheticAudio.CreateSfxWav();
         AssertThat(sfx.Format).IsEqual(AudioStreamWav.FormatEnum.Qoa);
         AssertThat(sfx.Stereo).IsFalse();
-        AssertThat(sfx.Data.Length).IsEqual(QoaCodec.ComputeMonoEncodedByteLength(SyntheticAudio.DefaultSfxSampleCount));
-        QoaCodec.ValidateMonoContainer(sfx.Data, SyntheticAudio.DefaultSfxSampleRate, SyntheticAudio.DefaultSfxSampleCount);
+        AssertThat(sfx.Data.Length).IsEqual(QoaContainer.ComputeMonoEncodedByteLength(SyntheticAudio.DefaultSfxSampleCount));
+        QoaContainer.ValidateMonoContainer(sfx.Data, SyntheticAudio.DefaultSfxSampleRate, SyntheticAudio.DefaultSfxSampleCount);
     }
 
     [TestCase]

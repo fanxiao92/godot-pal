@@ -2,9 +2,9 @@ using System.Buffers.Binary;
 using Pal.Core.Audio;
 using Xunit;
 
-namespace Pal.Core.UnitTests;
+namespace Pal.Extract.UnitTests;
 
-public sealed class QoaCodecTests
+public sealed class QoaEncoderTests
 {
     [Fact]
     public void EncodeMono16_silence_produces_valid_qoa_container_and_decodes_near_zero()
@@ -13,17 +13,9 @@ public sealed class QoaCodecTests
         const int sampleCount = 1024;
         short[] silence = new short[sampleCount];
 
-        byte[] qoa = QoaCodec.EncodeMono16(silence, sampleRate);
-
-        Assert.Equal(QoaCodec.ComputeMonoEncodedByteLength(sampleCount), qoa.Length);
-        Assert.Equal(QoaCodec.Magic, BinaryPrimitives.ReadUInt32BigEndian(qoa.AsSpan(0, 4)));
-        Assert.Equal((uint)sampleCount, BinaryPrimitives.ReadUInt32BigEndian(qoa.AsSpan(4, 4)));
-
-        QoaInfo info = QoaCodec.ValidateMonoContainer(qoa, sampleRate, sampleCount);
-        Assert.Equal(new QoaInfo(1, sampleRate, sampleCount), info);
-
-        (QoaInfo decodedInfo, short[] decoded) = QoaCodec.DecodeMono16(qoa);
-        Assert.Equal(info, decodedInfo);
+        byte[] qoa = QoaEncoder.EncodeMono16(silence, sampleRate);
+        QoaContainer.ValidateMonoContainer(qoa, sampleRate, sampleCount);
+        short[] decoded = QoaReferenceDecoder.DecodeMono16(qoa, sampleRate, sampleCount);
         Assert.Equal(sampleCount, decoded.Length);
 
         int maxAbs = 0;
@@ -46,9 +38,9 @@ public sealed class QoaCodecTests
                 samples[i] = (short)Math.Clamp(Math.Round(Math.Sin(2.0 * Math.PI * 440.0 * i / sampleRate) * 32767.0), short.MinValue, short.MaxValue);
         }
 
-        byte[] qoa = QoaCodec.EncodeMono16(samples, sampleRate);
-        QoaCodec.ValidateMonoContainer(qoa, sampleRate, sampleCount);
-        (_, short[] decoded) = QoaCodec.DecodeMono16(qoa);
+        byte[] qoa = QoaEncoder.EncodeMono16(samples, sampleRate);
+        QoaContainer.ValidateMonoContainer(qoa, sampleRate, sampleCount);
+        short[] decoded = QoaReferenceDecoder.DecodeMono16(qoa, sampleRate, sampleCount);
 
         Assert.Equal(sampleCount, decoded.Length);
         // Check sine region (after the extreme alternating impulse) has strong SNR
@@ -72,15 +64,10 @@ public sealed class QoaCodecTests
         const int sampleRate = 22050;
         short[] pcm = GenerateSine(sampleRate, sampleCount, 660.0, 14000.0);
 
-        byte[] qoa = QoaCodec.EncodeMono16(pcm, sampleRate);
+        byte[] qoa = QoaEncoder.EncodeMono16(pcm, sampleRate);
 
-        Assert.Equal(QoaCodec.ComputeMonoEncodedByteLength(sampleCount), qoa.Length);
-        QoaInfo info = QoaCodec.ValidateMonoContainer(qoa, sampleRate, sampleCount);
-        Assert.Equal(sampleCount, info.SampleCount);
-        Assert.Equal(sampleRate, info.SampleRate);
-        Assert.Equal(1, info.Channels);
-
-        (_, short[] decoded) = QoaCodec.DecodeMono16(qoa);
+        QoaContainer.ValidateMonoContainer(qoa, sampleRate, sampleCount);
+        short[] decoded = QoaReferenceDecoder.DecodeMono16(qoa, sampleRate, sampleCount);
         Assert.Equal(sampleCount, decoded.Length);
     }
 
@@ -100,14 +87,25 @@ public sealed class QoaCodecTests
             pcm[i] = (short)Math.Round(wave * envelope * 24000.0);
         }
 
-        byte[] qoa = QoaCodec.EncodeMono16(pcm, sampleRate);
-        (_, short[] decoded) = QoaCodec.DecodeMono16(qoa);
+        byte[] qoa = QoaEncoder.EncodeMono16(pcm, sampleRate);
+        short[] decoded = QoaReferenceDecoder.DecodeMono16(qoa, sampleRate, sampleCount);
 
         double snrDb = ComputeSnrDb(pcm, decoded);
         double compressionRatio = (sampleCount * 2.0) / qoa.Length;
 
         Assert.True(snrDb >= 30.0, $"Expected 22 kHz SFX round-trip SNR >= 30 dB, got {snrDb:F2} dB");
         Assert.True(compressionRatio >= 4.5, $"Expected compression ratio >= 4.5x, got {compressionRatio:F2}x");
+    }
+
+    [Fact]
+    public void EncodeMono16_requires_whole_samples_and_a_nonzero_24_bit_rate()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => QoaEncoder.EncodeMono16([], 22050));
+        Assert.Throws<ArgumentException>(() => QoaEncoder.EncodeMono16Pcm([0], 22050));
+        Assert.Throws<ArgumentOutOfRangeException>(() => QoaEncoder.EncodeMono16([0], 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => QoaEncoder.EncodeMono16([0], 0x1000000));
+        byte[] maxRate = QoaEncoder.EncodeMono16([0], 0xFFFFFF);
+        QoaReferenceDecoder.DecodeMono16(maxRate, 0xFFFFFF, 1);
     }
 
     [Fact]
@@ -119,35 +117,56 @@ public sealed class QoaCodecTests
         for (int i = 0; i < pcm.Length; i++)
             BinaryPrimitives.WriteInt16LittleEndian(pcmBytes.AsSpan(i * 2, 2), pcm[i]);
 
-        byte[] first = QoaCodec.EncodeMono16(pcm, sampleRate);
-        byte[] second = QoaCodec.EncodeMono16(pcm, sampleRate);
-        byte[] fromBytes = QoaCodec.EncodeMono16Pcm(pcmBytes, sampleRate);
+        byte[] first = QoaEncoder.EncodeMono16(pcm, sampleRate);
+        byte[] second = QoaEncoder.EncodeMono16(pcm, sampleRate);
+        byte[] fromBytes = QoaEncoder.EncodeMono16Pcm(pcmBytes, sampleRate);
 
         Assert.Equal(first, second);
         Assert.Equal(first, fromBytes);
     }
 
     [Fact]
+    public void ValidateMonoContainer_rejects_nonzero_padding_in_the_last_slice()
+    {
+        byte[] qoa = QoaEncoder.EncodeMono16(new short[5121], 22050);
+        qoa[^1] |= 1;
+
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(qoa, 22050, 5121));
+    }
+
+    [Fact]
+    public void ValidateMonoContainer_rejects_short_nonfinal_frames_even_when_totals_match()
+    {
+        // 5119 + 2 occupies exactly the same bytes as the canonical 5120 + 1.
+        byte[] first = QoaEncoder.EncodeMono16(new short[5119], 22050);
+        byte[] last = QoaEncoder.EncodeMono16(new short[2], 22050);
+        byte[] split = [.. first, .. last.AsSpan(8)];
+        BinaryPrimitives.WriteUInt32BigEndian(split.AsSpan(4), 5121);
+
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(split, 22050, 5121));
+    }
+
+    [Fact]
     public void ValidateMonoContainer_rejects_malformed_or_mismatched_containers()
     {
         short[] pcm = GenerateSine(22050, 256, 440.0, 10000.0);
-        byte[] valid = QoaCodec.EncodeMono16(pcm, 22050);
+        byte[] valid = QoaEncoder.EncodeMono16(pcm, 22050);
 
-        Assert.Throws<InvalidDataException>(() => QoaCodec.ValidateMonoContainer([], 22050, 256));
-        Assert.Throws<InvalidDataException>(() => QoaCodec.ValidateMonoContainer(valid.AsSpan(0, valid.Length - 1), 22050, 256));
-        Assert.Throws<InvalidDataException>(() => QoaCodec.ValidateMonoContainer(valid, 11025, 256));
-        Assert.Throws<InvalidDataException>(() => QoaCodec.ValidateMonoContainer(valid, 22050, 255));
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer([], 22050, 256));
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(valid.AsSpan(0, valid.Length - 1), 22050, 256));
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(valid, 11025, 256));
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(valid, 22050, 255));
 
         byte[] badMagic = [.. valid];
         badMagic[0] = (byte)'X';
-        Assert.Throws<InvalidDataException>(() => QoaCodec.ValidateMonoContainer(badMagic, 22050, 256));
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(badMagic, 22050, 256));
 
         byte[] stereoFlag = [.. valid];
         stereoFlag[8] = 2; // channels = 2 in first frame header
-        Assert.Throws<InvalidDataException>(() => QoaCodec.ValidateMonoContainer(stereoFlag, 22050, 256));
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(stereoFlag, 22050, 256));
 
         byte[] trailing = [.. valid, 0x00];
-        Assert.Throws<InvalidDataException>(() => QoaCodec.ValidateMonoContainer(trailing, 22050, 256));
+        Assert.Throws<InvalidDataException>(() => QoaContainer.ValidateMonoContainer(trailing, 22050, 256));
     }
 
     private static short[] GenerateSine(int sampleRate, int sampleCount, double freqHz, double amplitude)

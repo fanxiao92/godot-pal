@@ -171,11 +171,10 @@ public sealed class NativeAudioManifest
         Require(!stream.Stereo, $"{record.StreamUri}: AudioStreamWav must be mono");
         Require(stream.MixRate == record.SampleRate, $"{record.StreamUri}: MixRate mismatch ({stream.MixRate} != {record.SampleRate})");
 
-        if (string.Equals(record.Format, "qoa", StringComparison.Ordinal))
+        if (kind == "SFX")
         {
             Require(stream.Format == AudioStreamWav.FormatEnum.Qoa, $"{record.StreamUri}: AudioStreamWav must use QOA format");
-            Require(stream.Data is { Length: > 0 }, $"{record.StreamUri}: QOA payload must be non-empty");
-            QoaCodec.ValidateMonoContainer(stream.Data, record.SampleRate, record.SampleCount);
+            QoaContainer.ValidateMonoContainer(stream.Data, record.SampleRate, record.SampleCount);
         }
         else
         {
@@ -214,6 +213,11 @@ public sealed class NativeAudioManifest
             NativeContentDependencies.ValidateUri(record.StreamUri);
             Require(record.SampleRate > 0, $"{manifestUri}: {kind} track {record.TrackId} SampleRate must be positive");
             Require(record.SampleCount >= 0, $"{manifestUri}: {kind} track {record.TrackId} SampleCount must be non-negative");
+            if (kind == "SFX")
+            {
+                Require(record.Format == "qoa", $"{manifestUri}: SFX track {record.TrackId} must use QOA format");
+                Require(record.SampleCount > 0, $"{manifestUri}: SFX track {record.TrackId} must have samples");
+            }
             Require(record.LoopBeginSample >= 0 && record.LoopEndSample >= record.LoopBeginSample && record.LoopEndSample <= record.SampleCount,
                 $"{manifestUri}: {kind} track {record.TrackId} has invalid loop bounds ({record.LoopBeginSample}..{record.LoopEndSample} / {record.SampleCount})");
             Require(uriMap.TryGetValue(record.TrackId, out string? mappedUri) && string.Equals(mappedUri, record.StreamUri, StringComparison.Ordinal),

@@ -19,6 +19,9 @@
     <ProjectReference Include="../Pal.Core/Pal.Core.csproj" SetConfiguration="Configuration=Debug" Condition="'$(Configuration)' == 'ExportDebug'" />
     <ProjectReference Include="../Pal.Core/Pal.Core.csproj" SetConfiguration="Configuration=Release" Condition="'$(Configuration)' == 'ExportRelease'" />
     <ProjectReference Include="../Pal.Core/Pal.Core.csproj" Condition="'$(Configuration)' != 'ExportDebug' and '$(Configuration)' != 'ExportRelease'" />
+    <!-- Share the standalone encoder only with the offline editor scene, never an exported client. -->
+    <Compile Include="../../tools/Pal.Extract/QoaEncoder.cs" Link="Editor/QoaEncoder.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Remove="Editor/PrepareAudio.cs" Condition="'$(Configuration)' != 'Debug'" />
     <EmbeddedResource Include="Shaders\*.gdshader" />
   </ItemGroup>
 </Project>

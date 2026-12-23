@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using Godot;
 using Pal.Core.Audio;
+using Pal.Extract;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Tests.Synthetic;
@@ -68,7 +69,7 @@ public static class SyntheticAudio
             LoopMode = AudioStreamWav.LoopModeEnum.Disabled,
             LoopBegin = 0,
             LoopEnd = 0,
-            Data = QoaCodec.EncodeMono16(samples, sampleRate),
+            Data = QoaEncoder.EncodeMono16(samples, sampleRate),
         };
     }
 }

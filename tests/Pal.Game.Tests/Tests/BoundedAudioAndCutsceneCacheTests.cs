@@ -11,6 +11,7 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Audio;
 using Pal.Core.Cutscene;
+using Pal.Extract;
 using Pal.Game.Audio;
 using Pal.Game.Cutscene;
 using Pal.Game.Editor;
@@ -87,7 +88,7 @@ public class BoundedAudioAndCutsceneCacheTests
         AssertThat(manifest.BgmEvictionCount).IsEqual(3);
 
         // Load SFX 11..15 -> triggers 2 count-based evictions while keeping CachedSfxCount <= 3
-        long expectedQoaBytesPerSfx = QoaCodec.ComputeMonoEncodedByteLength(1000);
+        long expectedQoaBytesPerSfx = QoaContainer.ComputeMonoEncodedByteLength(1000);
         for (int id = 11; id <= 15; id++)
         {
             AudioStreamWav? sfx = manifest.LoadSfxStream(id);
@@ -341,7 +342,7 @@ public class BoundedAudioAndCutsceneCacheTests
             foreach (var spec in sfxSpecs)
             {
                 (byte[] wav, byte[] pcm) = BuildSyntheticWav(spec.SampleRate, spec.SampleCount, 600.0 + spec.Id * 15.0);
-                ExpectedSfxQoa[spec.Id] = QoaCodec.EncodeMono16Pcm(pcm, spec.SampleRate);
+                ExpectedSfxQoa[spec.Id] = QoaEncoder.EncodeMono16Pcm(pcm, spec.SampleRate);
                 string rel = $"sfx/sfx_{spec.Id:D4}.wav";
                 File.WriteAllBytes(Path.Combine(inputDir, rel), wav);
                 sfxJson.Add(new

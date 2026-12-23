@@ -12,6 +12,7 @@ using Pal.Core.Cutscene;
 using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Extract;
 using Pal.Game.Cutscene;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
@@ -272,7 +273,7 @@ public class SoakLifecycleTests
             manifest.BgmStreamUris[id] = uri;
         }
 
-        byte[] sfxQoa = QoaCodec.EncodeMono16Pcm(pcm, sampleRate);
+        byte[] sfxQoa = QoaEncoder.EncodeMono16Pcm(pcm, sampleRate);
         for (int id = 1; id <= sfxCount; id++)
         {
             string uri = $"{rootUri}/Audio/Sfx/sfx_{id:D4}.res";

@@ -10,6 +10,7 @@ using System.Text.Json;
 using Godot;
 using Microsoft.Extensions.Logging;
 using Pal.Core.Audio;
+using Pal.Extract;
 using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
@@ -150,7 +151,7 @@ public partial class PrepareAudio : Node
                 string diskPath = Path.Combine(sfxDir, fileName);
 
                 Require(entry.SampleCount > 0, $"SFX {entry.Id}: QOA requires at least one sample");
-                byte[] qoaBytes = QoaCodec.EncodeMono16Pcm(entry.PayloadBytes, entry.SampleRate);
+                byte[] qoaBytes = QoaEncoder.EncodeMono16Pcm(entry.PayloadBytes, entry.SampleRate);
                 expectedSfxQoa[entry.Id] = qoaBytes;
 
                 var stream = BuildQoaAudioStreamWav(entry, qoaBytes);
