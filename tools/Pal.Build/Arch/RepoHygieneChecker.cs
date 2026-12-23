@@ -145,6 +145,53 @@ public static class RepoHygieneChecker
         ".cs", ".ps1", ".psm1", ".psd1", ".yaml", ".yml", ".json", ".gd", ".tscn", ".tres", ".cfg", ".csproj", ".md",
     };
 
+    private static async Task VerifyLfsAsync(string root, CancellationToken cancellationToken)
+    {
+        Task<CapturedProcessResult> Git(params string[] args) =>
+            ProcessRunner.RunCaptureAsync("git", args, root, cancellationToken);
+
+        // fsck --pointers reads a commit. When staging changes (including repairs),
+        // check the proposed index instead of rejecting files from the old HEAD.
+        var staged = await Git("diff", "--cached", "--quiet").ConfigureAwait(false);
+        if (staged.ExitCode == 0)
+        {
+            var fsck = await Git("-c", "lfs.fetchexclude=reference/**", "lfs", "fsck", "--pointers", "--dry-run", "HEAD")
+                .ConfigureAwait(false);
+            if (fsck.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"[hygiene:lfs-storage] git lfs fsck failed: {fsck.StdOut}{fsck.StdErr}");
+            }
+        }
+        else if (staged.ExitCode == 1)
+        {
+            var rawFiles = await Git("grep", "--cached", "-L", "-e", @"^version https://git-lfs\.github\.com/spec/v1$", "--",
+                ":(attr:filter=lfs)src", ":(attr:filter=lfs)tests", ":(attr:filter=lfs)tools").ConfigureAwait(false);
+            CheckGrep(rawFiles, "[hygiene:lfs-storage] Expected LFS pointers in the index");
+        }
+        else
+        {
+            throw new InvalidOperationException($"git diff --cached failed with exit {staged.ExitCode}.");
+        }
+
+        // The build needs the actual files, while the index intentionally retains pointers.
+        var unresolved = await Git("grep", "-l", "-e", "^version https://git-lfs", "--", "src", "tests", "tools")
+            .ConfigureAwait(false);
+        CheckGrep(unresolved, "[hygiene:lfs-checkout] Unresolved Git LFS pointers in the working tree");
+
+        static void CheckGrep(CapturedProcessResult result, string message)
+        {
+            if (result.ExitCode == 0)
+            {
+                throw new InvalidOperationException($"{message}: {result.StdOut.Trim()}");
+            }
+
+            if (result.ExitCode != 1)
+            {
+                throw new InvalidOperationException($"git grep failed with exit {result.ExitCode}.");
+            }
+        }
+    }
+
     public static async Task VerifyAsync(
         string repositoryRoot,
         bool allDocs = false,
@@ -709,6 +756,7 @@ public static class RepoHygieneChecker
         var gitMarker = Path.Combine(root, ".git");
         if (Directory.Exists(gitMarker) || File.Exists(gitMarker))
         {
+            await VerifyLfsAsync(root, cancellationToken).ConfigureAwait(false);
             var lsFiles = await ProcessRunner.RunCaptureAsync("git", ["-C", root, "ls-files"], root, cancellationToken).ConfigureAwait(false);
             if (lsFiles.ExitCode == 0)
             {
