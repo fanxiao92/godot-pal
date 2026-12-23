@@ -241,7 +241,7 @@ public sealed class MobileLifecycleTests
                 var exitDialog = host.Main.MobileExitConfirmDialog!;
 
                 // Open Settings Panel first, then trigger Android back -> Exit Confirm stacks on top (ZIndex 250 > 240)
-                TapPoint(host.Main, settingsPanel.GearButtonRect.GetCenter());
+                SceneRunnerInput.TapScreenTouch(host.Main, host.Main.MobileOuterHud!.SettingsGearRect.GetCenter(), index: 0);
                 await host.WaitFor(() => settingsPanel.IsPanelOpen, "settings panel opened");
 
                 host.Main.Notification((int)Node.NotificationWMGoBackRequest);
@@ -505,7 +505,7 @@ public sealed class MobileLifecycleTests
             // 5. Modal preservation across suspend/resume: open Settings Panel + Exit Confirm, suspend & resume
             var settingsPanel = host.Main.MobileSettingsPanel!;
             var exitDialog = host.Main.MobileExitConfirmDialog!;
-            TapPoint(host.Main, settingsPanel.GearButtonRect.GetCenter());
+            SceneRunnerInput.TapScreenTouch(host.Main, host.Main.MobileOuterHud!.SettingsGearRect.GetCenter(), index: 0);
             await host.WaitFor(() => settingsPanel.IsPanelOpen, "settings opened before suspend");
             host.Main.Notification((int)Node.NotificationWMGoBackRequest);
             await host.WaitFor(() => exitDialog.IsOpen, "exit confirm opened before suspend");

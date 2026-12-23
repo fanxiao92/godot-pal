@@ -216,7 +216,7 @@ public partial class Main
         else if (GetWindow() is { } window && GodotObject.IsInstanceValid(window))
         {
             lastObservedMobileWindowSize = window.Size;
-            if (window.Size.X > 0 && window.Size.Y > 0)
+            if (window.Size.X >= PalOffscreenCompositor.LogicalWidth && window.Size.Y >= PalOffscreenCompositor.LogicalHeight)
             {
                 screenW = window.Size.X;
                 screenH = window.Size.Y;
@@ -263,6 +263,15 @@ public partial class Main
             mobileGameDisplayRect.Position = new Vector2(layout.GameRect.X, layout.GameRect.Y);
             mobileGameDisplayRect.Size = new Vector2(layout.GameRect.Width, layout.GameRect.Height);
         }
+
+        if (mobileOuterHud is not null && GodotObject.IsInstanceValid(mobileOuterHud))
+            mobileOuterHud.ApplyLayout(layout);
+
+        if (mobileSettingsPanel is not null && GodotObject.IsInstanceValid(mobileSettingsPanel))
+            mobileSettingsPanel.ApplyViewportLayout(layout);
+
+        if (mobileExitConfirmDialog is not null && GodotObject.IsInstanceValid(mobileExitConfirmDialog))
+            mobileExitConfirmDialog.ApplyViewportLayout(layout);
     }
 
     private void ReleaseMobileViewportLayer()
