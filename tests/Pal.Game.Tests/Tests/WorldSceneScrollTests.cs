@@ -36,30 +36,52 @@ public class WorldSceneScrollTests
         var main = host.Main;
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
-        CheckLayers(main.WorldRenderPlan!);
-        foreach (var (key, targetX, targetY) in new[] { (Key.Right, 16, 8), (Key.Up, 32, 0) })
+        var initial = main.WorldRenderPlan!;
+        var samples = new List<(ulong Time, StaticLeader Leader, bool Stepping, StaticScenePlan Plan)>();
+        void Record() => samples.Add((Time.GetTicksMsec(), world.Leader, main.Dynamic.IsStepping, main.WorldRenderPlan!));
+        int upStart;
+        main.UpdateCompleted += Record;
+        try
         {
-            var samples = new List<(ulong Time, StaticLeader Leader, StaticScenePlan Plan)>();
-            void Record() => samples.Add((Time.GetTicksMsec(), world.Leader, main.WorldRenderPlan!));
-            main.UpdateCompleted += Record;
-            try
-            {
-                host.Tap(key);
-                await host.WaitFor(() => world.Leader.X == 160 + targetX && world.Leader.Y == 112 + targetY,
-                    "turn across the roof");
-            }
-            finally
-            {
-                main.UpdateCompleted -= Record;
-                GD.Print($"Scroll: {key} " + string.Join("; ", samples.Select(s =>
-                    $"{s.Time}:{s.Leader.X},{s.Leader.Y} dir={s.Leader.Direction} camera={s.Plan.CameraX},{s.Plan.CameraY}")));
-            }
-            foreach (var sample in samples) CheckLayers(sample.Plan);
-            AssertThat(samples.Any(s => s.Plan.CameraY is > 0 and < 8 &&
-                s.Plan.CameraX > targetX - 16 && s.Plan.CameraX < targetX)).IsTrue();
-            AssertThat((main.WorldRenderPlan!.CameraX, main.WorldRenderPlan.CameraY)).IsEqual((targetX, targetY));
+            host.Tap(Key.Right);
+            await host.WaitFor(() => world.Leader.X == 176 && world.Leader.Y == 120 && !main.Dynamic.IsStepping,
+                "east tap landed at the roof");
+            upStart = samples.Count;
+            host.Tap(Key.Up);
+            await host.WaitFor(() => world.Leader.X == 192 && world.Leader.Y == 112 && !main.Dynamic.IsStepping,
+                "north tap landed across the roof");
         }
+        finally { main.UpdateCompleted -= Record; }
         host.AssertHealthy();
+
+        // The plans are immutable. Keep layer checks and logging out of both input windows.
+        CheckLayers(initial);
+        CheckStep(Key.Right, 0, upStart, (160, 112), (176, 120), (16, 8));
+        CheckStep(Key.Up, upStart, samples.Count, (176, 120), (192, 112), (32, 0));
+
+        void CheckStep(Key key, int from, int end, (int X, int Y) start, (int X, int Y) target, (int X, int Y) camera)
+        {
+            var step = samples.GetRange(from, end - from);
+            GD.Print($"Scroll: {key} " + string.Join("; ", step.Select(s =>
+                $"{s.Time}:{s.Leader.X},{s.Leader.Y} dir={s.Leader.Direction} camera={s.Plan.CameraX},{s.Plan.CameraY}")));
+            bool landed = false, sawIntermediate = false;
+            foreach (var (_, leader, stepping, plan) in step)
+            {
+                CheckLayers(plan);
+                if (!landed && (leader.X, leader.Y) == start)
+                {
+                    if (stepping && plan.CameraY is > 0 and < 8 && plan.CameraX > camera.X - 16 && plan.CameraX < camera.X)
+                        sawIntermediate = true;
+                    continue;
+                }
+                landed = true;
+                AssertThat(((int)leader.X, (int)leader.Y)).IsEqual(target);
+                AssertThat((plan.CameraX, plan.CameraY)).IsEqual(camera);
+                AssertThat(stepping).IsFalse();
+            }
+            AssertThat(landed).IsTrue();
+            AssertThat(sawIntermediate).IsTrue();
+        }
     }
 
     [TestCase(Timeout = 20000)]

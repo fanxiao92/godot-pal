@@ -20,6 +20,9 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldInputAndDialogueBoundaryTests
 {
+    private readonly record struct TapSample(int Update, ulong TimeMs, int Phase, bool Stepping, int Frame,
+        (int X, int Y) Position, (int X, int Y) Camera, (int Left, int Top) Anchor);
+
     [TestCase(Timeout = 20000)]
     public async Task Smooth_tap_between_updates_starts_on_the_next_frame_and_scrolls_once_under_the_leader()
     {
@@ -31,28 +34,52 @@ public class WorldInputAndDialogueBoundaryTests
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
         var initial = main.WorldRenderPlan!.Commands.First(c => c.Source == SceneDrawSource.Leader);
         uint startFrame = world.FrameNumber;
-        host.Tap(Key.Right);
-        await host.AwaitUpdates(1);
-        AssertThat(main.WorldRenderPlan!.LeaderFrameIndex).IsEqual(10); // East, first walking pose
-        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)160, (short)112));
-        bool sawIntermediateCamera = false;
-        await host.WaitFor(() =>
+        int beforeTap = host.UpdateCount;
+        var samples = new List<TapSample>();
+        void Record()
         {
             var plan = main.WorldRenderPlan!;
             var leader = plan.Commands.First(c => c.Source == SceneDrawSource.Leader);
-            AssertThat((leader.Left, leader.Top)).IsEqual((initial.Left, initial.Top));
-            if (plan.CameraX is > 0 and < 16 && plan.CameraY is > 0 and < 8)
+            samples.Add(new(host.UpdateCount, Time.GetTicksMsec(), world.Leader.StepPhase, main.Dynamic.IsStepping,
+                plan.LeaderFrameIndex, (world.Leader.X, world.Leader.Y), (plan.CameraX, plan.CameraY), (leader.Left, leader.Top)));
+        }
+        main.UpdateCompleted += Record;
+        try
+        {
+            host.Tap(Key.Right);
+            await host.WaitFor(() => world.FrameNumber - startFrame >= 3, "released tap has landed and stopped");
+        }
+        finally { main.UpdateCompleted -= Record; }
+        host.AssertHealthy();
+        GD.Print($"Right tap after update {beforeTap}: " + string.Join("; ", samples.Take(48).Select(s =>
+            $"{s.Update}@{s.TimeMs} phase={s.Phase} frame={s.Frame} pos={s.Position} camera={s.Camera}")));
+        AssertThat(samples.Count).IsGreater(0);
+        AssertThat(samples[0].Update).IsEqual(beforeTap + 1);
+        AssertThat(samples[0].Frame).IsEqual(10); // East, first walking pose
+        AssertThat(samples[0].Position).IsEqual((160, 112));
+        bool sawIntermediateCamera = false;
+        bool landed = false;
+        foreach (var sample in samples)
+        {
+            AssertThat(sample.Anchor).IsEqual((initial.Left, initial.Top));
+            if (sample.Camera.X is > 0 and < 16 && sample.Camera.Y is > 0 and < 8)
             {
                 sawIntermediateCamera = true;
-                AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)160, (short)112));
+                AssertThat(sample.Position).IsEqual((160, 112));
             }
-            return world.FrameNumber - startFrame >= 3;
-        }, "released tap has landed and stopped");
+            if (sample.Stepping)
+            {
+                AssertThat(landed).IsFalse();
+                AssertThat(sample.Position).IsEqual((160, 112));
+                continue;
+            }
+            landed = true;
+            AssertThat(sample.Position).IsEqual((176, 120));
+            AssertThat(sample.Camera).IsEqual((16, 8));
+            AssertThat(sample.Frame).IsEqual(9);
+        }
         AssertThat(sawIntermediateCamera).IsTrue();
-        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
-        AssertThat((main.WorldRenderPlan!.CameraX, main.WorldRenderPlan.CameraY)).IsEqual((16, 8));
-        AssertThat(main.WorldRenderPlan.LeaderFrameIndex).IsEqual(9);
-        host.AssertHealthy();
+        AssertThat(landed).IsTrue();
     }
 
     [TestCase(Timeout = 20000)]
