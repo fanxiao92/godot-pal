@@ -64,6 +64,9 @@ public sealed record SceneSearchMatch(ushort ObjectId, int SampleIndex);
 public sealed record StaticLeader(short X, short Y, int Direction, ushort Layer,
     int StepPhase, ushort WalkFramesWord, SceneSprite Sprite)
 {
+    // A sampled party can cross cover boundaries that neither committed endpoint visits.
+    internal bool IsIntermediateSample { get; init; }
+
     /// <summary>Resolve a sampled or committed pose for the chosen sprite stride, before script overrides.</summary>
     public int GestureFrame(int walkFrames, bool walking)
     {
@@ -98,6 +101,9 @@ internal readonly record struct SceneForegroundInputs(StaticLeader Leader, int F
         Leader == other.Leader && FrameIndex == other.FrameIndex && AnchorX == other.AnchorX && AnchorY == other.AnchorY
         && Party.SequenceEqual(other.Party) && ObjectDrawInputsMatch(other.Objects);
 
+    internal static SceneSprite? DrawableSprite(SceneObject obj) =>
+        obj.State > 0 && obj.VanishTime <= 0 ? obj.Sprite : null;
+
     private bool ObjectDrawInputsMatch(IReadOnlyList<SceneObject> other)
     {
         if (ReferenceEquals(Objects, other)) return true;
@@ -108,9 +114,10 @@ internal readonly record struct SceneForegroundInputs(StaticLeader Leader, int F
         {
             var a = Objects[i];
             var b = other[i];
-            if (a.Id != b.Id || a.X != b.X || a.Y != b.Y || a.Layer != b.Layer
-                || a.State != b.State || a.VanishTime != b.VanishTime
-                || a.SpriteNumber != b.SpriteNumber || !ReferenceEquals(a.Sprite, b.Sprite)
+            var sprite = DrawableSprite(a);
+            if (a.Id != b.Id || !ReferenceEquals(sprite, DrawableSprite(b))) return false;
+            if (sprite is null) continue;
+            if (a.X != b.X || a.Y != b.Y || a.Layer != b.Layer || a.SpriteNumber != b.SpriteNumber
                 || a.SpriteFrames != b.SpriteFrames || a.Direction != b.Direction || a.CurrentFrame != b.CurrentFrame)
                 return false;
         }

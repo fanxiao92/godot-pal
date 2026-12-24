@@ -165,6 +165,58 @@ public class WorldSceneScrollTests
         host.AssertHealthy();
     }
 
+    [TestCase(6, 5, 4, Timeout = 20000)]
+    [TestCase(2, 1, 0, Timeout = 20000)]
+    public async Task Smooth_hidden_countdown_submits_only_when_the_object_reappears(int initial, int before, int after)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
+        var scope = main.ActiveScene!;
+        var screen = main.WorldCompositor!;
+        var active = world.ActiveRules!;
+        var rules = active.WithObjects([active.Objects[0] with { VanishTime = (short)initial }]);
+        // Explicit Core time, real host textures and compositor; no display-clock assumptions.
+        var session = new DynamicEventSession(rules, world.Leader, main.WorldManifest!.Events, new("en", []), 1, 0, 0)
+            { MovementMode = ExplorationMovementMode.Smooth };
+        session.Update(0);
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(50);
+
+        StaticScenePlan Sample(uint now, StaticScenePlan? previous)
+        {
+            session.Update(now);
+            AssertThat(session.IsStepping).IsTrue();
+            var pose = session.SampleLeader(now);
+            AssertThat((pose.X, pose.Y)).IsEqual(((short)168, (short)116));
+            return session.World.ActiveRules!.BuildPlan(pose, pose.GestureFrame(3, walking: true), [], previousPlan: previous);
+        }
+
+        var first = Sample(97, null);
+        AssertThat((session.World.FrameNumber, session.World.Objects[0].VanishTime)).IsEqual((1u, before));
+        screen.SubmitScenePlan(first, scope.IndexedTextureFor);
+        AssertThat(screen.ForegroundCommandCount).IsEqual(1);
+        int submissions = screen.SceneSubmissionCount;
+        var second = Sample(101, first);
+        AssertThat((session.World.FrameNumber, session.World.Objects[0].VanishTime)).IsEqual((2u, after));
+        screen.SubmitScenePlan(second, scope.IndexedTextureFor);
+        if (after == 0)
+        {
+            AssertThat(second.Commands.Single(c => c.ObjectId == 1).FrameIndex).IsEqual(0);
+            AssertThat(screen.ForegroundCommandCount).IsEqual(2);
+            AssertThat(screen.SceneSubmissionCount).IsEqual(submissions + 1);
+        }
+        else
+        {
+            AssertThat(first.Commands.SequenceEqual(second.Commands)).IsTrue();
+            AssertThat(screen.ForegroundCommandCount).IsEqual(1);
+            AssertThat(screen.SceneSubmissionCount).IsEqual(submissions);
+        }
+        host.AssertHealthy();
+    }
+
     [TestCase(Timeout = 20000)]
     public async Task Smooth_scene_keeps_the_current_foreground_but_restores_it_after_battle_clears_it()
     {

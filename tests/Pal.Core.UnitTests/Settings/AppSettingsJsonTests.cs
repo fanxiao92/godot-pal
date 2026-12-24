@@ -52,6 +52,19 @@ public sealed class AppSettingsJsonTests
         if (mode is not null) Assert.Equal(mode, preference.GetString());
     }
 
+    [Theory]
+    [InlineData("""{"pc":{"movementMode":"\uD800"}}""")]
+    [InlineData("""{"pc":{"movementMode":"\uDC00"}}""")]
+    [InlineData("""{"pc":{"movementMode":"unknown"}}""")]
+    [InlineData("""{"pc":{"movementMode":1}}""")]
+    [InlineData("""{"pc":{"movementMode":null}}""")]
+    public void TryDecode_rejects_damaged_movement_preference(string json)
+    {
+        Assert.False(AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(json), out var settings, out var reason));
+        Assert.Equal("invalid-movementMode", reason);
+        Assert.Equal(AppSettings.Default, settings);
+    }
+
     [Fact]
     public void RoundTrip_preserves_custom_common_pc_and_mobile_sections()
     {

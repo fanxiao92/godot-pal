@@ -8,7 +8,9 @@ using Microsoft.Extensions.Logging;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Game.Resources;
+using Pal.Game.Tests.E2E;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
@@ -519,9 +521,164 @@ public class WorldInputAndDialogueBoundaryTests
         host.AssertHealthy();
     }
 
+    [TestCase(false, false, false, Timeout = 20000)]
+    [TestCase(false, true, false, Timeout = 20000)]
+    [TestCase(false, false, true, Timeout = 20000)]
+    [TestCase(true, false, false, Timeout = 20000)]
+    public async Task Walk_to_stops_on_the_requested_tile_before_returning_or_searching(bool classic, bool turn, bool search)
+    {
+        var action = new PlaytestAction
+        {
+            Kind = "walk_to", TargetX = turn || search ? 192 : 176, TargetY = turn || search ? 112 : 120,
+            InteractOnArrival = search, Condition = search ? "party.cash == 1" : turn
+                ? "leader.x == 192 && leader.y == 112" : "leader.x == 176 && leader.y == 120"
+        };
+        await AssertWalkToAsync(classic ? ExplorationMovementMode.Classic : ExplorationMovementMode.Smooth, turn, action,
+            new PalGlobalEventObject { OwnerId = 1, X = 192, Y = 112, State = search ? 2 : 0, TriggerMode = 1, TriggerEntry = 1 });
+    }
+
+    [TestCase(177, 120, false, Timeout = 20000)]
+    [TestCase(192, 113, true, Timeout = 20000)]
+    public async Task Smooth_walk_to_searches_passable_off_grid_object_once_on_its_tile(int x, int y, bool turn)
+    {
+        var action = new PlaytestAction
+        {
+            Kind = "walk_to", TargetX = x, TargetY = y, ObjectId = 1,
+            InteractOnArrival = true, Condition = "party.cash == 1"
+        };
+        await AssertWalkToAsync(ExplorationMovementMode.Smooth, turn, action,
+            new PalGlobalEventObject { OwnerId = 1, X = x, Y = y, State = 1, TriggerMode = 1, TriggerEntry = 1 });
+    }
+
+    private static async Task AssertWalkToAsync(ExplorationMovementMode mode, bool turn, PlaytestAction action, PalGlobalEventObject target)
+    {
+        bool search = action.InteractOnArrival;
+        using var fixture = SyntheticCampaignFixture.Create().WithEventObjects(target,
+            new PalGlobalEventObject { OwnerId = 2, X = 336, Y = 160, State = 1 })
+            .WithCommandsJson("""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"changeCash","amount":1,"to":"L0000","next":"L0002","source":{"index":1,"opcode":30,"operands":[1,0,0]}},
+                  {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """).Build();
+        using var host = new WorldBoundaryHost(fixture, mode);
+        var session = host.Main.Dynamic!;
+        var world = session.World;
+        await host.WaitFor(() => world.FrameNumber > 0 && !host.Main.IsSceneTransitionFadeActive, "free exploration");
+        (int X, int Y)[] expectedRoute = turn ? [(160, 112), (176, 120), (192, 112)] : [(160, 112), (176, 120)];
+        var landing = expectedRoute[^1];
+        if (action.ObjectId is int id)
+        {
+            AssertThat((world.Leader.X, world.Leader.Y, world.Leader.Direction)).IsEqual(((short)160, (short)112, 0));
+            var probe = ProbeSnapshot.Capture(host.Main, host.UpdateCount, 0).WorldObjects![id];
+            AssertThat((probe.X, probe.Y, probe.State)).IsEqual((action.TargetX, action.TargetY, 1));
+            foreach (var point in expectedRoute)
+                AssertThat(world.ActiveRules!.IsBlocked(point.X, point.Y)).IsFalse();
+            AssertThat(host.Main.WorldCash!.Cash).IsEqual(0u);
+        }
+        var route = new List<(int X, int Y)> { (160, 112) };
+        var requests = new HashSet<DynamicEventTriggerRequest>();
+        var searches = new List<(int X, int Y, bool Stepping, SceneSearchMatch? Match)>();
+        bool steppedAfterLanding = false;
+        var samples = new List<string>();
+        bool reportedDeviation = false;
+        var input = host.Main.LogicalInput;
+        char Held(LogicalKey key, char label) => input.IsHeld(LogicalInputSlot.KeyboardPrimary, key) ? label : '-';
+        void Observe(string marker)
+        {
+            if (samples.Count >= 512) return;
+            var leader = world.Leader;
+            samples.Add($"{marker} u{host.UpdateCount}/f{world.FrameNumber} {leader.X},{leader.Y} d{leader.Direction} " +
+                $"step={session.IsStepping} {input.CurrentDirection}:{Held(LogicalKey.Right, 'R')}{Held(LogicalKey.Up, 'U')}" +
+                $"{Held(LogicalKey.Left, 'L')}{Held(LogicalKey.Down, 'D')}{Held(LogicalKey.Confirm, 'E')} " +
+                $"{session.Phase} pending={session.PendingTrigger?.Caller} trigger={session.Trigger is not null} cash={host.Main.WorldCash!.Cash}");
+        }
+        void Record()
+        {
+            var position = (world.Leader.X, world.Leader.Y);
+            if (position != route[^1]) route.Add(position);
+            if (position == landing && session.IsStepping) steppedAfterLanding = true;
+            if (session.PendingTrigger is { } request) requests.Add(request);
+            Observe("update");
+        }
+        void Send(Key key, bool down)
+        {
+            if (down && key == Key.Enter && action.ObjectId.HasValue)
+                searches.Add((world.Leader.X, world.Leader.Y, session.IsStepping, world.ActiveRules!.FindSearchTarget(world.Leader)));
+            if (down) host.Press(key); else host.Release(key);
+            Observe($"{key}{(down ? '+' : '-')}");
+        }
+        var budget = new PlaytestRunBudget(Time.GetTicksMsec(), 15000, 0);
+        void Healthy()
+        {
+            host.AssertHealthy();
+            budget.Check(Time.GetTicksMsec());
+        }
+        async Task NextUpdate()
+        {
+            Healthy();
+            Observe("await");
+            await YamlE2ERunner.AwaitWorldFrameAsync(host.Main, host.Runner.AwaitIdleFrame);
+            Observe("resume");
+            Healthy();
+            // A release in the driver's finally may wait again. Keep the original failure.
+            if (action.ObjectId.HasValue && !reportedDeviation && !route.SequenceEqual(expectedRoute.Take(route.Count)))
+            {
+                reportedDeviation = true;
+                AssertThat(route.ToArray()).IsEqual(expectedRoute);
+            }
+            if ((turn || search) && !reportedDeviation)
+            {
+                reportedDeviation = route.Contains((192, 128));
+                AssertThat(reportedDeviation).IsFalse();
+            }
+        }
+        async Task Tap(Key key)
+        {
+            Send(key, true);
+            try { await NextUpdate(); }
+            finally { Send(key, false); }
+            await NextUpdate();
+        }
+        var driver = new GameplayDriver(host.Main, host.Runner, () => host.UpdateCount, () => 0, host.AssertHealthy,
+            NextUpdate, Tap, Send,
+            fixture.DiskRoot, fixture.DiskRoot, false, "synthetic", budget);
+        var policy = new ReplayTracePolicy(new ReplayTraceDocument { Entries = [new() { Action = action }] });
+        host.Main.UpdateCompleted += Record;
+        try
+        {
+            await driver.RunPolicyAsync(policy, "walk", "synthetic", "land", budget.WallclockDeadline, maxSteps: 2);
+            Observe("return");
+            bool inFlight = session.IsStepping;
+            uint frame = world.FrameNumber;
+            await host.WaitFor(() => world.FrameNumber >= frame + 2, "two further world updates after walk_to");
+            AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(turn ? ((short)192, (short)112) : ((short)176, (short)120));
+            AssertThat(inFlight || session.IsStepping).IsFalse();
+            AssertThat(route.ToArray()).IsEqual(expectedRoute);
+            AssertThat(host.Main.WorldCash!.Cash).IsEqual(search ? 1u : 0u);
+            if (action.ObjectId.HasValue)
+            {
+                AssertThat(steppedAfterLanding).IsFalse();
+                AssertThat(searches.Count).IsEqual(1);
+                AssertThat(searches[0]).IsEqual((landing.X, landing.Y, false, new SceneSearchMatch(1, 0)));
+                AssertThat(requests.Count).IsEqual(1);
+                AssertThat(requests.Single().Caller).IsEqual(1);
+            }
+            host.AssertHealthy();
+        }
+        finally
+        {
+            host.Main.UpdateCompleted -= Record;
+            foreach (var batch in samples.Chunk(8))
+                GD.Print($"WalkTo {session.MovementMode} turn={turn} search={search}: " + string.Join("; ", batch));
+        }
+    }
+
     internal sealed class WorldBoundaryHost : IDisposable
     {
         private readonly ISceneRunner runner;
+        internal ISceneRunner Runner => runner;
         private readonly HashSet<Key> held = [];
         public Main Main { get; }
         public int UpdateCount { get; private set; }

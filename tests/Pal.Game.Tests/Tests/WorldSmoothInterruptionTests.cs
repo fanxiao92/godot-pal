@@ -17,12 +17,16 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldSmoothInterruptionTests
 {
+    private static SyntheticCampaignBuilder WalkingPartyAfterWait(string fromEntry6) => WalkingParty($$$"""
+        {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+        {"label":"L0005","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0006","source":{"index":5,"opcode":9,"operands":[3,0,0]}},
+        {{{fromEntry6}}}
+        """);
+
     [TestCase(Timeout = 20000)]
     public async Task Smooth_party_and_camera_return_together_then_a_fresh_tap_can_reach_the_touch_event()
     {
-        using var fixture = WalkingParty("""
-                  {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
-                  {"label":"L0005","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0006","source":{"index":5,"opcode":9,"operands":[3,0,0]}},
+        using var fixture = WalkingPartyAfterWait("""
                   {"label":"L0006","op":"setState","eventObjectId":1,"state":2,"next":"L0007","source":{"index":6,"opcode":73,"operands":[1,2,0]}},
                   {"label":"L0007","op":"setState","eventObjectId":1,"state":1,"next":"L0008","source":{"index":7,"opcode":73,"operands":[1,1,0]}},
                   {"label":"L0008","op":"end","mode":"keep","next":"L0009","source":{"index":8,"opcode":0,"operands":[0,0,0]}},
@@ -88,9 +92,7 @@ public class WorldSmoothInterruptionTests
     [TestCase(Timeout = 20000)]
     public async Task Auto_gather_party_replaces_the_walking_party_and_camera_on_the_first_script_update()
     {
-        using var fixture = WalkingParty("""
-            {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
-            {"label":"L0005","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0006","source":{"index":5,"opcode":9,"operands":[3,0,0]}},
+        using var fixture = WalkingPartyAfterWait("""
             {"label":"L0006","op":"gatherParty","next":"L0007","source":{"index":6,"opcode":161,"operands":[0,0,0]}},
             {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
             """).WithEventObjects(
@@ -141,9 +143,7 @@ public class WorldSmoothInterruptionTests
 
     private static async Task<List<PartyUpdate>> ObserveAutoPartyEdit(string command, bool queueTurn)
     {
-        using var fixture = WalkingParty($$$"""
-            {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
-            {"label":"L0005","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0006","source":{"index":5,"opcode":9,"operands":[3,0,0]}},
+        using var fixture = WalkingPartyAfterWait($$$"""
             {"label":"L0006",{{{command}}}},
             {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
             """).WithFollowerSprites(20, 21).WithEventObjects(
@@ -264,6 +264,37 @@ public class WorldSmoothInterruptionTests
         AssertThat(landed.Leader is { X: 368, Y: 248, StepPhase: 1 }).IsTrue();
         AssertThat(landed.Trail[0]).IsEqual(new PartyTrailSlot(384, 256, 1));
         AssertThat((landed.Plan.CameraX, landed.Plan.CameraY)).IsEqual((208, 136));
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Auto_walk_after_wait_blocks_a_tap_but_releases_control_on_the_next_world_tick()
+    {
+        using var fixture = WalkingPartyAfterWait("""
+            {"label":"L0006","op":"partyWalkTo","x":12,"y":16,"h":1,"next":"L0007","source":{"index":6,"opcode":122,"operands":[12,16,1]}},
+            {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
+            """).WithEventObjects(
+                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, AutoEntry = 5 },
+                new PalGlobalEventObject { OwnerId = 2, X = 224, Y = 160, State = 1 }).Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var session = host.Main.Dynamic!;
+        var world = session.World;
+        var ticks = new List<(int X, int Y, int Entry, int Chase, bool Blocked)>();
+        bool stepped = false;
+        void Capture()
+        {
+            stepped |= session.IsStepping;
+            if (world.FrameNumber != 4 + ticks.Count) return;
+            ticks.Add((world.Leader.X, world.Leader.Y, world.Objects[0].AutoEntry, world.ChaseSpeedChangeCycles, session.BlocksSceneUpdates));
+            if (world.FrameNumber == 4) host.Tap(Key.Left);
+        }
+        host.Main.UpdateCompleted += Capture;
+        try { await host.WaitFor(() => world.FrameNumber >= 6, "script arrival and one free tick"); }
+        finally { host.Main.UpdateCompleted -= Capture; }
+        host.AssertHealthy();
+        AssertThat(ticks[0]).IsEqual((392, 260, 6, 65532, true));
+        AssertThat(ticks[1]).IsEqual((400, 264, 7, 65531, false));
+        AssertThat(ticks[2]).IsEqual((400, 264, 7, 65530, false));
+        AssertThat(stepped).IsFalse();
     }
 
     [TestCase("partyWalkTo", 122, 144, Timeout = 20000)]

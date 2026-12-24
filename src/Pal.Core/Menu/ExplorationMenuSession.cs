@@ -13,7 +13,7 @@ public enum ExplorationMenuMode { Closed, MainMenu, Status, EquipItems, EquipRol
 public enum ExplorationSystemIntent { Save, Load }
 
 /// <summary>Distinguishes authentic PAL95 WORD-table system menu items (WORD 11..15)
-/// from desktop extension rows (audio sliders, return-to-title) (#418 / M14-7).</summary>
+/// from desktop extension rows (audio sliders, return-to-title and movement mode).</summary>
 public enum ExplorationSystemItemOrigin
 {
     AuthenticWordTable,
@@ -519,7 +519,7 @@ public sealed class ExplorationMenuSession
 
     /// <summary>Explicitly classifies each system-menu row as either an authentic PAL95 WORD 11..15 entry
     /// (Save / Load / Music / Sound / Quit) or a desktop-only extension (Master/BGM/SFX volume sliders,
-    /// Return to Title) (#418 / M14-7).</summary>
+    /// Return to Title, Movement Mode).</summary>
     public ExplorationSystemItemOrigin SystemItemOrigin(int index) =>
         SystemItemKind(index) switch
         {
@@ -544,7 +544,8 @@ public sealed class ExplorationMenuSession
             _ => null,
         };
 
-    /// <summary>One system-item row's label text: index 0 is SAVE, 1 is LOAD, 2..8 are desktop controls when enabled.</summary>
+    /// <summary>Returns a label for an index below <see cref="SystemItemCount"/>: SAVE (0), LOAD (1),
+    /// and rows 2..9 when enabled. Movement Mode (9) is a project extension, not a PAL95 WORD.</summary>
     public string SystemItemLabel(int index)
     {
         if (index < 0 || index >= SystemItemCount) throw new ArgumentOutOfRangeException(nameof(index));

@@ -372,6 +372,186 @@ public class StaticSceneRulesTests
         Assert.True(scene.IsBlocked(16, 0, checkRange: false));
     }
 
+    [Theory]
+    [InlineData(58, 169, 117, 135, 115)]
+    [InlineData(67, 171, 117, 133, 115)]
+    [InlineData(75, 172, 118, 132, 114)]
+    public void Smooth_roof_covers_the_visible_overlap_through_the_column_boundary(int ms, int x, int y, int left, int top)
+    {
+        var cells = new uint[16384];
+        cells[(8 * 64 + 5) * 2] = 0x01020000;
+        var rules = new StaticSceneRules(new SceneMap(12, cells, [new(0, 32, 15), new(1, 32, 15)]));
+        var sprite = new SceneSprite(2, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 16, 24)));
+        var leader = Leader() with { Sprite = sprite };
+        var session = new DynamicEventSession(rules, leader, new DynamicEventSessionTests.DynamicFixture().Load(),
+            new("en", []), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Update((uint)ms);
+        var pose = session.SampleLeader((uint)ms);
+        Assert.Equal((x, y), (pose.X, pose.Y));
+        Assert.Equal((160, 112), (session.World.Leader.X, session.World.Leader.Y));
+        int frame = pose.GestureFrame(3, walking: true);
+        var plan = session.World.ActiveRules!.BuildPlan(pose, frame);
+        Assert.Equal((x - 160, y - 112), (plan.CameraX, plan.CameraY));
+        var roof = Assert.Single(plan.Commands, c => c.Source == SceneDrawSource.Background && c.Layer == 1);
+        Assert.Equal((left, top), (roof.Left, roof.Top));
+        var actor = Assert.Single(plan.Commands, c => c.Source == SceneDrawSource.Leader);
+        Assert.Equal((152, 92, 122), (actor.Left, actor.Top, actor.SortY));
+        // Screen pixel (152,115) is inside both opaque frames at all three samples.
+        Assert.InRange(152 - roof.Left, 0, 31);
+        Assert.InRange(115 - roof.Top, 0, 14);
+        var cover = Assert.Single(plan.Commands, c => c.Source == SceneDrawSource.Cover);
+        Assert.Equal((left, top, 1), (cover.Left, cover.Top, cover.FrameIndex));
+        Assert.True(cover.SortY > actor.SortY);
+        Assert.Equal(cover, plan.Commands[^1]);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(100);
+        Assert.Equal((176, 120), (session.World.Leader.X, session.World.Leader.Y));
+    }
+
+    [Theory]
+    [InlineData(ExplorationKey.NorthPrimary, 176, 120, 119, 118, 118)]
+    [InlineData(ExplorationKey.EastPrimary, 176, 120, 121, 122, 122)]
+    [InlineData(ExplorationKey.SouthPrimary, 192, 112, 119, 118, 118)]
+    [InlineData(ExplorationKey.WestPrimary, 192, 128, 121, 122, 122)]
+    public void Smooth_right_half_roof_stays_in_front_across_the_column_boundary(
+        ExplorationKey direction, int startX, int startY, int firstY, int middleY, int lastY)
+    {
+        var session = StartRightHalfRoofStep(direction, startX, startY, 32, 0, 0x01020000);
+        var rules = session.World.ActiveRules!;
+        var leader = session.World.Leader;
+
+        int CoverCount(uint ms, int x, int y, int classicCount)
+        {
+            var pose = session.SampleLeader(startX == 176 ? ms : 100 - ms);
+            Assert.Equal((x, y), (pose.X, pose.Y));
+            int frame = pose.GestureFrame(3, walking: true);
+            var classic = leader with { X = pose.X, Y = pose.Y, Direction = pose.Direction, StepPhase = pose.StepPhase };
+            var original = rules.BuildPlan(classic, frame);
+            Assert.Equal(classicCount, original.Commands.Count(c => c.Source == SceneDrawSource.Cover));
+            var plan = rules.BuildPlan(pose, frame, [], previousPlan: original);
+            var actor = Assert.Single(plan.Commands, c => c.Source == SceneDrawSource.Leader);
+            var roof = Assert.Single(plan.Commands, c => c.Source == SceneDrawSource.Background && c.Layer == 1);
+            Assert.Equal((144, 92, 122), (actor.Left, actor.Top, actor.SortY));
+            // The roof starts at (192,112) in world space. Pixel (174,114) is inside both frames.
+            Assert.Equal((352 - x, 224 - y), (roof.Left, roof.Top));
+            Assert.InRange(174 - roof.Left, 0, 31);
+            Assert.InRange(114 - roof.Top, 0, 14);
+            var covers = plan.Commands.Where(c => c.Source == SceneDrawSource.Cover).ToArray();
+            foreach (var cover in covers)
+            {
+                Assert.Equal((roof.Left, roof.Top, 1, roof.Top + 24), (cover.Left, cover.Top, cover.FrameIndex, cover.SortY));
+                Assert.True(cover.SortY > actor.SortY);
+                Assert.Equal(cover, plan.Commands[^1]);
+            }
+            return covers.Length;
+        }
+
+        Assert.Equal(new[] { 1, 1, 1 }, new[]
+        {
+            CoverCount(12, 178, firstY, 1), CoverCount(19, 179, middleY, 0), CoverCount(25, 180, lastY, 1)
+        });
+    }
+
+    [Theory]
+    [InlineData(29, 0, 6, 0x01020000, false)] // Right edge at 192: touching only.
+    [InlineData(30, 0, 12, 0x01020000, true)] // One pixel of overlap.
+    [InlineData(32, 8, 44, 0x01020000, false)] // Previous row, roof sorts behind the raised actor.
+    [InlineData(32, 8, 44, 0x02020000, true)] // Same intersection, taller roof sorts in front.
+    public void Smooth_right_half_roof_requires_visible_overlap_and_depth(int width, int layer, int ms, int cell, bool covered)
+    {
+        var session = StartRightHalfRoofStep(ExplorationKey.EastPrimary, 176, 120, width, layer, (uint)cell);
+        var pose = session.SampleLeader((uint)ms);
+        var plan = session.World.ActiveRules!.BuildPlan(pose, pose.GestureFrame(3, walking: true));
+        Assert.Equal(covered ? 1 : 0, plan.Commands.Count(c => c.Source == SceneDrawSource.Cover));
+    }
+
+    [Theory]
+    [InlineData(ExplorationKey.EastPrimary, 0x02020000, 144, 1, 0)]
+    [InlineData(ExplorationKey.WestPrimary, 0x02020000, 144, 1, 0)]
+    [InlineData(ExplorationKey.EastPrimary, 0x03020000, 152, 0, 1)] // Greater depth wins over row order.
+    public void Smooth_right_half_roof_preserves_painter_order_across_the_column_boundary(
+        ExplorationKey direction, int halfCell, int halfDepth, int firstFrame, int topFrame)
+    {
+        bool east = direction == ExplorationKey.EastPrimary;
+        var session = StartRightHalfRoofStep(direction, east ? 176 : 192, east ? 120 : 128,
+            32, 8, (uint)halfCell, nextRowCell: 0x01010000);
+        StaticScenePlan? previous = null;
+
+        (int First, int Top) Draw(uint ms, int x, int y)
+        {
+            var pose = session.SampleLeader(ms);
+            Assert.Equal((x, y), (pose.X, pose.Y));
+            var plan = session.World.ActiveRules!.BuildPlan(pose, pose.GestureFrame(3, walking: true), [], previousPlan: previous);
+            previous = plan;
+            Assert.Equal((x - 160, y - 112), (plan.CameraX, plan.CameraY));
+            var foreground = plan.Commands.Where(c => c.Source != SceneDrawSource.Background).ToArray();
+            Assert.Equal(3, foreground.Length);
+            Assert.Equal(SceneDrawSource.Leader, foreground[0].Source);
+            var half = Assert.Single(foreground, c => c.Source == SceneDrawSource.Cover && c.FrameIndex == 1);
+            var whole = Assert.Single(foreground, c => c.Source == SceneDrawSource.Cover && c.FrameIndex == 0);
+            Assert.Equal((192, 112, halfDepth), (half.Left + plan.CameraX, half.Top + plan.CameraY, half.SortY + plan.CameraY));
+            Assert.Equal((176, 120, 144), (whole.Left + plan.CameraX, whole.Top + plan.CameraY, whole.SortY + plan.CameraY));
+
+            // Both opaque roofs and the actor cover world pixel (194,122), so the last draw wins there.
+            foreach (var command in foreground)
+            {
+                Assert.InRange(194 - plan.CameraX - command.Left, 0, 31);
+                Assert.InRange(122 - plan.CameraY - command.Top, 0, command.Source == SceneDrawSource.Leader ? 23 : 14);
+            }
+            return (foreground[1].FrameIndex, foreground[2].FrameIndex);
+        }
+
+        var actual = east
+            ? new[] { Draw(38, 182, 123), Draw(44, 183, 124), Draw(50, 184, 124) }
+            : new[] { Draw(50, 184, 124), Draw(56, 183, 124), Draw(62, 182, 123) };
+        var expected = (firstFrame, topFrame);
+        Assert.Equal(new[] { expected, expected, expected }, actual);
+    }
+
+    private static DynamicEventSession StartRightHalfRoofStep(ExplorationKey direction, int startX, int startY,
+        int width, int layer, uint cell, uint nextRowCell = 0)
+    {
+        var cells = new uint[16384];
+        cells[(7 * 64 + 6) * 2 + 1] = cell;
+        cells[(8 * 64 + 6) * 2] = nextRowCell;
+        var rules = new StaticSceneRules(new SceneMap(12, cells, [new(0, 32, 15), new(1, 32, 15)]));
+        var leader = Leader() with { X = (short)startX, Y = (short)startY, Layer = (ushort)layer,
+            Sprite = new SceneSprite(2, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, width, 24))) };
+        var session = new DynamicEventSession(rules, leader, new DynamicEventSessionTests.DynamicFixture().Load(),
+            new("en", []), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Press(direction);
+        session.Update(0);
+        return session;
+    }
+
+    [Theory]
+    [InlineData(112, 0, true)]
+    [InlineData(111, 0, false)] // Actor bottom abuts the tile without overlapping.
+    [InlineData(112, 64, false)] // Raised actor sorts in front.
+    public void Smooth_roof_supplement_requires_overlap_depth_and_an_intermediate_pose(int startY, int layer, bool covered)
+    {
+        var cells = new uint[16384];
+        cells[(8 * 64 + 6) * 2] = 0x01020000;
+        var rules = new StaticSceneRules(new SceneMap(12, cells, [new(0, 32, 15), new(1, 32, 15)]));
+        var leader = Leader() with { X = 192, Y = (short)startY, Layer = (ushort)layer,
+            Sprite = new SceneSprite(2, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 16, 24))) };
+        var session = new DynamicEventSession(rules, leader, new DynamicEventSessionTests.DynamicFixture().Load(),
+            new("en", []), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+        var pose = session.SampleLeader(67);
+        Assert.Equal(203, pose.X);
+        var classic = leader with { X = pose.X, Y = pose.Y, Direction = pose.Direction, StepPhase = pose.StepPhase };
+        var original = rules.BuildPlan(classic, 0);
+        Assert.DoesNotContain(original.Commands, c => c.Source == SceneDrawSource.Cover);
+        var sampled = rules.BuildPlan(pose, 0, [], previousPlan: original);
+        Assert.Equal(covered, sampled.Commands.Any(c => c.Source == SceneDrawSource.Cover));
+        Assert.Same(sampled.Commands, rules.BuildPlan(session.SampleLeader(68), 0, [], previousPlan: sampled).Commands);
+        Assert.Equal(original.Commands.ToArray(), rules.BuildPlan(classic, 0, [], previousPlan: sampled).Commands.ToArray());
+    }
+
     [Fact]
     public void BuildPlan_reuses_the_complete_batch_for_equal_integer_samples_of_a_smooth_step()
     {
@@ -462,6 +642,29 @@ public class StaticSceneRulesTests
         party[0] = party[0] with { Sprite = new SceneSprite(20, [new SceneFrame(1, 20, 30)]) };
         var replaced = rules.BuildPlan(leader, 0, party, previousPlan: animated);
         Assert.Equal(new SceneDrawCommand(SceneDrawSource.Leader, 20, 1, 166, 78, 114, 6), replaced.Commands[^2]);
+    }
+
+    [Fact]
+    public void BuildPlan_reuses_hidden_countdown_but_restores_the_object_and_its_cover_in_order()
+    {
+        var scene = SceneWithObjectAndCoverAtEqualDepth();
+        var leader = Leader();
+        StaticScenePlan Draw(short vanish, StaticScenePlan? previous) =>
+            scene.WithObjects([scene.Objects[0] with { VanishTime = vanish }])
+                .BuildPlan(leader, 0, [], previousPlan: previous);
+
+        var hidden = Draw(5, null);
+        var ticking = Draw(4, hidden);
+        Assert.DoesNotContain(ticking.Commands, c => c.Source == SceneDrawSource.Object);
+        Assert.Single(ticking.Commands, c => c.Source == SceneDrawSource.Cover);
+        Assert.Same(hidden.Commands, ticking.Commands);
+
+        var visible = Draw(0, ticking);
+        Assert.Equal(new[] { SceneDrawSource.Cover, SceneDrawSource.Object, SceneDrawSource.Cover, SceneDrawSource.Leader },
+            visible.Commands.Where(c => c.Source != SceneDrawSource.Background).Select(c => c.Source));
+        Assert.Equal(93, Assert.Single(visible.Commands, c => c.Source == SceneDrawSource.Object).ObjectId);
+        Assert.Equal(visible.Commands.ToArray(), Draw(-1, hidden).Commands.ToArray());
+        Assert.Equal(hidden.Commands.ToArray(), Draw(1, visible).Commands.ToArray());
     }
 
     [Fact]

@@ -64,6 +64,8 @@ public class PartyTrailPushAndSetPartyTests
         return CreateSmoothPartyWithAuto([gate]);
     }
 
+    private static SceneObject PartyEditScript() => new(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+
     private static DynamicEventSession CreateSmoothPartyWithAuto(SceneObject[] objects, JsonObject? secondCommand = null)
     {
         var (session, _) = CreateSession(
@@ -81,8 +83,7 @@ public class PartyTrailPushAndSetPartyTests
     [InlineData(50u, true)]
     public void Auto_gather_party_cancels_the_smooth_step_and_buffer_but_not_a_held_key(uint start, bool held)
     {
-        var obj = new SceneObject(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
-        var session = CreateSmoothPartyWithAuto([obj], new JsonObject
+        var session = CreateSmoothPartyWithAuto([PartyEditScript()], new JsonObject
         {
             ["label"] = "L0006", ["op"] = "gatherParty", ["next"] = "L0007", ["source"] = RawSource(6, 0xA1, 0, 0, 0)
         });
@@ -122,7 +123,7 @@ public class PartyTrailPushAndSetPartyTests
     [InlineData(0u, "search")]
     public void Auto_set_party_pos_at_the_same_tile_replaces_the_entire_step(uint start, string input)
     {
-        var script = new SceneObject(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+        var script = PartyEditScript();
         var chest = new SceneObject(2, 352, 240, 1, 0, 0, 0, 0, 0, 0) { TriggerMode = 1, TriggerEntry = 4 };
         var session = CreateSmoothPartyWithAuto([script, chest], SetPartyPosCmd(6, 12, 16, 0));
         var world = session.World;
@@ -167,8 +168,7 @@ public class PartyTrailPushAndSetPartyTests
     [InlineData(20, 21)]
     public void Auto_set_follower_updates_only_changed_slots_and_keeps_the_landing_menu(int first, int second)
     {
-        var script = new SceneObject(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
-        var session = CreateSmoothPartyWithAuto([script], SetFollowersCmd(6, first, second));
+        var session = CreateSmoothPartyWithAuto([PartyEditScript()], SetFollowersCmd(6, first, second));
         var world = session.World;
         var trail = world.PartyTrail.ToArray();
         session.SetDirection(null, pressed: 1);
@@ -221,8 +221,7 @@ public class PartyTrailPushAndSetPartyTests
     [InlineData(0)]
     public void Auto_roster_role_replacement_or_removal_keeps_the_followers_and_buffered_turn(int thirdRole)
     {
-        var script = new SceneObject(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
-        var session = CreateSmoothPartyWithAuto([script], SetPartyCmd(6, 1, 2, thirdRole));
+        var session = CreateSmoothPartyWithAuto([PartyEditScript()], SetPartyCmd(6, 1, 2, thirdRole));
         var world = session.World;
         session.SetDirection(null, pressed: 1);
         session.Update(50);
@@ -288,7 +287,7 @@ public class PartyTrailPushAndSetPartyTests
     [Fact]
     public void Auto_roster_same_tick_landing_commits_the_new_roles_and_followers_once()
     {
-        var roles = new SceneObject(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+        var roles = PartyEditScript();
         var followers = new SceneObject(2, 480, 240, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 8 };
         var (session, _) = CreateSession(
             [EndKeep(0), SetPartyCmd(1, 1, 2, 3), SetFollowersCmd(2, 20, 0), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4),
@@ -367,6 +366,28 @@ public class PartyTrailPushAndSetPartyTests
         session.Update(250);
         Assert.False(session.IsStepping);
         Assert.Equal([(1, false, newRole, 400, 248), (2, true, 20, 432, 232)], Actors(session.SamplePartyMembers(250)));
+    }
+
+    [Fact]
+    public void Return_keeps_both_followers_continuous_when_a_role_takes_the_first_follower_slot()
+    {
+        var session = CreateBlockedStepWithPartyEdit(SetPartyCmd(1, 1, 0, 0),
+            SetFollowersCmd(2, 20, 21), SetPartyCmd(10, 1, 2, 0));
+        session.SetDirection(null, pressed: 1);
+        session.Update(75);
+        session.Update(100);
+        session.Update(175);
+        var before = Positions(session, 200);
+        Assert.Equal(2, before.Length);
+        session.Update(200);
+        Assert.Equal(before, Positions(session, 200)[1..]);
+        Assert.Equal(new[] { 20, 21 }, session.SamplePartyMembers(200).Where(p => p.IsFollower).Select(p => p.RoleOrSpriteId));
+        session.Update(224);
+        Assert.True(session.IsStepping);
+        session.Update(225);
+        Assert.False(session.IsStepping);
+        Assert.Equal([(2, true, 20, 432, 232), (3, true, 21, 448, 224)], Actors(session.SamplePartyMembers(225))[1..]);
+        Assert.Equal(3u, session.World.FrameNumber);
     }
 
     [Fact]

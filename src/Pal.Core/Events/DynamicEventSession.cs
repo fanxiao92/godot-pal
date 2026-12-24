@@ -1628,10 +1628,10 @@ public sealed class DynamicEventSession
     public ExplorationState Current => exploration.Current;
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
-    public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring
-        || (MovementMode == ExplorationMovementMode.Smooth && autoPartyMovementPending)
-        || PendingAutoTransition is not null || PendingAutoLostReload is not null
+    private bool HasPendingAutoRequest => PendingAutoTransition is not null || PendingAutoLostReload is not null
         || PendingAutoEnding is not null || PendingAutoShopRequest is not null;
+    public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring || HasPendingAutoRequest
+        || (MovementMode == ExplorationMovementMode.Smooth && autoPartyMovementPending);
 
     /// <summary>Side-effect-free query returning the currently searchable <c>TriggerMode</c> 1..3
     /// event object in front of the leader (with a non-zero <c>TriggerEntry</c>), or <see langword="null"/>
@@ -2015,6 +2015,29 @@ public sealed class DynamicEventSession
             return this with { Members = paths };
         }
 
+        public void RedirectReturningMembers(int elapsed)
+        {
+            for (int i = 0; i < Members.Length; i++)
+            {
+                var path = Members[i];
+                if (path.Start.X == path.From.X && path.Start.Y == path.From.Y) continue;
+                // Reverse sampling runs from Target back to From over the remaining time.
+                Members[i] = new(path.Start, SampleMember(path, elapsed)) { FromMs = elapsed };
+            }
+        }
+
+        public void RedirectAdvancingMembers(int elapsed, IReadOnlyList<PartyMemberPose> targets)
+        {
+            for (int i = 0; i < targets.Count; i++)
+            {
+                var path = Members[i];
+                var target = targets[i];
+                if (target == path.Target) continue;
+                // Keep the original start for a possible full-party return.
+                Members[i] = path with { From = SampleMember(path, elapsed), FromMs = elapsed, Target = target };
+            }
+        }
+
         public PartyMemberPose SampleMember(MemberPath path, int elapsed) => path.Target with
         {
             X = Sample(path.From.X, path.Target.X, elapsed, path.FromMs),
@@ -2029,10 +2052,12 @@ public sealed class DynamicEventSession
     {
         if (smoothStep is not { } step) return Current.Leader;
         int elapsed = step.Elapsed(ticksMilliseconds);
+        short x = (short)step.Sample(step.Start.X, step.Target.X, elapsed);
+        short y = (short)step.Sample(step.Start.Y, step.Target.Y, elapsed);
         return step.Target with
         {
-            X = (short)step.Sample(step.Start.X, step.Target.X, elapsed),
-            Y = (short)step.Sample(step.Start.Y, step.Target.Y, elapsed)
+            X = x, Y = y,
+            IsIntermediateSample = (x, y) != (step.Start.X, step.Start.Y) && (x, y) != (step.Target.X, step.Target.Y)
         };
     }
 
@@ -2088,38 +2113,17 @@ public sealed class DynamicEventSession
         input.TakeSmoothDirection(); // Discard the transient press, not a physically held direction.
     }
 
-    // Only a changed slot takes a new route. Keep the original start for a possible full-party return.
-    private void RefreshMemberPaths(SmoothStep step, int elapsed)
-    {
-        step.FormationNeedsReview = false;
-        if (step.Returning)
-        {
-            for (int i = 0; i < step.Members.Length; i++)
-            {
-                var path = step.Members[i];
-                if (path.Start.X == path.From.X && path.Start.Y == path.From.Y) continue;
-                // Reverse sampling runs from Target back to From over the remaining time.
-                step.Members[i] = new(path.Start, step.SampleMember(path, elapsed)) { FromMs = elapsed };
-            }
-            return;
-        }
-        var targets = world.PreviewPartyStep(step.Target, exploration.Rules);
-        for (int i = 0; i < targets.Count; i++)
-        {
-            var path = step.Members[i];
-            var target = targets[i];
-            if (target == path.Target) continue;
-            step.Members[i] = path with { From = step.SampleMember(path, elapsed), FromMs = elapsed, Target = target };
-        }
-    }
-
     private bool UpdateSmoothStep(uint now, ref bool openMenu)
     {
         uint elapsed = smoothStep is null ? 0 : unchecked(now - smoothStep.StartedAt);
         if (smoothStep is not null && elapsed < smoothStep.Duration)
         {
             if (smoothStep.FormationNeedsReview)
-                RefreshMemberPaths(smoothStep, (int)elapsed);
+            {
+                smoothStep.FormationNeedsReview = false;
+                if (smoothStep.Returning) smoothStep.RedirectReturningMembers((int)elapsed);
+                else smoothStep.RedirectAdvancingMembers((int)elapsed, world.PreviewPartyStep(smoothStep.Target, exploration.Rules));
+            }
             return false;
         }
         if (smoothStep is { Returning: true })
@@ -2166,8 +2170,9 @@ public sealed class DynamicEventSession
 
     private void StandWithoutAdvancingPhase()
     {
-        world.UpdatePartyGestures(false, exploration.Rules);
-        exploration.ReplaceRules(exploration.Rules, world.Leader);
+        var rules = world.ActiveRules ?? exploration.Rules;
+        world.UpdatePartyGestures(false, rules);
+        exploration.ReplaceRules(rules, world.Leader);
     }
 
     private bool UpdateWorld(uint ticksMilliseconds)
@@ -2296,13 +2301,20 @@ public sealed class DynamicEventSession
     private bool TryLandingTouch()
     {
         RearmEndedContacts();
+        bool poseChanged = false;
         foreach (var obj in world.Objects)
         {
-            if (!TryPrepareTouch(obj, landing: true)) continue;
-            PendingTrigger = CreateTriggerRequest(obj);
-            Phase = DynamicEventPhase.Trigger;
-            return true;
+            var pose = (obj.Direction, obj.CurrentFrame);
+            if (TryPrepareTouch(obj, landing: true))
+            {
+                PendingTrigger = CreateTriggerRequest(obj);
+                Phase = DynamicEventPhase.Trigger;
+                return true;
+            }
+            poseChanged |= pose != (obj.Direction, obj.CurrentFrame);
         }
+        // Empty entries can turn several objects without starting a trigger or another world tick.
+        if (poseChanged) world.ActiveRules = BuildRules();
         return false;
     }
 
@@ -2414,9 +2426,7 @@ public sealed class DynamicEventSession
         RunAutoScripts(runTriggers: true);
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
-            || Phase == DynamicEventPhase.Trigger
-            || PendingAutoTransition is not null || PendingAutoLostReload is not null
-            || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
+            || Phase == DynamicEventPhase.Trigger || HasPendingAutoRequest)
             return false;
 
         world.TickChaseSpeedCycles();
@@ -2585,9 +2595,7 @@ public sealed class DynamicEventSession
                     return false;
                 if (world.EnteringScene) break;
             }
-            if (runTriggers && !world.EnteringScene
-                && PendingAutoTransition is null && PendingAutoLostReload is null
-                && PendingAutoEnding is null && PendingAutoShopRequest is null
+            if (runTriggers && !world.EnteringScene && !HasPendingAutoRequest
                 && obj.State >= 2 && obj.Initial.SpriteNumber != 0)
             {
                 world.TryPushPlayerAwayFromBlocker(obj, BuildRules());

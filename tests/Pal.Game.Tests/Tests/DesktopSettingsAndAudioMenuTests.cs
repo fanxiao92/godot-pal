@@ -367,6 +367,28 @@ public class DesktopSettingsAndAudioMenuTests
     private const string SettingsWithoutMovementPreference =
         """{"pc":{"fullscreen":false},"common":{"masterVolume":0.625},"mobile":{"touchHudOpacity":60}}""";
 
+    [TestCase]
+    public void Movement_preference_storage_rejects_unpaired_surrogate_without_overwriting_settings()
+    {
+        using var run = new SettingsRun();
+        var fallback = new DesktopSettings(MasterVolume: 0.5, MovementMode: ExplorationMovementMode.Classic);
+        File.WriteAllText(run.Path, """{"pc":{"movementMode":"\uD800"}}""");
+        byte[] damaged = File.ReadAllBytes(run.Path);
+        AssertThat(damaged.AsSpan().IndexOf("\\uD800"u8) >= 0).IsTrue();
+        AssertThat(run.Storage.Load(fallback)).IsEqual(fallback);
+        AssertThat(run.Storage.TryLoad(out var settings, out var reason)).IsFalse();
+        AssertThat(reason).IsEqual("invalid-movementMode");
+        AssertThat(settings).IsEqual(DesktopSettings.Default);
+        AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(damaged)).IsTrue();
+
+        File.WriteAllText(run.Path, """{"pc":{"movementMode":"\u0073mooth"},"备注":"平滑"}""");
+        AssertThat(run.Storage.Load(fallback).MovementMode).IsEqual(ExplorationMovementMode.Smooth);
+        AssertThat(run.Storage.Save(fallback).Published).IsTrue();
+        AssertThat(run.Storage.Load()).IsEqual(fallback);
+        File.WriteAllText(run.Path, """{"masterVolume":0.25,"fullscreen":true}""");
+        AssertThat(run.Storage.Load(fallback)).IsEqual(new DesktopSettings(MasterVolume: 0.25, Fullscreen: true));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task First_launch_and_settings_without_a_movement_preference_start_a_smooth_step(bool upgrading)

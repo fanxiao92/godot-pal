@@ -175,12 +175,23 @@ public static class AppSettingsJson
         ExplorationMovementMode? mode = null;
         if (obj.TryGetProperty("movementMode", out JsonElement preference))
         {
-            mode = preference.ValueKind == JsonValueKind.String ? preference.GetString() switch
+            string? value = null;
+            if (preference.ValueKind == JsonValueKind.String)
+            {
+                // JsonDocument accepts unpaired surrogate escapes until the string is decoded.
+                try { value = preference.GetString(); }
+                catch (InvalidOperationException)
+                {
+                    reason = "invalid-movementMode";
+                    return false;
+                }
+            }
+            mode = value switch
             {
                 "smooth" => ExplorationMovementMode.Smooth,
                 "classic" => ExplorationMovementMode.Classic,
                 _ => null,
-            } : null;
+            };
             if (mode is null)
             {
                 reason = "invalid-movementMode";

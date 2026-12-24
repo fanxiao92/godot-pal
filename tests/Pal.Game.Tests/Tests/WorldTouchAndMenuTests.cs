@@ -213,6 +213,53 @@ public class WorldTouchAndMenuTests
         host.AssertHealthy();
     }
 
+    [TestCase(false, Timeout = 20000)]
+    [TestCase(true, Timeout = 20000)]
+    public async Task Smooth_empty_touch_draws_the_turned_object_on_the_first_landing_update(bool held)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithEventObjects(
+            new() { OwnerId = 1, X = 176, Y = 120, State = 1, SpriteId = 10, SpriteFrames = 1, TriggerMode = 4 },
+            new() { OwnerId = 2, X = 336, Y = 160, State = 1, AutoEntry = 1 })
+            .WithCommandsJson("""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0002","source":{"index":1,"opcode":9,"operands":[3,0,0]}},
+                  {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """).Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var session = host.Main.Dynamic!;
+        var world = session.World;
+        StaticScenePlan? landing = null;
+        (uint Frame, int Chase, int Auto) clocks = default;
+        (int Direction, int Frame, bool Stepping, bool Triggered) contact = default;
+        int? previewPhase = null;
+        int phase = -1;
+        void Observe()
+        {
+            if (world.Leader.X == 160 && session.IsStepping)
+                previewPhase ??= host.Main.WorldRenderPlan!.StepPhase;
+            if (landing is not null || world.Leader.X != 176 || world.Leader.Y != 120) return;
+            landing = host.Main.WorldRenderPlan;
+            clocks = (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Objects[1].AutoIdleCount);
+            contact = (world.Objects[0].Direction, world.Objects[0].CurrentFrame, session.IsStepping, session.PendingTrigger is not null);
+            phase = world.Leader.StepPhase;
+            if (held) host.Release(Key.Right);
+        }
+        host.Main.UpdateCompleted += Observe;
+        try
+        {
+            if (held) host.Press(Key.Right); else host.Tap(Key.Right);
+            await host.WaitFor(() => landing is not null || world.FrameNumber >= 4, "first east landing");
+        }
+        finally { host.Main.UpdateCompleted -= Observe; }
+        host.AssertHealthy();
+        AssertThat(clocks).IsEqual((2u, 65534, 2));
+        AssertThat(contact).IsEqual((1, 0, held, false));
+        AssertThat(previewPhase).IsEqual(phase);
+        AssertThat(landing!.Commands.Single(c => c.ObjectId == 1).FrameIndex).IsEqual(1);
+    }
+
     private static SyntheticCampaignFixture LandingCampaign(bool secondChest = true) => SyntheticCampaignFixture.Create()
         .WithEventObjects(
             new PalGlobalEventObject { OwnerId = 1, X = 176, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 1 },
