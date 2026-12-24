@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Pal.Prepare.Tests;
 
+[Collection("SharedGameProject")]
 public sealed class WorldPrepareProcessTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), $"pal-prepare-world-test-{Guid.NewGuid():N}");

@@ -111,6 +111,7 @@ make ui-qa PANEL=shop ARGS="--strict"                         # 已登记基准�
 本地引擎并行以 **git worktree** 为隔离单位（详细权衡见 [ADR-0014](adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)）：
 
 - **单 worktree 串行、跨 worktree 并发**：`Pal.Build` 为每个 worktree 维护独立引擎锁，并在启动 Godot 子进程前将 `user://` 与着色器缓存重定向至 `<worktree>/.artifacts/pal/user-home/`，消除跨 worktree 的日志与存档串扰。
+- **Prepare 宿主内串行**：父锁允许子进程重入，不能互斥同一宿主中的兄弟任务。共享 `src/Pal.Game` 的测试类（含直接运行 Editor 和 Pack）须加入同一 `SharedGameProject` xUnit 集合，从构造到 `Dispose` 串行执行。代价是这些类的耗时累加，不限制其他集合或其他 worktree。
 - **禁用自包含便携模式**：若 Godot 可执行文件同级存在 `_sc_` 或 `._sc_`，前门会立即 fail-closed 拒绝执行，避免绕过环境变量隔离。
 - **三层固定加锁序**（防止死锁与硬件竞态）：
   1. `engine`：worktree 级排他锁（覆盖全部 Godot / GdUnit / Pack 入口）；

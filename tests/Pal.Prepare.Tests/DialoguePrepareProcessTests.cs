@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Pal.Prepare.Tests;
 
+[Collection("SharedGameProject")]
 public sealed class DialoguePrepareProcessTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "pal-dialogue-prepare-" + Guid.NewGuid().ToString("N"));

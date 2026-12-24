@@ -8,6 +8,7 @@ namespace Pal.Prepare.Tests;
 
 // Process-level contracts for full-campaign data preparation (M10-A1):
 // verifies synthetic campaign JSON -> PalCampaignData.tres round-trip and verifies existing battle slices still load.
+[Collection("SharedGameProject")]
 public sealed class CampaignDataPrepareProcessTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "pal-campaign-data-process-" + Guid.NewGuid().ToString("N"));
