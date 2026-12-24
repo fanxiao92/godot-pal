@@ -23,7 +23,7 @@ public static class AffectedSelector
 
     private static readonly Regex SlnProjectRegex = new(
         @"Project\(""\{[^""]+\}""\)\s*=\s*""[^""]+"",\s*""([^""]+\.csproj)""",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex TestCategoryAttrRegex = new(
         @"TestCategory\(""([^""]+)""\)",
@@ -128,19 +128,34 @@ public static class AffectedSelector
     public static IReadOnlyList<string> GetSolutionProjects(string repositoryRoot)
     {
         var slnPath = Path.Combine(repositoryRoot, "GodotPal.sln");
-        if (!File.Exists(slnPath))
-        {
-            throw new FileNotFoundException($"Solution file not found: {slnPath}", slnPath);
-        }
+        if (!RepoHygieneChecker.IsScanFile(repositoryRoot, slnPath))
+            throw new FileNotFoundException("Solution file not found: GodotPal.sln");
 
         var content = File.ReadAllText(slnPath, Encoding.UTF8);
         var projects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match m in SlnProjectRegex.Matches(content))
         {
-            projects.Add(m.Groups[1].Value.Replace('\\', '/'));
+            var project = m.Groups[1].Value.Replace('\\', '/');
+            if (projects.TryGetValue(project, out var existing) && existing != project)
+                throw new IOException("Ambiguous solution project casing.");
+            projects.Add(project);
         }
 
         return projects.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static string CheckedProjectPath(string root, string project)
+    {
+        // Validate the original segments before Path.GetFullPath can collapse traversal.
+        var parts = project.Split('/');
+        if (parts[0] is not ("src" or "tools" or "tests") || project.Any(char.IsControl) ||
+            parts.Any(p => p is "" or "." or ".." || p.Contains(':') || p.Contains('\\') || p.EndsWith('.') || p.EndsWith(' ')))
+            throw new IOException("Expected a repository-relative project path without traversal.");
+
+        var path = Path.Combine(root, project.Replace('/', Path.DirectorySeparatorChar));
+        if (!RepoHygieneChecker.IsScanFile(root, path))
+            throw new FileNotFoundException("Expected a regular repository project file.");
+        return path;
     }
 
     public static StaticProjectGraph GetStaticProjectGraph(string repositoryRoot)
@@ -157,11 +172,7 @@ public static class AffectedSelector
 
         foreach (var p in projects)
         {
-            var fullPath = Path.Combine(repositoryRoot, p.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(fullPath))
-            {
-                throw new FileNotFoundException($"Solution project missing on disk: {p}", fullPath);
-            }
+            var fullPath = CheckedProjectPath(repositoryRoot, p);
 
             var xml = ReadSafeXml(fullPath);
             var projDir = Path.GetDirectoryName(fullPath)!;

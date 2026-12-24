@@ -460,6 +460,12 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         {
             ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
             ["PAL_FAKE_SMOKE_MODE"] = "pass",
+            // Exercise the no-repository fallback even when the temp directory is inside a worktree.
+            ["GIT_DIR"] = null,
+            ["GIT_WORK_TREE"] = null,
+            ["GIT_COMMON_DIR"] = null,
+            ["GIT_INDEX_FILE"] = null,
+            ["GIT_CEILING_DIRECTORIES"] = fixture.RootDir,
         });
 
         var result = PalCliProcessRunner.RunCli(

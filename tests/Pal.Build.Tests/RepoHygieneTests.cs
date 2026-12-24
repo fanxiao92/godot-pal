@@ -1,4 +1,5 @@
 using System.Text;
+using Pal.Build.Arch;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -6,28 +7,12 @@ namespace Pal.Build.Tests;
 
 public sealed class RepoHygieneTests : IDisposable
 {
-    private readonly string _root;
+    private FixtureDirectory _fixture = new();
+    private string _root => _fixture.Root;
 
-    public RepoHygieneTests()
-    {
-        _root = Path.Combine(Path.GetTempPath(), "repo-hygiene-tests-" + Guid.NewGuid().ToString("N"));
-        ResetFixture();
-    }
+    public RepoHygieneTests() => WriteFixture();
 
-    public void Dispose()
-    {
-        try
-        {
-            if (Directory.Exists(_root))
-            {
-                Directory.Delete(_root, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup.
-        }
-    }
+    public void Dispose() => _fixture.Dispose();
 
     private void Put(string relativePath, string content)
     {
@@ -37,12 +22,13 @@ public sealed class RepoHygieneTests : IDisposable
 
     private void ResetFixture()
     {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
+        _fixture.Dispose();
+        _fixture = new FixtureDirectory();
+        WriteFixture();
+    }
 
-        Directory.CreateDirectory(_root);
+    private void WriteFixture()
+    {
         Put("README.md", "# Root\n\nSee [Docs](docs/README.md) and [Arch](ARCHITECTURE.md#overview).\n");
         Put("AGENTS.md", "# Agents\n\nSee [Docs](docs/README.md).\n");
         Put("ARCHITECTURE.md", "# Architecture\n\n## Overview\n\nDetails.\n");
@@ -52,16 +38,17 @@ public sealed class RepoHygieneTests : IDisposable
         Put("docs/archive/design/old.md", "# Old Archived Doc\n");
     }
 
-    private ProcessRunResult RunHygiene(bool allDocs = true)
+    private ProcessRunResult RunHygiene(bool allDocs = true, string? repoRoot = null)
     {
+        repoRoot ??= _root;
         var args = new List<string>
         {
             "test",
             "check-hygiene",
             "--repo-root",
-            _root,
+            repoRoot,
             "--out",
-            Path.Combine(_root, ".artifacts", "hygiene-out"),
+            Path.Combine(repoRoot, ".artifacts", "hygiene-out"),
         };
         if (allDocs)
         {
@@ -72,6 +59,93 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     private static string Combined(ProcessRunResult result) => result.StdOut + "\n" + result.StdErr;
+
+    [Theory]
+    [InlineData("src/Assets/private-marker")]
+    [InlineData("tests/Pal.Other.Tests/private-marker")]
+    [InlineData("reference")]
+    [InlineData("reference/sdlpal")]
+    [InlineData("reference/sdlpal/private-marker")]
+    [InlineData("docs/design/private-marker")]
+    public async Task LinkedScanDirectories_FailWithoutReadingOrReportingTargets(string relative)
+    {
+        Put("synthetic/private-marker/Leak.cs", "// Assets/" + "T3Real");
+        if (relative.StartsWith("docs/", StringComparison.Ordinal))
+            Put("README.md", "[linked](docs/design/private-marker/Leak.cs)");
+        _fixture.CreateDirectoryLink(Path.Combine(_root, relative.Replace('/', Path.DirectorySeparatorChar)),
+            Path.Combine(_root, "synthetic", "private-marker"));
+        await AssertLinkRejected();
+    }
+
+    [Fact]
+    public async Task TrackedSource_RejectsLinkedAncestorOutsideRecursiveScanRoots()
+    {
+        Put("other/private-marker/源.cs", "class Plain {}");
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["init", "-b", "main"], _root).ExitCode);
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", "other"], _root).ExitCode);
+        await RepoHygieneChecker.VerifyAsync(_root);
+        var original = Path.Combine(_root, "other", "private-marker");
+        var moved = Path.Combine(_root, "synthetic");
+        Directory.Move(original, moved);
+        _fixture.CreateDirectoryLink(original, moved);
+        await AssertLinkRejected();
+    }
+
+    private async Task AssertLinkRejected()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(_root));
+        Assert.Contains("[hygiene:linked-path]", error.Message);
+        Assert.DoesNotContain("private-marker", error.ToString());
+        Assert.DoesNotContain(_root, error.ToString());
+    }
+
+    [Theory]
+    [InlineData("nested")]
+    [InlineData("Source.cs")]
+    [InlineData("../Fixtures")]
+    [InlineData("../Fixtures/FakeLoggerFactory.cs")]
+    public void UnitSources_RejectLinkedFilesDirectoriesAndExplicitCompileAncestors(string relative)
+    {
+        const string unit = "tests/Pal.Core.UnitTests";
+        Put("src/Pal.Core/Pal.Core.csproj", "<Project Sdk='Microsoft.NET.Sdk' />");
+        var compile = relative.StartsWith("../", StringComparison.Ordinal)
+            ? "<Compile Include='../Fixtures/FakeLoggerFactory.cs' Link='FakeLoggerFactory.cs' />" : "";
+        Put(unit + "/Pal.Core.UnitTests.csproj", $"<Project Sdk='Microsoft.NET.Sdk'><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include='../../src/Pal.Core/Pal.Core.csproj'/>{compile}</ItemGroup></Project>");
+        Put(unit + "/Ok.cs", "class Ok {}");
+        Put("tests/private-marker/FakeLoggerFactory.cs", "class Valid {}");
+        var target = Path.Combine(_root, "tests", "private-marker");
+        var link = Path.GetFullPath(Path.Combine(_root, unit, relative));
+        var file = relative.EndsWith(".cs", StringComparison.Ordinal);
+        // Windows junctions need no developer privileges; Unix also exercises a genuine file symlink.
+        if (file && !OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+            File.CreateSymbolicLink(link, Path.Combine(target, "FakeLoggerFactory.cs"));
+        }
+        else _fixture.CreateDirectoryLink(link, target);
+        try
+        {
+            var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root, ["core"]));
+            Assert.Equal("project-read", error.Code);
+            Assert.DoesNotContain("private-marker", error.ToString());
+            Assert.DoesNotContain(_root, error.ToString());
+        }
+        finally
+        {
+            if (file && !OperatingSystem.IsWindows()) File.Delete(link);
+        }
+    }
+
+    [Fact]
+    public async Task OrdinarySourceAndReference_PassButMissingMarkdownTargetIsNotALink()
+    {
+        Put("src/Assets/binoculars/Plain.cs", "class Plain {}");
+        Put("reference/sdlpal/plain.c", "/* synthetic */");
+        await RepoHygieneChecker.VerifyAsync(_root, allDocs: true);
+        Put("README.md", "[missing](docs/design/absent.md)");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(_root));
+        Assert.Contains("[hygiene:broken-link]", error.Message);
+    }
 
     [Fact]
     public void ValidLinksAnchorsAndExemptArchive_Pass()
@@ -195,6 +269,39 @@ public sealed class RepoHygieneTests : IDisposable
             StringComparison.Ordinal);
         Put("src/Pal.Game/export_presets.cfg", androidExcludedRemoved);
         Assert.Contains("[hygiene:export-presets]", Combined(RunHygiene()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RetiredLiterals_RepoUnderArtifacts_ExcludesOnlyGeneratedPathsInsideRepo()
+    {
+        var repo = Path.Combine(_root, ".artifacts", "repo");
+        const string retired = "// Assets/" + "T3Real\n";
+        foreach (var generated in new[] { "bin", "obj", ".godot", ".artifacts", "TestResults" })
+        {
+            Put($".artifacts/repo/src/{generated}/Generated.cs", retired);
+        }
+
+        Assert.Equal(0, RunHygiene(repoRoot: repo).ExitCode);
+
+        Put(".artifacts/repo/src/Leak.cs", retired);
+        var result = RunHygiene(repoRoot: repo);
+        Assert.Contains("[hygiene:retired-literal] src/Leak.cs", Combined(result), StringComparison.Ordinal);
+        Assert.Equal(1, result.ExitCode);
+    }
+
+    [Fact]
+    public void RetiredLiterals_PrunesAssetLinksButStillChecksOrdinarySourceDirectories()
+    {
+        const string retired = "// Assets/" + "T3Real\n";
+        Put("synthetic/Skipped.cfg", retired);
+        string target = Path.Combine(_root, "synthetic");
+        _fixture.CreateDirectoryLink(Path.Combine(_root, "src", "Pal.Game", "Assets"), target);
+
+        Assert.Equal(0, RunHygiene().ExitCode);
+        Put("src/Assets/binoculars/Leak.cs", retired);
+        var leak = RunHygiene();
+        Assert.Equal(1, leak.ExitCode);
+        Assert.Contains("[hygiene:retired-literal] src/Assets/binoculars/Leak.cs", Combined(leak), StringComparison.Ordinal);
     }
 
     [Fact]

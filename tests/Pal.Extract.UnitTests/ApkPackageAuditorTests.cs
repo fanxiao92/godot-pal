@@ -30,6 +30,21 @@ public sealed class ApkPackageAuditorTests
         Assert.DoesNotContain(":\\", manifest);
     }
 
+    [Theory]
+    [InlineData(ApkAuditMode.Shell)]
+    [InlineData(ApkAuditMode.Embedded)]
+    public void OfflineAssemblies_FailApkAudit(ApkAuditMode mode)
+    {
+        const string leak = "assets/data_Pal.Game_android_arm64/ZstdSharp.dll";
+        string[] entries = mode == ApkAuditMode.Embedded
+            ? [.. ApkTestFixture.CleanShellEntries, .. ApkTestFixture.CleanEmbeddedCoreAssetEntries, leak]
+            : [.. ApkTestFixture.CleanShellEntries, leak];
+        using var apk = ApkTestFixture.BuildApkStream(entries, signingBlockSchemeIds: [ApkTestFixture.ApkSigSchemeV2Id]);
+        var result = ApkPackageAuditor.Audit(apk, mode);
+        Assert.False(result.Passed);
+        Assert.Contains(result.Violations, v => v.Contains(leak, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Clean_shell_apk_with_v1_or_v3_signature_passes()
     {

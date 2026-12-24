@@ -27,7 +27,9 @@ internal static class PrepareProcessRunner
         string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host)
             ? host
             : (OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-        return RunWithEnv(dotnet, environment, [PalCliDllPath, .. args]);
+        Task<Result> Start() => RunWithEnv(dotnet, environment, [PalCliDllPath, .. args]);
+        // Video transcoding uses ffmpeg only. Other prepare domains and pack can launch Godot.
+        return args is ["assets", "prepare", "--domain", "cutscene-videos", ..] ? Start() : WithGameProject(Start);
     }
 
     private static readonly object PruneLock = new();
@@ -58,10 +60,29 @@ internal static class PrepareProcessRunner
         }
     }
 
-    internal static Task<Result> Run(string file, params string[] args) =>
-        RunWithEnv(file, environment: null, args);
+    internal static Task<Result> Run(string file, params string[] args)
+    {
+        Task<Result> Start() => RunWithEnv(file, environment: null, args);
+        return file == "cmd.exe" && args is ["/c", "mklink", "/J", _, _] ? Start() : WithGameProject(Start);
+    }
 
-    internal static async Task<Result> RunWithEnv(
+    // Pal.Build owns the worktree lock for the test host, not for each parallel xUnit class.
+    private static readonly SemaphoreSlim GameProject = new(1, 1);
+
+    internal static async Task<Result> WithGameProject(Func<Task<Result>> start)
+    {
+        await GameProject.WaitAsync();
+        try
+        {
+            return await start();
+        }
+        finally
+        {
+            GameProject.Release();
+        }
+    }
+
+    private static async Task<Result> RunWithEnv(
         string file,
         IReadOnlyDictionary<string, string>? environment,
         params string[] args)

@@ -50,6 +50,25 @@ public sealed class ShellPackageAuditorTests
         Assert.DoesNotContain(":\\", manifestText);
     }
 
+    [Theory]
+    [InlineData("ZstdSharp.dll")]
+    [InlineData("zstdsharp.port.DLL")]
+    [InlineData("Pal.Extract.dll")]
+    [InlineData("Pal.Build.dll")]
+    public void OfflineAssemblies_FailShellExportAndZipAudit(string assembly)
+    {
+        string leak = "data_Pal.Game_windows_x86_64/" + assembly;
+        string[] files = [.. CleanExportFiles, leak];
+        using var pck = BuildGdpcStream(formatVersion: 3, CleanPckPaths);
+        using var zip = BuildZipStream(TopDir, files, pckBytes: pck.ToArray());
+        var result = ShellPackageAuditor.Audit(files, pck, pck.Length, zip, TopDir);
+        Assert.False(result.Passed);
+        Assert.Contains(result.Violations, v => v.StartsWith("Export directory contains ", StringComparison.Ordinal)
+            && v.EndsWith($"'{leak}'", StringComparison.Ordinal));
+        Assert.Contains(result.Violations, v => v.StartsWith("Zip archive contains ", StringComparison.Ordinal)
+            && v.EndsWith($"'{TopDir}/{leak}'", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Clean_shell_package_with_gdpc_v2_passes()
     {
