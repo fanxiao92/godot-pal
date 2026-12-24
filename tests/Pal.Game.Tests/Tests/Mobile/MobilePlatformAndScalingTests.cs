@@ -10,7 +10,6 @@ using Pal.Core.Input;
 using Pal.Core.Settings;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests.Mobile;
 

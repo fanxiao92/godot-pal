@@ -19,7 +19,6 @@ using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -73,7 +72,8 @@ public class AudioPipelineAndHostTests
                 if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(8), uri)).IsEqual(Error.Ok);
 
                 host.Tap(Key.Enter);
-                await host.WaitFor(() => main.Failure is not null || main.AudioSnapshot?.CurrentBgmId == 7, "second search switches music");
+                await host.WaitFor(() => main.AudioSnapshot?.CurrentBgmId == 7, "second search switches music",
+                    expectFailure: scenario is "missing" or "wrong id");
                 if (scenario is not ("missing" or "wrong id"))
                 {
                     host.AssertHealthy();

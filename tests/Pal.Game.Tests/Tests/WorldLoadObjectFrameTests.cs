@@ -11,7 +11,6 @@ using Pal.Extract;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -54,7 +53,7 @@ public class WorldLoadObjectFrameTests
         AssertThat(main.WorldRenderPlan!.Commands.Single(c => c.ObjectId == 2).FrameIndex).IsEqual(0);
         AssertThat(main.ActiveScene!.SceneSprites[11].FrameCount).IsEqual(2);
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || obj.Direction == 1, "first scripted facing update");
+        await host.WaitFor(() => obj.Direction == 1, "first scripted facing update", expectFailure: !drawable);
         AssertThat((obj.Direction, obj.CurrentFrame)).IsEqual((1, frame));
         if (!drawable)
         {
@@ -136,9 +135,24 @@ public class WorldLoadObjectFrameTests
             // From raw pose 2, the first NPC step wraps modulo 3 only for the automatic fallback.
             if (scenario == "automatic three") AssertThat(obj.CurrentFrame).IsEqual(0);
             if (scenario == "directional three") AssertThat(obj.CurrentFrame).IsEqual(3);
-            host.Press(Key.Right);
-            try { await host.WaitFor(() => world.Leader.X != 160, "first east step"); }
-            finally { host.Release(Key.Right); }
+            int? firstStep = null;
+            void ObserveStep()
+            {
+                if (world.Leader.X != 160) firstStep ??= host.UpdateCount;
+            }
+            main.UpdateCompleted += ObserveStep;
+            try
+            {
+                host.Press(Key.Right);
+                await host.WaitFor(() => world.Leader.X != 160, "first east step");
+            }
+            finally
+            {
+                main.UpdateCompleted -= ObserveStep;
+                host.Release(Key.Right);
+            }
+            AssertThat(firstStep).IsEqual(host.UpdateCount);
+            AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
             await host.WaitFor(() => !world.IsPartyWalking, "end of east step");
             AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
             if (!accepted)

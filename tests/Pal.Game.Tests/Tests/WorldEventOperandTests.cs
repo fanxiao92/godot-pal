@@ -82,8 +82,8 @@ public class WorldEventOperandTests
             foreach (int destination in new[] { 2, 1 })
             {
                 host.Tap(Key.Enter);
-                await host.WaitFor(() => main.Failure is not null || (main.ActiveScene?.MapId == destination
-                    && !world.EnteringScene && !main.Dynamic.BlocksSceneUpdates && main.ActiveWorldTransition is null),
+                await host.WaitFor(() => main.ActiveScene?.MapId == destination
+                    && !world.EnteringScene && !main.Dynamic.BlocksSceneUpdates && main.ActiveWorldTransition is null,
                     $"search enters scene {destination}");
                 host.AssertHealthy();
                 AssertThat(world.SceneId).IsEqual(destination);

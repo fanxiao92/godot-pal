@@ -13,7 +13,6 @@ using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using Pal.Tests.Fixtures;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -297,11 +296,7 @@ public class WorldBattleScriptResultTests
     private static async Task ReturnToWorld(WorldBoundaryHost host)
     {
         var main = host.Main;
-        await host.WaitFor(() =>
-        {
-            if (main.WorldBattleMode == StoryBattlePresentation.Settlement) host.Tap(Key.Enter);
-            return !main.WorldBattleActive && main.Dynamic?.Phase == DynamicEventPhase.Exploring;
-        }, "parent script returned");
+        await WorldBattleSettlement.AdvanceToExploration(host, "parent script returned");
         int x = main.Exploration!.Leader.X;
         host.Press(Key.Right);
         await host.WaitFor(() => main.Exploration.Leader.X > x, "movement after result");

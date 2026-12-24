@@ -8,7 +8,6 @@ using Pal.Core.Events;
 using Pal.Game.Battle;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 

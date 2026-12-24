@@ -1,12 +1,11 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
-using Microsoft.Extensions.Logging;
 using Pal.Core.Dialogue;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
@@ -62,12 +61,18 @@ public class WorldInputAndDialogueBoundaryTests
         short xMid = host.Main.Exploration!.Leader.X;
         await host.WaitFor(() => host.Main.Exploration!.Leader.X > xMid, "D still drives east after Right release");
 
-        // Release D -> must stop moving
+        AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
+        AssertThat(host.Main.Exploration!.IsWalking).IsTrue();
+
+        var world = host.Main.Dynamic!.World;
         host.Release(Key.D);
-        await host.AwaitUpdates(2);
-        short xStopped = host.Main.Exploration!.Leader.X;
-        await host.AwaitUpdates(2);
-        AssertThat(host.Main.Exploration!.Leader.X).IsEqual(xStopped);
+        var leaderAtRelease = host.Main.Exploration!.Leader;
+        uint frameAtRelease = world.FrameNumber;
+        await host.WaitFor(() => world.FrameNumber > frameAtRelease, "first exploration tick after releasing D");
+        var stopped = host.Main.Exploration!;
+        AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+        AssertThat((stopped.Leader.X, stopped.Leader.Y)).IsEqual((leaderAtRelease.X, leaderAtRelease.Y));
+        AssertThat(stopped.IsWalking).IsFalse();
         host.AssertHealthy();
     }
 
@@ -252,8 +257,8 @@ public class WorldInputAndDialogueBoundaryTests
         host.AssertHealthy();
         var main = host.Main;
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
-            "first bound dialogue or missing portrait diagnostic");
+        await host.WaitFor(() => main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
+            "first bound dialogue or missing portrait diagnostic", expectFailure: portrait == 6);
         if (portrait == 6)
         {
             AssertThat(main.Failure!).Contains("missing bound dialogue portrait 6.");
@@ -268,73 +273,5 @@ public class WorldInputAndDialogueBoundaryTests
         host.Tap(Key.Enter);
         await host.WaitFor(() => display.Current?.Phase is null or DialogueDisplayPhase.Completed, "dialogue returned");
         host.AssertHealthy();
-    }
-
-    internal sealed class WorldBoundaryHost : IDisposable
-    {
-        private readonly ISceneRunner runner;
-        private readonly HashSet<Key> held = [];
-        public Main Main { get; }
-        public int UpdateCount { get; private set; }
-
-        public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null)
-        {
-            Main = new Main();
-            Main.Configure(config, loggerFactory);
-            Main.UpdateCompleted += OnUpdated;
-            runner = ISceneRunner.Load(Main, autoFree: true);
-            AssertHealthy();
-        }
-
-        private void OnUpdated() => UpdateCount++;
-
-        public void AssertHealthy() => AssertThat(Main.Failure).IsNull();
-
-        public void Press(Key key)
-        {
-            held.Add(key);
-            SceneRunnerInput.Send(runner, key, pressed: true);
-        }
-
-        public void Release(Key key)
-        {
-            SceneRunnerInput.Send(runner, key, pressed: false);
-            held.Remove(key);
-        }
-
-        public void Tap(Key key)
-        {
-            Press(key);
-            Release(key);
-        }
-
-        public void SendRaw(Key key, bool pressed, bool echo = false) =>
-            SceneRunnerInput.Send(runner, key, pressed, echo);
-
-        public async Task WaitFor(Func<bool> predicate, string reason, int timeoutMs = 10000)
-        {
-            ulong start = Time.GetTicksMsec();
-            while (!predicate())
-            {
-                AssertHealthy();
-                if (Time.GetTicksMsec() - start > (ulong)timeoutMs)
-                    throw new TimeoutException($"Timed out waiting for: {reason}");
-                await runner.SimulateFrames(1, 20);
-            }
-        }
-
-        public async Task AwaitUpdates(int count, int timeoutMs = 10000)
-        {
-            int target = UpdateCount + count;
-            await WaitFor(() => UpdateCount >= target, $"{count} production updates", timeoutMs);
-        }
-
-        public void Dispose()
-        {
-            foreach (Key key in held.ToArray())
-                Release(key);
-            Main.UpdateCompleted -= OnUpdated;
-            runner.Dispose();
-        }
     }
 }
