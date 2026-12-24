@@ -154,6 +154,16 @@
       ]
     },
     {
+      "name": "linked-owned-fixture-directory",
+      "paths": [
+        "tests/Fixtures/OwnedFixtureDirectory.cs"
+      ],
+      "targets": [
+        "core-unit",
+        "prepare"
+      ]
+    },
+    {
       "name": "linked-battle-context-fixture",
       "paths": [
         "tests/Fixtures/BattleContextTestFixture.cs"

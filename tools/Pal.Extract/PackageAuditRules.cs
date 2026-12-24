@@ -23,6 +23,12 @@ internal static class PackageAuditRules
         "ItemBitmaps/Sprites/",
     ];
 
+    // ZstdSharp.Port ships ZstdSharp.dll. Neither it nor its offline hosts belong in a client.
+    private static readonly HashSet<string> OfflineAssemblies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ZstdSharp.dll", "ZstdSharp.Port.dll", "Pal.Extract.dll", "Pal.Build.dll",
+    };
+
     private static readonly string[] ShellForbiddenDirectorySegments = ["Assets", "Samples", "Editor"];
     private static readonly string[] ShellForbiddenExtensions = [".mkf", ".slf", ".ogg", ".wav", ".ogv"];
     private static readonly string[] ShellForbiddenExactFileNames = ["m.msg", "word.dat"];
@@ -105,6 +111,8 @@ internal static class PackageAuditRules
         if (!isDirectoryOnly)
         {
             string fileName = segments[^1];
+            if (OfflineAssemblies.Contains(fileName))
+                return $"offline-only assembly '{fileName}'";
             foreach (string forbiddenExact in forbiddenExactFiles)
             {
                 if (string.Equals(fileName, forbiddenExact, StringComparison.OrdinalIgnoreCase))
