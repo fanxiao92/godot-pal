@@ -1,5 +1,7 @@
 namespace Pal.Core.Exploration;
 
+public enum ExplorationMovementMode { Classic, Smooth }
+
 public sealed record ExplorationState(StaticLeader Leader, bool IsWalking, StaticScenePlan Plan);
 
 public sealed class ExplorationSession
@@ -51,34 +53,35 @@ public sealed class ExplorationSession
         if (direction is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(direction));
         // SDL_TICKS_PASSED: comparisons require tick differences smaller than 2^31 ms.
         if (!IsUpdateDue(ticksMilliseconds)) return false;
-        var leader = Current.Leader;
-        int facing = direction ?? leader.Direction;
-        short targetX = unchecked((short)(leader.X + (facing is 0 or 1 ? -16 : 16)));
-        short targetY = unchecked((short)(leader.Y + (facing is 1 or 2 ? -8 : 8)));
-        leader = leader with { Direction = facing };
-        bool walking = direction.HasValue && !rules.IsBlocked(targetX, targetY,
-            checkRange: true, checkObjects: true, selfObjectId: 0);
-        StaticScenePlan plan;
-        if (walking)
-        {
-            leader = leader with
-            {
-                X = targetX,
-                Y = targetY,
-                StepPhase = (leader.StepPhase + 1) % 4
-            };
-            int frameIndex = leader.WalkFramesWord == 4 ? facing * 4 + leader.StepPhase
-                : facing * 3 + (leader.StepPhase % 2 == 0 ? 0 : (leader.StepPhase + 1) / 2);
-            plan = rules.BuildPlan(leader, frameIndex);
-        }
-        else
-        {
-            leader = leader with { StepPhase = (leader.StepPhase & 2) ^ 2 };
-            plan = rules.BuildPlan(leader);
-        }
-        Current = new(leader, walking, plan);
+        Step(direction);
         nextDeadline = unchecked(ticksMilliseconds + 100);
         hasUpdated = true;
+        return true;
+    }
+
+    internal StaticLeader? StepTarget(int facing)
+    {
+        var leader = Current.Leader;
+        short x = unchecked((short)(leader.X + (facing is 0 or 1 ? -16 : 16)));
+        short y = unchecked((short)(leader.Y + (facing is 1 or 2 ? -8 : 8)));
+        if (rules.IsBlocked(x, y, checkRange: true, checkObjects: true, selfObjectId: 0)) return null;
+        return leader with { X = x, Y = y, Direction = facing, StepPhase = (leader.StepPhase + 1) % 4 };
+    }
+
+    private void Step(int? direction)
+    {
+        int facing = direction ?? Current.Leader.Direction;
+        if (direction.HasValue && TryStep(facing)) return;
+        var standing = Current.Leader with { Direction = facing, StepPhase = (Current.Leader.StepPhase & 2) ^ 2 };
+        Current = new(standing, false, rules.BuildPlan(standing));
+    }
+
+    // A failed smooth landing must not apply the classic standing phase change.
+    internal bool TryStep(int facing)
+    {
+        if (StepTarget(facing) is not { } leader) return false;
+        int frameIndex = leader.GestureFrame(leader.WalkFramesWord == 4 ? 4 : 3, walking: true);
+        Current = new(leader, true, rules.BuildPlan(leader, frameIndex));
         return true;
     }
 }

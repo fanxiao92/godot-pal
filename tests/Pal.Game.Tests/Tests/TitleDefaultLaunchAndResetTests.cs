@@ -635,12 +635,7 @@ public class TitleDefaultLaunchAndResetTests
                     throw new IOException("Could not save synthetic resource: " + uri);
             }
 
-            const string menuGlyphs =
-                "0123456789:/ *X-()%" +
-                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消金钱" +
-                "等级体力真气经验武术灵力防御身法吉运头戴身穿披挂手持脚穿佩戴是否持有价格使用一二三四五空档" +
-                "开关窗口全屏音量中文简体繁体英文李逍遥赵灵儿林月如阿奴" +
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+            const string menuGlyphs = Synthetic.SyntheticFont.TitleMenuGlyphs;
             var font = new PalDialogueFont { FormatVersion = 1, SourceIdentity = sha };
             var seenGlyphs = new HashSet<int>();
             foreach (System.Text.Rune rune in menuGlyphs.EnumerateRunes())

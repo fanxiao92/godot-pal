@@ -17,6 +17,7 @@ public sealed partial class GameSceneConfiguration
         string validated = Battle.BattleSetupExporter.ValidateDirectory(directory);
         return new GameSceneConfiguration(AssetRootUri, TitleMenu, Language, SaveDirectory, SettingsPath, BattleSeed, PlatformOverride)
         {
+            MovementMode = MovementMode,
             BattleExportDirectory = validated,
             BattlePresentation = BattlePresentation,
         };

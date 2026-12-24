@@ -55,6 +55,619 @@ public class PartyTrailPushAndSetPartyTests
         Assert.Equal(new PartyTrailSlot(448, 224, 0), session.World.PartyTrail[4]);
     }
 
+    private static (int X, int Y)[] Positions(DynamicEventSession session, uint time) =>
+        session.SamplePartyMembers(time).Select(p => (p.X, p.Y)).ToArray();
+
+    private static DynamicEventSession CreateSmoothPartyWithMovingGate(ushort startX)
+    {
+        var gate = new SceneObject(1, startX, 264, 2, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+        return CreateSmoothPartyWithAuto([gate]);
+    }
+
+    private static SceneObject PartyEditScript() => new(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+
+    private static DynamicEventSession CreateSmoothPartyWithAuto(SceneObject[] objects, JsonObject? secondCommand = null)
+    {
+        var (session, _) = CreateSession(
+            [EndKeep(0), SetPartyCmd(1, 1, 2, 3), SetFollowersCmd(2, 20, 21), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4),
+             MoveObjectCmd(5, 1, 32, 0), secondCommand ?? MoveObjectCmd(6, 1, 32, 0), EndKeep(7)],
+            onEnter: 1, objects: objects, movementMode: ExplorationMovementMode.Smooth);
+        session.World.EnteringScene = true;
+        session.Update(0);
+        return session;
+    }
+
+    [Theory]
+    [InlineData(50u, false)]
+    [InlineData(0u, false)]
+    [InlineData(50u, true)]
+    public void Auto_gather_party_cancels_the_smooth_step_and_buffer_but_not_a_held_key(uint start, bool held)
+    {
+        var session = CreateSmoothPartyWithAuto([PartyEditScript()], new JsonObject
+        {
+            ["label"] = "L0006", ["op"] = "gatherParty", ["next"] = "L0007", ["source"] = RawSource(6, 0xA1, 0, 0, 0)
+        });
+        var world = session.World;
+        session.Press(ExplorationKey.WestPrimary);
+        if (!held) session.Release(ExplorationKey.WestPrimary);
+        session.Update(start);
+        Assert.True(session.IsStepping);
+        Assert.Equal((424, 236), Positions(session, start + 50)[2]);
+        session.Press(ExplorationKey.NorthPrimary);
+        session.Release(ExplorationKey.NorthPrimary);
+        session.Update(90, menuPressed: start == 0, out bool opened);
+        Assert.False(opened);
+        Assert.True(session.IsStepping);
+        session.Update(100, false, out opened);
+        Assert.Equal((2u, 65534, 7), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Objects[0].AutoEntry));
+        Assert.Equal((384, 256, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.All(world.PartyTrail, slot => Assert.Equal(new PartyTrailSlot(384, 256, 1), slot));
+        Assert.Equal([(384, 255), (384, 255), (384, 256), (384, 256)], Positions(session, 100));
+        Assert.Equal(world.PartyMemberPoses, session.SamplePartyMembers(100));
+        Assert.Equal(world.Leader, session.SampleLeader(100));
+        Assert.False(session.IsStepping);
+        Assert.False(opened);
+        Assert.False(session.BlocksSceneUpdates);
+        session.Update(101);
+        Assert.Equal(held, session.IsStepping);
+        session.Update(150);
+        Assert.Equal((384, 256, 1, 0), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        Assert.Equal(held ? (376, 252) : (384, 256), (session.SampleLeader(150).X, session.SampleLeader(150).Y));
+        Assert.Equal(2u, world.FrameNumber);
+    }
+
+    [Theory]
+    [InlineData(50u, "turn")]
+    [InlineData(50u, "held")]
+    [InlineData(0u, "menu")]
+    [InlineData(0u, "search")]
+    public void Auto_set_party_pos_at_the_same_tile_replaces_the_entire_step(uint start, string input)
+    {
+        var script = PartyEditScript();
+        var chest = new SceneObject(2, 352, 240, 1, 0, 0, 0, 0, 0, 0) { TriggerMode = 1, TriggerEntry = 4 };
+        var session = CreateSmoothPartyWithAuto([script, chest], SetPartyPosCmd(6, 12, 16, 0));
+        var world = session.World;
+        session.Press(ExplorationKey.WestPrimary);
+        if (input != "held") session.Release(ExplorationKey.WestPrimary);
+        session.Update(start);
+        Assert.True(session.IsStepping);
+        Assert.Equal((424, 236), Positions(session, start + 50)[2]);
+        if (input == "search") session.PressSearch();
+        if (input == "turn") session.SetDirection(null, pressed: 2);
+        session.Update(90, menuPressed: input == "menu", out bool opened);
+        Assert.False(opened);
+
+        session.Update(100, false, out opened);
+        Assert.Equal((2u, 65534, 7), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Objects[0].AutoEntry));
+        Assert.Equal((384, 256, 1, 0), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        Assert.Equal([new PartyTrailSlot(384, 256, 1), new(400, 264, 1), new(416, 272, 1), new(432, 280, 1), new(448, 288, 1)],
+            world.PartyTrail);
+        Assert.Equal([(400, 264), (416, 272), (432, 280), (448, 288)], Positions(session, 100));
+        Assert.Equal(world.PartyMemberPoses, session.SamplePartyMembers(100));
+        Assert.Equal(world.Leader, session.SampleLeader(100));
+        Assert.False(session.IsStepping);
+        Assert.False(opened);
+        Assert.Null(session.PendingTrigger);
+        session.Update(101);
+        Assert.Equal(input == "held", session.IsStepping);
+        session.Update(150, false, out opened);
+        Assert.False(opened);
+        Assert.Null(session.PendingTrigger);
+        Assert.Equal((384, 256, 1, 0), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        Assert.Equal(input == "held" ? (376, 252) : (384, 256), (session.SampleLeader(150).X, session.SampleLeader(150).Y));
+        Assert.Equal(2u, world.FrameNumber);
+    }
+
+    private static (int Slot, bool Follower, int Id, int X, int Y)[] Actors(IReadOnlyList<PartyMemberPose> poses) =>
+        poses.Select(p => (p.PartyIndex, p.IsFollower, p.RoleOrSpriteId, p.X, p.Y)).ToArray();
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 22)]
+    [InlineData(22, 21)]
+    [InlineData(20, 21)]
+    public void Auto_set_follower_updates_only_changed_slots_and_keeps_the_landing_menu(int first, int second)
+    {
+        var session = CreateSmoothPartyWithAuto([PartyEditScript()], SetFollowersCmd(6, first, second));
+        var world = session.World;
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(null, pressed: 1);
+        session.Update(50);
+        session.Update(75, true, out bool opened);
+        Assert.False(opened);
+        Assert.Equal([(400, 248), (408, 252), (424, 236), (440, 228)], Positions(session, 100));
+
+        session.Update(100, false, out opened);
+        Assert.False(opened);
+        Assert.True(session.IsStepping);
+        Assert.Equal((384, 256, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal((376, 252), (session.SampleLeader(100).X, session.SampleLeader(100).Y));
+        Assert.Equal(trail, world.PartyTrail);
+        var current = Actors(world.PartyMemberPoses);
+        var midway = Actors(session.SamplePartyMembers(100));
+        var later = Actors(session.SamplePartyMembers(125));
+        Assert.Equal([(1, false, 1, 400, 248), (2, false, 2, 408, 252)], midway[..2]);
+        Assert.Equal([(400, 248), (404, 258)], Positions(session, 125)[..2]);
+        if (second == 0)
+        {
+            Assert.Empty(current[2..]);
+            Assert.Empty(midway[2..]);
+            Assert.Empty(later[2..]);
+        }
+        else
+        {
+            int id = first == 0 ? 20 : first; // A second-only write preserves the first follower.
+            Assert.Equal([(3, true, id, 432, 232), (4, true, second, 448, 224)], current[2..]);
+            Assert.Equal([id == 20 ? (3, true, 20, 424, 236) : (3, true, 22, 432, 232),
+                second == 21 ? (4, true, 21, 440, 228) : (4, true, 22, 448, 224)], midway[2..]);
+            Assert.Equal([id == 20 ? (3, true, 20, 420, 238) : (3, true, 22, 424, 236),
+                second == 21 ? (4, true, 21, 436, 230) : (4, true, 22, 440, 228)], later[2..]);
+        }
+        session.Update(149, false, out opened);
+        Assert.False(opened);
+        Assert.True(session.IsStepping);
+        session.Update(150, false, out opened);
+        Assert.True(opened);
+        Assert.False(session.IsStepping);
+        Assert.Equal((368, 248, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(new PartyTrailSlot(384, 256, 1), world.PartyTrail[0]);
+        Assert.Equal(trail.Take(4), world.PartyTrail.Skip(1));
+        Assert.Equal(second == 0 ? [] : new[] { (416, 240), (432, 232) }, Positions(session, 150)[2..]);
+        Assert.Equal((2u, 65534, 7), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Objects[0].AutoEntry));
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(0)]
+    public void Auto_roster_role_replacement_or_removal_keeps_the_followers_and_buffered_turn(int thirdRole)
+    {
+        var session = CreateSmoothPartyWithAuto([PartyEditScript()], SetPartyCmd(6, 1, 2, thirdRole));
+        var world = session.World;
+        session.SetDirection(null, pressed: 1);
+        session.Update(50);
+        session.SetDirection(null, pressed: 2);
+        session.Update(75);
+        session.Update(100);
+        var now = Actors(session.SamplePartyMembers(100));
+        int firstFollower = thirdRole == 0 ? 2 : 3;
+        Assert.Equal((1, false, 1, 400, 248), now[0]);
+        if (thirdRole != 0)
+        {
+            Assert.Equal((2, false, 3, 416, 240), now[1]);
+            Assert.Equal((408, 252), Positions(session, 125)[1]);
+        }
+        Assert.Equal([(firstFollower, true, 20, 424, 236), (firstFollower + 1, true, 21, 440, 228)],
+            now[(firstFollower - 1)..]);
+        Assert.Equal([(420, 238), (436, 230)], Positions(session, 125)[^2..]);
+        Assert.Equal((384, 256, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        session.Update(150);
+        Assert.True(session.IsStepping);
+        Assert.Equal((368, 248, 2, 1), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase));
+        Assert.Equal([(416, 240), (432, 232)], Positions(session, 150)[^2..]);
+        Assert.Equal(new PartyTrailSlot(384, 256, 1), world.PartyTrail[0]);
+        Assert.Equal(2u, world.FrameNumber);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Auto_roster_can_add_or_remove_the_only_trailing_slot(bool follower, bool remove)
+    {
+        // Role 2 and follower sprite 2 share a numeric ID, but use different trails and gestures.
+        JsonObject Roster(int address, bool present) => follower
+            ? SetFollowersCmd(address, present ? 2 : 0, 0) : SetPartyCmd(address, 1, present ? 3 : 0, 0);
+        var script = new SceneObject(1, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 3 };
+        var (session, _) = CreateSession([EndKeep(0), SetPartyPosCmd(1, 12, 16, 0), EndKeep(2),
+            Roster(3, remove), Roster(4, !remove), EndKeep(5)], onEnter: 1, objects: [script],
+            movementMode: ExplorationMovementMode.Smooth);
+        session.World.EnteringScene = true;
+        session.Update(0);
+        session.SetDirection(null, pressed: 1);
+        session.Update(50);
+        Assert.Equal(remove ? 1 : 0, session.SamplePartyMembers(50).Count);
+        session.Update(100);
+        Assert.True(session.IsStepping);
+        if (remove) Assert.Empty(session.SamplePartyMembers(100));
+        else
+        {
+            var member = Assert.Single(session.SamplePartyMembers(100));
+            Assert.Equal(follower ? new PartyMemberPose(1, true, 2, 432, 232, 0, 2, 1)
+                : new PartyMemberPose(1, false, 2, 400, 248, 0, 1, 1), member);
+            Assert.Equal(follower ? (424, 236) : (400, 248), Assert.Single(Positions(session, 125)));
+        }
+        session.Update(150);
+        Assert.False(session.IsStepping);
+        Assert.Equal((368, 248, 2u), (session.World.Leader.X, session.World.Leader.Y, session.World.FrameNumber));
+        if (remove) Assert.Empty(session.World.PartyMemberPoses);
+        else Assert.Equal(follower ? (416, 240) : (400, 248), Assert.Single(Positions(session, 150)));
+    }
+
+    [Fact]
+    public void Auto_roster_same_tick_landing_commits_the_new_roles_and_followers_once()
+    {
+        var roles = PartyEditScript();
+        var followers = new SceneObject(2, 480, 240, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = 8 };
+        var (session, _) = CreateSession(
+            [EndKeep(0), SetPartyCmd(1, 1, 2, 3), SetFollowersCmd(2, 20, 0), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4),
+             MoveObjectCmd(5, 1, 0, 0), SetPartyCmd(6, 4, 2, 0), EndKeep(7), MoveObjectCmd(8, 2, 0, 0),
+             SetFollowersCmd(9, 2, 0), EndKeep(10)], onEnter: 1, objects: [roles, followers],
+            movementMode: ExplorationMovementMode.Smooth);
+        var world = session.World;
+        world.EnteringScene = true;
+        session.Update(0);
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(null, pressed: 1);
+        session.Update(0);
+        Assert.Equal((2, false, 2, 408, 252), Actors(session.SamplePartyMembers(50))[1]);
+        session.Update(100);
+        Assert.False(session.IsStepping);
+        Assert.Equal([3, 1], world.PartyRoles);
+        Assert.Equal([(1, false, 1, 400, 248), (2, true, 2, 416, 240)], Actors(session.SamplePartyMembers(100)));
+        Assert.Equal((368, 248, 1, 2u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.Equal(new PartyTrailSlot(384, 256, 1), world.PartyTrail[0]);
+        Assert.Equal(trail.Take(4), world.PartyTrail.Skip(1));
+    }
+
+    private static DynamicEventSession CreateBlockedStepWithPartyEdit(
+        JsonObject party, JsonObject followers, JsonObject edit, ushort autoEntry = 8, uint initialTime = 0)
+    {
+        var gate = new SceneObject(1, 304, 248, 2, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+        var script = new SceneObject(2, 336, 264, 1, 0, 0, 10, 3, 0, 0) { AutoEntry = autoEntry };
+        var (session, _) = CreateSession(
+            [EndKeep(0), party, followers, SetPartyPosCmd(3, 12, 16, 0), EndKeep(4),
+             MoveObjectCmd(5, 1, 32, 0), MoveObjectCmd(6, 1, 32, 0), EndKeep(7), MoveObjectCmd(8, 2, 0, 0),
+             MoveObjectCmd(9, 2, 0, 0), edit, EndKeep(11)],
+            onEnter: 1, objects: [gate, script], movementMode: ExplorationMovementMode.Smooth);
+        session.World.EnteringScene = true;
+        session.Update(initialTime);
+        return session;
+    }
+
+    [Theory]
+    [InlineData(0, 2, 408, 244, 418, 239)] // Add a role before the follower.
+    [InlineData(2, 4, 416, 240, 422, 237)] // Replace a role without changing the follower's index.
+    public void Auto_set_party_during_return_redirects_the_same_follower_only_for_the_remaining_time(
+        int oldRoleWord, int newRoleWord, int editX, int editY, int nextX, int nextY)
+    {
+        var session = CreateBlockedStepWithPartyEdit(SetPartyCmd(1, 1, oldRoleWord, 0),
+            SetFollowersCmd(2, 20, 0), SetPartyCmd(10, 1, newRoleWord, 0));
+        var world = session.World;
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(null, pressed: 1);
+        session.Update(75);
+        session.Update(100);
+        session.Update(175);
+        int oldSlot = oldRoleWord == 0 ? 1 : 2;
+        Assert.Equal((oldSlot, true, 20, 416, 240), Actors(session.SamplePartyMembers(175))[^1]);
+        var before = Actors(session.SamplePartyMembers(200));
+        Assert.Equal(oldSlot, before.Length);
+        if (oldRoleWord != 0) Assert.Equal((1, false, 1, 400, 248), before[0]);
+        Assert.Equal((oldSlot, true, 20, editX, editY), before[^1]);
+
+        session.Update(200);
+        Assert.True(session.IsStepping);
+        int newRole = newRoleWord - 1;
+        Assert.Equal([(1, false, newRole, 400, 248), (2, true, 20, 432, 232)], Actors(world.PartyMemberPoses));
+        Assert.Equal([(1, false, newRole, 400, 248), (2, true, 20, editX, editY)], Actors(session.SamplePartyMembers(200)));
+        Assert.Equal((376, 252), (session.SampleLeader(200).X, session.SampleLeader(200).Y));
+        // 10 of the remaining 25 ms towards trail slot 3, not a new 50 ms return.
+        session.Update(210);
+        Assert.Equal([(400, 248), (nextX, nextY)], Positions(session, 210));
+        session.Update(224);
+        Assert.True(session.IsStepping);
+        Assert.Equal([(400, 248), (432, 232)], Positions(session, 225));
+        session.Update(225);
+        Assert.False(session.IsStepping);
+        Assert.Equal(world.PartyMemberPoses, session.SamplePartyMembers(225));
+        Assert.Equal((384, 256, 0, 3u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.Equal(trail, world.PartyTrail);
+        session.Update(250);
+        Assert.False(session.IsStepping);
+        Assert.Equal([(1, false, newRole, 400, 248), (2, true, 20, 432, 232)], Actors(session.SamplePartyMembers(250)));
+    }
+
+    [Fact]
+    public void Return_keeps_both_followers_continuous_when_a_role_takes_the_first_follower_slot()
+    {
+        var session = CreateBlockedStepWithPartyEdit(SetPartyCmd(1, 1, 0, 0),
+            SetFollowersCmd(2, 20, 21), SetPartyCmd(10, 1, 2, 0));
+        session.SetDirection(null, pressed: 1);
+        session.Update(75);
+        session.Update(100);
+        session.Update(175);
+        var before = Positions(session, 200);
+        Assert.Equal(2, before.Length);
+        session.Update(200);
+        Assert.Equal(before, Positions(session, 200)[1..]);
+        Assert.Equal(new[] { 20, 21 }, session.SamplePartyMembers(200).Where(p => p.IsFollower).Select(p => p.RoleOrSpriteId));
+        session.Update(224);
+        Assert.True(session.IsStepping);
+        session.Update(225);
+        Assert.False(session.IsStepping);
+        Assert.Equal([(2, true, 20, 432, 232), (3, true, 21, 448, 224)], Actors(session.SamplePartyMembers(225))[1..]);
+        Assert.Equal(3u, session.World.FrameNumber);
+    }
+
+    [Fact]
+    public void Auto_set_party_replacing_only_the_leader_still_redirects_the_returning_follower()
+    {
+        var session = CreateBlockedStepWithPartyEdit(SetPartyCmd(1, 1, 0, 0),
+            SetFollowersCmd(2, 20, 0), SetPartyCmd(10, 2, 0, 0));
+        session.SetDirection(null, pressed: 1);
+        session.Update(75);
+        session.Update(100);
+        session.Update(175);
+        Assert.Equal((1, true, 20, 408, 244), Assert.Single(Actors(session.SamplePartyMembers(200))));
+        session.Update(200);
+        Assert.Equal([1], session.World.PartyRoles);
+        Assert.Equal((1, true, 20, 432, 232), Assert.Single(Actors(session.World.PartyMemberPoses)));
+        Assert.Equal((1, true, 20, 408, 244), Assert.Single(Actors(session.SamplePartyMembers(200))));
+        Assert.Equal((418, 239), Assert.Single(Positions(session, 210)));
+        Assert.Equal((432, 232), Assert.Single(Positions(session, 225)));
+        session.Update(225);
+        Assert.False(session.IsStepping);
+    }
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    public void Auto_set_party_at_tick_wrap_uses_only_the_last_millisecond_or_finishes_immediately(uint remaining)
+    {
+        // The third world tick edits the party at time zero, just across the uint boundary.
+        const uint initial = uint.MaxValue - 199;
+        var session = CreateBlockedStepWithPartyEdit(SetPartyCmd(1, 1, 0, 0),
+            SetFollowersCmd(2, 20, 0), SetPartyCmd(10, 1, 2, 0), initialTime: initial);
+        session.SetDirection(null, pressed: 1);
+        session.Update(initial + 50 + remaining);
+        session.Update(initial + 100);
+        session.Update(initial + 150 + remaining);
+        Assert.Equal((1, true, 20, 400, 248), Assert.Single(Actors(session.SamplePartyMembers(0))));
+
+        session.Update(0);
+        Assert.Equal(remaining != 0, session.IsStepping);
+        Assert.Equal((2, true, 20, 432, 232), Actors(session.World.PartyMemberPoses)[1]);
+        if (remaining != 0)
+        {
+            Assert.Equal((2, true, 20, 400, 248), Actors(session.SamplePartyMembers(0))[1]);
+            session.Update(1);
+        }
+        Assert.False(session.IsStepping);
+        Assert.Equal([(1, false, 1, 400, 248), (2, true, 20, 432, 232)], Actors(session.SamplePartyMembers(remaining)));
+    }
+
+    [Theory]
+    [InlineData(0u, false)]   // Roster changes at the blocked landing.
+    [InlineData(75u, false)]  // Roster changes halfway through the return.
+    [InlineData(75u, true)]   // Forced placement owns the return as well.
+    public void Auto_party_edit_at_a_blocked_landing_or_during_return_never_revives_old_slots(uint start, bool place)
+    {
+        var session = CreateBlockedStepWithPartyEdit(SetPartyCmd(1, 1, 2, 3), SetFollowersCmd(2, 20, 21),
+            place ? SetPartyPosCmd(10, 12, 16, 0) : SetFollowersCmd(10, 22, 0), (ushort)(start == 0 ? 9 : 8));
+        var world = session.World;
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(null, pressed: 1);
+        session.Update(start);
+        session.Update(100);
+        if (start != 0)
+        {
+            session.Update(175);
+            Assert.Equal((368, 248), (session.SampleLeader(175).X, session.SampleLeader(175).Y));
+            session.Update(200);
+        }
+        uint edit = start == 0 ? 100u : 200u;
+        Assert.Equal(11, world.Objects[1].AutoEntry);
+        if (place)
+        {
+            Assert.False(session.IsStepping);
+            Assert.Equal([(400, 264), (416, 272), (432, 280), (448, 288)], Positions(session, edit));
+            Assert.Equal(world.Leader, session.SampleLeader(edit));
+        }
+        else
+        {
+            Assert.True(session.IsStepping);
+            Assert.Equal([(1, false, 1, 400, 248), (2, false, 2, start == 0 ? 400 : 408, start == 0 ? 264 : 252),
+                (3, true, 22, 432, 232)], Actors(session.SamplePartyMembers(edit)));
+            Assert.Equal((432, 232), Positions(session, start + 149)[2]);
+            Assert.Equal(trail, world.PartyTrail);
+        }
+        session.Update(start + 150);
+        Assert.False(session.IsStepping);
+        Assert.Equal((384, 256, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(start == 0 ? 2u : 3u, world.FrameNumber);
+    }
+
+    [Fact]
+    public void Smooth_member_blocked_only_on_the_landing_tick_falls_back_to_the_trail_without_extending_the_step()
+    {
+        var session = CreateSmoothPartyWithMovingGate(336);
+        var world = session.World;
+        var gate = world.Objects[0];
+        var trail = world.PartyTrail.ToArray();
+        session.SetDirection(null, pressed: 1);
+        session.Update(0); // Align the 100 ms step deadline with the gate's next auto command.
+        session.Update(50);
+        Assert.Equal((408, 252), Positions(session, 50)[1]);
+        session.Update(99);
+        Assert.True(session.IsStepping);
+        Assert.Equal((368, 264, 6), (gate.X, gate.Y, gate.AutoEntry));
+        Assert.Equal((400, 264), Positions(session, 99)[1]);
+        Assert.Equal((384, 256, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(trail, world.PartyTrail);
+
+        session.Update(100);
+        Assert.Equal((400, 264, 7), (gate.X, gate.Y, gate.AutoEntry));
+        Assert.False(session.IsStepping);
+        Assert.Equal((368, 248, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(new PartyTrailSlot(384, 256, 1), world.PartyTrail[0]);
+        Assert.Equal(trail.Take(4), world.PartyTrail.Skip(1));
+        Assert.Equal([(400, 248), (384, 256), (416, 240), (432, 232)], Positions(session, 100));
+        Assert.Equal(world.PartyMemberPoses, session.SamplePartyMembers(100));
+
+        session.Update(125);
+        Assert.Equal((384, 256), Positions(session, 125)[1]);
+        session.Update(150);
+        Assert.Equal((384, 256), Positions(session, 150)[1]);
+        Assert.Equal((368, 248, 1, 2u), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase, world.FrameNumber));
+        Assert.Equal(trail.Take(4), world.PartyTrail.Skip(1));
+    }
+
+    [Theory]
+    [InlineData(true, 336, 408, 252, 396, 254, 384, 256)]
+    [InlineData(false, 368, 400, 248, 400, 256, 400, 264)]
+    public void Smooth_member_retargets_from_its_current_pose_when_only_its_slot_changes(
+        bool blocked, ushort startX, int midX, int midY, int nextX, int nextY, int finalX, int finalY)
+    {
+        var session = CreateSmoothPartyWithMovingGate(startX);
+        var world = session.World;
+        var trail = world.PartyTrail.ToArray();
+        var members = world.PartyMemberPoses.ToArray();
+        session.SetDirection(null, pressed: 1);
+        session.Update(50);
+        Assert.Equal((midX, midY), Positions(session, 100)[1]);
+        session.Update(100);
+        Assert.Equal(blocked, world.Objects[0].X == 400);
+        Assert.Equal((midX, midY), Positions(session, 100)[1]);
+        Assert.Equal([(400, 248), (nextX, nextY), (420, 238), (436, 230)], Positions(session, 125));
+        Assert.Equal((372, 250), (session.SampleLeader(125).X, session.SampleLeader(125).Y));
+        session.Update(149);
+        Assert.Equal((finalX, finalY), Positions(session, 149)[1]);
+        Assert.Equal(trail, world.PartyTrail);
+        Assert.Equal(members, world.PartyMemberPoses);
+        session.Update(150);
+        Assert.False(session.IsStepping);
+        Assert.Equal([(400, 248), (finalX, finalY), (416, 240), (432, 232)], Positions(session, 150));
+        Assert.Equal((368, 248, 1), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(new PartyTrailSlot(384, 256, 1), world.PartyTrail[0]);
+        Assert.Equal(trail.Take(4), world.PartyTrail.Skip(1));
+        Assert.Equal((2u, 65534, 7), (world.FrameNumber, world.ChaseSpeedChangeCycles, world.Objects[0].AutoEntry));
+    }
+
+    [Fact]
+    public void Smooth_party_opens_formation_then_contracts_at_a_corner_without_committing_intermediate_poses()
+    {
+        var cells = new uint[64 * 128 * 2];
+        SetTileBlocked(cells, 368, 264); // Second member's outside slot after turning south.
+        var (session, _) = CreateSession(
+            [EndKeep(0), SetPartyCmd(1, 1, 2, 3), SetFollowersCmd(2, 20, 21), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4)],
+            onEnter: 1, rawCells: cells, movementMode: ExplorationMovementMode.Smooth);
+        var world = session.World;
+        world.EnteringScene = true;
+        session.Update(0);
+        var initialTrail = world.PartyTrail.ToArray();
+        var initialMembers = world.PartyMemberPoses.ToArray();
+
+        session.SetDirection(1); // West
+        session.Update(10);
+        session.SetDirection(null);
+        Assert.Equal([(400, 248), (416, 240), (432, 232), (448, 224)], Positions(session, 10));
+        Assert.Equal([(400, 248), (408, 252), (424, 236), (440, 228)], Positions(session, 60));
+        Assert.Equal(initialTrail, world.PartyTrail);
+        Assert.Equal(initialMembers, world.PartyMemberPoses);
+        session.Update(110);
+        Assert.Equal([(400, 248), (400, 264), (416, 240), (432, 232)], Positions(session, 110));
+        Assert.Equal(new PartyTrailSlot(384, 256, 1), world.PartyTrail[0]);
+        var firstTrail = world.PartyTrail.ToArray();
+        var firstMembers = world.PartyMemberPoses.ToArray();
+
+        session.SetDirection(0); // South
+        session.Update(111);
+        session.SetDirection(null);
+        Assert.Equal([(400, 248), (400, 264), (416, 240), (432, 232)], Positions(session, 111));
+        Assert.Equal([(400, 256), (392, 260), (408, 244), (424, 236)], Positions(session, 161));
+        Assert.Equal(firstTrail, world.PartyTrail);
+        Assert.Equal(firstMembers, world.PartyMemberPoses);
+        session.Update(211);
+        Assert.Equal([(400, 264), (384, 256), (400, 248), (416, 240)], Positions(session, 211));
+        Assert.Equal(new PartyTrailSlot(368, 248, 0), world.PartyTrail[0]);
+        Assert.Equal(firstTrail.Take(4), world.PartyTrail.Skip(1));
+        Assert.Equal((352, 256, 2), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.All(world.PartyMemberPoses, pose => Assert.Equal((0, 0), (pose.StepFrame3, pose.StepFrame4)));
+    }
+
+    [Theory]
+    [InlineData(0u)]  // Auto script occupies the destination on the landing tick.
+    [InlineData(25u)] // The same tick falls inside the step.
+    public void Smooth_party_retraces_the_preview_for_50_ms_when_an_object_moves_onto_the_landing(uint start)
+    {
+        var blocker = new SceneObject(1, 304, 248, 2, 0, 0, 10, 3, 0, 0) { AutoEntry = 5 };
+        var touch = new SceneObject(2, 368, 248, 1, 0, 0, 0, 0, 0, 0) { TriggerMode = 4, TriggerEntry = 4 };
+        var session = CreateSmoothPartyWithAuto([blocker, touch]);
+        var world = session.World;
+        var trail = world.PartyTrail.ToArray();
+        var members = world.PartyMemberPoses.ToArray();
+        session.Press(ExplorationKey.WestPrimary);
+        session.Release(ExplorationKey.WestPrimary);
+        session.Update(start);
+        Assert.True(session.IsStepping);
+        session.Press(ExplorationKey.NorthPrimary);
+        session.Release(ExplorationKey.NorthPrimary);
+        session.Update(start + 50);
+        session.Update(100);
+        Assert.Equal((368, 248, 7), (world.Objects[0].X, world.Objects[0].Y, world.Objects[0].AutoEntry));
+        uint landing = start + 100;
+        if (landing != 100) session.Update(landing);
+        Assert.Equal((368, 248), (session.SampleLeader(landing).X, session.SampleLeader(landing).Y));
+        Assert.Equal([(400, 248), (400, 264), (416, 240), (432, 232)], Positions(session, landing));
+        session.Update(landing + 25);
+        var half = session.SampleLeader(landing + 25);
+        Assert.Equal((376, 252), (half.X, half.Y));
+        Assert.Equal([(400, 248), (408, 252), (424, 236), (440, 228)], Positions(session, landing + 25));
+        Assert.Equal((384, 256, 0), (world.Leader.X, world.Leader.Y, world.Leader.StepPhase));
+        Assert.Equal(trail, world.PartyTrail);
+        Assert.Equal(members, world.PartyMemberPoses);
+        session.Update(landing + 49);
+        Assert.True(session.IsStepping);
+        session.Update(landing + 50);
+        Assert.False(session.IsStepping);
+        Assert.Equal(world.Leader, session.SampleLeader(landing + 50));
+        Assert.Equal(members, session.SamplePartyMembers(landing + 50));
+        Assert.Equal((2u, 65534), (world.FrameNumber, world.ChaseSpeedChangeCycles));
+        session.Update(200);
+        Assert.Null(session.PendingTrigger);
+        Assert.False(session.IsStepping);
+        Assert.Equal((384, 256, 1, 0, 3u), (world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.StepPhase, world.FrameNumber));
+        Assert.Equal(trail, world.PartyTrail);
+    }
+
+    [Fact]
+    public void Smooth_sampling_preserves_classic_turn_directions_foot_cadence_and_landing_trail()
+    {
+        static DynamicEventSession Party(ExplorationMovementMode mode)
+        {
+            var (session, _) = CreateSession(
+                [EndKeep(0), SetPartyCmd(1, 1, 2, 0), SetFollowersCmd(2, 20, 0), SetPartyPosCmd(3, 12, 16, 0), EndKeep(4)],
+                onEnter: 1, movementMode: mode);
+            session.World.EnteringScene = true;
+            return session;
+        }
+        var classic = Party(ExplorationMovementMode.Classic);
+        var smooth = Party(ExplorationMovementMode.Smooth);
+        uint now = 0;
+        foreach (int direction in new[] { 3, 3, 0, 0, 0, 0 })
+        {
+            classic.SetDirection(direction);
+            classic.Update(now);
+            smooth.SetDirection(direction);
+            smooth.Update(now);
+            smooth.SetDirection(null);
+            var walking = classic.World.PartyMemberPoses;
+            for (uint ms = 0; ms < 100; ms += 8)
+            {
+                var sampled = smooth.SamplePartyMembers(now + ms);
+                for (int i = 0; i < walking.Count; i++)
+                    Assert.Equal((walking[i].Direction, walking[i].StepFrame3, walking[i].StepFrame4),
+                        (sampled[i].Direction, sampled[i].StepFrame3, sampled[i].StepFrame4));
+            }
+            Assert.Equal(walking, smooth.SamplePartyMembers(now + 100));
+            smooth.Update(now + 100);
+            Assert.Equal(classic.World.PartyTrail, smooth.World.PartyTrail);
+            Assert.Equal(walking.Select(p => p with { StepFrame3 = 0, StepFrame4 = 0 }), smooth.World.PartyMemberPoses);
+            now += 101;
+        }
+    }
+
     [Fact]
     public void Manual_walking_updates_party_trail_formation_and_follower_around_turns()
     {
@@ -442,7 +1055,8 @@ public class PartyTrailPushAndSetPartyTests
         int onEnter,
         SceneObject[]? objects = null,
         (short X, short Y)? leaderPos = null,
-        uint[]? rawCells = null)
+        uint[]? rawCells = null,
+        ExplorationMovementMode movementMode = ExplorationMovementMode.Classic)
     {
         var cells = rawCells ?? new uint[64 * 128 * 2];
         var map = new SceneMap(1, cells, [new SceneFrame(0, 32, 15)]);
@@ -472,7 +1086,7 @@ public class PartyTrailPushAndSetPartyTests
         var session = new DynamicEventSession(
             rules, leader, collection, language,
             sceneId: 1, onEnter: onEnter, onTeleport: 0,
-            partyPoisons: poisons);
+            partyPoisons: poisons) { MovementMode = movementMode };
         return (session, poisons);
     }
 

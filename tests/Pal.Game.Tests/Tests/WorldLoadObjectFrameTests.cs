@@ -136,10 +136,35 @@ public class WorldLoadObjectFrameTests
             // From raw pose 2, the first NPC step wraps modulo 3 only for the automatic fallback.
             if (scenario == "automatic three") AssertThat(obj.CurrentFrame).IsEqual(0);
             if (scenario == "directional three") AssertThat(obj.CurrentFrame).IsEqual(3);
-            host.Press(Key.Right);
-            try { await host.WaitFor(() => world.Leader.X != 160, "first east step"); }
-            finally { host.Release(Key.Right); }
-            await host.WaitFor(() => !world.IsPartyWalking, "end of east step");
+
+            var mode = main.Dynamic!.MovementMode;
+            AssertThat(mode).IsEqual(ExplorationMovementMode.Classic);
+            var start = (world.Leader.X, world.Leader.Y);
+            AssertThat(start).IsEqual(((short)160, (short)112));
+            uint? releaseFrame = null;
+            (short X, short Y) first = default;
+            (uint Frame, short X, short Y, bool Walking)? next = null;
+            void ObserveAfterRelease()
+            {
+                if (releaseFrame is { } released && world.FrameNumber != released)
+                    next ??= (world.FrameNumber, world.Leader.X, world.Leader.Y, world.IsPartyWalking);
+            }
+            main.UpdateCompleted += ObserveAfterRelease;
+            try
+            {
+                await host.FirstRightStep(tap: false, () =>
+                {
+                    first = (world.Leader.X, world.Leader.Y);
+                    releaseFrame = world.FrameNumber;
+                });
+                await host.WaitFor(() => next.HasValue, "world tick after releasing Right on the first east step");
+            }
+            finally { main.UpdateCompleted -= ObserveAfterRelease; }
+            string trace = $"{mode}: Right at {start}, first move and release at frame {releaseFrame}: {first}, next: {next}";
+            AssertThat(first).OverrideFailureMessage(trace).IsEqual(((short)176, (short)120));
+            AssertThat(next.GetValueOrDefault()).OverrideFailureMessage(trace)
+                .IsEqual((unchecked(releaseFrame.GetValueOrDefault() + 1u), (short)176, (short)120, false));
+            AssertThat(world.IsPartyWalking).OverrideFailureMessage(trace).IsFalse();
             AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
             if (!accepted)
             {

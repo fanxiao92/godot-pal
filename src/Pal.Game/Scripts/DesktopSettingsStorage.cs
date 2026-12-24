@@ -1,13 +1,14 @@
 using System;
 using System.IO;
 using Godot;
+using Pal.Core.Exploration;
 using Pal.Core.Settings;
 using FileAccess = Godot.FileAccess;
 
 namespace Pal.Game;
 
 /// <summary>Application-layer user preferences persisted independently of player save slots
-/// (<c>common</c> audio + <c>pc</c> fullscreen + <c>mobile</c> touch/scaling sections in <c>user://settings.json</c>).</summary>
+/// (<c>common</c> audio + <c>pc</c> fullscreen/movement + <c>mobile</c> touch/scaling sections in <c>user://settings.json</c>).</summary>
 public sealed record DesktopSettings
 {
     public double MasterVolume { get; init; } = 1.0;
@@ -16,6 +17,7 @@ public sealed record DesktopSettings
     public bool MusicMuted { get; init; }
     public bool SoundMuted { get; init; }
     public bool Fullscreen { get; init; }
+    public ExplorationMovementMode? MovementMode { get; init; }
     public MobileSettings Mobile { get; init; } = MobileSettings.Default;
 
     public DesktopSettings(
@@ -25,7 +27,8 @@ public sealed record DesktopSettings
         bool MusicMuted = false,
         bool SoundMuted = false,
         bool Fullscreen = false,
-        MobileSettings? Mobile = null)
+        MobileSettings? Mobile = null,
+        ExplorationMovementMode? MovementMode = null)
     {
         this.MasterVolume = MasterVolume;
         this.BgmVolume = BgmVolume;
@@ -33,13 +36,14 @@ public sealed record DesktopSettings
         this.MusicMuted = MusicMuted;
         this.SoundMuted = SoundMuted;
         this.Fullscreen = Fullscreen;
+        this.MovementMode = MovementMode;
         this.Mobile = Mobile ?? MobileSettings.Default;
     }
 
     public static DesktopSettings Default { get; } = new();
 
     public CommonSettings Common => new(MasterVolume, BgmVolume, SfxVolume, MusicMuted, SoundMuted);
-    public PcSettings Pc => new(Fullscreen);
+    public PcSettings Pc => new(Fullscreen, MovementMode);
 
     public AppSettings ToAppSettings() => new AppSettings(Common, Pc, Mobile).Normalize();
 
@@ -54,6 +58,7 @@ public sealed record DesktopSettings
             MusicMuted: normalized.Common.MusicMuted,
             SoundMuted: normalized.Common.SoundMuted,
             Fullscreen: normalized.Pc.Fullscreen,
+            MovementMode: normalized.Pc.MovementMode,
             Mobile: normalized.Mobile);
     }
 
@@ -64,6 +69,7 @@ public sealed record DesktopSettings
         MusicMuted: MusicMuted,
         SoundMuted: SoundMuted,
         Fullscreen: Fullscreen,
+        MovementMode: Pc.Normalize().MovementMode,
         Mobile: (Mobile ?? MobileSettings.Default).Normalize());
 
     public int MasterVolumePercent => VolumeToPercent(MasterVolume);
