@@ -687,17 +687,13 @@ public sealed class SyntheticCampaignFixture : IDisposable
         Save(rootUri, tiles, $"World/Tiles/Tiles-{mapId}.tres");
 
         const int cells = 16384;
-        var topFrames = new int[cells];
-        Array.Fill(topFrames, -1);
-        var rawCells = new long[cells];
-        var blocked = new byte[cells];
+        var rawCells = new int[cells];
         if (blockedCells is not null)
         {
             foreach (int cell in blockedCells)
             {
                 if (cell >= 0 && cell < cells)
                 {
-                    blocked[cell] = 1;
                     rawCells[cell] = 0x2000;
                 }
             }
@@ -712,11 +708,6 @@ public sealed class SyntheticCampaignFixture : IDisposable
             CellOrder = "[y,x,h]",
             Tiles = tiles,
             RawCells = rawCells,
-            BottomFrames = new int[cells],
-            TopFrames = topFrames,
-            BottomHeights = new int[cells],
-            TopHeights = new int[cells],
-            Blocked = blocked,
         };
         return Save(rootUri, map, $"World/Maps/Map-{mapId}.tres");
     }

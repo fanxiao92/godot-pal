@@ -1618,15 +1618,12 @@ public class AudioPipelineAndHostTests
             }
             Save(tiles, $"Tiles/Tiles-{mapId}.tres");
             const int cells = 16384;
-            var topFrames = new int[cells];
-            Array.Fill(topFrames, -1);
             var map = new PalMap
             {
                 MapId = mapId, Width = 64, Height = 128, HalfRows = 2,
                 DecodedByteLength = 65536, CellOrder = "[y,x,h]",
                 Tiles = tiles,
-                RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
-                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+                RawCells = new int[cells],
             };
             return Save(map, $"Maps/Map-{mapId}.tres");
         }

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Pal.Build.Assets;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
@@ -457,6 +458,25 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
+    public void SubdomainPlan_RejectsLegacyWorldCacheForCompactMaps()
+    {
+        var plan = ExternalAssetPackInspector.GetSubdomainPlan(new Dictionary<string, string>());
+        var world = Assert.Single(plan, s => s.Name == "world");
+        var legacyPayload = string.Join('\n',
+        [
+            "name=world",
+            "root=res://Assets",
+            "params=scenes=all;palette=0;lighting=day;no-preview",
+            "data.mkf|<absent>", "gop.mkf|<absent>", "map.mkf|<absent>",
+            "mgo.mkf|<absent>", "pat.mkf|<absent>", "sss.mkf|<absent>",
+        ]);
+        var legacyHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacyPayload)))
+            .ToLowerInvariant()[..16];
+
+        Assert.NotEqual(legacyHash, world.Hash);
+    }
+
+    [Fact]
     public void SubdomainPlan_IncludesCanonicalVirtualRootInCacheSignature()
     {
         var rawHashes = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -558,6 +578,66 @@ public sealed class AssetsPipelineAndStatusTests
         var thirdGodotCalls = fixture.ReadCalls().Where(line => line.StartsWith("godot ", StringComparison.Ordinal)).ToList();
         Assert.Single(thirdGodotCalls);
         Assert.Contains("PrepareDialogue.tscn", thirdGodotCalls[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AssetsStage_LegacyWorldStamp_RebuildsOnlyWorld_ThenHitsCacheAndStillAudits()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (_, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = rawDir,
+            ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
+        });
+
+        IReadOnlyList<string> Stage(int timeoutSeconds, string expectedStatus)
+        {
+            File.Delete(fixture.CallsLogPath);
+            var result = PalCliProcessRunner.RunCli(
+                ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
+                fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(timeoutSeconds));
+            Assert.True(result.ExitCode == 0, result.StdOut + "\n" + result.StdErr);
+            Assert.Contains("staging=" + expectedStatus, result.StdOut, StringComparison.Ordinal);
+            Assert.Contains("closureAudit=PASSED", result.StdOut, StringComparison.Ordinal);
+            var calls = fixture.ReadCalls();
+            Assert.Contains(calls, line => line.Contains("audit-campaign-closure", StringComparison.Ordinal));
+            return calls;
+        }
+
+        // Reconstruct the pre-compact signature from the six actual fixture archives, not the current plan.
+        string WorldHash(string parameters)
+        {
+            var lines = new List<string> { "name=world", "root=res://Assets", "params=" + parameters };
+            foreach (var name in new[] { "data.mkf", "gop.mkf", "map.mkf", "mgo.mkf", "pat.mkf", "sss.mkf" })
+            {
+                var bytes = File.ReadAllBytes(Path.Combine(rawDir, name));
+                lines.Add($"{name}|{bytes.Length}|{Convert.ToHexStringLower(SHA256.HashData(bytes))}");
+            }
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines))))[..16];
+        }
+
+        const string legacyParameters = "scenes=all;palette=0;lighting=day;no-preview";
+        var legacyHash = WorldHash(legacyParameters);
+        var compactHash = WorldHash(legacyParameters + ";map=u32");
+        Stage(120, "staged(12 rebuilt)");
+        var stagingDir = Directory.EnumerateDirectories(Path.Combine(cacheDir, "staging")).Single();
+        var stampPath = Path.Combine(stagingDir, ".stamps", "world.json");
+        var stamp = JsonNode.Parse(File.ReadAllText(stampPath, Encoding.UTF8))!.AsObject();
+        Assert.Equal(compactHash, stamp["hash"]!.GetValue<string>());
+        Assert.True(File.Exists(Path.Combine(stagingDir, "World", "WorldManifest.tres")));
+        stamp["hash"] = legacyHash;
+        File.WriteAllText(stampPath, stamp.ToJsonString(), Utf8NoBom);
+
+        var rebuilt = Stage(60, "staged(1 rebuilt)");
+        var godotCall = Assert.Single(rebuilt, line => line.StartsWith("godot ", StringComparison.Ordinal));
+        Assert.Contains("res://Editor/PrepareWorld.tscn", godotCall, StringComparison.Ordinal);
+        using var repaired = JsonDocument.Parse(File.ReadAllText(stampPath, Encoding.UTF8));
+        Assert.Equal(compactHash, repaired.RootElement.GetProperty("hash").GetString());
+
+        var warm = Stage(30, "staging-hit");
+        Assert.DoesNotContain(warm, line => line.StartsWith("godot ", StringComparison.Ordinal));
     }
 
     [Fact]

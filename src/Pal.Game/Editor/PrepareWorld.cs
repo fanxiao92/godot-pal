@@ -230,12 +230,7 @@ public partial class PrepareWorld : Node
                 PreviewMetadata = previewPng is not null ? PreparationJsonMetadata.FromJson(mapEl.GetProperty("preview")) : new Dictionary(),
                 Preview = null!,
                 Tiles = tiles,
-                RawCells = cells.Select(c => (long)c.GetProperty("raw").GetUInt32()).ToArray(),
-                BottomFrames = cells.Select(c => Int(c, "bottomFrame")).ToArray(),
-                TopFrames = cells.Select(c => c.GetProperty("topFrame").ValueKind == JsonValueKind.Null ? -1 : Int(c, "topFrame")).ToArray(),
-                BottomHeights = cells.Select(c => Int(c, "bottomHeight")).ToArray(),
-                TopHeights = cells.Select(c => Int(c, "topHeight")).ToArray(),
-                Blocked = cells.Select(c => (byte)(c.GetProperty("blocked").GetBoolean() ? 1 : 0)).ToArray(),
+                RawCells = cells.Select(c => unchecked((int)c.GetProperty("raw").GetUInt32())).ToArray(),
             }, mapRel, compress: true);
             nativeMaps.Add(mapId, nativeMap);
             mapRecords.Add(new PalWorldMapRecord

@@ -133,7 +133,7 @@ public sealed class ActiveSceneScope : IDisposable
 
         var sceneMap = new SceneMap(
             effectiveMapId,
-            effectiveMap.RawCells.Select(c => checked((uint)c)),
+            effectiveMap.RawCells.Select(static c => unchecked((uint)c)),
             effectiveMap.Tiles.Frames.Select(f => new SceneFrame(f.Index, f.Width, f.Height)));
         var rules = new StaticSceneRules(sceneMap, []);
 
