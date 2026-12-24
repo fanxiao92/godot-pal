@@ -78,13 +78,13 @@ public sealed class ReportCommandModule : IPalCommandModule
                             }
 
                             var trxFull = RepoRootResolver.ResolvePathUnderRoot(fullDir, relTrx);
-                            if (root.TryGetProperty("testScope", out var scope) && scope.GetProperty("filtered").GetBoolean())
+                            var passed = root.GetProperty("status").GetString() == "passed";
+                            if (root.TryGetProperty("testScope", out var scope) && (passed || scope.GetProperty("filtered").GetBoolean()))
                             {
-                                // Adapter failure text can echo private parameters from a reproduction filter.
+                                // Check successful sessions, but never republish failure text from a private filter.
                                 var result = TestReportEngine.ReadTrxSummary(trxFull, null, timings, requireCases: true);
-                                if (root.GetProperty("status").GetString() == "passed" &&
-                                    (result.Outcome is not ("Completed" or "Passed") || result.Failed != 0))
-                                    throw new InvalidOperationException("Filtered test result disagrees with TRX.");
+                                if (passed && (result.Outcome is not ("Completed" or "Passed") || result.Failed != 0))
+                                    throw new InvalidOperationException("Direct test result disagrees with TRX.");
                             }
                             else
                             {

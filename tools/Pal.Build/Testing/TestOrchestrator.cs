@@ -201,7 +201,8 @@ public static class TestOrchestrator
 
         var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
         var consoleLogPath = Path.Combine(rawDir, "console.log");
-        logger.LogInformation("Running dotnet test command: Args={Args}", context.Io.PathRedactor.RedactText(string.Join(' ', args)));
+        var displayArgs = args.Select((arg, index) => index > 0 && args[index - 1] == "--filter" ? "<redacted>" : arg);
+        logger.LogInformation("Running dotnet test command: Args={Args}", context.Io.PathRedactor.RedactText(string.Join(' ', displayArgs)));
 
         var sw = Stopwatch.StartNew();
         int exitCode;

@@ -57,9 +57,9 @@ make report FROM=.artifacts/selected FORMAT=summary
 
 `run-summary.json` 保留原计数、步骤和相对 TRX 路径，增加 `exitCode` 以及 `verification`：`runId`、`testedCommit` 和版本化 `plan` 与实跑结果同卷。`plan` 记录基准、变更及命中理由、当前映射规则标识（`modules`）、等级、选项、必跑项、豁免理由、升级原因与独立验收。固定入口的 `partial` 只承诺本项职责，未跑其他 Job 不等于计划豁免。`executed` 逐项列状态、耗时、异常类型及适用的子进程退出码、TRX 路径和摘要指纹、逐例结果（省去原始参数，保留可用的 TRX 标识）；`unverified` 列出未完整验证的必跑项。`make report` 展示原受测提交而不是当前 HEAD；通过或过滤复现的 TRX 遗失、变更，或与退出码、逐例结果、总数和未验证项矛盾时拒绝输出通过结论。
 
-排障时先看顶层 `exitCode`（Pal.Build 的退出码，不是外层 `make` 的退出码），再核对 `verification.executed` 的最后一项。独立构建、资源 Lint 与测试保留原始退出码；复合检查的 `processes` 分列 Git、MSBuild、两次账本导出和冷缓存导入的阶段与退出码。`git grep` 的 1 表示未命中，进程内检查无需子进程码；空值不代表退出 0。失败时看 `failedPhase` 和原始 `exitCode`。同一命令内冷缓存导入不重复同配置 Lint，独立导入仍先做 Lint。CI 摘要发布失败同样非零退出，保留已执行的结果和 TRX，可写的摘要通道显示失败。
+排障时先看顶层 `exitCode`（Pal.Build 的退出码，不是外层 `make` 的退出码），再核对 `verification.executed` 的最后一项。独立构建、资源 Lint 与测试保留原始退出码；复合检查的 `processes` 分列 Git、MSBuild、两次账本导出和冷缓存导入的阶段与退出码。`git diff --cached --quiet` 的 1 表示检查暂存区；`git grep` 的 1 表示未命中，0 表示发现 LFS 违规，此时原始 0 只记在 `processes`，失败项给出卫生检查编号。进程内检查无需子进程码；空值不代表退出 0。失败时看 `failedPhase` 和原始 `exitCode`。同一命令内冷缓存导入不重复同配置 Lint，独立导入仍先做 Lint。CI 摘要发布失败同样非零退出，保留已执行的结果和 TRX，可写的摘要通道显示失败。
 
-直接运行 Pal.Build 的 `test unit`、`test integration`、`test game` 时，顶层 `passed` 仍表示本次命令成功。`testScope` 记录项目、类别和是否过滤；指定 `--filter` 或 Game 类别时，`report` 显示 `FILTERED`，不表示全量通过。过滤表达式只存 SHA-256 指纹，不存原文。与此不同，`test affected` 由 `verification.plan.options` 记录生效的过滤，诊断子集仍列在 `unverified` 中。`make unit` 和部分 `make integration` 目标直调 `dotnet test`，不生成 Pal.Build 摘要。
+直接运行 Pal.Build 的 `test unit`、`test integration`、`test game` 时，顶层 `passed` 仍表示本次命令成功。`testScope` 记录项目、类别和是否过滤；指定 `--filter` 或 Game 类别时，`report` 显示 `FILTERED`，不表示全量通过。Pal.Build 的命令日志遮蔽 `--filter` 参数，摘要只存其 SHA-256 指纹。回放带 `testScope` 的成功摘要时，逐份核对所列 TRX 的会话结论、运行错误、计数和逐例结果；这不能证明 TRX 未被替换。没有 `testScope` 或 `verification` 的旧摘要仅按原格式展示，不能据此证明过滤范围或会话完整性。与此不同，`test affected` 由 `verification.plan.options` 记录生效的过滤，诊断子集仍列在 `unverified` 中。`make unit` 和部分 `make integration` 目标直调 `dotnet test`，不生成 Pal.Build 摘要。
 
 `preview` 只生成计划，`no-tests` 表示已完成预检且无需测试，`filtered` 表示只跑了诊断子集（`make affected FILTER=...` 不缩小 L3）。三者成功退出均不是全套测试通过。`passed` 仅覆盖所列范围。`error` / `failed` 保留现场，检查失败阶段和未验证项；先核对退出码及下文证据再下结论。设计取舍见 [ADR-0019](adr/0019-verification-plan-and-execution.md)。
 

@@ -341,6 +341,92 @@ public sealed class TestOrchestrationTests
         }
     }
 
+    [Theory]
+    [InlineData("git-grep-checkout", "grep", "-l")]
+    [InlineData("git-diff-index", "diff", "--cached")]
+    [InlineData("git-lfs-fsck", "-c", "lfs.fetchexclude=reference/**")]
+    [InlineData("git-grep-index", "grep", "--cached")]
+    public void CiPreflight_GitFailureReportsActualPhaseAndRawExitWithoutPublishingOutput(string phase, string first, string second)
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        if (phase == "git-grep-index")
+        {
+            File.AppendAllText(Path.Combine(fixture.RepoDir, "docs/README.md"), "# staged\n");
+            Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", "docs/README.md"], fixture.RepoDir).ExitCode);
+        }
+        // Delegate all other Git commands, including HEAD discovery, to the original installation.
+        fixture.WriteFakeExecutable("git", $"""
+            @echo off
+            if "%~1"=="{first}" if "%~2"=="{second}" (
+              echo private-git-output
+              echo private-git-error 1>&2
+              exit /b 23
+            )
+            set "PATH=%PAL_ORIGINAL_PATH%"
+            git.exe %*
+            exit /b %errorlevel%
+            """, $"""
+            #!/usr/bin/env sh
+            if [ "$1" = "{first}" ] && [ "$2" = "{second}" ]; then
+              echo private-git-output
+              echo private-git-error >&2
+              exit 23
+            fi
+            PATH="$PAL_ORIGINAL_PATH" exec git "$@"
+            """);
+        var output = fixture.CreateArtifactDir();
+        var actions = Path.Combine(fixture.RootDir, "actions.md");
+        var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", output], fixture.RepoDir,
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["PAL_ORIGINAL_PATH"] = Environment.GetEnvironmentVariable("PATH"),
+                ["GITHUB_STEP_SUMMARY"] = actions,
+            }));
+        Assert.Equal(1, result.ExitCode);
+        var json = File.ReadAllText(Path.Combine(output, "run-summary.json"));
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(1, doc.RootElement.GetProperty("exitCode").GetInt32());
+        var step = doc.RootElement.GetProperty("verification").GetProperty("executed").EnumerateArray().Last();
+        Assert.Equal("repo-hygiene", step.GetProperty("id").GetString());
+        var child = step.GetProperty("processes").EnumerateArray().Last();
+        Assert.Equal(phase, child.GetProperty("phase").GetString());
+        Assert.Equal(23, child.GetProperty("exitCode").GetInt32());
+        Assert.Equal(phase, step.GetProperty("failedPhase").GetString());
+        Assert.Equal(23, step.GetProperty("exitCode").GetInt32());
+        var local = File.ReadAllText(Path.Combine(output, "summary.md"));
+        var published = File.ReadAllText(actions);
+        foreach (var message in new[] { doc.RootElement.GetProperty("errorMsg").GetString()!, local, published })
+        {
+            Assert.Contains(phase, message);
+            Assert.Contains("exit 23", message);
+        }
+        Assert.DoesNotContain("private-git-", result.StdOut + result.StdErr + json + local + published);
+    }
+
+    [Fact]
+    public void CiPreflight_GrepMatchIsAnLfsViolationNotAProcessError()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        const string file = "tools/private-checkout-sentinel.txt";
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, file), "version https://git-lfs.github.com/spec/v1\n");
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", file], fixture.RepoDir).ExitCode);
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        Assert.Equal(1, result.ExitCode);
+        var json = File.ReadAllText(Path.Combine(output, "run-summary.json"));
+        using var doc = JsonDocument.Parse(json);
+        var step = doc.RootElement.GetProperty("verification").GetProperty("executed").EnumerateArray().Last();
+        var child = step.GetProperty("processes").EnumerateArray().Last();
+        Assert.Equal("git-grep-checkout", child.GetProperty("phase").GetString());
+        Assert.Equal(0, child.GetProperty("exitCode").GetInt32());
+        Assert.Equal(JsonValueKind.Null, step.GetProperty("exitCode").ValueKind);
+        var markdown = File.ReadAllText(Path.Combine(output, "summary.md"));
+        Assert.DoesNotContain("private-checkout-sentinel", json + markdown + result.StdErr);
+        Assert.Contains("[hygiene:lfs-checkout]", markdown);
+    }
+
     [Fact]
     public void CiPreflight_MsbuildFailureKeepsChildExitAndStopsAtMap()
     {
@@ -725,16 +811,51 @@ public sealed class TestOrchestrationTests
     }
 
     [Theory]
-    [InlineData("unit", "core")]
-    [InlineData("integration", "extract")]
-    public void DirectFilter_ReportsOnlyTheSelectedProjectAndNeverPublishesTheExpression(string command, string project)
+    [InlineData("session-failed")]
+    [InlineData("run-error")]
+    [InlineData("aborted")]
+    [InlineData("invalid")]
+    public void DirectUnitReport_RejectsContradictorySessionDespitePassingCases(string problem)
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
         var source = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(source, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
-        const string filter = "FullyQualifiedName~PrivateFilterSentinel";
+        var result = PalCliProcessRunner.RunCli(["test", "unit", "--project", "core", "--out", output], fixture.RepoDir,
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
+        Assert.True(result.ExitCode == 0, result.StdErr);
+        var valid = PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir);
+        Assert.Equal(0, valid.ExitCode);
+        Assert.Contains("PASS", valid.StdOut);
+        Assert.Contains("用例累计 `0.2s`", valid.StdOut);
+
+        var trx = Path.Combine(output, "trx/Pal.Core.UnitTests.trx");
+        var xml = File.ReadAllText(trx);
+        File.WriteAllText(trx, problem switch
+        {
+            "session-failed" => xml.Replace("Completed", "Failed"),
+            "run-error" => xml.Replace("</ResultSummary>", "<RunInfos><RunInfo outcome=\"Error\" /></RunInfos></ResultSummary>"),
+            "aborted" => xml.Replace("<Counters ", "<Counters passedButRunAborted=\"1\" "),
+            "invalid" => xml.Replace("failed=\"0\"", "failed=\"invalid\""),
+            _ => throw new ArgumentOutOfRangeException(nameof(problem)),
+        });
+        var report = PalCliProcessRunner.RunCli(["report", "--from", output], fixture.RepoDir);
+        Assert.Equal(1, report.ExitCode);
+        Assert.Contains("TRX", report.StdErr);
+        Assert.DoesNotContain("PASS", report.StdOut);
+    }
+
+    [Theory]
+    [InlineData("unit", "core", "FullyQualifiedName~PrivateFilterSentinel")]
+    [InlineData("integration", "extract", "(DisplayName~PrivateFilterSentinel case)&(FullyQualifiedName~PrivateSecondClause)")]
+    public void DirectFilter_ReportsOnlyTheSelectedProjectAndNeverPublishesTheExpression(string command, string project, string filter)
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var source = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(source, PassingTrxXml);
+        var output = fixture.CreateArtifactDir();
         var result = PalCliProcessRunner.RunCli(["test", command, "--project", project, "--filter", filter, "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
         Assert.Equal(0, result.ExitCode);
@@ -745,7 +866,10 @@ public sealed class TestOrchestrationTests
         Assert.DoesNotContain("PASS", report.StdOut);
         Assert.Contains("FILTERED", report.StdOut);
         Assert.Contains(project, report.StdOut);
-        Assert.DoesNotContain("PrivateFilterSentinel", json + report.StdOut + report.StdErr);
+        Assert.Contains("Running dotnet test command", result.StdErr);
+        var published = result.StdOut + result.StdErr + json + report.StdOut + report.StdErr;
+        Assert.DoesNotContain("PrivateFilterSentinel", published);
+        Assert.DoesNotContain("PrivateSecondClause", published);
         var summary = JsonNode.Parse(json)!;
         Assert.Equal("passed", summary["status"]!.GetValue<string>());
         var scope = summary["testScope"]!;

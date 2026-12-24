@@ -80,9 +80,9 @@ internal static class VerificationExecutor
                 {
                     step.FailedPhase = $"[boundary:{boundary.Code}]";
                 }
-                else if (ex is PrivatePathException)
+                else if (ex is HygieneViolationException violation)
                 {
-                    step.FailedPhase = "[hygiene:private-path]";
+                    step.FailedPhase = $"[hygiene:{violation.Code}]";
                 }
                 step.Error = ex.GetType().Name;
                 ctx.FailureStatusOverride = "failed";

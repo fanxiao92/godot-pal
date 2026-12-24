@@ -5,8 +5,10 @@ using Pal.Build.Core;
 
 namespace Pal.Build.Arch;
 
-internal sealed class PrivatePathException(string file) : InvalidOperationException(
-    $"[hygiene:private-path] {file} contains a machine-specific user path.");
+internal sealed class HygieneViolationException(string code, string detail) : InvalidOperationException($"[hygiene:{code}] {detail}")
+{
+    public string Code { get; } = code;
+}
 
 public static class RepoHygieneChecker
 {
@@ -166,35 +168,36 @@ public static class RepoHygieneChecker
                 .ConfigureAwait(false);
             if (fsck.ExitCode != 0)
             {
-                throw new InvalidOperationException($"[hygiene:lfs-storage] git lfs fsck failed: {fsck.StdOut}{fsck.StdErr}");
+                throw new CheckProcessException("git-lfs-fsck", fsck.ExitCode,
+                    $"[hygiene:lfs-storage] git lfs fsck failed: {fsck.StdOut}{fsck.StdErr}");
             }
         }
         else if (staged.ExitCode == 1)
         {
-            var rawFiles = await Git("git-grep-index", "grep", "--cached", "-L", "-e", @"^version https://git-lfs\.github\.com/spec/v1$", "--",
+            await CheckGrepAsync("git-grep-index", "lfs-storage", "Expected LFS pointers in the index",
+                "grep", "--cached", "-L", "-e", @"^version https://git-lfs\.github\.com/spec/v1$", "--",
                 ":(attr:filter=lfs)src", ":(attr:filter=lfs)tests", ":(attr:filter=lfs)tools").ConfigureAwait(false);
-            CheckGrep(rawFiles, "[hygiene:lfs-storage] Expected LFS pointers in the index");
         }
         else
         {
-            throw new InvalidOperationException($"git diff --cached failed with exit {staged.ExitCode}.");
+            throw new CheckProcessException("git-diff-index", staged.ExitCode, $"git diff --cached failed with exit {staged.ExitCode}.");
         }
 
         // The build needs the actual files, while the index intentionally retains pointers.
-        var unresolved = await Git("git-grep-checkout", "grep", "-l", "-e", "^version https://git-lfs", "--", "src", "tests", "tools")
-            .ConfigureAwait(false);
-        CheckGrep(unresolved, "[hygiene:lfs-checkout] Unresolved Git LFS pointers in the working tree");
+        await CheckGrepAsync("git-grep-checkout", "lfs-checkout", "Unresolved Git LFS pointers in the working tree",
+            "grep", "-l", "-e", "^version https://git-lfs", "--", "src", "tests", "tools").ConfigureAwait(false);
 
-        static void CheckGrep(CapturedProcessResult result, string message)
+        async Task CheckGrepAsync(string phase, string code, string message, params string[] args)
         {
+            var result = await Git(phase, args).ConfigureAwait(false);
             if (result.ExitCode == 0)
             {
-                throw new InvalidOperationException($"{message}: {result.StdOut.Trim()}");
+                throw new HygieneViolationException(code, $"{message}: {result.StdOut.Trim()}");
             }
 
             if (result.ExitCode != 1)
             {
-                throw new InvalidOperationException($"git grep failed with exit {result.ExitCode}.");
+                throw new CheckProcessException(phase, result.ExitCode, $"git grep failed with exit {result.ExitCode}.");
             }
         }
     }
@@ -434,7 +437,8 @@ public static class RepoHygieneChecker
             var rawText = File.ReadAllText(doc, Encoding.UTF8);
 
             // Stop before link diagnostics can echo the same private target.
-            if (PrivatePathRegex.IsMatch(rawText)) throw new PrivatePathException(relDoc);
+            if (PrivatePathRegex.IsMatch(rawText))
+                throw new HygieneViolationException("private-path", $"{relDoc} contains a machine-specific user path.");
 
             if (!ArchiveDocExemptRegex.IsMatch(relDoc) &&
                 rawText.Contains(RetiredAssetRootLiteral, StringComparison.OrdinalIgnoreCase))
@@ -796,7 +800,7 @@ public static class RepoHygieneChecker
                         TrackedSourcePrivateScanExt.IsMatch(trk))
                     {
                         if (PrivatePathRegex.IsMatch(File.ReadAllText(fullTrk, Encoding.UTF8)))
-                            throw new PrivatePathException(trk);
+                            throw new HygieneViolationException("private-path", $"{trk} contains a machine-specific user path.");
                     }
 
                     // 11. Zero UTF-8 BOM on tracked source/script/config/doc files outside reference/sdlpal/.

@@ -188,7 +188,9 @@ public sealed class PalCommandExecutor
         catch (Exception ex)
         {
             status = string.IsNullOrWhiteSpace(context.FailureStatusOverride) ? "error" : context.FailureStatusOverride;
-            errorMsg = ex.Message;
+            // Keep detailed Git diagnostics local to check-hygiene; verification also runs in public jobs.
+            errorMsg = context.Verification?.Executed.LastOrDefault() is { Id: "repo-hygiene", FailedPhase: not null } hygiene
+                ? hygiene.DescribeFailure() : ex.Message;
             exitCode = 1;
             _io.StdErr.WriteLine($"pal ({commandLabel}) failed: {errorMsg}");
         }
