@@ -9,7 +9,6 @@ using Pal.Core.Save;
 using Pal.Game.Cutscene;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 

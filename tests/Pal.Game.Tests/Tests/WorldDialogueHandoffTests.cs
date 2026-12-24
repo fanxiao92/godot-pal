@@ -10,7 +10,6 @@ using Pal.Core.Menu;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -214,7 +213,7 @@ public class WorldDialogueHandoffTests
         try
         {
             host.Tap(Key.Enter);
-            await host.WaitFor(() => main.Failure is not null || main.Display?.Current is not null, "first display or rejection");
+            await host.WaitFor(() => main.Display?.Current is not null, "first display or rejection", expectFailure: true);
             AssertThat(main.Failure!).Contains("L0002 @0002");
             AssertThat(main.Failure!).Contains(missing ? "missing message range 1+1" : "'$' delay control");
             AssertThat(main.WorldDialoguePaletteChangedCount).IsEqual(0);

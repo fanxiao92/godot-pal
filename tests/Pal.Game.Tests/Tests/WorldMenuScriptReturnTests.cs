@@ -15,7 +15,6 @@ using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -162,7 +161,7 @@ public class WorldMenuScriptReturnTests
         var cash = main.WorldCash!;
         var bag = main.WorldInventory!;
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || main.Shop?.Mode == ExplorationShopMode.BuyList, "empty store rejected");
+        await host.WaitFor(() => main.Shop?.Mode == ExplorationShopMode.BuyList, "empty store rejected", expectFailure: true);
         AssertThat(main.Failure!).Contains(auto ? "Store row 1 is not authored" : "showBuyMenu store 1 is not authored");
         AssertThat(cash.Cash).IsEqual(auto ? 300u : 0u);
         AssertThat(bag.GetAmount(101)).IsEqual(0);

@@ -10,7 +10,6 @@ using Pal.Game.Resources;
 using Pal.Game.UI;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -503,7 +502,7 @@ public class WorldInventorySelectionTests
         AssertThat(menu.Entries[menu.SelectedEntry].Page).IsEqual(fault == "description" ? ExplorationMenuPage.Items : ExplorationMenuPage.Status);
         int before = host.UpdateCount;
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || host.UpdateCount > before, "menu confirmation");
+        await host.WaitFor(() => host.UpdateCount > before, "menu confirmation", expectFailure: true);
         AssertThat(main.Failure!).IsEqual($"World menu failed: {path}: {diagnostic}");
         AssertThat(main.MenuView).IsNull();
     }

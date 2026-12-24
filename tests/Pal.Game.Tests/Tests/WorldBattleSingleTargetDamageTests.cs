@@ -9,7 +9,6 @@ using Pal.Core.Events;
 using Pal.Game.Battle;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -194,11 +193,7 @@ public class WorldBattleSingleTargetDamageTests
     private static async Task ReturnToWorld(WorldBoundaryHost host, TriggerScriptSession trigger, TriggerBattleRequest request, uint cash)
     {
         var main = host.Main;
-        await host.WaitFor(() =>
-        {
-            if (main.WorldBattleMode == StoryBattlePresentation.Settlement) host.Tap(Key.Enter);
-            return !main.WorldBattleActive && main.Dynamic?.Phase == DynamicEventPhase.Exploring;
-        }, "story continuation");
+        await WorldBattleSettlement.AdvanceToExploration(host, "story continuation");
         var result = request.Session.Result!;
         AssertThat(request.Session.OwnsResult(result)).IsTrue();
         AssertThat(result.Outcome).IsEqual(ClassicBattlePhase.Won);
