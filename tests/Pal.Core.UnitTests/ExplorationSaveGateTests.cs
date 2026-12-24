@@ -94,6 +94,19 @@ public sealed class ExplorationSaveGateTests
     }
 
     [Fact]
+    public void Legacy_save_activity_deconstruction_returns_the_original_four_owners()
+    {
+        var fixture = new SaveFixture();
+        var activity = new ExplorationSaveActivity(null, fixture.CompletedTrigger, null, fixture.Menu);
+        var (battle, trigger, dialogue, menu) = activity;
+        Assert.Null(battle);
+        Assert.Same(fixture.CompletedTrigger, trigger);
+        Assert.Null(dialogue);
+        Assert.Same(fixture.Menu, menu);
+        Assert.Null(activity.Exploration);
+    }
+
+    [Fact]
     public void Smooth_step_rejects_snapshot_until_landing_even_with_a_save_slot_request()
     {
         var fixture = new SaveFixture();

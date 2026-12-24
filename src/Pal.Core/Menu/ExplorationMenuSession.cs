@@ -68,6 +68,19 @@ public sealed record ExplorationSystemMenuLabels(
     string ClassicMovementLabel,
     string SmoothMovementLabel)
 {
+    // Older label sets have no locale. Use the same fallback as a menu constructed without labels.
+    public ExplorationSystemMenuLabels(string MusicLabel, string SoundLabel, string MasterVolumeLabel,
+        string BgmVolumeLabel, string SfxVolumeLabel, string OnLabel, string OffLabel,
+        string ReturnToTitleLabel, string QuitGameLabel)
+        : this(MusicLabel, SoundLabel, MasterVolumeLabel, BgmVolumeLabel, SfxVolumeLabel, OnLabel, OffLabel,
+            ReturnToTitleLabel, QuitGameLabel, Chinese.ClassicMovementLabel, Chinese.SmoothMovementLabel) { }
+
+    public void Deconstruct(out string MusicLabel, out string SoundLabel, out string MasterVolumeLabel,
+        out string BgmVolumeLabel, out string SfxVolumeLabel, out string OnLabel, out string OffLabel,
+        out string ReturnToTitleLabel, out string QuitGameLabel) =>
+        (MusicLabel, SoundLabel, MasterVolumeLabel, BgmVolumeLabel, SfxVolumeLabel, OnLabel, OffLabel,
+            ReturnToTitleLabel, QuitGameLabel, _, _) = this;
+
     public static ExplorationSystemMenuLabels Chinese { get; } = new(
         MusicLabel: "音乐",
         SoundLabel: "音效",
@@ -556,6 +569,9 @@ public sealed class ExplorationMenuSession
             _ => throw new ArgumentOutOfRangeException(nameof(index)),
         };
     }
+
+    public void SyncSystemAudioSettings(ExplorationSystemAudioSettings settings) =>
+        SyncSystemSettings(settings, MovementMode);
 
     public void SyncSystemSettings(ExplorationSystemAudioSettings settings, ExplorationMovementMode movementMode)
     {

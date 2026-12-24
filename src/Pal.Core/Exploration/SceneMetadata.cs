@@ -62,7 +62,17 @@ public sealed record SceneObject(ushort Id, ushort X, ushort Y, short State, sho
 public sealed record SceneSearchMatch(ushort ObjectId, int SampleIndex);
 
 public sealed record StaticLeader(short X, short Y, int Direction, ushort Layer,
-    int StepPhase, ushort WalkFramesWord, SceneSprite Sprite);
+    int StepPhase, ushort WalkFramesWord, SceneSprite Sprite)
+{
+    /// <summary>Resolve a sampled or committed pose for the chosen sprite stride, before script overrides.</summary>
+    public int GestureFrame(int walkFrames, bool walking)
+    {
+        int standing = Direction * walkFrames;
+        if (!walking) return standing;
+        if (walkFrames == 4) return standing + StepPhase;
+        return standing + ((StepPhase & 1) == 0 ? 0 : (StepPhase + 1) / 2);
+    }
+}
 
 /// <summary>An additional party member or follower rendered behind the leader using party trail slots.</summary>
 public sealed record PartyRenderActor(int SpriteId, SceneSprite Sprite, short X, short Y,
@@ -77,28 +87,55 @@ public sealed record SceneDrawCommand(SceneDrawSource Source, int ResourceId, in
 public sealed record StaticScenePlan(int CameraX, int CameraY, int LeaderFrameIndex,
     int StepPhase, IReadOnlyList<SceneDrawCommand> Commands);
 
+internal readonly record struct SceneBackgroundBatch(
+    (SceneMap Map, int Left, int Right, int Top, int Bottom) Window,
+    IReadOnlyList<SceneDrawCommand> Commands, int OriginX, int OriginY);
+
+internal readonly record struct SceneForegroundInputs(StaticLeader Leader, int FrameIndex, int AnchorX, int AnchorY,
+    IReadOnlyList<SceneObject> Objects, IReadOnlyList<PartyRenderActor> Party)
+{
+    public bool Matches(SceneForegroundInputs other) =>
+        Leader == other.Leader && FrameIndex == other.FrameIndex && AnchorX == other.AnchorX && AnchorY == other.AnchorY
+        && Party.SequenceEqual(other.Party) && ObjectDrawInputsMatch(other.Objects);
+
+    private bool ObjectDrawInputsMatch(IReadOnlyList<SceneObject> other)
+    {
+        if (ReferenceEquals(Objects, other)) return true;
+        if (Objects.Count != other.Count) return false;
+        // Keep painter order and sprite identity. Script entries, trigger mode and the auto-animation
+        // stride affect world updates, not the pose already selected for this draw.
+        for (int i = 0; i < Objects.Count; i++)
+        {
+            var a = Objects[i];
+            var b = other[i];
+            if (a.Id != b.Id || a.X != b.X || a.Y != b.Y || a.Layer != b.Layer
+                || a.State != b.State || a.VanishTime != b.VanishTime
+                || a.SpriteNumber != b.SpriteNumber || !ReferenceEquals(a.Sprite, b.Sprite)
+                || a.SpriteFrames != b.SpriteFrames || a.Direction != b.Direction || a.CurrentFrame != b.CurrentFrame)
+                return false;
+        }
+        return true;
+    }
+}
+
 /// <summary>Immutable screen-space plan. A renderer can retain the original tile batch and
 /// translate it as a unit; inspecting Commands still returns exact screen coordinates.</summary>
 public sealed class SceneDrawLayers : IReadOnlyList<SceneDrawCommand>
 {
-    internal (SceneMap Map, int Left, int Right, int Top, int Bottom) Window { get; }
-    internal int OriginX { get; }
-    internal int OriginY { get; }
-    public IReadOnlyList<SceneDrawCommand> Background { get; }
+    internal SceneBackgroundBatch Batch { get; }
+    internal SceneForegroundInputs Inputs { get; }
+    public IReadOnlyList<SceneDrawCommand> Background => Batch.Commands;
     public int BackgroundOffsetX { get; }
     public int BackgroundOffsetY { get; }
     private readonly SceneDrawCommand[] foreground;
 
-    internal SceneDrawLayers((SceneMap Map, int Left, int Right, int Top, int Bottom) window,
-        IReadOnlyList<SceneDrawCommand> background, int originX, int originY, int cameraX, int cameraY,
-        IEnumerable<SceneDrawCommand> foreground)
+    internal SceneDrawLayers(SceneBackgroundBatch batch, int cameraX, int cameraY,
+        SceneForegroundInputs inputs, IEnumerable<SceneDrawCommand> foreground)
     {
-        Window = window;
-        Background = background;
-        OriginX = originX;
-        OriginY = originY;
-        BackgroundOffsetX = originX - cameraX;
-        BackgroundOffsetY = originY - cameraY;
+        Batch = batch;
+        Inputs = inputs;
+        BackgroundOffsetX = batch.OriginX - cameraX;
+        BackgroundOffsetY = batch.OriginY - cameraY;
         this.foreground = foreground.ToArray();
     }
 

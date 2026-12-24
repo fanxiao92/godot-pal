@@ -79,7 +79,8 @@ public sealed partial class GameSceneConfiguration
     /// <summary>Optional code-level runtime platform selection; null resolves from the host OS.</summary>
     public RuntimePlatform? PlatformOverride { get; }
 
-    public ExplorationMovementMode MovementMode { get; private init; } = ExplorationMovementMode.Classic;
+    internal const ExplorationMovementMode DefaultMovementMode = ExplorationMovementMode.Smooth;
+    public ExplorationMovementMode MovementMode { get; private init; } = DefaultMovementMode;
 
     /// <summary>Creates a validated <see cref="GameSceneConfiguration"/> rooted at <paramref name="assetRootUri"/>.</summary>
     public static GameSceneConfiguration Create(
@@ -90,7 +91,7 @@ public sealed partial class GameSceneConfiguration
         string settingsPath = DesktopSettingsStorage.DefaultPath,
         ulong? battleSeed = null,
         RuntimePlatform? platformOverride = null,
-        ExplorationMovementMode movementMode = ExplorationMovementMode.Classic)
+        ExplorationMovementMode movementMode = DefaultMovementMode)
     {
         if (!Enum.IsDefined(movementMode)) throw new ArgumentOutOfRangeException(nameof(movementMode));
         string normalizedRoot = ValidateAssetRootUri(assetRootUri);

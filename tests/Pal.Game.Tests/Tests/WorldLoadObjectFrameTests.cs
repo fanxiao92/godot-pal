@@ -137,38 +137,29 @@ public class WorldLoadObjectFrameTests
             if (scenario == "automatic three") AssertThat(obj.CurrentFrame).IsEqual(0);
             if (scenario == "directional three") AssertThat(obj.CurrentFrame).IsEqual(3);
 
-            // WaitFor may span several world ticks. Release at the first committed move, not at the next poll.
             var mode = main.Dynamic!.MovementMode;
+            AssertThat(mode).IsEqual(ExplorationMovementMode.Classic);
             var start = (world.Leader.X, world.Leader.Y);
             AssertThat(start).IsEqual(((short)160, (short)112));
             uint? releaseFrame = null;
             (short X, short Y) first = default;
             (uint Frame, short X, short Y, bool Walking)? next = null;
-            void ObserveEastStep()
+            void ObserveAfterRelease()
             {
-                var position = (world.Leader.X, world.Leader.Y);
-                if (releaseFrame is { } released)
-                {
-                    if (world.FrameNumber != released)
-                        next ??= (world.FrameNumber, position.X, position.Y, world.IsPartyWalking);
-                    return;
-                }
-                if (position == start) return;
-                first = position;
-                releaseFrame = world.FrameNumber;
-                host.Release(Key.Right);
+                if (releaseFrame is { } released && world.FrameNumber != released)
+                    next ??= (world.FrameNumber, world.Leader.X, world.Leader.Y, world.IsPartyWalking);
             }
-            main.UpdateCompleted += ObserveEastStep;
+            main.UpdateCompleted += ObserveAfterRelease;
             try
             {
-                host.Press(Key.Right);
+                await host.FirstRightStep(tap: false, () =>
+                {
+                    first = (world.Leader.X, world.Leader.Y);
+                    releaseFrame = world.FrameNumber;
+                });
                 await host.WaitFor(() => next.HasValue, "world tick after releasing Right on the first east step");
             }
-            finally
-            {
-                main.UpdateCompleted -= ObserveEastStep;
-                if (!releaseFrame.HasValue) host.Release(Key.Right);
-            }
+            finally { main.UpdateCompleted -= ObserveAfterRelease; }
             string trace = $"{mode}: Right at {start}, first move and release at frame {releaseFrame}: {first}, next: {next}";
             AssertThat(first).OverrideFailureMessage(trace).IsEqual(((short)176, (short)120));
             AssertThat(next.GetValueOrDefault()).OverrideFailureMessage(trace)

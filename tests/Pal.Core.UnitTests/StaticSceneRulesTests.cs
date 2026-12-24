@@ -1,6 +1,7 @@
 using Pal.Core;
 using Xunit;
 using Pal.Core.Exploration;
+using Pal.Core.Events;
 
 namespace Pal.Core.Tests;
 
@@ -232,15 +233,20 @@ public class StaticSceneRulesTests
             Assert.Single(plan.Commands, c => c.Source == SceneDrawSource.Cover));
     }
 
-    [Fact]
-    public void Equal_sort_keys_keep_leader_cover_then_object_then_its_cover_in_insertion_order()
+    private static StaticSceneRules SceneWithObjectAndCoverAtEqualDepth()
     {
         var cells = new uint[16384];
         cells[778] = 0x0201;
         var obj = new SceneObject(93, 160, 110, 1, 0, 0, 7, 1, 0, 0,
             new SceneSprite(7, [new SceneFrame(0, 20, 30)]));
-        var plan = new StaticSceneRules(new SceneMap(12, cells,
-            [new SceneFrame(0, 32, 15), new SceneFrame(1, 32, 15)]), [obj]).BuildPlan(Leader());
+        return new StaticSceneRules(new SceneMap(12, cells,
+            [new SceneFrame(0, 32, 15), new SceneFrame(1, 32, 15)]), [obj]);
+    }
+
+    [Fact]
+    public void Equal_sort_keys_keep_leader_cover_then_object_then_its_cover_in_insertion_order()
+    {
+        var plan = SceneWithObjectAndCoverAtEqualDepth().BuildPlan(Leader());
         Assert.Equal(new[] {
             new SceneDrawCommand(SceneDrawSource.Cover, 12, 1, 144, 88, 119, 16),
             new SceneDrawCommand(SceneDrawSource.Object, 7, 0, 150, 87, 119, 2, 93),
@@ -364,6 +370,150 @@ public class StaticSceneRulesTests
 
         Assert.False(scene.IsBlocked(0, 0, checkRange: false));
         Assert.True(scene.IsBlocked(16, 0, checkRange: false));
+    }
+
+    [Fact]
+    public void BuildPlan_reuses_the_complete_batch_for_equal_integer_samples_of_a_smooth_step()
+    {
+        var rules = SceneWithObjectAndCoverAtEqualDepth();
+        var leader = DynamicEventSessionTests.DynamicFixture.Leader() with { X = 160, Y = 112 };
+        var session = new DynamicEventSession(rules, leader, new DynamicEventSessionTests.DynamicFixture().Load(),
+            new("en", []), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(0);
+
+        StaticScenePlan Sample(uint now, StaticScenePlan? previous)
+        {
+            session.Update(now);
+            Assert.True(session.IsStepping);
+            var pose = session.SampleLeader(now);
+            Assert.Equal((168, 116), (pose.X, pose.Y));
+            return session.World.ActiveRules!.BuildPlan(pose, pose.GestureFrame(3, walking: true), [], previousPlan: previous);
+        }
+
+        var first = Sample(50, null);
+        var second = Sample(51, first);
+        Assert.Equal((8, 4), (second.CameraX, second.CameraY));
+        Assert.Equal(new SceneDrawCommand(SceneDrawSource.Object, 7, 0, 142, 83, 115, 2, 93),
+            Assert.Single(second.Commands, c => c.Source == SceneDrawSource.Object));
+        Assert.Same(first.Commands, second.Commands);
+    }
+
+    [Fact]
+    public void BuildPlan_reuses_smooth_step_commands_when_only_the_auto_script_address_advances()
+    {
+        var scene = SceneWithObjectAndCoverAtEqualDepth();
+        var rules = scene.WithObjects([scene.Objects[0] with { AutoEntry = 6 }]);
+        var leader = DynamicEventSessionTests.DynamicFixture.Leader() with { X = 160, Y = 112 };
+        var session = new DynamicEventSession(rules, leader, new DynamicEventSessionTests.DynamicFixture().Load(),
+            new("en", []), 1, 0, 0) { MovementMode = ExplorationMovementMode.Smooth };
+        session.Update(0);
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(50);
+
+        session.Update(97);
+        Assert.True(session.IsStepping);
+        var world = session.World;
+        Assert.Equal((1u, 7), (world.FrameNumber, world.Objects[0].AutoEntry));
+        var before = world.ActiveRules!;
+        var pose = session.SampleLeader(97);
+        Assert.Equal((168, 116), (pose.X, pose.Y));
+        var first = before.BuildPlan(pose, pose.GestureFrame(3, walking: true));
+
+        session.Update(101);
+        Assert.True(session.IsStepping);
+        Assert.Equal((2u, 8), (world.FrameNumber, world.Objects[0].AutoEntry));
+        var after = world.ActiveRules!;
+        Assert.Equal(7, before.Objects[0].AutoEntry);
+        Assert.Equal(before.Objects[0] with { AutoEntry = 8 }, after.Objects[0]);
+        var nextPose = session.SampleLeader(101);
+        Assert.Equal(pose, nextPose);
+        var second = after.BuildPlan(nextPose, nextPose.GestureFrame(3, walking: true), [], previousPlan: first);
+        Assert.NotSame(first, second);
+        Assert.Equal((8, 4), (second.CameraX, second.CameraY));
+        Assert.Equal(new SceneDrawCommand(SceneDrawSource.Object, 7, 0, 142, 83, 115, 2, 93),
+            Assert.Single(second.Commands, c => c.Source == SceneDrawSource.Object));
+        Assert.Equal(first.Commands.ToArray(), second.Commands.ToArray());
+        Assert.Same(first.Commands, second.Commands);
+
+        var hidden = after.WithObjects([after.Objects[0] with { State = 0 }]);
+        var third = hidden.BuildPlan(nextPose, second.LeaderFrameIndex, [], previousPlan: second);
+        Assert.DoesNotContain(third.Commands, c => c.Source == SceneDrawSource.Object);
+    }
+
+    [Fact]
+    public void BuildPlan_at_fixed_camera_tracks_ordered_party_poses_frames_and_same_id_sprite_replacement()
+    {
+        var rules = new StaticSceneRules(DrawMap());
+        var leader = Leader();
+        var sprite = new SceneSprite(20, [new SceneFrame(0, 16, 24), new SceneFrame(1, 16, 24)]);
+        var party = new[] { new PartyRenderActor(20, sprite, 176, 120, 0, 0, 0) };
+        var first = rules.BuildPlan(leader, 0, party);
+        var same = rules.BuildPlan(leader, 0, [party[0] with { }], previousPlan: first);
+        Assert.Same(first.Commands, same.Commands);
+
+        party[0] = party[0] with { Y = 104 };
+        var moved = rules.BuildPlan(leader, 0, party, previousPlan: same);
+        Assert.Equal(new SceneDrawCommand(SceneDrawSource.Leader, 20, 0, 168, 84, 114, 6), moved.Commands[^2]);
+        Assert.Equal(new SceneDrawCommand(SceneDrawSource.Leader, 20, 0, 168, 100, 130, 6), first.Commands[^1]);
+        party[0] = party[0] with { FrameIndex = 1 };
+        var animated = rules.BuildPlan(leader, 0, party, previousPlan: moved);
+        Assert.Equal(new SceneDrawCommand(SceneDrawSource.Leader, 20, 1, 168, 84, 114, 6), animated.Commands[^2]);
+        party[0] = party[0] with { Sprite = new SceneSprite(20, [new SceneFrame(1, 20, 30)]) };
+        var replaced = rules.BuildPlan(leader, 0, party, previousPlan: animated);
+        Assert.Equal(new SceneDrawCommand(SceneDrawSource.Leader, 20, 1, 166, 78, 114, 6), replaced.Commands[^2]);
+    }
+
+    [Fact]
+    public void BuildPlan_at_fixed_camera_refreshes_cover_when_an_object_vanishes_or_the_map_is_replaced()
+    {
+        var rules = SceneWithObjectAndCoverAtEqualDepth();
+        var leader = Leader();
+        var first = rules.BuildPlan(leader);
+        var hidden = rules.WithObjects([rules.Objects[0] with { VanishTime = 1 }]);
+        var vanished = hidden.BuildPlan(leader, 0, null, previousPlan: first);
+        var standing = new SceneDrawCommand(SceneDrawSource.Leader, 2, 0, 150, 86, 122, 6);
+        Assert.Equal(new[] { new SceneDrawCommand(SceneDrawSource.Cover, 12, 1, 144, 88, 119, 16), standing },
+            vanished.Commands.Where(c => c.Source != SceneDrawSource.Background));
+        var flat = new StaticSceneRules(DrawMap(), hidden.Objects).BuildPlan(leader, 0, null, previousPlan: vanished);
+        Assert.Equal(standing, Assert.Single(flat.Commands, c => c.Source != SceneDrawSource.Background));
+    }
+
+    [Fact]
+    public void BuildPlan_preserves_tile_coordinates_and_cover_order_when_scrolling_across_a_row_and_back()
+    {
+        var rules = SceneWithObjectAndCoverAtEqualDepth();
+        var previous = rules.BuildPlan(Leader());
+        foreach (var (x, y, count, reuse) in new[]
+        {
+            (8, 4, 390, true), (16, 8, 416, false), (20, 10, 416, true),
+            (16, 8, 416, true), (8, 4, 390, false), (0, 0, 390, true)
+        })
+        {
+            var leader = Leader() with { X = (short)(160 + x), Y = (short)(112 + y) };
+            var plan = rules.BuildPlan(leader, 0, null, previousPlan: previous);
+            var layers = Assert.IsType<SceneDrawLayers>(plan.Commands);
+            Assert.Equal(reuse, ReferenceEquals(Assert.IsType<SceneDrawLayers>(previous.Commands).Background, layers.Background));
+            Assert.Equal(count, layers.Background.Count);
+            Assert.Equal(new SceneDrawCommand(SceneDrawSource.Background, 12, 0, -48 - x, -24 - y, -24 - y, 0), plan.Commands[0]);
+            var actors = plan.Commands.Skip(count).ToArray();
+            int npc = Array.FindIndex(actors, c => c.Source == SceneDrawSource.Object);
+            Assert.True(npc >= 0);
+            Assert.Equal(new SceneDrawCommand(SceneDrawSource.Cover, 12, 1, 144 - x, 88 - y, 119 - y, 16), actors[npc + 1]);
+            Assert.Equal(rules.BuildPlan(leader).Commands.ToArray(), plan.Commands.ToArray());
+            previous = plan;
+        }
+    }
+
+    [Fact]
+    public void Legacy_build_plan_method_group_preserves_anchors_and_default_camera()
+    {
+        var rules = new StaticSceneRules(DrawMap());
+        Func<StaticLeader, int, IReadOnlyList<PartyRenderActor>?, int, int, StaticScenePlan> build = rules.BuildPlan;
+        var custom = build(Leader(), 0, null, 152, 108);
+        Assert.Equal((8, 4), (custom.CameraX, custom.CameraY));
+        var standard = rules.BuildPlan(Leader(), 0, extraPartyActors: null);
+        Assert.Equal((0, 0), (standard.CameraX, standard.CameraY));
     }
 
     [Fact]

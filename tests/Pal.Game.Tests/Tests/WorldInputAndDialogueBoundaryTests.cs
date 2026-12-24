@@ -21,15 +21,25 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldInputAndDialogueBoundaryTests
 {
-    private readonly record struct TapSample(int Update, ulong TimeMs, int Phase, bool Stepping, int Frame,
-        (int X, int Y) Position, (int X, int Y) Camera, (int Left, int Top) Anchor);
+    private readonly record struct TapSample(int Update, ulong TimeMs, int Direction, int Phase, bool Stepping,
+        bool Walking, int Frame, (int X, int Y) Position, (int X, int Y) Camera, (int Left, int Top) Anchor);
+
+    private static TapSample CaptureTap(WorldBoundaryHost host)
+    {
+        var session = host.Main.Dynamic!;
+        var world = session.World;
+        var plan = host.Main.WorldRenderPlan!;
+        var leader = plan.Commands.First(c => c.Source == SceneDrawSource.Leader);
+        return new(host.UpdateCount, Time.GetTicksMsec(), world.Leader.Direction, world.Leader.StepPhase,
+            session.IsStepping, world.IsPartyWalking, plan.LeaderFrameIndex, (world.Leader.X, world.Leader.Y),
+            (plan.CameraX, plan.CameraY), (leader.Left, leader.Top));
+    }
 
     [TestCase(Timeout = 20000)]
     public async Task Smooth_tap_between_updates_starts_on_the_next_frame_and_scrolls_once_under_the_leader()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
@@ -37,13 +47,7 @@ public class WorldInputAndDialogueBoundaryTests
         uint startFrame = world.FrameNumber;
         int beforeTap = host.UpdateCount;
         var samples = new List<TapSample>();
-        void Record()
-        {
-            var plan = main.WorldRenderPlan!;
-            var leader = plan.Commands.First(c => c.Source == SceneDrawSource.Leader);
-            samples.Add(new(host.UpdateCount, Time.GetTicksMsec(), world.Leader.StepPhase, main.Dynamic.IsStepping,
-                plan.LeaderFrameIndex, (world.Leader.X, world.Leader.Y), (plan.CameraX, plan.CameraY), (leader.Left, leader.Top)));
-        }
+        void Record() => samples.Add(CaptureTap(host));
         main.UpdateCompleted += Record;
         try
         {
@@ -97,8 +101,7 @@ public class WorldInputAndDialogueBoundaryTests
         params (int X, int Y, int Direction, bool Stepping)[] expected)
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
@@ -236,29 +239,32 @@ public class WorldInputAndDialogueBoundaryTests
         host.AssertHealthy();
     }
 
-    [TestCase(Timeout = 20000)]
-    public async Task Smooth_party_and_follower_scroll_on_their_own_paths_around_a_narrow_corner()
-    {
-        using var fixture = SyntheticCampaignFixture.Create()
-            .WithFollowerSprites(20)
+    internal static SceneDrawCommand Actor(StaticScenePlan plan, int id) => plan.Commands.Single(c =>
+        c.Source == SceneDrawSource.Leader && c.ResourceId == id);
+
+    internal static SyntheticCampaignBuilder WalkingParty(string fromEntry4) =>
+        SyntheticCampaignFixture.Create().WithFollowerSprites(20)
             .WithScenes(scenes => scenes[0] = scenes[0] with { WScriptOnEnter = 1 })
-            .WithBlockedCell(1, (16 * 64 + 11) * 2 + 1) // (368, 264), outside the turn
-            .WithCommandsJson("""
+            .WithCommandsJson($$$"""
                 [
                   {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
                   {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":3,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,3]}},
                   {"label":"L0002","op":"setFollower","spriteNum0":20,"spriteNum1":0,"next":"L0003","source":{"index":2,"opcode":152,"operands":[20,0,0]}},
                   {"label":"L0003","op":"setPartyPos","x":12,"y":16,"h":0,"next":"L0004","source":{"index":3,"opcode":70,"operands":[12,16,0]}},
-                  {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+                  {{{fromEntry4}}}
                 ]
-                """).Build();
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+                """);
+
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_party_and_follower_scroll_on_their_own_paths_around_a_narrow_corner()
+    {
+        using var fixture = WalkingParty("""
+            {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+            """).WithBlockedCell(1, (16 * 64 + 11) * 2 + 1).Build(); // (368, 264), outside the turn
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "party ready");
-        static SceneDrawCommand Actor(StaticScenePlan plan, int id) => plan.Commands.Single(c =>
-            c.Source == SceneDrawSource.Leader && c.ResourceId == id);
         // Synthetic sprites are 16 x 24. Check screen coordinates, including the camera motion.
         var initial = main.WorldRenderPlan!;
         AssertThat((Actor(initial, 2).Left, Actor(initial, 3).Top, Actor(initial, 20).Top)).IsEqual((168, 76, 68));
@@ -316,23 +322,41 @@ public class WorldInputAndDialogueBoundaryTests
     {
         using var fixture = SyntheticCampaignFixture.Create()
             .WithBlockedCell(mapId: 1, cellIndex: (7 * 64 + 5) * 2 + 1).Build();
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
         uint startFrame = world.FrameNumber;
-        host.Tap(Key.Right);
-        await host.AwaitUpdates(1);
-        AssertThat(world.Leader.Direction).IsEqual(3);
-        await host.WaitFor(() =>
+        int beforeTap = host.UpdateCount;
+        var anchor = CaptureTap(host).Anchor;
+        var samples = new List<TapSample>();
+        void Record() => samples.Add(CaptureTap(host));
+        main.UpdateCompleted += Record;
+        try
         {
-            var plan = main.WorldRenderPlan!;
-            AssertThat((plan.CameraX, plan.CameraY, plan.LeaderFrameIndex)).IsEqual((0, 0, 9));
-            AssertThat((world.Leader.X, world.Leader.Y, world.Leader.StepPhase)).IsEqual(((short)160, (short)112, 0));
-            return world.FrameNumber - startFrame >= 2;
-        }, "stationary camera and standing frame at wall");
+            host.Tap(Key.Right);
+            await host.AwaitUpdates(1);
+            AssertThat(world.Leader.Direction).IsEqual(3);
+            await host.WaitFor(() =>
+            {
+                var plan = main.WorldRenderPlan!;
+                AssertThat((plan.CameraX, plan.CameraY, plan.LeaderFrameIndex)).IsEqual((0, 0, 9));
+                AssertThat((world.Leader.X, world.Leader.Y, world.Leader.StepPhase)).IsEqual(((short)160, (short)112, 0));
+                return world.FrameNumber - startFrame >= 2;
+            }, "stationary camera and standing frame at wall");
+        }
+        finally { main.UpdateCompleted -= Record; }
         host.AssertHealthy();
+        AssertThat(samples.Count).IsGreater(0);
+        AssertThat(samples[0].Update).IsEqual(beforeTap + 1);
+        foreach (var sample in samples)
+        {
+            AssertThat((sample.Direction, sample.Phase, sample.Frame)).IsEqual((3, 0, 9));
+            AssertThat((sample.Stepping, sample.Walking)).IsEqual((false, false));
+            AssertThat(sample.Position).IsEqual((160, 112));
+            AssertThat(sample.Camera).IsEqual((0, 0));
+            AssertThat(sample.Anchor).IsEqual(anchor);
+        }
     }
 
     [TestCase(Timeout = 20000)]
@@ -502,13 +526,28 @@ public class WorldInputAndDialogueBoundaryTests
         public Main Main { get; }
         public int UpdateCount { get; private set; }
 
-        public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null)
+        public WorldBoundaryHost(SyntheticCampaignFixture fixture, ExplorationMovementMode mode, ulong? battleSeed = null)
+            : this(GameSceneConfiguration.Create(fixture.RootUri, titleMenu: false, settingsPath: fixture.SettingsPath,
+                battleSeed: battleSeed, movementMode: mode), expectedMode: mode) { }
+
+        public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null,
+            ExplorationMovementMode? expectedMode = null)
         {
             Main = new Main();
             Main.Configure(config, loggerFactory);
             Main.UpdateCompleted += OnUpdated;
-            runner = ISceneRunner.Load(Main, autoFree: true);
-            AssertHealthy();
+            try
+            {
+                runner = ISceneRunner.Load(Main, autoFree: true);
+                AssertHealthy();
+                if (expectedMode is { } mode && Main.Dynamic?.MovementMode != mode)
+                    throw new InvalidOperationException($"Expected movement mode {mode}, got {Main.Dynamic?.MovementMode}.");
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
         }
 
         private void OnUpdated() => UpdateCount++;
@@ -531,6 +570,35 @@ public class WorldInputAndDialogueBoundaryTests
         {
             Press(key);
             Release(key);
+        }
+
+        // WaitFor may span several updates. Release on the first movement, not on the next poll.
+        public async Task<(bool Stepping, int X, int Y)> FirstRightStep(bool tap, Action? onFirst = null)
+        {
+            var session = Main.Dynamic!;
+            var world = session.World;
+            var start = (world.Leader.X, world.Leader.Y);
+            (bool Stepping, int X, int Y)? first = null;
+            void Observe()
+            {
+                if (first.HasValue || (!tap && !session.IsStepping && (world.Leader.X, world.Leader.Y) == start)) return;
+                first = (session.IsStepping, world.Leader.X, world.Leader.Y);
+                if (!tap) Release(Key.Right);
+                onFirst?.Invoke();
+            }
+            Main.UpdateCompleted += Observe;
+            try
+            {
+                if (tap) Tap(Key.Right);
+                else Press(Key.Right);
+                await WaitFor(() => first.HasValue, "first Right input update or movement");
+                return first!.Value;
+            }
+            finally
+            {
+                Main.UpdateCompleted -= Observe;
+                if (held.Contains(Key.Right)) Release(Key.Right);
+            }
         }
 
         public void SendRaw(Key key, bool pressed, bool echo = false) =>
@@ -559,7 +627,7 @@ public class WorldInputAndDialogueBoundaryTests
             foreach (Key key in held.ToArray())
                 Release(key);
             Main.UpdateCompleted -= OnUpdated;
-            runner.Dispose();
+            runner?.Dispose(); // Load can throw before the constructor takes ownership.
         }
     }
 }

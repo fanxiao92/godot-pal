@@ -42,6 +42,8 @@ public sealed class AppSettingsJsonTests
         string field = mode is null ? "" : $",\"movementMode\":\"{mode}\"";
         string json = $$$"""{"pc":{"fullscreen":true{{{field}}}},"common":{"bgmVolume":0.375}}""";
         Assert.True(AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(json), out var settings, out var reason), reason);
+        settings.Pc.Deconstruct(out bool fullscreen);
+        Assert.True(fullscreen);
         using var result = JsonDocument.Parse(AppSettingsJson.EncodeToUtf8(settings));
         var pc = result.RootElement.GetProperty("pc");
         Assert.True(pc.GetProperty("fullscreen").GetBoolean());

@@ -78,6 +78,10 @@ public sealed class StaticSceneRules
         BuildPlan(leader, leaderFrameIndex, extraPartyActors: null, anchorX: AnchorX, anchorY: AnchorY);
 
     public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex,
+        IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX, int anchorY) =>
+        BuildPlan(leader, leaderFrameIndex, extraPartyActors, anchorX, anchorY, previousPlan: null);
+
+    public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex,
         IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX = AnchorX, int anchorY = AnchorY,
         StaticScenePlan? previousPlan = null)
     {
@@ -86,6 +90,10 @@ public sealed class StaticSceneRules
         int cameraX = unchecked((short)(leader.X - anchorX));
         int cameraY = unchecked((short)(leader.Y - anchorY));
         int frameIndex = leaderFrameIndex;
+        var inputs = new SceneForegroundInputs(leader, frameIndex, anchorX, anchorY, Objects, extraPartyActors ?? []);
+        if (previousPlan?.Commands is SceneDrawLayers layers && layers.Batch.Window.Map == map && layers.Inputs.Matches(inputs))
+            return new(cameraX, cameraY, frameIndex, leader.StepPhase, layers);
+
         var frame = leader.Sprite.Frames.TryGetValue(frameIndex, out var found) ? found
             : throw new InvalidOperationException($"Leader sprite {leader.Sprite.SpriteId} is missing frame {frameIndex}.");
         var sprites = new List<Pending>();
@@ -94,7 +102,9 @@ public sealed class StaticSceneRules
         AddCover(sprites, sprites[^1], cameraX, cameraY);
         if (extraPartyActors is not null)
         {
-            foreach (var actor in extraPartyActors)
+            // The host may refill its actor list. Keep exactly the ordered poses used to build this batch.
+            inputs = inputs with { Party = Array.AsReadOnly(extraPartyActors.ToArray()) };
+            foreach (var actor in inputs.Party)
             {
                 if (!actor.Sprite.Frames.TryGetValue(actor.FrameIndex, out var actorFrame))
                     throw new InvalidOperationException($"Party/follower sprite {actor.SpriteId} is missing frame {actor.FrameIndex}.");
@@ -129,9 +139,10 @@ public sealed class StaticSceneRules
             s.ResourceId, s.Frame.Index, s.Left, Pack(s.SortY - s.Frame.Height - s.Layer), s.SortY, s.Layer, s.ObjectId));
         var window = (Map: map, Left: cameraX / 32 - 1, Right: (cameraX + 320) / 32 + 2,
             Top: cameraY / 16 - 1, Bottom: (cameraY + 200) / 16 + 2);
-        if (previousPlan?.Commands is SceneDrawLayers previous && previous.Window == window)
-            return new(cameraX, cameraY, frameIndex, leader.StepPhase, new SceneDrawLayers(window,
-                previous.Background, previous.OriginX, previous.OriginY, cameraX, cameraY, foreground));
+        StaticScenePlan Compose(SceneBackgroundBatch batch) => new(cameraX, cameraY, frameIndex, leader.StepPhase,
+            new SceneDrawLayers(batch, cameraX, cameraY, inputs, foreground));
+        if (previousPlan?.Commands is SceneDrawLayers previous && previous.Batch.Window == window)
+            return Compose(previous.Batch);
 
         var commands = new List<SceneDrawCommand>();
         for (int layer = 0; layer < 2; layer++)
@@ -146,8 +157,7 @@ public sealed class StaticSceneRules
             int top = Pack(y * 16 + h * 8 - 8 - cameraY);
             commands.Add(new(SceneDrawSource.Background, map.MapId, tile.Index, left, top, top, layer));
         }
-        return new(cameraX, cameraY, frameIndex, leader.StepPhase, new SceneDrawLayers(window,
-            commands.AsReadOnly(), cameraX, cameraY, cameraX, cameraY, foreground));
+        return Compose(new SceneBackgroundBatch(window, commands.AsReadOnly(), cameraX, cameraY));
     }
 
     // Keep the reference's five-candidate scan, C division/remainder, BYTE queries and duplicates.

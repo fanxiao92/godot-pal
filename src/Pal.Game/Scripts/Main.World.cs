@@ -633,17 +633,10 @@ public partial class Main
             {
                 // PAL_StartFrame: menu wins over search. Resolve both edges before a search
                 // can be latched for a later world tick, but check menu eligibility after it.
-                var action = logicalInput.ConsumeMenuAction();
+                var action = logicalInput.ConsumeExplorationAction(out var edgeDirection);
                 // A press and release can both arrive before this display frame.
                 if (dynamic.MovementMode == ExplorationMovementMode.Smooth && !dynamic.BlocksSceneUpdates)
-                    pressedDirection = action switch
-                    {
-                        ExplorationMenuKey.Down => LogicalDirection.South,
-                        ExplorationMenuKey.Left => LogicalDirection.West,
-                        ExplorationMenuKey.Up => LogicalDirection.North,
-                        ExplorationMenuKey.Right => LogicalDirection.East,
-                        _ => null
-                    };
+                    pressedDirection = edgeDirection;
                 menuOpenPressed = action == ExplorationMenuKey.Cancel;
                 if (action == ExplorationMenuKey.Confirm && dynamic.Phase == DynamicEventPhase.Exploring)
                     dynamic.PressSearch();
@@ -660,8 +653,9 @@ public partial class Main
             restoredThisTick |= DrainWorldScreenBufferOperations(world);
             SyncWorldCutsceneClearAndOverlay(world);
 
-            // Battle takes over before the ordinary redraw. Freeze the committed pose, not a half-step.
-            if (wasStepping && dynamic.Trigger?.PendingBattle is not null)
+            // Battle and shop take over before the ordinary redraw. Freeze the committed pose, not a half-step.
+            if (wasStepping && (dynamic.Trigger?.PendingBattle is not null || dynamic.Trigger?.PendingShopRequest is not null
+                || dynamic.PendingAutoShopRequest is not null))
                 RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
 
             // Start 0x00A0 ending, 0x004E lost reload, 0x0007 battle, or 0x0026/0x0027 shop immediately if the tick just parked on one
@@ -702,7 +696,9 @@ public partial class Main
 
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
+        var modeBeforeMenu = dynamic.MovementMode;
         ApplyWorldMenuInput(openMenu);
+        changed |= modeBeforeMenu != dynamic.MovementMode;
         logicalInput.ClearEdges();
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
@@ -1425,12 +1421,7 @@ public partial class Main
         int leaderWalkFrames = manifest.RoleWalkFrames.TryGetValue(leaderRoleId, out int lwf) && lwf > 0
             ? lwf
             : (leader.WalkFramesWord == 0 ? 3 : leader.WalkFramesWord);
-        int leaderStep = stepping || world.IsPartyWalking
-            ? (leaderWalkFrames == 4
-                ? leader.StepPhase
-                : ((leader.StepPhase & 1) != 0 ? (leader.StepPhase + 1) / 2 : 0))
-            : 0;
-        int leaderFrame = world.ResolvePartyMemberFrame(0, effectiveLeader.Direction * leaderWalkFrames + leaderStep);
+        int leaderFrame = world.ResolvePartyMemberFrame(0, effectiveLeader.GestureFrame(leaderWalkFrames, stepping || world.IsPartyWalking));
         if (!leaderSprite.Frames.ContainsKey(leaderFrame))
             leaderFrame = leaderSprite.Frames.Keys.Min();
 

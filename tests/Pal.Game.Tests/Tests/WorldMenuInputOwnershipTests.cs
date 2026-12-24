@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Events;
+using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Game.Cutscene;
@@ -234,6 +235,54 @@ public class WorldMenuInputOwnershipTests
     {
         foreach (Key key in keys) host.Tap(key);
         await host.AwaitUpdates(1);
+    }
+
+    [TestCase]
+    public async Task Smooth_auto_shop_uses_the_committed_background_through_cancel_to_menu()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithEventObjects(
+            new PalGlobalEventObject { OwnerId = 1, X = 224, Y = 160, State = 1, AutoEntry = 1 })
+            .WithCommandsJson("""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0002","source":{"index":1,"opcode":9,"operands":[3,0,0]}},
+                  {"label":"L0002","op":"showBuyMenu","storeId":1,"next":"L0003","source":{"index":2,"opcode":38,"operands":[1,0,0]}},
+                  {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """).Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var main = host.Main;
+        var session = main.Dynamic!;
+        var world = session.World;
+        bool sent = false, sawIntermediate = false;
+        void Observe()
+        {
+            if (!sent && world.Objects[0].AutoEntry == 2 && !main.IsSceneTransitionFadeActive)
+            {
+                sent = true;
+                host.Tap(Key.Right);
+            }
+            sawIntermediate |= session.IsStepping && main.WorldRenderPlan!.CameraX is > 0 and < 16;
+        }
+        main.UpdateCompleted += Observe;
+        try { await host.WaitFor(() => main.Shop?.Mode == ExplorationShopMode.BuyList, "automatic shop took control"); }
+        finally { main.UpdateCompleted -= Observe; }
+        AssertThat(sawIntermediate).IsTrue();
+        void AssertBackground()
+        {
+            var plan = main.WorldRenderPlan!;
+            AssertThat((world.Leader.X, world.Leader.Y, session.IsStepping)).IsEqual(((short)160, (short)112, false));
+            AssertThat((plan.CameraX, plan.CameraY, plan.LeaderFrameIndex)).IsEqual((0, 0, 9));
+        }
+        AssertBackground();
+        await host.AwaitUpdates(1);
+        AssertThat(main.Shop!.Mode).IsEqual(ExplorationShopMode.BuyList);
+        AssertBackground();
+        await TapFrame(host, Key.Escape);
+        AssertThat(main.Shop.Mode).IsEqual(ExplorationShopMode.Closed);
+        AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+        AssertBackground();
+        host.AssertHealthy();
     }
 
     [TestCase(false, false, Timeout = 20000)]

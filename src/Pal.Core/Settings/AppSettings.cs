@@ -54,6 +54,8 @@ public sealed record PcSettings(bool Fullscreen = false, ExplorationMovementMode
 {
     public static PcSettings Default { get; } = new();
 
+    public void Deconstruct(out bool Fullscreen) => Fullscreen = this.Fullscreen;
+
     public PcSettings Normalize() => MovementMode is { } mode && !Enum.IsDefined(mode)
         ? this with { MovementMode = null } : this;
 }

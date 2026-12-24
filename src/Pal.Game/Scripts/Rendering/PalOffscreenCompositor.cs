@@ -33,7 +33,7 @@ public partial class PalOffscreenCompositor : Node2D
     private readonly ShaderMaterial fullScreenOverlayMaterial;
 
     private readonly PalIndexedDrawLayer bgLayer;
-    private IReadOnlyList<SceneDrawCommand>? sceneBackground;
+    private SceneDrawLayers? sceneLayers;
     private Func<SceneDrawCommand, Texture2D>? sceneTextureResolver;
     private readonly PalIndexedDrawLayer fgLayer;
     private readonly Node2D battleSpriteHost;
@@ -198,19 +198,33 @@ public partial class PalOffscreenCompositor : Node2D
         ArgumentNullException.ThrowIfNull(indexedTextureFor);
 
         var layers = plan.Commands as SceneDrawLayers;
-        bool reuse = layers is not null && ReferenceEquals(sceneBackground, layers.Background)
+        bool reuse = layers is not null && ReferenceEquals(sceneLayers?.Background, layers.Background)
             && sceneTextureResolver == indexedTextureFor;
         var bg = reuse ? null : new List<(Texture2D, Vector2)>(plan.Commands.Count);
-        var fg = new List<(Texture2D, Vector2)>();
+        bool sameBatch = reuse && ReferenceEquals(sceneLayers, layers)
+            && fgLayer.CommandCount == layers!.Count - layers.Background.Count;
+        var fg = sameBatch ? null : new List<(Texture2D, Vector2)>();
         for (int i = reuse ? layers!.Background.Count : 0; i < plan.Commands.Count; i++)
         {
             var cmd = layers is not null && i < layers.Background.Count ? layers.Background[i] : plan.Commands[i];
             var texture = indexedTextureFor(cmd) ?? throw new InvalidOperationException("Indexed scene texture resolver returned null");
-            var item = (texture, new Vector2(cmd.Left, cmd.Top));
+            var item = (texture, Position: new Vector2(cmd.Left, cmd.Top));
             if (cmd.Source == SceneDrawSource.Background)
+            {
                 bg!.Add(item);
-            else
-                fg.Add(item);
+                continue;
+            }
+            if (fg is null)
+            {
+                // A resident sprite can replace a texture under the same ID and resolver.
+                // Keep only the verified prefix if the actual layer no longer matches.
+                int index = i - layers!.Background.Count;
+                var current = fgLayer.Commands;
+                if (ReferenceEquals(current[index].Texture, texture) && current[index].Position == item.Position)
+                    continue;
+                fg = [.. current[..index]];
+            }
+            fg.Add(item);
         }
 
         SetBackgroundColorShift(0);
@@ -218,18 +232,19 @@ public partial class PalOffscreenCompositor : Node2D
         if (bg is not null)
         {
             bgLayer.SetCommands(bg.ToArray());
-            sceneBackground = layers?.Background;
             sceneTextureResolver = layers is null ? null : indexedTextureFor;
             SceneBackgroundBuildCount++;
         }
         bgLayer.Position = layers is null ? Vector2.Zero : new Vector2(layers.BackgroundOffsetX, layers.BackgroundOffsetY);
+        if (fg is null) return;
         fgLayer.SetCommands(fg.ToArray());
+        sceneLayers = layers;
         SceneSubmissionCount++;
     }
 
     private void ResetSceneBackground()
     {
-        sceneBackground = null;
+        sceneLayers = null;
         sceneTextureResolver = null;
         bgLayer.Position = Vector2.Zero;
     }

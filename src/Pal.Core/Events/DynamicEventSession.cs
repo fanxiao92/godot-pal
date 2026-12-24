@@ -119,6 +119,8 @@ public sealed partial class DynamicEventWorld
     public IReadOnlyDictionary<int, int> ExplicitPartyFrames => explicitPartyFrames;
     /// <summary>Monotonically incremented whenever 0x0075 setParty updates the active party composition.</summary>
     public int PartyCompositionVersion { get; internal set; }
+    // Forced placement owns the formation even when the leader and all five trail slots coincide.
+    internal int PartyPlacementVersion { get; private set; }
     /// <summary>script.c 0x0075 party roles (role+1 words); retained after the event.</summary>
     public IReadOnlyList<int> PartyRoles { get; internal set; } = [0];
     /// <summary>script.c 0x0098 followers (0..2 MGO sprite IDs).</summary>
@@ -280,6 +282,7 @@ public sealed partial class DynamicEventWorld
         foreach (var (memberIndex, frame) in source.explicitPartyFrames) explicitPartyFrames.Add(memberIndex, frame);
         IsPartyWalking = source.IsPartyWalking;
         PartyCompositionVersion = source.PartyCompositionVersion;
+        PartyPlacementVersion = source.PartyPlacementVersion;
         PartyRoles = Array.AsReadOnly(source.PartyRoles.ToArray());
         Followers = Array.AsReadOnly(source.Followers.ToArray());
         Battlefield = source.Battlefield;
@@ -780,12 +783,8 @@ public sealed partial class DynamicEventWorld
         return PartyMovementRules.Gestures(next, true, rules).Members;
     }
 
-    internal void ShiftPartyTrail(int x, int y, int direction)
-    {
-        for (int i = 3; i >= 0; i--)
-            partyTrail[i + 1] = partyTrail[i];
-        partyTrail[0] = new PartyTrailSlot(x, y, direction);
-    }
+    internal void ShiftPartyTrail(int x, int y, int direction) =>
+        PartyMovementRules.ShiftTrailSlots(partyTrail, x, y, direction);
 
     /// <summary>scene.c PAL_UpdatePartyGestures (lines 653-776): updates trailing party member
     /// positions with formation offset + obstacle fallback and leader/follower step cadence.</summary>
@@ -818,12 +817,7 @@ public sealed partial class DynamicEventWorld
         if (explicitPartyFrames.TryGetValue(0, out int explicitFrame))
             return explicitFrame;
         int effectiveWalkFrames = walkFrames > 0 ? walkFrames : (Leader.WalkFramesWord == 0 ? 3 : Leader.WalkFramesWord);
-        int leaderStep = IsPartyWalking
-            ? (effectiveWalkFrames == 4
-                ? Leader.StepPhase
-                : ((Leader.StepPhase & 1) != 0 ? (Leader.StepPhase + 1) / 2 : 0))
-            : 0;
-        return Leader.Direction * effectiveWalkFrames + leaderStep;
+        return Leader.GestureFrame(effectiveWalkFrames, IsPartyWalking);
     }
 
     /// <summary>Resolves the active sprite frame index for a trailing party member or follower slot
@@ -984,6 +978,12 @@ public sealed partial class DynamicEventWorld
         for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = slot;
         Leader = Leader with { StepPhase = 0 };
         SyncPartyMemberPosesFromTrail(preserveExistingPositions: false, gathered: true);
+        PublishPartyPlacement();
+    }
+
+    private void PublishPartyPlacement()
+    {
+        PartyPlacementVersion++;
         PublishWorldChanged();
     }
 
@@ -1335,7 +1335,7 @@ public sealed partial class DynamicEventWorld
         // 0x0046 places consecutive party slots, unlike walking's fixed follower trail indices 3/4.
         RestorePartyMovement(PartyMovementRules.SyncMembers(CapturePartyMovement(),
             preserveExistingPositions: false, firstFollowerTrailSlot: PartyRoles.Count));
-        PublishWorldChanged();
+        PublishPartyPlacement();
     }
 
     /// <summary>script.c 0x0015: wPartyDirection = direction; rgParty[memberIndex].wFrame = direction * 3 + gesture.</summary>
@@ -1618,8 +1618,11 @@ public sealed class DynamicEventSession
             if (!Enum.IsDefined(value)) throw new ArgumentOutOfRangeException(nameof(value));
             if (field == value) return;
             InterruptSmoothMovement();
+            smoothContacts.Clear();
             input.ClearHeldDirections();
             field = value;
+            if (value == ExplorationMovementMode.Smooth && Current.IsWalking && !BlocksSceneUpdates)
+                StandWithoutAdvancingPhase();
         }
     } = ExplorationMovementMode.Classic;
     public ExplorationState Current => exploration.Current;
@@ -1778,7 +1781,7 @@ public sealed class DynamicEventSession
         // An outer 0x0009 can still own the next tick. Never resume an old scene's touch pass.
         Phase = Trigger is null ? DynamicEventPhase.Exploring : DynamicEventPhase.Trigger;
         resumeTouchIndex = null;
-        landingContacts.Clear();
+        smoothContacts.Clear();
         searchPressed = false;
         exploration.ReplaceRules(world.ProjectRules(newSceneRules), world.Leader);
         return true;
@@ -1904,7 +1907,8 @@ public sealed class DynamicEventSession
     public void Press(ExplorationKey key, bool repeat = false) => input.Press(key, repeat);
     public void Release(ExplorationKey key) => input.Release(key);
     public void ClearHeldDirections() => input.ClearHeldDirections();
-    public void SetDirection(int? direction, int? pressed = null) => input.SetDirection(direction, pressed);
+    public void SetDirection(int? direction) => input.SetDirection(direction);
+    public void SetDirection(int? direction, int? pressed) => input.SetDirection(direction, pressed);
     // Each delivered search key-down (including OS repeat) is a transient press.
     public void PressSearch() => searchPressed = true;
 
@@ -1953,14 +1957,69 @@ public sealed class DynamicEventSession
     private enum LandingAction { None, Search, Menu }
     private const int SmoothStepMilliseconds = 100;
     private const int SmoothReturnMilliseconds = 50;
+    private readonly record struct MemberPath(PartyMemberPose Start, PartyMemberPose Target)
+    {
+        public PartyMemberPose From { get; init; } = Start;
+        public int FromMs { get; init; }
+
+        public bool Matches(PartyMemberPose pose) =>
+            Start.IsFollower == pose.IsFollower && Start.RoleOrSpriteId == pose.RoleOrSpriteId;
+
+        public bool StartsAt(PartyMemberPose pose) => Matches(pose) && Start.X == pose.X && Start.Y == pose.Y;
+    }
+
     private sealed record SmoothStep(StaticLeader Start, StaticLeader Target, uint StartedAt,
-        PartyMemberPose[] StartMembers, IReadOnlyList<PartyMemberPose> TargetMembers, bool Returning = false)
+        MemberPath[] Members, int PartyPlacementVersion, bool Returning = false)
     {
         public LandingAction Action { get; set; }
+        public bool FormationNeedsReview { get; set; }
         public int Duration => Returning ? SmoothReturnMilliseconds : SmoothStepMilliseconds;
         public int Elapsed(uint now) => Math.Clamp(unchecked((int)(now - StartedAt)), 0, Duration);
-        public int Sample(int from, int to, int elapsed) =>
-            from + (int)Math.Round((to - from) * (double)(Returning ? Duration - elapsed : elapsed) / Duration);
+        public int Sample(int from, int to, int elapsed, int fromMs = 0)
+        {
+            int time = Math.Max(elapsed, fromMs);
+            return from + (int)Math.Round((to - from) * (double)(Returning ? Duration - time : time - fromMs)
+                / (Duration - fromMs));
+        }
+
+        public SmoothStep BeginReturn(uint now)
+        {
+            // Discard forward detours. During return, From is the active endpoint while Start
+            // tracks the latest committed pose, which a roster edit can move independently.
+            for (int i = 0; i < Members.Length; i++)
+                Members[i] = new(Members[i].Start, Members[i].Target);
+            return this with { Returning = true, StartedAt = now, Action = LandingAction.None, FormationNeedsReview = false };
+        }
+
+        // Publish the new roster immediately. New slots stand at their real pose until the remaining
+        // route is previewed; a blocked landing or a return has no forward route to join.
+        public SmoothStep WithRoster(IReadOnlyList<PartyMemberPose> poses)
+        {
+            if (poses.Count == Members.Length && Members.All(path => path.StartsAt(poses[path.Start.PartyIndex - 1])))
+                return this;
+
+            var paths = new MemberPath[poses.Count];
+            // Follower slots are relative to the end of the party, not absolute party indices.
+            int follower = Array.FindIndex(Members, path => path.Start.IsFollower);
+            for (int i = 0; i < paths.Length; i++)
+            {
+                var pose = poses[i];
+                int previous = pose.IsFollower ? follower++ : i;
+                if (previous >= 0 && previous < Members.Length && Members[previous].Matches(pose))
+                {
+                    var path = Members[previous];
+                    paths[i] = path with { Start = pose, Target = path.Target with { PartyIndex = pose.PartyIndex } };
+                }
+                else paths[i] = new(pose, pose);
+            }
+            return this with { Members = paths };
+        }
+
+        public PartyMemberPose SampleMember(MemberPath path, int elapsed) => path.Target with
+        {
+            X = Sample(path.From.X, path.Target.X, elapsed, path.FromMs),
+            Y = Sample(path.From.Y, path.Target.Y, elapsed, path.FromMs)
+        };
     }
     private SmoothStep? smoothStep;
     public bool IsStepping => smoothStep is not null;
@@ -1981,19 +2040,11 @@ public sealed class DynamicEventSession
     public IReadOnlyList<PartyMemberPose> SamplePartyMembers(uint ticksMilliseconds)
     {
         if (smoothStep is not { } step) return world.PartyMemberPoses;
-        if (step.TargetMembers.Count == 0) return [];
+        if (step.Members.Length == 0) return [];
         int elapsed = step.Elapsed(ticksMilliseconds);
-        var members = new PartyMemberPose[step.TargetMembers.Count];
+        var members = new PartyMemberPose[step.Members.Length];
         for (int i = 0; i < members.Length; i++)
-        {
-            var from = step.StartMembers[i];
-            var to = step.TargetMembers[i];
-            members[i] = to with
-            {
-                X = step.Sample(from.X, to.X, elapsed),
-                Y = step.Sample(from.Y, to.Y, elapsed)
-            };
-        }
+            members[i] = step.SampleMember(step.Members[i], elapsed);
         return members;
     }
 
@@ -2021,11 +2072,14 @@ public sealed class DynamicEventSession
             InterruptSmoothMovement();
             return changed || wasStepping;
         }
+        // An idle menu edge already won input arbitration. A newly passable held direction must wait.
+        if (openMenu) return changed;
         return UpdateSmoothStep(ticksMilliseconds, ref openMenu) || changed;
     }
 
     private bool SmoothStepDisplaced => smoothStep is { } step && (world.Leader.X != step.Start.X
-        || world.Leader.Y != step.Start.Y || world.Leader.Layer != step.Start.Layer);
+        || world.Leader.Y != step.Start.Y || world.Leader.Layer != step.Start.Layer
+        || world.PartyPlacementVersion != step.PartyPlacementVersion);
 
     private void InterruptSmoothMovement()
     {
@@ -2034,10 +2088,40 @@ public sealed class DynamicEventSession
         input.TakeSmoothDirection(); // Discard the transient press, not a physically held direction.
     }
 
+    // Only a changed slot takes a new route. Keep the original start for a possible full-party return.
+    private void RefreshMemberPaths(SmoothStep step, int elapsed)
+    {
+        step.FormationNeedsReview = false;
+        if (step.Returning)
+        {
+            for (int i = 0; i < step.Members.Length; i++)
+            {
+                var path = step.Members[i];
+                if (path.Start.X == path.From.X && path.Start.Y == path.From.Y) continue;
+                // Reverse sampling runs from Target back to From over the remaining time.
+                step.Members[i] = new(path.Start, step.SampleMember(path, elapsed)) { FromMs = elapsed };
+            }
+            return;
+        }
+        var targets = world.PreviewPartyStep(step.Target, exploration.Rules);
+        for (int i = 0; i < targets.Count; i++)
+        {
+            var path = step.Members[i];
+            var target = targets[i];
+            if (target == path.Target) continue;
+            step.Members[i] = path with { From = step.SampleMember(path, elapsed), FromMs = elapsed, Target = target };
+        }
+    }
+
     private bool UpdateSmoothStep(uint now, ref bool openMenu)
     {
         uint elapsed = smoothStep is null ? 0 : unchecked(now - smoothStep.StartedAt);
-        if (smoothStep is not null && elapsed < smoothStep.Duration) return false;
+        if (smoothStep is not null && elapsed < smoothStep.Duration)
+        {
+            if (smoothStep.FormationNeedsReview)
+                RefreshMemberPaths(smoothStep, (int)elapsed);
+            return false;
+        }
         if (smoothStep is { Returning: true })
         {
             smoothStep = null;
@@ -2048,8 +2132,7 @@ public sealed class DynamicEventSession
         {
             if (!exploration.TryStep(step.Target.Direction))
             {
-                // Retrace the original formation preview; the world never left the start.
-                smoothStep = step with { Returning = true, StartedAt = now, Action = LandingAction.None };
+                smoothStep = step.BeginReturn(now);
                 return true;
             }
             smoothStep = null;
@@ -2072,8 +2155,12 @@ public sealed class DynamicEventSession
         world.Leader = world.Leader with { Direction = facing };
         StandWithoutAdvancingPhase();
         if (target is not null)
-            smoothStep = new(world.Leader, target, now, world.PartyMemberPoses.ToArray(),
-                world.PreviewPartyStep(target, exploration.Rules));
+        {
+            var targets = world.PreviewPartyStep(target, exploration.Rules);
+            var members = new MemberPath[targets.Count];
+            for (int i = 0; i < members.Length; i++) members[i] = new(world.PartyMemberPoses[i], targets[i]);
+            smoothStep = new(world.Leader, target, now, members, world.PartyPlacementVersion);
+        }
         return true;
     }
 
@@ -2198,16 +2285,20 @@ public sealed class DynamicEventSession
         FinishWaitTick(trigger, wait);
     }
 
-    // A landing is not a suspended world pass. Retained scripts rearm only after contact ends.
-    private readonly HashSet<DynamicEventObject> landingContacts = [];
+    // During a smooth departure the world still sees the starting tile until landing.
+    private readonly HashSet<DynamicEventObject> smoothContacts = [];
+
+    private void RearmEndedContacts()
+    {
+        if (smoothContacts.Count != 0) smoothContacts.RemoveWhere(obj => !IsTouching(obj));
+    }
 
     private bool TryLandingTouch()
     {
-        if (landingContacts.Count != 0) landingContacts.RemoveWhere(obj => !IsTouching(obj));
+        RearmEndedContacts();
         foreach (var obj in world.Objects)
         {
             if (!TryPrepareTouch(obj, landing: true)) continue;
-            landingContacts.Add(obj);
             PendingTrigger = CreateTriggerRequest(obj);
             Phase = DynamicEventPhase.Trigger;
             return true;
@@ -2218,7 +2309,7 @@ public sealed class DynamicEventSession
     // Keep upkeep interleaved with Touch: a suspended script has not visited later objects yet.
     private bool RunWorldTouchPass(int startIndex)
     {
-        if (landingContacts.Count != 0) landingContacts.RemoveWhere(obj => !IsTouching(obj));
+        RearmEndedContacts();
         for (int i = startIndex; i < world.Objects.Count; i++)
         {
             var obj = world.Objects[i];
@@ -2257,16 +2348,19 @@ public sealed class DynamicEventSession
     // Touch alone never advances the object or world clocks, nor schedules a world-pass resume.
     private bool TryPrepareTouch(DynamicEventObject obj, bool landing = false)
     {
-        if (!IsTouching(obj) || landingContacts.Contains(obj)) return false;
+        if (!IsTouching(obj) || smoothContacts.Contains(obj)) return false;
         if (obj.Initial.SpriteFrames > 0)
         {
             int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
             obj.CurrentFrame = 0;
             obj.Direction = xOffset > 0 ? (yOffset > 0 ? 3 : 2) : (yOffset > 0 ? 0 : 1);
-            if (!landing) world.ResetPartyGesturesToStanding(exploration.Rules);
+            // An empty touch still turns the NPC, but cannot take over an in-flight step.
+            if (!landing && (!IsStepping || obj.TriggerEntry != 0))
+                world.ResetPartyGesturesToStanding(exploration.Rules);
         }
         searchPressed = false; // PAL_ClearKeyState, even for a zero entry.
         if (obj.TriggerEntry == 0) return false;
+        if (MovementMode == ExplorationMovementMode.Smooth && Trigger is null) smoothContacts.Add(obj);
         if (landing) world.UpdatePartyGestures(false, exploration.Rules);
         ApplyWorld();
         return true;
@@ -2289,10 +2383,14 @@ public sealed class DynamicEventSession
 
         if (MovementMode == ExplorationMovementMode.Smooth)
         {
-            if (searchPressed && smoothStep is null && !autoPartyMovementPending)
+            if (smoothStep is null && !autoPartyMovementPending)
             {
-                searchPressed = false;
-                TrySearch();
+                if (world.IsPartyWalking || world.ExplicitPartyFrames.Count != 0) StandWithoutAdvancingPhase();
+                if (searchPressed)
+                {
+                    searchPressed = false;
+                    TrySearch();
+                }
             }
             return true;
         }
@@ -2679,12 +2777,19 @@ public sealed class DynamicEventSession
 
     private void ApplyWorld()
     {
+        // An object can leave after the touch pass and be caught again at the very next landing.
+        RearmEndedContacts();
         // A host may commit a replacement map before the next Update, even at the same coordinates.
         if (SmoothStepDisplaced || (IsStepping && (world.PendingSceneChange is not null || world.PendingMapReload is not null)))
             InterruptSmoothMovement();
         var rules = BuildRules();
         world.ActiveRules = rules;
         exploration.ReplaceRules(rules, world.Leader);
+        if (smoothStep is { } step)
+        {
+            smoothStep = step.WithRoster(world.PartyMemberPoses);
+            smoothStep.FormationNeedsReview = smoothStep.Members.Length > 0;
+        }
     }
 }
 

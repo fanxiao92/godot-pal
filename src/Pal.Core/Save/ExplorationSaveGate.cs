@@ -23,7 +23,12 @@ public sealed record ExplorationSaveActivity(
     TriggerScriptSession? Trigger,
     DialogueDisplaySession? Dialogue,
     ExplorationMenuSession? Menu,
-    DynamicEventSession? Exploration = null);
+    DynamicEventSession? Exploration = null)
+{
+    public void Deconstruct(out BattleSession? Battle, out TriggerScriptSession? Trigger,
+        out DialogueDisplaySession? Dialogue, out ExplorationMenuSession? Menu) =>
+        (Battle, Trigger, Dialogue, Menu, _) = this;
+}
 
 /// <summary>The locatable fail-closed rejection reason for one save attempt. <see cref="None"/>
 /// only ever pairs with a captured snapshot; every other value names exactly the blocking state

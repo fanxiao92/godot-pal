@@ -22,15 +22,18 @@ public class UiQaTests
             var doc = YamlScenarioDocument.Parse(yaml);
             AssertThat(doc.RequireGolden).IsFalse();
             AssertThat(doc.UsePolicyDriver).IsTrue();
-            _ = new UiQaPlan(doc.ResolveSessionsForPhase(0).Single(), "all", scenarios, dir);
+            var all = doc.ResolveSessionsForPhase(0).Single();
+            _ = new UiQaPlan(all, "all", scenarios, dir);
             var frames = doc.Steps.Where(s => s.Action == "capture").Select(s => s.Name).ToArray();
-            AssertThat(frames.Length).IsEqual(43);
+            AssertThat(frames.Length).IsEqual(44);
+            AssertMovementMode(all, expected: true);
             var subset = new System.Collections.Generic.List<string?>();
             foreach (string panel in new[] { "title", "menu", "status", "equip", "shop", "system", "slots", "items", "magic" })
             {
                 var session = YamlScenarioDocument.Parse(yaml).ResolveSessionsForPhase(0).Single();
                 _ = new UiQaPlan(session, panel, scenarios, dir);
                 AssertThat(session.TitleMenu).IsEqual(panel == "title");
+                AssertMovementMode(session, expected: panel == "system");
                 subset.AddRange(session.Steps.Where(s => s.Action == "capture").Select(s => s.Name));
             }
             AssertThat(frames.Order().SequenceEqual(subset.Order())).IsTrue();
@@ -40,6 +43,24 @@ public class UiQaTests
                 foreach (string assertion in s.Assertions) ProbeSnapshot.ValidateExpressionSyntax(assertion);
         }
         finally { Directory.Delete(dir, true); }
+
+        void AssertMovementMode(YamlScenarioSession session, bool expected)
+        {
+            const string id = "UI-SYSTEM-010";
+            const string label = "系统 · 移动模式";
+            var captures = session.Steps.Where(s => s.Action == "capture" && s.Name == id).ToArray();
+            var checks = JsonSerializer.Deserialize<UiCheckpoint[]>(File.ReadAllText(Path.Combine(dir, "ui-observations.json")))!;
+            AssertThat(captures.Length).IsEqual(expected ? 1 : 0);
+            AssertThat(checks.Count(c => c.Id == id)).IsEqual(expected ? 1 : 0);
+            if (!expected) return;
+
+            AssertThat(captures.Single().ExpectedGoal).IsEqual(label);
+            var system = checks.Where(c => c.Mode == "SystemItems").ToArray();
+            AssertThat(system.Length).IsEqual(10);
+            AssertThat(system[9].Id).IsEqual(id);
+            AssertThat(system[9].Label).IsEqual(label);
+            AssertThat(system[9].Selection.GetValueOrDefault()).IsEqual(9);
+        }
     }
 
     [TestCase]

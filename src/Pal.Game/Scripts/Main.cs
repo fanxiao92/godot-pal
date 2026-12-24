@@ -75,7 +75,7 @@ public partial class Main : Node2D
     private DesktopSettings desktopSettings = DesktopSettings.Default;
     private int lastAppliedMenuSettingsRevision;
     private ExplorationMovementMode EffectiveMovementMode =>
-        desktopSettings.MovementMode ?? configuration?.MovementMode ?? ExplorationMovementMode.Classic;
+        desktopSettings.MovementMode ?? configuration?.MovementMode ?? GameSceneConfiguration.DefaultMovementMode;
     private const int DefaultWindowedWidth = 1280;
     private const int DefaultWindowedHeight = 800;
     private bool appliedFullscreen;

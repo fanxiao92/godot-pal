@@ -80,8 +80,7 @@ public sealed class ExplorationSession
     internal bool TryStep(int facing)
     {
         if (StepTarget(facing) is not { } leader) return false;
-        int frameIndex = leader.WalkFramesWord == 4 ? facing * 4 + leader.StepPhase
-            : facing * 3 + (leader.StepPhase % 2 == 0 ? 0 : (leader.StepPhase + 1) / 2);
+        int frameIndex = leader.GestureFrame(leader.WalkFramesWord == 4 ? 4 : 3, walking: true);
         Current = new(leader, true, rules.BuildPlan(leader, frameIndex));
         return true;
     }

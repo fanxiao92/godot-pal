@@ -345,10 +345,14 @@ public sealed class LogicalInputState
     /// Consumes at most one menu/navigation action in SDLPAL <see cref="MenuFrameInputLatch"/> priority
     /// order and clears all residual edges for the frame.
     /// </summary>
-    public ExplorationMenuKey? ConsumeMenuAction()
+    public ExplorationMenuKey? ConsumeMenuAction() => ConsumeExplorationAction(out _);
+
+    /// <summary>Return the winning menu edge and its direction, independent of the current held stack.</summary>
+    public ExplorationMenuKey? ConsumeExplorationAction(out LogicalDirection? pressedDirection)
     {
         LogicalKey? winner = ConsumeFirstEdge(MenuActionPriority);
-        return winner is { } key ? ToMenuKey(key) : null;
+        pressedDirection = winner is { } key && TryToDirection(key, out var direction) ? direction : null;
+        return ToMenuKey(winner);
     }
 
     /// <summary>

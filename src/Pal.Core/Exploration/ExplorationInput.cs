@@ -52,7 +52,9 @@ public sealed class ExplorationInput
         directionOrder.Clear();
     }
 
-    public void SetDirection(int? direction, int? pressed = null)
+    public void SetDirection(int? direction) => SetDirection(direction, pressed: null);
+
+    public void SetDirection(int? direction, int? pressed)
     {
         if (direction is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(direction));
         if (pressed is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(pressed));

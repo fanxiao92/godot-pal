@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
@@ -31,8 +32,7 @@ public class WorldSceneScrollTests
         map.TopHeights[roof] = 1;
         AssertThat(ResourceSaver.Save(map, uri)).IsEqual(Error.Ok);
 
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
@@ -62,7 +62,9 @@ public class WorldSceneScrollTests
         void CheckStep(Key key, int from, int end, (int X, int Y) start, (int X, int Y) target, (int X, int Y) camera)
         {
             var step = samples.GetRange(from, end - from);
-            GD.Print($"Scroll: {key} " + string.Join("; ", step.Select(s =>
+            const int sampleLimit = 24;
+            var diagnostic = step.Take(sampleLimit).Concat(step.Skip(sampleLimit).TakeLast(sampleLimit));
+            GD.Print($"Scroll: {key} count={step.Count} " + string.Join("; ", diagnostic.Select(s =>
                 $"{s.Time}:{s.Leader.X},{s.Leader.Y} dir={s.Leader.Direction} camera={s.Plan.CameraX},{s.Plan.CameraY}")));
             bool landed = false, sawIntermediate = false;
             foreach (var (_, leader, stepping, plan) in step)
@@ -88,8 +90,7 @@ public class WorldSceneScrollTests
     public async Task Smooth_samples_reuse_the_tile_window_until_a_new_row_is_visible()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
@@ -103,6 +104,120 @@ public class WorldSceneScrollTests
         AssertThat(samples).IsGreater(1);
         AssertThat(rebuilds <= 1).IsTrue(); // Only y=8 reaches a new row (200+8=208).
         AssertThat(compositor.BackgroundCommandCount).IsEqual(416);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_scene_skips_foreground_submission_across_an_auto_script_only_tick()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithCommandsJson("""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"face","direction":0,"frame":0,"next":"L0002","source":{"index":1,"opcode":15,"operands":[0,0,0]}},
+              {"label":"L0002","op":"face","direction":0,"frame":0,"next":"L0003","source":{"index":2,"opcode":15,"operands":[0,0,0]}},
+              {"label":"L0003","op":"face","direction":0,"frame":1,"next":"L0004","source":{"index":3,"opcode":15,"operands":[0,1,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """).Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        await host.WaitFor(() => world.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
+        var scope = main.ActiveScene!;
+        var screen = main.WorldCompositor!;
+
+        // Sample an independent Core session so the host clock need not hit either exact millisecond.
+        var active = world.ActiveRules!;
+        var rules = active.WithObjects([active.Objects[0] with { AutoEntry = 1 }]);
+        var session = new DynamicEventSession(rules, world.Leader, main.WorldManifest!.Events, new("en", []), 1, 0, 0)
+            { MovementMode = ExplorationMovementMode.Smooth };
+        session.Update(0);
+        session.Press(ExplorationKey.EastPrimary);
+        session.Update(50);
+
+        StaticScenePlan Sample(uint now, StaticScenePlan? previous)
+        {
+            session.Update(now);
+            AssertThat(session.IsStepping).IsTrue();
+            var pose = session.SampleLeader(now);
+            AssertThat((pose.X, pose.Y)).IsEqual(((short)168, (short)116));
+            return session.World.ActiveRules!.BuildPlan(pose, pose.GestureFrame(3, walking: true), [], previousPlan: previous);
+        }
+
+        var first = Sample(97, null);
+        AssertThat((session.World.FrameNumber, session.World.Objects[0].AutoEntry)).IsEqual((1u, 2));
+        screen.SubmitScenePlan(first, scope.IndexedTextureFor);
+        AssertThat(screen.ForegroundCommandCount).IsEqual(2);
+        int submissions = screen.SceneSubmissionCount;
+        var second = Sample(101, first);
+        AssertThat((session.World.FrameNumber, session.World.Objects[0].AutoEntry)).IsEqual((2u, 3));
+        AssertThat(ReferenceEquals(first, second)).IsFalse();
+        AssertThat(first.Commands.SequenceEqual(second.Commands)).IsTrue();
+        screen.SubmitScenePlan(second, scope.IndexedTextureFor);
+        AssertThat(screen.SceneSubmissionCount).IsEqual(submissions);
+
+        var current = session.World.ActiveRules!;
+        var animated = current.WithObjects([current.Objects[0] with { CurrentFrame = 1 }]);
+        var changed = animated.BuildPlan(session.SampleLeader(101), second.LeaderFrameIndex, [], previousPlan: second);
+        AssertThat(changed.Commands.Single(c => c.ObjectId == 1).FrameIndex).IsEqual(1);
+        screen.SubmitScenePlan(changed, scope.IndexedTextureFor);
+        AssertThat(screen.SceneSubmissionCount).IsEqual(submissions + 1);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_scene_keeps_the_current_foreground_but_restores_it_after_battle_clears_it()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var main = host.Main;
+        await host.WaitFor(() => main.Dynamic!.World.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
+        var plan = main.WorldRenderPlan!;
+        var scope = main.ActiveScene!;
+        var screen = main.WorldCompositor!;
+        int submissions = screen.SceneSubmissionCount;
+        AssertThat(screen.ForegroundCommandCount).IsEqual(3); // Leader and two visible objects.
+        screen.SubmitScenePlan(plan, scope.IndexedTextureFor);
+        AssertThat(screen.SceneSubmissionCount).IsEqual(submissions);
+
+        screen.SubmitBattleLayers(scope.IndexedTextureFor(plan.Commands[0]), 4, []);
+        AssertThat(screen.ForegroundCommandCount).IsEqual(0);
+        screen.SubmitScenePlan(plan, scope.IndexedTextureFor);
+        AssertThat(screen.SceneSubmissionCount).IsEqual(submissions + 1);
+        AssertThat(screen.ForegroundCommandCount).IsEqual(3);
+        AssertThat(screen.BackgroundColorShift).IsEqual(0);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Smooth_scene_refreshes_a_rebound_texture_under_the_same_id_but_keeps_palette_updates_independent()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var main = host.Main;
+        await host.WaitFor(() => main.Dynamic!.World.FrameNumber > 0 && !main.IsSceneTransitionFadeActive, "free exploration");
+        var plan = main.WorldRenderPlan!;
+        var scope = main.ActiveScene!;
+        var screen = main.WorldCompositor!;
+        var binding = scope.IndexedTextureFor(plan.Commands.Single(c => c.ObjectId == 2));
+        Texture2D Resolve(SceneDrawCommand command) => command.ObjectId == 2 ? binding : scope.IndexedTextureFor(command);
+        screen.SubmitScenePlan(plan, Resolve);
+        int submissions = screen.SceneSubmissionCount;
+        int updates = screen.Palette.LutUpdateCount;
+        var palette = screen.Palette.CopyActivePalette();
+        palette[42] = new(17, 23, 42);
+        screen.Palette.SetPalette(palette);
+        screen.SubmitScenePlan(plan, Resolve);
+        AssertThat(screen.Palette.LutUpdateCount).IsEqual(updates + 1);
+        AssertThat(screen.Palette.ActivePalette[42]).IsEqual(palette[42]);
+        AssertThat(screen.SceneSubmissionCount).IsEqual(submissions);
+
+        binding = scope.IndexedTextureFor(plan.Commands.Single(c => c.ObjectId == 1));
+        screen.SubmitScenePlan(plan, Resolve);
+        AssertThat(screen.SceneSubmissionCount).IsEqual(submissions + 1);
+        AssertThat(screen.ForegroundCommandCount).IsEqual(3);
+        screen.SubmitScenePlan(plan, Resolve);
+        AssertThat(screen.SceneSubmissionCount).IsEqual(submissions + 1);
         host.AssertHealthy();
     }
 

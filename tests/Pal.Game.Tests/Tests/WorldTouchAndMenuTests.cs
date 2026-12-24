@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
@@ -17,12 +18,38 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldTouchAndMenuTests
 {
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Smooth_cancel_wins_over_held_fallback_but_not_a_new_direction(bool releaseBlock)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithEventObjects(
+            new PalGlobalEventObject { OwnerId = 1, X = 176, Y = 104, State = 2 }).Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var main = host.Main;
+        var session = main.Dynamic!;
+        host.Press(Key.Right);
+        host.Press(Key.Up);
+        host.Tap(Key.Escape);
+        await host.AwaitUpdates(1);
+        AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+        AssertThat((session.World.Leader.Direction, session.IsStepping)).IsEqual((2, false));
+
+        // Releasing the blocked direction exposes an already-held, passable one without a new edge.
+        if (releaseBlock) host.Release(Key.Up);
+        host.Tap(Key.Enter);
+        host.Tap(Key.Escape);
+        await host.AwaitUpdates(1);
+        AssertThat(main.Menu.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+        AssertThat(session.IsStepping).IsFalse();
+        AssertThat((session.World.Leader.X, session.World.Leader.Y)).IsEqual(((short)160, (short)112));
+        host.AssertHealthy();
+    }
+
     [TestCase(Timeout = 20000)]
     public async Task Smooth_menu_wins_over_search_during_the_step_and_opens_only_at_landing()
     {
         using var fixture = LandingCampaign();
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var session = main.Dynamic!;
         var world = session.World;
@@ -65,8 +92,7 @@ public class WorldTouchAndMenuTests
     public async Task Smooth_search_after_a_turn_tap_rechecks_the_landing_objects_even_when_none_remain(bool secondChest)
     {
         using var fixture = LandingCampaign(secondChest);
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;
         var session = main.Dynamic!;
         var world = session.World;
@@ -102,13 +128,25 @@ public class WorldTouchAndMenuTests
 
     [TestCase(true, Timeout = 20000)]
     [TestCase(false, Timeout = 20000)]
-    public async Task Smooth_landing_teleport_preempts_the_buffered_menu_or_search_and_leaves_no_old_input(bool menu)
+    public async Task Smooth_landing_teleport_preempts_the_buffered_menu_or_search_and_leaves_no_old_input(bool menu) =>
+        await ApproachChest(Landing.Teleport, menu);
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Buffered_search_opens_the_chest_once_unless_an_auto_script_blocks_the_landing(bool blocked) =>
+        await ApproachChest(blocked ? Landing.Blocked : Landing.Open, menu: false);
+
+    private enum Landing { Open, Teleport, Blocked }
+
+    private static async Task ApproachChest(Landing outcome, bool menu)
     {
         using var fixture = SyntheticCampaignFixture.Create()
             .WithAdditionalScene(new(2, 2, WEventObjectIndex: 2, NextEventObjectIndex: 3, SpriteIds: [10, 11]))
             .WithEventObjects(
-                new PalGlobalEventObject { OwnerId = 1, X = 176, Y = 120, State = 1, TriggerMode = 4, TriggerEntry = 1 },
-                new PalGlobalEventObject { OwnerId = 2, X = 192, Y = 128, State = 1, TriggerMode = 1, TriggerEntry = 3 },
+                new PalGlobalEventObject { OwnerId = 1, X = 176, Y = 120, State = 1, TriggerEntry = 1,
+                    TriggerMode = outcome == Landing.Open ? 0 : 4, AutoEntry = outcome == Landing.Blocked ? 5 : 0 },
+                // Reachable from both A and B so a stray search during the return would also open it.
+                new PalGlobalEventObject { OwnerId = 2, X = 192, Y = 128, State = 1, TriggerMode = 2, TriggerEntry = 3 },
                 new PalGlobalEventObject { OwnerId = 3, X = 176, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 3 })
             .WithCommandsJson("""
                 [
@@ -116,19 +154,30 @@ public class WorldTouchAndMenuTests
                   {"label":"L0001","op":"changeScene","sceneId":2,"next":"L0002","source":{"index":1,"opcode":89,"operands":[2,0,0]}},
                   {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
                   {"label":"L0003","op":"changeCash","amount":10,"to":"L0000","next":"L0004","source":{"index":3,"opcode":30,"operands":[10,0,0]}},
-                  {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+                  {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0005","op":"end","mode":"advance","next":"L0006","source":{"index":5,"opcode":1,"operands":[0,0,0]}},
+                  {"label":"L0006","op":"setState","eventObjectId":1,"state":2,"next":"L0007","source":{"index":6,"opcode":73,"operands":[1,2,0]}},
+                  {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
                 ]
                 """).Build();
-        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri,
-            titleMenu: false, movementMode: ExplorationMovementMode.Smooth));
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(fixture.RootUri, titleMenu: false,
+            settingsPath: fixture.SettingsPath));
+        AssertThat(host.Main.Dynamic!.MovementMode).IsEqual(ExplorationMovementMode.Smooth);
         var main = host.Main;
         var session = main.Dynamic!;
         var world = session.World;
-        bool sent = false, opened = false, continued = false;
+        var trail = world.PartyTrail.ToArray();
+        bool sent = false, opened = false, continued = false, earlyTrigger = false, returning = false, trailChanged = false;
         (uint Frame, int? Caller)? landing = null;
         void Observe()
         {
             opened |= main.Menu!.Mode != ExplorationMenuMode.Closed;
+            if (world.Leader.X == 160)
+            {
+                earlyTrigger |= session.PendingTrigger is not null || main.WorldCash!.Cash != 0;
+                trailChanged |= !world.PartyTrail.SequenceEqual(trail);
+                returning |= world.FrameNumber == 2 && world.Objects[0].State == 2 && session.IsStepping;
+            }
             if (world.Leader.X != 160)
             {
                 landing ??= (world.FrameNumber, session.PendingTrigger?.Caller);
@@ -145,10 +194,21 @@ public class WorldTouchAndMenuTests
             await host.WaitFor(() => opened || world.FrameNumber >= 4, "two free frames after the entrance");
         }
         finally { main.UpdateCompleted -= Observe; }
-        AssertThat((sent, opened, continued)).IsEqual((true, false, false));
-        AssertThat(landing!.Value).IsEqual((2u, (int?)1));
-        AssertThat((world.SceneId, world.Leader.X, world.Leader.Y)).IsEqual((2, (short)176, (short)120));
-        AssertThat(main.WorldCash!.Cash).IsEqual(0u);
+        AssertThat((sent, opened, continued, earlyTrigger)).IsEqual((true, false, false, false));
+        if (outcome == Landing.Blocked)
+        {
+            AssertThat((returning, trailChanged, landing.HasValue)).IsEqual((true, false, false));
+            AssertThat((world.SceneId, world.Leader.X, world.Leader.Y)).IsEqual((1, (short)160, (short)112));
+            AssertThat((main.WorldRenderPlan!.CameraX, main.WorldRenderPlan.CameraY)).IsEqual((0, 0));
+        }
+        else
+        {
+            bool teleport = outcome == Landing.Teleport;
+            AssertThat(landing!.Value).IsEqual((2u, teleport ? (int?)1 : 2));
+            AssertThat((world.SceneId, world.Leader.X, world.Leader.Y)).IsEqual((teleport ? 2 : 1, (short)176, (short)120));
+        }
+        AssertThat(main.WorldCash!.Cash).IsEqual(outcome == Landing.Open ? 10u : 0u);
+        AssertThat(session.IsStepping).IsFalse();
         AssertThat(session.BlocksSceneUpdates).IsFalse();
         host.AssertHealthy();
     }
@@ -171,12 +231,8 @@ public class WorldTouchAndMenuTests
             ]
             """).Build();
 
-    [TestCase(0, 0, Timeout = 20000)]
-    [TestCase(1, 1, Timeout = 20000)]
-    [TestCase(2, 3, Timeout = 20000)]
-    public async Task Touch_allows_two_auto_steps_walking_away_search_and_menu(int entry, int nextEntry)
-    {
-        using var fixture = SyntheticCampaignFixture.Create().WithCommandsJson("""
+    private static SyntheticCampaignFixture TouchCampaign(int entry) =>
+        SyntheticCampaignFixture.Create().WithCommandsJson("""
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0001","op":"end","mode":"keep","next":"L0002","source":{"index":1,"opcode":0,"operands":[0,0,0]}},
@@ -192,6 +248,43 @@ public class WorldTouchAndMenuTests
                 new PalGlobalEventObject { OwnerId = 1, X = 160, Y = 112, State = 1, TriggerMode = 4, TriggerEntry = entry },
                 new PalGlobalEventObject { OwnerId = 2, X = 192, Y = 128, State = 1, TriggerMode = 1, TriggerEntry = 7, AutoEntry = 4 })
             .Build();
+
+    [TestCase]
+    public async Task Smooth_held_departure_from_spawn_rearms_the_retained_touch_only_on_return()
+    {
+        using var fixture = TouchCampaign(1);
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var session = host.Main.Dynamic!;
+        var world = session.World;
+        var contacts = new System.Collections.Generic.HashSet<Guid>();
+        void Observe()
+        {
+            if (session.PendingTrigger is { Caller: 1, SourceAddress: 1 } request) contacts.Add(request.Id);
+        }
+        host.Main.UpdateCompleted += Observe;
+        try
+        {
+            AssertThat(await host.FirstRightStep(tap: false)).IsEqual((true, 160, 112));
+            await host.WaitFor(() => world.FrameNumber >= 3 || contacts.Count > 1, "two auto steps and departure");
+            AssertThat(contacts.Count).IsEqual(1);
+            AssertThat((world.Leader.X, world.Leader.Y, session.IsStepping)).IsEqual(((short)176, (short)120, false));
+            AssertThat(host.Main.WorldCash!.Cash).IsEqual(3u);
+            uint frame = world.FrameNumber;
+            host.Tap(Key.Left);
+            await host.WaitFor(() => contacts.Count > 1 || world.FrameNumber - frame >= 3, "back on the same tile");
+            AssertThat(contacts.Count).IsEqual(2);
+            AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)160, (short)112));
+        }
+        finally { host.Main.UpdateCompleted -= Observe; }
+        host.AssertHealthy();
+    }
+
+    [TestCase(0, 0, Timeout = 20000)]
+    [TestCase(1, 1, Timeout = 20000)]
+    [TestCase(2, 3, Timeout = 20000)]
+    public async Task Touch_allows_two_auto_steps_walking_away_search_and_menu(int entry, int nextEntry)
+    {
+        using var fixture = TouchCampaign(entry);
         await Run(fixture, async host =>
         {
             var main = host.Main;
@@ -331,6 +424,7 @@ public class WorldTouchAndMenuTests
         try
         {
             using var host = new WorldBoundaryHost(fixture.CreateConfiguration(language: "en", saveDirectory: saves));
+            AssertThat(host.Main.Dynamic!.MovementMode).IsEqual(ExplorationMovementMode.Classic);
             await check(host);
             host.AssertHealthy();
         }

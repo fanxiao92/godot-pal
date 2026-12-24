@@ -1,5 +1,6 @@
 using Xunit;
 using Pal.Core.Battle;
+using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Core.State;
 
@@ -10,6 +11,30 @@ namespace Pal.Core.Tests;
 /// while preserving Save=0 and Load=1 invariants and default 2-row compatibility.</summary>
 public sealed class ExplorationMenuSystemAudioTests
 {
+    [Fact]
+    public void Legacy_system_labels_keep_all_custom_rows_and_default_only_the_movement_labels()
+    {
+        var labels = new ExplorationSystemMenuLabels(MusicLabel: "M", SoundLabel: "S", MasterVolumeLabel: "Main",
+            BgmVolumeLabel: "B", SfxVolumeLabel: "FX", OnLabel: "+", OffLabel: "-", ReturnToTitleLabel: "T", QuitGameLabel: "Q");
+        var (music, sound, master, bgm, sfx, on, off, title, quit) = labels;
+        Assert.Equal(("M", "S", "Main", "B", "FX", "+", "-", "T", "Q"), (music, sound, master, bgm, sfx, on, off, title, quit));
+        Assert.Equal(ExplorationSystemMenuLabels.Chinese.ClassicMovementLabel, labels.ClassicMovementLabel);
+        Assert.Equal(ExplorationSystemMenuLabels.Chinese.SmoothMovementLabel, labels.SmoothMovementLabel);
+        var (_, _, _, _, _, _, _, _, _, classic, smooth) = ExplorationSystemMenuLabels.English;
+        Assert.Equal(("MOVEMENT: CLASSIC", "MOVEMENT: SMOOTH"), (classic, smooth));
+    }
+
+    [Fact]
+    public void Legacy_audio_sync_normalizes_volume_without_changing_the_movement_preference()
+    {
+        var menu = CreateMenu(new ExplorationSystemAudioSettings(), ExplorationSystemMenuLabels.English);
+        menu.SyncSystemSettings(new(), ExplorationMovementMode.Smooth);
+        menu.SyncSystemAudioSettings(new(MusicMuted: true, MasterVolumePercent: 110));
+        Assert.Equal(new ExplorationSystemAudioSettings(MusicMuted: true, MasterVolumePercent: 100), menu.SystemAudioSettings);
+        Assert.Equal("MOVEMENT: SMOOTH", menu.SystemItemLabel(9));
+        Assert.Equal(0, menu.SystemSettingsRevision);
+    }
+
     [Fact]
     public void Extended_system_items_preserve_save_0_load_1_and_expose_all_desktop_controls()
     {

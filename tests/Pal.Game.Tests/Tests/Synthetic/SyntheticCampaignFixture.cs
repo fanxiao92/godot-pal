@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Godot;
 using Pal.Core;
+using Pal.Core.Exploration;
 using Pal.Core.Settings;
 using Pal.Game.Editor;
 using Pal.Game.Resources;
@@ -58,6 +59,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
     }
 
     public string Guid { get; }
+    private string SettingsDirectory => $"user://synthetic-{Guid}";
+    public string SettingsPath => $"{SettingsDirectory}/settings.json";
     public string RootUri { get; }
     public string DiskRoot { get; }
     public string SourceIdentity { get; }
@@ -216,7 +219,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
     }
 
     /// <summary>Builds a <see cref="GameSceneConfiguration"/> pointing at all 11 required formal domains
-    /// of this fixture.</summary>
+    /// of this fixture. Keep the classic whole-step baseline independent of the player launch default.</summary>
     public GameSceneConfiguration CreateConfiguration(
         string language = "zh-Hans",
         string? saveDirectory = null,
@@ -230,9 +233,10 @@ public sealed class SyntheticCampaignFixture : IDisposable
             titleMenu: titleMenu,
             language: language,
             saveDirectory: string.IsNullOrWhiteSpace(saveDirectory) ? "user://saves" : saveDirectory,
-            settingsPath: string.IsNullOrWhiteSpace(settingsPath) ? DesktopSettingsStorage.DefaultPath : settingsPath,
+            settingsPath: string.IsNullOrWhiteSpace(settingsPath) ? SettingsPath : settingsPath,
             battleSeed: battleSeed,
-            platformOverride: platformOverride);
+            platformOverride: platformOverride,
+            movementMode: ExplorationMovementMode.Classic);
     }
 
     /// <summary>Packs all 11 synthetic domains into a formal dual <c>.pck</c> pair
@@ -275,9 +279,16 @@ public sealed class SyntheticCampaignFixture : IDisposable
         }
     }
 
-    public void Dispose()
+    public void Dispose() => DeleteOwnedDirectories(DeleteDirectorySafe);
+
+    internal void DeleteOwnedDirectories(Action<string> delete)
     {
-        DeleteDirectorySafe(DiskRoot);
+        var errors = new List<Exception>();
+        try { delete(DiskRoot); }
+        catch (Exception error) { errors.Add(error); }
+        try { delete(ProjectSettings.GlobalizePath(SettingsDirectory)); }
+        catch (Exception error) { errors.Add(error); }
+        if (errors.Count != 0) throw new AggregateException(errors);
     }
 
     private static void RewriteTresRootUri(string diskRoot, string fromRootUri, string toRootUri)
