@@ -76,6 +76,41 @@ public static class RepoHygieneChecker
     private const int AgentsSoftMaxLines = 80;
     private const long AgentsSoftMaxBytes = 6 * 1024;
 
+    // Root-level entries are allowlisted on the Git boundary (tracked + non-ignored untracked):
+    // one-off helper scripts accidentally left or committed at the repository root must fail here,
+    // while .gitignore-ignored local directories/files (e.g. worktrees or local tools) are permitted.
+    private static readonly HashSet<string> AllowedRootFiles = new(StringComparer.Ordinal)
+    {
+        ".editorconfig",
+        ".env.local",
+        ".gitattributes",
+        ".gitignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "CODING_STANDARDS.md",
+        "GLOSSARY.md",
+        "GodotPal.sln",
+        "Makefile",
+        "NuGet.Config",
+        "README.md",
+        "global.json",
+    };
+
+    private static readonly HashSet<string> AllowedRootDirectories = new(StringComparer.Ordinal)
+    {
+        ".agents",
+        ".artifacts",
+        ".claude",
+        ".github",
+        ".packages",
+        "data",
+        "docs",
+        "reference",
+        "src",
+        "tests",
+        "tools",
+    };
+
     private static readonly string[] RetiredScripts =
     [
         "Test-M0.ps1",
@@ -155,11 +190,15 @@ public static class RepoHygieneChecker
         var staged = await Git("diff", "--cached", "--quiet").ConfigureAwait(false);
         if (staged.ExitCode == 0)
         {
-            var fsck = await Git("-c", "lfs.fetchexclude=reference/**", "lfs", "fsck", "--pointers", "--dry-run", "HEAD")
-                .ConfigureAwait(false);
-            if (fsck.ExitCode != 0)
+            var head = await Git("rev-parse", "--verify", "--quiet", "HEAD").ConfigureAwait(false);
+            if (head.ExitCode == 0)
             {
-                throw new InvalidOperationException($"[hygiene:lfs-storage] git lfs fsck failed: {fsck.StdOut}{fsck.StdErr}");
+                var fsck = await Git("-c", "lfs.fetchexclude=reference/**", "lfs", "fsck", "--pointers", "--dry-run", "HEAD")
+                    .ConfigureAwait(false);
+                if (fsck.ExitCode != 0)
+                {
+                    throw new InvalidOperationException($"[hygiene:lfs-storage] git lfs fsck failed: {fsck.StdOut}{fsck.StdErr}");
+                }
             }
         }
         else if (staged.ExitCode == 1)
@@ -203,6 +242,9 @@ public static class RepoHygieneChecker
         var failures = new List<string>();
         var headingSlugCache = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
+        // 0. Git-boundary repository root entries allowlist (requires a valid Git repository).
+        var isValidGitRepo = await CheckGitRootEntriesAsync(root, failures, cancellationToken).ConfigureAwait(false);
+
         // 1. No stray .uid files inside .gdignore-isolated directories under Godot projects.
         CheckGdignoreStrayUids(root, failures);
 
@@ -224,7 +266,7 @@ public static class RepoHygieneChecker
         CheckGodotCsUidPairing(root, failures);
 
         // 7 & 8 & 11. Tracked-asset isolation, private paths, reference/sdlpal read-only, UTF-8 no BOM.
-        await CheckGitTrackedAndReferenceIsolationAsync(root, failures, cancellationToken).ConfigureAwait(false);
+        await CheckGitTrackedAndReferenceIsolationAsync(root, isValidGitRepo, failures, cancellationToken).ConfigureAwait(false);
 
         // 9 & 10. Project purity, standalone observer mount, [TestSuite] category, export_presets.cfg, *.runsettings.
         CheckProjectAndConfigInvariants(root, failures);
@@ -256,6 +298,141 @@ public static class RepoHygieneChecker
         }
 
         writer.WriteLine($"PASS repo-hygiene: checked {docFiles.Count} markdown files, {psFiles.Count} script files, Godot .cs.uid pairs, and all .gdignore/asset/privacy/config guards.");
+    }
+
+    private static async Task<(CapturedProcessResult? Result, string? Error)> TryRunGitAsync(
+        string root,
+        IReadOnlyList<string> args,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await ProcessRunner.RunCaptureAsync("git", args, root, cancellationToken).ConfigureAwait(false);
+            return (result, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (null, ex.Message);
+        }
+    }
+
+    private static async Task<bool> CheckGitRootEntriesAsync(
+        string root,
+        List<string> failures,
+        CancellationToken cancellationToken)
+    {
+        var gitMarker = Path.Combine(root, ".git");
+        if (!Directory.Exists(gitMarker) && !File.Exists(gitMarker))
+        {
+            failures.Add("[hygiene:root-entries] Target directory is not a Git repository root (missing .git directory or worktree pointer file).");
+            return false;
+        }
+
+        var (revParse, revParseErr) = await TryRunGitAsync(
+            root,
+            ["-C", root, "rev-parse", "--is-inside-work-tree"],
+            cancellationToken).ConfigureAwait(false);
+        if (revParse is null)
+        {
+            failures.Add($"[hygiene:root-entries] Git query failed (rev-parse --is-inside-work-tree): {revParseErr}");
+            return false;
+        }
+
+        if (revParse.ExitCode != 0 || !string.Equals(revParse.StdOut.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            var detail = string.IsNullOrWhiteSpace(revParse.StdErr) ? revParse.StdOut.Trim() : revParse.StdErr.Trim();
+            failures.Add($"[hygiene:root-entries] Target directory is not a valid Git work tree (git rev-parse --is-inside-work-tree exit {revParse.ExitCode}): {detail}");
+            return false;
+        }
+
+        var (trackedRes, trackedErr) = await TryRunGitAsync(
+            root,
+            ["-C", root, "ls-files", "-z"],
+            cancellationToken).ConfigureAwait(false);
+        if (trackedRes is null || trackedRes.ExitCode != 0)
+        {
+            var detail = trackedRes is null
+                ? trackedErr
+                : (string.IsNullOrWhiteSpace(trackedRes.StdErr) ? trackedRes.StdOut.Trim() : trackedRes.StdErr.Trim());
+            var exitDesc = trackedRes is null ? "start-error" : $"exit {trackedRes.ExitCode}";
+            failures.Add($"[hygiene:root-entries] Git query failed (git ls-files -z {exitDesc}): {detail}");
+            return false;
+        }
+
+        var (untrackedRes, untrackedErr) = await TryRunGitAsync(
+            root,
+            ["-C", root, "ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z"],
+            cancellationToken).ConfigureAwait(false);
+        if (untrackedRes is null || untrackedRes.ExitCode != 0)
+        {
+            var detail = untrackedRes is null
+                ? untrackedErr
+                : (string.IsNullOrWhiteSpace(untrackedRes.StdErr) ? untrackedRes.StdOut.Trim() : untrackedRes.StdErr.Trim());
+            var exitDesc = untrackedRes is null ? "start-error" : $"exit {untrackedRes.ExitCode}";
+            failures.Add($"[hygiene:root-entries] Git query failed (git ls-files --others --exclude-standard {exitDesc}): {detail}");
+            return false;
+        }
+
+        var observedRootFiles = new HashSet<string>(StringComparer.Ordinal);
+        var observedRootDirs = new HashSet<string>(StringComparer.Ordinal);
+
+        CollectTopLevelGitEntries(trackedRes.StdOut, observedRootFiles, observedRootDirs);
+        CollectTopLevelGitEntries(untrackedRes.StdOut, observedRootFiles, observedRootDirs);
+
+        foreach (var dirName in observedRootDirs.OrderBy(x => x, StringComparer.Ordinal))
+        {
+            if (!AllowedRootDirectories.Contains(dirName))
+            {
+                failures.Add(
+                    $"[hygiene:root-entries] Unexpected root directory: {dirName}; allowed: {string.Join(", ", AllowedRootDirectories.OrderBy(x => x, StringComparer.Ordinal))}");
+            }
+        }
+
+        foreach (var fileName in observedRootFiles.OrderBy(x => x, StringComparer.Ordinal))
+        {
+            if (!AllowedRootFiles.Contains(fileName))
+            {
+                failures.Add(
+                    $"[hygiene:root-entries] Unexpected root file: {fileName}; one-off helper scripts do not belong at the repository root (allowed: {string.Join(", ", AllowedRootFiles.OrderBy(x => x, StringComparer.Ordinal))})");
+            }
+        }
+
+        return true;
+    }
+
+    private static void CollectTopLevelGitEntries(
+        string nullDelimitedOutput,
+        HashSet<string> rootFiles,
+        HashSet<string> rootDirs)
+    {
+        var lastNull = nullDelimitedOutput.LastIndexOf('\0');
+        if (lastNull < 0)
+        {
+            return;
+        }
+
+        foreach (var rawEntry in nullDelimitedOutput[..lastNull].Split('\0'))
+        {
+            if (string.IsNullOrEmpty(rawEntry))
+            {
+                continue;
+            }
+
+            var normalized = rawEntry.Replace('\\', '/');
+            var slashIdx = normalized.IndexOf('/');
+            if (slashIdx >= 0)
+            {
+                var dirName = normalized[..slashIdx];
+                if (!string.IsNullOrEmpty(dirName) && !string.Equals(dirName, ".git", StringComparison.Ordinal))
+                {
+                    rootDirs.Add(dirName);
+                }
+            }
+            else if (!string.Equals(normalized, ".git", StringComparison.Ordinal))
+            {
+                rootFiles.Add(normalized);
+            }
+        }
     }
 
     private static void CheckGdignoreStrayUids(string root, List<string> failures)
@@ -365,6 +542,7 @@ public static class RepoHygieneChecker
             while (stack.Count > 0)
             {
                 var curDir = stack.Pop();
+                var isRepoRoot = string.Equals(curDir, root, StringComparison.Ordinal);
                 foreach (var entry in new DirectoryInfo(curDir).EnumerateFileSystemInfos())
                 {
                     if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
@@ -381,12 +559,14 @@ public static class RepoHygieneChecker
 
                     if (entry is DirectoryInfo)
                     {
-                        if (!ExcludedMdScanDirs.Contains(entry.Name))
+                        if (!ExcludedMdScanDirs.Contains(entry.Name) &&
+                            (!isRepoRoot || AllowedRootDirectories.Contains(entry.Name)))
                         {
                             stack.Push(entry.FullName);
                         }
                     }
-                    else if (string.Equals(entry.Extension, ".md", StringComparison.OrdinalIgnoreCase))
+                    else if (string.Equals(entry.Extension, ".md", StringComparison.OrdinalIgnoreCase) &&
+                             (!isRepoRoot || AllowedRootFiles.Contains(entry.Name)))
                     {
                         AddDoc(entry.FullName, inReachabilityPool: false);
                     }
@@ -735,6 +915,7 @@ public static class RepoHygieneChecker
 
     private static async Task CheckGitTrackedAndReferenceIsolationAsync(
         string root,
+        bool isValidGitRepo,
         List<string> failures,
         CancellationToken cancellationToken)
     {
@@ -753,8 +934,7 @@ public static class RepoHygieneChecker
             }
         }
 
-        var gitMarker = Path.Combine(root, ".git");
-        if (Directory.Exists(gitMarker) || File.Exists(gitMarker))
+        if (isValidGitRepo)
         {
             await VerifyLfsAsync(root, cancellationToken).ConfigureAwait(false);
             var lsFiles = await ProcessRunner.RunCaptureAsync("git", ["-C", root, "ls-files"], root, cancellationToken).ConfigureAwait(false);
