@@ -26,8 +26,7 @@ public class ExternalAssetPackMountTests
     public async Task UnsupportedCliArgumentFailsClosedInGameStartup()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        campaign.BuildPckPair(staging.DirectoryPath, "sig-cli-reject");
+        SyntheticCampaignFixture.Create().BuildPckPair(staging.DirectoryPath, "sig-cli-reject");
 
         var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath, "--title-menu", "private-argument");
         AssertThat(result.Text.Contains("private-argument", StringComparison.Ordinal)).IsFalse();
@@ -57,13 +56,11 @@ public class ExternalAssetPackMountTests
     public async Task ExplicitDirectoryWinsOverAnotherPlayableEnvironmentAndMissingOverridesNeverFallBack()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        using var alternate = SyntheticCampaignFixture.Create().WithScenes(scenes =>
-            scenes[0] = scenes[0] with { MapId = 2 }).Build();
         string env = Path.Combine(staging.DirectoryPath, "资源");
         string cli = Path.Combine(staging.DirectoryPath, "资源-二");
-        campaign.BuildPckPair(env);
-        alternate.BuildPckPair(cli);
+        SyntheticCampaignFixture.Create().BuildPckPair(env);
+        SyntheticCampaignFixture.Create().WithScenes(scenes =>
+            scenes[0] = scenes[0] with { MapId = 2 }).BuildPckPair(cli);
         Task<MainProcessTests.ProcessResult> Launch(params string[] args) => MainProcessTests.Run(
             ["--headless", "--path", GameProjectMount.GameProjectRoot, "--quit-after", "4", "--", .. args],
             new Dictionary<string, string?> { [ExternalAssetPackPolicy.EnvDirVariable] = env });
@@ -91,8 +88,7 @@ public class ExternalAssetPackMountTests
     public async Task MissingPackedSpriteFailsAtTheCampaignGateAfterBothManifestsPass(string relative)
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        var pair = campaign.BuildPckPair(staging.DirectoryPath);
+        var pair = SyntheticCampaignFixture.Create().BuildPckPair(staging.DirectoryPath);
         var files = ReadPack(pair.AssetsPackPath);
         string uri = "res://Assets/" + relative;
         AssertThat(files.Remove(uri)).IsTrue();
@@ -111,8 +107,7 @@ public class ExternalAssetPackMountTests
     public async Task MissingRequiredAudioPackFailsClosedWithPackNameAndHint()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        var pair = campaign.BuildPckPair(staging.DirectoryPath);
+        var pair = SyntheticCampaignFixture.Create().BuildPckPair(staging.DirectoryPath);
         File.Delete(pair.AudioPackPath);
 
         var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
@@ -128,8 +123,7 @@ public class ExternalAssetPackMountTests
     public async Task ValidRequiredPacksAndOptionalPatchesMountAndStartCleanly()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-mount");
+        SyntheticCampaignFixture.Create().BuildPckPair(staging.DirectoryPath, "sig-synthetic-mount");
         // Optional patch without manifest -> allowed
         staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Packs/patch01-marker.txt", "p1");
         // Optional patch with valid versionless manifest -> allowed
@@ -150,10 +144,11 @@ public class ExternalAssetPackMountTests
     public async Task MatchingPackSignaturesDoNotBypassTheWorldContentIdentity()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
+        var campaign = SyntheticCampaignFixture.Create().WithSourceIdentity(new string('c', 64));
         var pair = campaign.BuildPckPair(staging.DirectoryPath);
         var files = ReadPack(pair.AssetsPackPath);
         const string uri = "res://Assets/World/GlobalEventObjects.tres";
+        AssertThat(Encoding.UTF8.GetString(files[uri])).Contains(campaign.SourceIdentity);
         files[uri] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(files[uri])
             .Replace(campaign.SourceIdentity, new string('b', 64), StringComparison.Ordinal));
         Repack(pair.AssetsPackPath, files);
@@ -169,11 +164,16 @@ public class ExternalAssetPackMountTests
     [TestCase(Timeout = 30000)]
     public async Task AudioFromAnotherPreparationCannotStartEvenWhenBothPacksAreComplete()
     {
-        using var campaign = SyntheticCampaignFixture.Create().Build();
+        var campaign = SyntheticCampaignFixture.Create();
         using var selected = new SyntheticPackDirectoryFixture();
         using var other = new SyntheticPackDirectoryFixture();
         var pair = campaign.BuildPckPair(selected.DirectoryPath, "sig-selected");
         var alternate = campaign.BuildPckPair(other.DirectoryPath, "sig-other");
+        AssertThat(pair.AssetsPackPath).IsNotEqual(alternate.AssetsPackPath);
+        AssertThat(pair.AudioPackPath).IsNotEqual(alternate.AudioPackPath);
+        string manifest = ExternalAssetPackPolicy.GetManifestUri(ExternalAssetPackPolicy.AudioPackFileName);
+        AssertThat(Encoding.UTF8.GetString(ReadPack(pair.AudioPackPath)[manifest])).Contains("sig-selected");
+        AssertThat(Encoding.UTF8.GetString(ReadPack(alternate.AudioPackPath)[manifest])).Contains("sig-other");
         File.Copy(alternate.AudioPackPath, pair.AudioPackPath, overwrite: true);
 
         var result = await MainProcessTests.RunMain("--assets-pck-dir", selected.DirectoryPath);
@@ -191,9 +191,8 @@ public class ExternalAssetPackMountTests
     [TestCase(Timeout = 30000)]
     public async Task AudioManifestSuppliedOnlyByTheAssetsPackCannotStandInForTheAudioPack()
     {
-        using var campaign = SyntheticCampaignFixture.Create().Build();
         using var staging = new SyntheticPackDirectoryFixture();
-        var pair = campaign.BuildPckPair(staging.DirectoryPath);
+        var pair = SyntheticCampaignFixture.Create().BuildPckPair(staging.DirectoryPath);
         var assets = ReadPack(pair.AssetsPackPath);
         var audio = ReadPack(pair.AudioPackPath);
         var uri = ExternalAssetPackPolicy.GetManifestUri(ExternalAssetPackPolicy.AudioPackFileName);
@@ -254,8 +253,7 @@ public class ExternalAssetPackMountTests
     public async Task OptionalPatchPackWithMismatchedPackKindFailsClosed()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-badpatch");
+        SyntheticCampaignFixture.Create().BuildPckPair(staging.DirectoryPath, "sig-synthetic-badpatch");
         staging.WritePack(
             "pal-patch-01-badkind.pck",
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
@@ -333,8 +331,7 @@ public class ExternalAssetPackMountTests
 
         // The production entry cannot establish single-source ownership over an old mount.
         using var fresh = new SyntheticPackDirectoryFixture();
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        campaign.BuildPckPair(fresh.DirectoryPath);
+        SyntheticCampaignFixture.Create().BuildPckPair(fresh.DirectoryPath);
         InvalidDataException? overlap = null;
         try { ExternalAssetPackMounter.Mount(fresh.DirectoryPath, null, false, null); }
         catch (InvalidDataException error) { overlap = error; }
@@ -421,8 +418,7 @@ public class ExternalAssetPackMountTests
     [TestCase(Timeout = 30000)]
     public async Task EmbeddedCoreAssetsStartDirectlyWithoutExternalPacks()
     {
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
+        using var embeddedProject = SyntheticEmbeddedProjectFixture.Create();
 
         // No CLI arg and stripped PAL_ASSETS_PACK_DIR (default directory has no packs)
         var direct = await embeddedProject.RunHeadless();
@@ -452,8 +448,7 @@ public class ExternalAssetPackMountTests
     [TestCase(Timeout = 30000)]
     public async Task EmbeddedCoreAssetsWithRemappedMarkersStartDirectlyWithoutExternalPacks()
     {
-        using var campaign = SyntheticCampaignFixture.Create().Build();
-        using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
+        using var embeddedProject = SyntheticEmbeddedProjectFixture.Create();
 
         // Simulate Godot 4 exported package where .tres markers are replaced by .tres.remap + remapped resource
         var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -486,24 +481,16 @@ public class ExternalAssetPackMountTests
     [TestCase(Timeout = 30000)]
     public async Task EmbeddedCoreAssetsApplyExternalOverlayPacksInDeterministicOrder()
     {
-        using var embeddedCampaign = SyntheticCampaignFixture.Create().Build();
-        using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(embeddedCampaign);
+        using var embeddedProject = SyntheticEmbeddedProjectFixture.Create();
         using var overlayStaging = new SyntheticPackDirectoryFixture();
 
-        using var map2Campaign = SyntheticCampaignFixture.Create()
-            .WithScenes(scenes => scenes[0] = scenes[0] with { MapId = 2 })
-            .Build();
-        using var map3Campaign = SyntheticCampaignFixture.Create()
-            .WithScenes(scenes => scenes[0] = scenes[0] with { MapId = 3 })
-            .Build();
-
-        WriteWorldOverlayPatch(map2Campaign, Path.Combine(overlayStaging.DirectoryPath, "pal-patch-01-map2.pck"), embeddedProject.ScratchDirectory);
+        WriteWorldOverlayPatch(2, Path.Combine(overlayStaging.DirectoryPath, "pal-patch-01-map2.pck"), embeddedProject.ScratchDirectory);
         var singleOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", overlayStaging.DirectoryPath);
         AssertThat(singleOverlay.ExitCode).IsEqual(0);
         AssertThat(singleOverlay.Text).Contains("scene=1; map=2;");
         AssertThat(singleOverlay.Text).Contains("PAL_GAME_READY:Core ready");
 
-        WriteWorldOverlayPatch(map3Campaign, Path.Combine(overlayStaging.DirectoryPath, "pal-patch-02-map3.pck"), embeddedProject.ScratchDirectory);
+        WriteWorldOverlayPatch(3, Path.Combine(overlayStaging.DirectoryPath, "pal-patch-02-map3.pck"), embeddedProject.ScratchDirectory);
         var orderedOverlay = await embeddedProject.RunHeadless("--assets-pck-dir", overlayStaging.DirectoryPath);
         AssertThat(orderedOverlay.ExitCode).IsEqual(0);
         AssertThat(orderedOverlay.Text).Contains("scene=1; map=3;");
@@ -511,13 +498,15 @@ public class ExternalAssetPackMountTests
     }
 
     private static void WriteWorldOverlayPatch(
-        SyntheticCampaignFixture sourceCampaign,
+        int mapId,
         string outputPatchPath,
         string scratchDir)
     {
         string tempDir = Path.Combine(scratchDir, "patch-src-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        var pair = sourceCampaign.BuildPckPair(tempDir, "sig-overlay-src");
+        var pair = SyntheticCampaignFixture.Create()
+            .WithScenes(scenes => scenes[0] = scenes[0] with { MapId = mapId })
+            .BuildPckPair(tempDir, "sig-overlay-src");
         var worldFiles = ReadPack(pair.AssetsPackPath)
             .Where(kv => kv.Key.StartsWith("res://Assets/World/", StringComparison.Ordinal))
             .ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -541,7 +530,7 @@ public class ExternalAssetPackMountTests
             File.WriteAllText(Path.Combine(rootDir, ".gdignore"), string.Empty, new UTF8Encoding(false));
         }
 
-        public static SyntheticEmbeddedProjectFixture CreateFrom(SyntheticCampaignFixture campaign)
+        public static SyntheticEmbeddedProjectFixture Create()
         {
             string rootDir = Path.Combine(
                 ProjectSettings.GlobalizePath("res://"),
@@ -560,7 +549,7 @@ public class ExternalAssetPackMountTests
 
             string pckScratch = Path.Combine(fixture.ScratchDirectory, "base-pcks");
             Directory.CreateDirectory(pckScratch);
-            var pair = campaign.BuildPckPair(pckScratch, "sig-embedded");
+            var pair = SyntheticCampaignFixture.Create().BuildPckPair(pckScratch, "sig-embedded");
             foreach (string packPath in new[] { pair.AssetsPackPath, pair.AudioPackPath })
             {
                 foreach ((string uri, byte[] bytes) in ReadPack(packPath))

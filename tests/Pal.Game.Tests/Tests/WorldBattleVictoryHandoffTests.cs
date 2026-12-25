@@ -12,7 +12,6 @@ using Pal.Game.Battle;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static Pal.Game.Tests.WorldScriptWordSaveTests;
 
 namespace Pal.Game.Tests;
@@ -132,8 +131,8 @@ public class WorldBattleVictoryHandoffTests
         AssertThat(battle.PendingPause!.Kind).IsEqual("battleEnd");
         AssertThat(battle.State.Cash!.Value).IsEqual(23u);
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || !main.WorldBattleActive || battle.PendingPause?.Kind == "waitForAnyKey",
-            "rejection before private battle publication");
+        await host.WaitFor(() => !main.WorldBattleActive || battle.PendingPause?.Kind == "waitForAnyKey",
+            "rejection before private battle publication", expectFailure: true);
         string category = opcode is 0x26 or 0x27 ? "interactive" : "terminal";
         AssertThat(main.Failure ?? "").Contains(badMovie ? "FrameCount mismatch" : $"unsupported {category} input '{op}' (0x{opcode:X4})");
         AssertThat(battle.PendingPause!.Kind).IsEqual(badMovie ? "playRng" : "battleEnd");

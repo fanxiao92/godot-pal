@@ -14,7 +14,6 @@ using Pal.Game.Cutscene;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -429,23 +428,21 @@ public class WorldSaveMenuShopBoundaryTests
                 for (int slot = 1; slot <= 5; slot++)
                     AssertThat(host.Main.SaveStorage!.SlotExists(slot)).IsFalse();
 
-                // WaitFor can span multiple world ticks. Release on the first move, then check
-                // that even a late poll sees the exact position we intend to save.
-                uint? firstStepFrame = null;
-                void ReleaseAfterFirstStep()
-                {
-                    if (firstStepFrame.HasValue || host.Main.Exploration!.Leader is { X: 160, Y: 112 }) return;
-                    firstStepFrame = host.Main.Dynamic!.World.FrameNumber;
-                    host.Release(Key.Right);
-                }
-                host.Main.UpdateCompleted += ReleaseAfterFirstStep;
+                var world = host.Main.Dynamic!.World;
+                host.Press(Key.Right);
+                ulong deadline = Time.GetTicksMsec() + 10000;
+                uint firstStepFrame;
                 try
                 {
-                    host.Press(Key.Right);
-                    await host.WaitFor(() => firstStepFrame is { } frame && host.Main.Dynamic!.World.FrameNumber != frame,
-                        "walk east before saving and settle on the next world tick");
+                    await host.WaitUntil(() => host.Main.Exploration!.Leader is not { X: 160, Y: 112 },
+                        "first east movement before saving", deadline);
+                    firstStepFrame = world.FrameNumber;
+                    AssertThat(Input.IsKeyPressed(Key.Right)).IsTrue();
+                    AssertThat(host.Main.Exploration!.Leader is { X: 176, Y: 120 }).IsTrue();
                 }
-                finally { host.Main.UpdateCompleted -= ReleaseAfterFirstStep; }
+                finally { host.Release(Key.Right); }
+                await host.WaitUntil(() => world.FrameNumber != firstStepFrame, "settle on the next world tick", deadline);
+                AssertThat(world.FrameNumber).IsEqual(firstStepFrame + 1);
                 AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration.Leader.Y)).IsEqual(((short)176, (short)120));
 
                 // Save to Slot 2

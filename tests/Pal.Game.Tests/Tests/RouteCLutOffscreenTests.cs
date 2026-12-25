@@ -55,7 +55,7 @@ public class RouteCLutOffscreenTests
 
         var compositor = new PalOffscreenCompositor();
         using var runner = ISceneRunner.Load(compositor, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(compositor.IsNodeReady()).IsTrue();
 
         AssertThat(compositor.BgIndexViewport.Size).IsEqual(new Vector2I(320, 200));
         AssertThat(compositor.CompositeIndexViewport.Size).IsEqual(new Vector2I(320, 200));
@@ -80,6 +80,9 @@ public class RouteCLutOffscreenTests
             new(SceneDrawSource.Object, 10, 1, 160, 80, 104, 0),
             new(SceneDrawSource.Cover, 1, 0, 152, 84, 110, 1),
         ]);
+        using var drawn = CanvasDraw.Observe(
+            compositor.BgIndexViewport.GetNode<PalIndexedDrawLayer>("BgIndexLayer"),
+            compositor.CompositeIndexViewport.GetNode<PalIndexedDrawLayer>("ForegroundIndexLayer"));
         compositor.SubmitScenePlan(plan, cmd => cmd.Source == SceneDrawSource.Background ? bgTex : fgTex);
         AssertThat(compositor.BackgroundCommandCount).IsEqual(2);
         AssertThat(compositor.ForegroundCommandCount).IsEqual(3);
@@ -116,7 +119,7 @@ public class RouteCLutOffscreenTests
         AssertThat(compositor.IsShowingBackup).IsFalse();
 
         compositor.SetFadeStep(-1);
-        await runner.AwaitIdleFrame();
+        await drawn.WaitAsync();
         AssertThat(compositor.FadeStep).IsEqual(-1);
     }
 

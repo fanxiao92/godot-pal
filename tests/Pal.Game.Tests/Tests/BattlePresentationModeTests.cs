@@ -62,30 +62,15 @@ public class BattlePresentationModeTests
     public async Task Accepted_plan_selects_the_first_declared_command_at_the_actual_update()
     {
         using var fixture = new PresentationFixture();
-        var main = new Main();
-        main.Configure(fixture.Configuration);
-        bool updated = false, accepted = false;
-        void Sample()
-        {
-            updated = true;
-            accepted = main.WorldBattle?.Current.LastAction is not null
-                || main.WorldBattle?.Current.Phase == ClassicBattlePhase.Resolving;
-            main.SetProcess(false);
-        }
-        main.UpdateCompleted += Sample;
-        var container = new Node();
-        container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
-        try
-        {
-            for (int frame = 0; frame < 240 && !updated; frame++) await runner.AwaitIdleFrame();
-            AssertThat(main.Failure).IsNull();
-            AssertThat(updated).OverrideFailureMessage("The direct host must complete a production update before checking the command.").IsTrue();
-            AssertThat(accepted)
-                .OverrideFailureMessage("Declared presentation command must reach the accepted session at its first completed update.")
-                .IsTrue();
-        }
-        finally { main.UpdateCompleted -= Sample; }
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.Configuration);
+        var main = host.Main;
+        await host.AwaitUpdates(1);
+        AssertThat(main.Failure).IsNull();
+        AssertThat(host.Updates).OverrideFailureMessage("The direct host must complete exactly one production update before checking the command.").IsEqual(1);
+        AssertThat(main.WorldBattle?.Current.LastAction is not null
+            || main.WorldBattle?.Current.Phase == ClassicBattlePhase.Resolving)
+            .OverrideFailureMessage("Declared presentation command must reach the accepted session at its first completed update.")
+            .IsTrue();
     }
 
     [TestCase(Timeout = 60000)]
@@ -200,34 +185,24 @@ public class BattlePresentationModeTests
         plan["endCondition"] = wholeBattle ? "battle" : "sequence";
         File.WriteAllText(path, plan.ToJsonString());
         var expected = BattlePresentationPlan.Deserialize(File.ReadAllText(path)).Validate(fixture.Setup, fixture.Data);
-        var main = new Main();
-        main.Configure(fixture.Configuration);
-        int updates = 0;
-        void Sample() { updates++; if (main.BattlePresentationCompleted || main.Failure is not null) main.SetProcess(false); }
-        main.UpdateCompleted += Sample;
-        var container = new Node(); container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
-        try
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.Configuration);
+        var main = host.Main;
+        await host.Wait(() => main.BattlePresentationCompleted);
+        AssertThat(main.Failure).IsNull();
+        AssertThat(host.Updates > 0 && main.BattlePresentationCompleted)
+            .OverrideFailureMessage("The finite native sequence must complete within the declared 240-update observation scope.")
+            .IsTrue();
+        var accepted = main.BattlePresentationSession!;
+        AssertThat(accepted.PendingPause).IsNull();
+        AssertThat(accepted.EventHash).IsEqual(expected.EventHash);
+        AssertThat(main.BattlePresentationResult is not null).IsEqual(wholeBattle);
+        if (wholeBattle)
         {
-            for (int frame = 0; frame < 240 && !main.BattlePresentationCompleted && main.Failure is null; frame++)
-                await runner.AwaitIdleFrame();
-            AssertThat(main.Failure).IsNull();
-            AssertThat(updates > 0 && main.BattlePresentationCompleted)
-                .OverrideFailureMessage("The finite native sequence must complete within the declared 240-update observation scope.")
-                .IsTrue();
-            var accepted = main.BattlePresentationSession!;
-            AssertThat(accepted.PendingPause).IsNull();
-            AssertThat(accepted.EventHash).IsEqual(expected.EventHash);
-            AssertThat(main.BattlePresentationResult is not null).IsEqual(wholeBattle);
-            if (wholeBattle)
-            {
-                AssertThat(accepted.OwnsResult(main.BattlePresentationResult)).IsTrue();
-                AssertThat(main.BattlePresentationResult!.Outcome).IsEqual(ClassicBattlePhase.Won);
-                AssertThat(accepted.Settlement).IsNotNull();
-            }
-            else AssertThat(accepted.Current.SelectingPlayerIndex).IsNotNull();
+            AssertThat(accepted.OwnsResult(main.BattlePresentationResult)).IsTrue();
+            AssertThat(main.BattlePresentationResult!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(accepted.Settlement).IsNotNull();
         }
-        finally { main.UpdateCompleted -= Sample; }
+        else AssertThat(accepted.Current.SelectingPlayerIndex).IsNotNull();
     }
 
     [TestCase(Timeout = 60000)]
@@ -253,95 +228,48 @@ public class BattlePresentationModeTests
         plan["checkpoints"]![1]!["stage"] = "summon";
         plan["rounds"]![0]!["commands"]![0]!["targetSlot"] = -1;
         File.WriteAllText(path, plan.ToJsonString());
-        var main = new Main();
-        main.Configure(fixture.Configuration);
-        bool held = false, nativeSummon = false;
-        void Sample()
-        {
-            if (main.BattlePresentationPendingCheckpoint != "summon") return;
-            held = true;
-            nativeSummon = main.WorldBattleView?.DrawSnapshot.ActiveSpell is { SummonChunkIndex: 10, SummonFrameIndex: 0, SummonColorShift: false };
-            main.SetProcess(false);
-        }
-        main.UpdateCompleted += Sample;
-        var container = new Node(); container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
-        try
-        {
-            AssertThat(main.Failure).IsNull();
-            runner.SimulateKeyPress(Key.Enter); runner.SimulateKeyRelease(Key.Enter);
-            for (int frame = 0; frame < 240 && !held; frame++) await runner.AwaitIdleFrame();
-            AssertThat(held).OverrideFailureMessage("The summon checkpoint must be observed within its original 240-frame scope.").IsTrue();
-            AssertThat(nativeSummon)
-                .OverrideFailureMessage("A summon checkpoint must hold an actual native summon sprite, not the earlier brighten stage with frame zero.")
-                .IsTrue();
-        }
-        finally { main.UpdateCompleted -= Sample; }
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.Configuration);
+        var main = host.Main;
+        host.AssertHealthy();
+        host.Tap(Key.Enter);
+        await host.Wait(() => main.BattlePresentationPendingCheckpoint == "summon");
+        AssertThat(main.WorldBattleView?.DrawSnapshot.ActiveSpell is
+            { SummonChunkIndex: 10, SummonFrameIndex: 0, SummonColorShift: false })
+            .OverrideFailureMessage("A summon checkpoint must hold an actual native summon sprite, not the earlier brighten stage with frame zero.")
+            .IsTrue();
     }
 
     [TestCase(Timeout = 60000)]
     public async Task Accepted_magic_action_drives_the_native_spell_presentation_at_its_completed_update()
     {
         using var fixture = new PresentationFixture(spell: true);
-        var main = new Main();
-        main.Configure(fixture.Configuration);
-        bool actionObserved = false, spellObserved = false;
-        void Sample()
-        {
-            if (main.BattlePresentationSession?.Current.LastAction?.MagicObjectId != 201) return;
-            actionObserved = true;
-            spellObserved = main.WorldBattleView?.DrawSnapshot.ActiveSpell is not null;
-            main.SetProcess(false);
-        }
-        main.UpdateCompleted += Sample;
-        var container = new Node(); container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
-        try
-        {
-            for (int frame = 0; frame < 240 && !actionObserved; frame++) await runner.AwaitIdleFrame();
-            AssertThat(main.Failure).IsNull();
-            AssertThat(actionObserved).OverrideFailureMessage("The accepted session must publish magic action201 before checking its native presentation.").IsTrue();
-            AssertThat(spellObserved)
-                .OverrideFailureMessage("Accepted magic action201 must drive the shared native spell presentation, not physical strike feedback.")
-                .IsTrue();
-        }
-        finally { main.UpdateCompleted -= Sample; }
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.Configuration);
+        var main = host.Main;
+        await host.Wait(() => main.BattlePresentationSession?.Current.LastAction?.MagicObjectId == 201);
+        AssertThat(main.Failure).IsNull();
+        AssertThat(main.WorldBattleView?.DrawSnapshot.ActiveSpell is not null)
+            .OverrideFailureMessage("Accepted magic action201 must drive the shared native spell presentation, not physical strike feedback.")
+            .IsTrue();
     }
 
     [TestCase(Timeout = 60000)]
     public async Task Declared_checkpoints_hold_the_native_frame_until_a_real_confirm_input()
     {
         using var fixture = new PresentationFixture(spell: true, checkpoints: true);
-        var main = new Main();
-        main.Configure(fixture.Configuration);
-        int updates = 0;
-        bool fire = false;
-        void Sample()
-        {
-            updates++;
-            if (!ProbeSnapshot.Capture(main, updates, 0).Evaluate("presentation.checkpoint == fire", out _)) return;
-            fire = true;
-            main.SetProcess(false);
-        }
-        main.UpdateCompleted += Sample;
-        var container = new Node(); container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
-        try
-        {
-            AssertThat(main.Failure is null && ProbeSnapshot.Capture(main, updates, 0).Evaluate("presentation.checkpoint == ready", out _))
-                .OverrideFailureMessage("Declared native presentation checkpoints must hold the ready frame before the first command.")
-                .IsTrue();
-            for (int frame = 0; frame < 240 && updates < 2; frame++) await runner.AwaitIdleFrame();
-            AssertThat(updates >= 2).IsTrue();
-            AssertThat(main.BattlePresentationUpdates).IsEqual(0);
-            runner.SimulateKeyPress(Key.Enter); runner.SimulateKeyRelease(Key.Enter);
-            for (int frame = 0; frame < 240 && !fire; frame++) await runner.AwaitIdleFrame();
-            AssertThat(main.Failure).IsNull();
-            AssertThat(fire).OverrideFailureMessage("Confirm must release only its local checkpoint and reach the accepted native fire frame.").IsTrue();
-            AssertThat(main.WorldBattleView!.DrawSnapshot.ActiveSpell!.MagicObjectId).IsEqual(201);
-            AssertThat(main.WorldBattleView.DrawSnapshot.ActiveSpell.FireFrameIndex).IsEqual(0);
-        }
-        finally { main.UpdateCompleted -= Sample; }
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.Configuration);
+        var main = host.Main;
+        AssertThat(main.Failure is null && ProbeSnapshot.Capture(main, host.Updates, 0).Evaluate("presentation.checkpoint == ready", out _))
+            .OverrideFailureMessage("Declared native presentation checkpoints must hold the ready frame before the first command.")
+            .IsTrue();
+        await host.AwaitUpdates(2);
+        AssertThat(host.Updates).IsEqual(2);
+        AssertThat(main.BattlePresentationUpdates).IsEqual(0);
+        AssertThat(main.BattlePresentationPendingCheckpoint).IsEqual("ready");
+        host.Tap(Key.Enter);
+        await host.Wait(() => ProbeSnapshot.Capture(main, host.Updates, 0).Evaluate("presentation.checkpoint == fire", out _));
+        AssertThat(main.Failure).IsNull();
+        AssertThat(main.WorldBattleView!.DrawSnapshot.ActiveSpell!.MagicObjectId).IsEqual(201);
+        AssertThat(main.WorldBattleView.DrawSnapshot.ActiveSpell.FireFrameIndex).IsEqual(0);
     }
 
     [TestCase(false, Timeout = 60000)]
@@ -359,38 +287,24 @@ public class BattlePresentationModeTests
             plan["rounds"]![0]!["commands"]![0]!["targetSlot"] = -1;
             File.WriteAllText(path, plan.ToJsonString());
         }
-        var main = new Main();
-        main.Configure(fixture.Configuration);
-        ProbeSnapshot? observed = null;
-        bool nativeVisible = false;
-        void Sample()
-        {
-            if (main.BattlePresentationPendingCheckpoint != checkpoint) return;
-            nativeVisible = main.WorldBattleView?.DrawSnapshot.SortedSprites.Any(sprite =>
-                sprite.Kind == (summon ? StoryBattleSpriteKind.Summon : StoryBattleSpriteKind.Magic)) == true;
-            observed = ProbeSnapshot.Capture(main, 0);
-            main.SetProcess(false);
-        }
-        main.UpdateCompleted += Sample;
-        var container = new Node(); container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
-        try
-        {
-            AssertThat(main.Failure).IsNull();
-            runner.SimulateKeyPress(Key.Enter); runner.SimulateKeyRelease(Key.Enter);
-            for (int frame = 0; frame < 240 && observed is null; frame++) await runner.AwaitIdleFrame();
-            AssertThat(main.Failure).IsNull();
-            AssertThat(observed is not null && nativeVisible)
-                .OverrideFailureMessage("The direct battle must publish its native spell sprite within the original 240-frame observation scope.")
-                .IsTrue();
-            bool reported = summon ? observed!.BattleHasSummonSprite : observed!.BattleHasMagicSprite;
-            AssertThat(reported)
-                .OverrideFailureMessage(summon
-                    ? "Direct battle L1 probes must report the visible native summon sprite at UpdateCompleted."
-                    : "Direct battle L1 probes must report the visible native magic sprite at UpdateCompleted.")
-                .IsTrue();
-        }
-        finally { main.UpdateCompleted -= Sample; }
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.Configuration);
+        var main = host.Main;
+        host.AssertHealthy();
+        host.Tap(Key.Enter);
+        await host.Wait(() => main.BattlePresentationPendingCheckpoint == checkpoint);
+        AssertThat(main.Failure).IsNull();
+        bool nativeVisible = main.WorldBattleView?.DrawSnapshot.SortedSprites.Any(sprite =>
+            sprite.Kind == (summon ? StoryBattleSpriteKind.Summon : StoryBattleSpriteKind.Magic)) == true;
+        var observed = ProbeSnapshot.Capture(main, 0);
+        AssertThat(observed is not null && nativeVisible)
+            .OverrideFailureMessage("The direct battle must publish its native spell sprite within the original 240-frame observation scope.")
+            .IsTrue();
+        bool reported = summon ? observed!.BattleHasSummonSprite : observed!.BattleHasMagicSprite;
+        AssertThat(reported)
+            .OverrideFailureMessage(summon
+                ? "Direct battle L1 probes must report the visible native summon sprite at UpdateCompleted."
+                : "Direct battle L1 probes must report the visible native magic sprite at UpdateCompleted.")
+            .IsTrue();
     }
 
     [TestCase(Timeout = 60000)]
@@ -442,44 +356,35 @@ public class BattlePresentationModeTests
             plan["rounds"]![0]!["commands"]![0]!["targetSlot"] = -1;
         }
         File.WriteAllText(path, plan.ToJsonString());
-        var main = new Main();
-        main.Configure(fixture.Configuration);
-        int callbacks = 0, heldAt = 0, programUpdates = -1;
-        bool nativeVisible = false, enemyDefeated = false, metadataAvailable = false;
-        void Sample()
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.Configuration);
+        var main = host.Main;
+        host.AssertHealthy();
+        host.Tap(Key.Enter);
+        int heldAt = 0, programUpdates = -1;
+        // Finding the checkpoint and observing both held updates share one 240-frame budget.
+        await host.Wait(() =>
         {
-            callbacks++;
-            if (heldAt == 0 && main.BattlePresentationPendingCheckpoint == checkpoint)
+            if (heldAt == 0)
             {
-                heldAt = callbacks;
+                if (main.BattlePresentationPendingCheckpoint != checkpoint) return false;
+                heldAt = host.Updates;
                 programUpdates = main.BattlePresentationUpdates;
                 var spell = main.WorldBattleView?.DrawSnapshot.ActiveSpell;
-                nativeVisible = summon
+                bool nativeVisible = summon
                     ? spell is { SummonChunkIndex: 10, SummonFrameIndex: 0, SummonColorShift: false }
                     : spell is { MagicObjectId: 201, FireFrameIndex: 0 };
-                enemyDefeated = main.BattlePresentationSession!.Current.Enemies[0].Hp == 0;
-                metadataAvailable = main.BattlePresentationSession.ProjectMagicVisual(201)?.MagicObjectId == 201;
+                bool enemyDefeated = main.BattlePresentationSession!.Current.Enemies[0].Hp == 0;
+                bool metadataAvailable = main.BattlePresentationSession.ProjectMagicVisual(201)?.MagicObjectId == 201;
+                AssertThat(nativeVisible && enemyDefeated && metadataAvailable)
+                    .OverrideFailureMessage("Terminal accepted magic must retain native visual metadata and reach its declared native frame before completion.")
+                    .IsTrue();
             }
-            if (heldAt > 0 && callbacks >= heldAt + 2) main.SetProcess(false);
-        }
-        main.UpdateCompleted += Sample;
-        var container = new Node(); container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
-        try
-        {
-            runner.SimulateKeyPress(Key.Enter); runner.SimulateKeyRelease(Key.Enter);
-            for (int frame = 0; frame < 240 && (heldAt == 0 || callbacks < heldAt + 2) && main.Failure is null; frame++)
-                await runner.AwaitIdleFrame();
-            AssertThat(main.Failure is null && heldAt > 0 && nativeVisible && enemyDefeated && metadataAvailable)
-                .OverrideFailureMessage("Terminal accepted magic must retain native visual metadata and reach its declared native frame before completion. "
-                    + $"Observed failure: {main.Failure ?? "none"}; checkpoint observed: {heldAt > 0}.")
-                .IsTrue();
-            AssertThat(callbacks >= heldAt + 2 && main.BattlePresentationUpdates == programUpdates
+            AssertThat(main.BattlePresentationUpdates == programUpdates
                 && main.BattlePresentationPendingCheckpoint == checkpoint && !main.BattlePresentationCompleted)
                 .OverrideFailureMessage("A terminal magic checkpoint must remain held across completed updates until real confirm input.")
                 .IsTrue();
-        }
-        finally { main.UpdateCompleted -= Sample; }
+            return host.Updates == heldAt + 2;
+        }, maxFrames: 240);
     }
 
     internal sealed class PresentationFixture : IDisposable

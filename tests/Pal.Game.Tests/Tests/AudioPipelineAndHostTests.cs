@@ -19,7 +19,6 @@ using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -73,7 +72,8 @@ public class AudioPipelineAndHostTests
                 if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(8), uri)).IsEqual(Error.Ok);
 
                 host.Tap(Key.Enter);
-                await host.WaitFor(() => main.Failure is not null || main.AudioSnapshot?.CurrentBgmId == 7, "second search switches music");
+                await host.WaitFor(() => main.AudioSnapshot?.CurrentBgmId == 7, "second search switches music",
+                    expectFailure: scenario is "missing" or "wrong id");
                 if (scenario is not ("missing" or "wrong id"))
                 {
                     host.AssertHealthy();
@@ -189,7 +189,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task PrepareAudio_and_PalAudioHost_preserve_qoa_sfx_loop_points_play_natively_and_reject_corrupt_qoa()
+    public void PrepareAudio_and_PalAudioHost_preserve_qoa_sfx_loop_points_play_natively_and_reject_corrupt_qoa()
     {
         using (var staging = new PrepareAudioStagingScope())
         {
@@ -230,7 +230,7 @@ public class AudioPipelineAndHostTests
             var state = new AudioStateMachine();
             var host = new PalAudioHost(sfxPoolSize: 2);
             using var runner = ISceneRunner.Load(host, autoFree: true);
-            await runner.AwaitIdleFrame();
+            AssertThat(host.IsNodeReady()).IsTrue();
 
             host.Bind(state, manifest);
             AudioServer.Lock();
@@ -278,7 +278,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task PrepareAudio_and_PalAudioHost_support_v2_rix_bgm_streaming_and_compressed_sfx()
+    public void PrepareAudio_and_PalAudioHost_support_v2_rix_bgm_streaming_and_compressed_sfx()
     {
         using (var staging = new PrepareAudioStagingScope())
         {
@@ -338,7 +338,7 @@ public class AudioPipelineAndHostTests
             var state = new AudioStateMachine();
             var host = new PalAudioHost(sfxPoolSize: 2);
             using var runner = ISceneRunner.Load(host, autoFree: true);
-            await runner.AwaitIdleFrame();
+            AssertThat(host.IsNodeReady()).IsTrue();
 
             host.Bind(state, manifest);
             state.ApplySetMusic(5, 0);
@@ -357,7 +357,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task PalAudioHost_waits_at_511_free_frames_then_submits_the_next_512_before_underrun()
+    public void PalAudioHost_waits_at_511_free_frames_then_submits_the_next_512_before_underrun()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
         var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
@@ -373,7 +373,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
         state.ApplySetMusic(1, 1);
 
@@ -426,7 +426,7 @@ public class AudioPipelineAndHostTests
 
     [TestCase(false, Timeout = 15000)]
     [TestCase(true, Timeout = 15000)]
-    public async Task PalAudioHost_drains_the_last_Rix_block_before_completing_a_one_shot(bool loop)
+    public void PalAudioHost_drains_the_last_Rix_block_before_completing_a_one_shot(bool loop)
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
         var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
@@ -434,7 +434,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
         state.ApplySetMusic(1, loop ? 0 : 1);
         AudioServer.Lock();
@@ -470,7 +470,7 @@ public class AudioPipelineAndHostTests
     [TestCase(0, Timeout = 15000)]
     [TestCase(1, Timeout = 15000)]
     [TestCase(14, Timeout = 15000)]
-    public async Task PalAudioHost_stops_a_loop_that_cannot_produce_another_Rix_update(int delay)
+    public void PalAudioHost_stops_a_loop_that_cannot_produce_another_Rix_update(int delay)
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
         var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
@@ -478,7 +478,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
         AudioServer.Lock();
         try
@@ -504,7 +504,7 @@ public class AudioPipelineAndHostTests
 
     [TestCase(1, Timeout = 15000)]
     [TestCase(14, Timeout = 15000)]
-    public async Task PalAudioHost_keeps_the_outgoing_loop_clock_when_a_zero_second_request_replaces_the_target(int delay)
+    public void PalAudioHost_keeps_the_outgoing_loop_clock_when_a_zero_second_request_replaces_the_target(int delay)
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
         var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
@@ -512,7 +512,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
         AudioServer.Lock();
         try
@@ -556,7 +556,7 @@ public class AudioPipelineAndHostTests
     [TestCase("stop", Timeout = 15000)]
     [TestCase("rebind", Timeout = 15000)]
     [TestCase("fade", Timeout = 15000)]
-    public async Task PalAudioHost_hands_off_a_buffered_Rix_one_shot_without_replaying_its_tail(string action)
+    public void PalAudioHost_hands_off_a_buffered_Rix_one_shot_without_replaying_its_tail(string action)
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
         var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
@@ -564,7 +564,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
         AudioServer.Lock();
         try
@@ -632,7 +632,7 @@ public class AudioPipelineAndHostTests
     [TestCase(0, Timeout = 15000)]
     [TestCase(1, Timeout = 15000)]
     [TestCase(14, Timeout = 15000)]
-    public async Task PalAudioHost_does_not_restart_a_drained_CD_Rix_or_treat_it_as_a_failed_request(int delay)
+    public void PalAudioHost_does_not_restart_a_drained_CD_Rix_or_treat_it_as_a_failed_request(int delay)
     {
         using var fixture = SyntheticCampaignFixture.Create().WithBgmTracks(10004, 22).Build();
         var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
@@ -640,7 +640,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
         AudioServer.Lock();
         try
@@ -764,7 +764,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task PalAudioHost_uses_distinct_cd_tracks_and_falls_back_when_the_requested_track_is_missing()
+    public void PalAudioHost_uses_distinct_cd_tracks_and_falls_back_when_the_requested_track_is_missing()
     {
         using var audio = new SyntheticAudioFixture(
             bgmSpecs: [(7, 22050, 4410, 2205, 4410), (9, 22050, 4410, 2205, 4410),
@@ -776,7 +776,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, NativeAudioManifest.Load(audio.ManifestUri));
 
         state.ApplyPlayCdMusic(7, fallbackMusicId: 9);
@@ -805,7 +805,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task PalAudioHost_changes_loop_mode_without_restarting_the_same_track()
+    public void PalAudioHost_changes_loop_mode_without_restarting_the_same_track()
     {
         using var audio = new SyntheticAudioFixture(
             bgmSpecs: [(5, 22050, 44100, 22050, 44100)],
@@ -813,7 +813,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, NativeAudioManifest.Load(audio.ManifestUri));
         state.ApplySetMusic(5, 0);
         host.Sync(0.0);
@@ -838,14 +838,14 @@ public class AudioPipelineAndHostTests
     [TestCase("different", Timeout = 15000)]
     [TestCase("set", Timeout = 15000)]
     [TestCase("stopped", Timeout = 15000)]
-    public async Task PalAudioHost_keeps_the_last_playing_voice_across_same_manifest_Bind(string scenario)
+    public void PalAudioHost_keeps_the_last_playing_voice_across_same_manifest_Bind(string scenario)
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
         var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
         var state = new AudioStateMachine();
         var host = new PalAudioHost(sfxPoolSize: 2);
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
         AudioServer.Lock();
         try
@@ -875,7 +875,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task PalAudioHost_skips_repeated_sound_only_while_the_last_voice_is_playing()
+    public void PalAudioHost_skips_repeated_sound_only_while_the_last_voice_is_playing()
     {
         using var audio = new SyntheticAudioFixture(
             bgmSpecs: [(5, 22050, 4410, 2205, 4410)],
@@ -883,7 +883,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost(sfxPoolSize: 2);
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, NativeAudioManifest.Load(audio.ManifestUri));
 
         state.PlaySound(45);
@@ -905,7 +905,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task PalAudioHost_drives_bgm_fade_switching_mute_and_concurrent_sfx_pool_under_dummy_driver()
+    public void PalAudioHost_drives_bgm_fade_switching_mute_and_concurrent_sfx_pool_under_dummy_driver()
     {
         using var audio = new SyntheticAudioFixture(
             bgmSpecs: [(5, 22050, 4410, 2205, 4410), (9, 22050, 4410, 2205, 4410)],
@@ -915,7 +915,7 @@ public class AudioPipelineAndHostTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost(sfxPoolSize: 4);
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
 
         host.Bind(state, manifest);
 
@@ -1207,7 +1207,7 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task Battle_lifecycle_attached_to_audio_host_emits_bgm_transitions_and_implicit_battle_sfx_probes()
+    public void Battle_lifecycle_attached_to_audio_host_emits_bgm_transitions_and_implicit_battle_sfx_probes()
     {
         using var audio = new SyntheticAudioFixture(
             bgmSpecs:
@@ -1233,7 +1233,7 @@ public class AudioPipelineAndHostTests
 
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
         host.Bind(state, manifest);
 
         var role = new BattleRoleSnapshot(

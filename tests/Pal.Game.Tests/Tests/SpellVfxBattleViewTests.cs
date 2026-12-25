@@ -460,8 +460,15 @@ public class SpellVfxBattleViewTests
             .Build();
         var selection = fixture.CreateConfiguration(language: "en", battleSeed: 1);
 
-        var main = new Main();
-        main.Configure(selection);
+        using var host = new WorldBoundaryHost(selection);
+        var main = host.Main;
+        await host.WaitFor(() => host.UpdateCount > 0 && main.Dynamic is
+            { Phase: DynamicEventPhase.Exploring, World.EnteringScene: false }, "world ready for NPC search");
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => main.WorldBattle is not null && main.WorldBattleMode == StoryBattlePresentation.AttackMenu,
+            "first battle command", timeoutMs: 10000);
+        AssertThat(main.Failure).IsNull();
+
         bool sawActiveSpell = false;
         int observedSpellWave = 0;
         int observedMagicObjectId = 0;
@@ -475,41 +482,15 @@ public class SpellVfxBattleViewTests
             }
         }
         main.UpdateCompleted += OnUpdated;
-        ISceneRunner? runner = null;
         try
         {
-            runner = ISceneRunner.Load(main, autoFree: true);
-            AssertThat(main.Failure).IsNull();
-
-            // Start the world NPC interaction -> live battle
-            await runner.SimulateFrames(2, 20);
-            SceneRunnerInput.Send(runner, Key.Enter, pressed: true);
-            SceneRunnerInput.Send(runner, Key.Enter, pressed: false);
-            uint deadline = unchecked((uint)Time.GetTicksMsec()) + 10000u;
-            while (main.WorldBattle is null)
-            {
-                AssertThat(main.Failure).IsNull();
-                AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
-                await runner.SimulateFrames(2, 20);
-            }
-            while (main.WorldBattleMode != StoryBattlePresentation.AttackMenu)
-            {
-                AssertThat(main.Failure).IsNull();
-                AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
-                await runner.SimulateFrames(2, 20);
-            }
-            // Commit cooperative magic turn in the live battle; formal World battle host must instantiate and step StoryBattleSpellPresentation!
-            main.WorldBattle.SelectCooperativeMagic(0, 0);
+            // Commit the action once; Main owns the entire spell presentation.
+            main.WorldBattle!.SelectCooperativeMagic(0, 0);
             AssertThat(main.WorldBattle.Current.SelectingPlayerIndex.HasValue).IsFalse();
             AssertThat(main.WorldBattleSpellCompletions).IsEqual(0);
 
-            uint spellDeadline = unchecked((uint)Time.GetTicksMsec()) + 10000u;
-            while (main.WorldBattleSpellCompletions < 1)
-            {
-                AssertThat(main.Failure).IsNull();
-                AssertThat(unchecked((int)(spellDeadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
-                await runner.SimulateFrames(2, 25);
-            }
+            await host.WaitFor(() => main.WorldBattleSpellCompletions >= 1,
+                "first cooperative spell completed", timeoutMs: 10000);
 
             AssertThat(sawActiveSpell).IsTrue();
             AssertThat(observedMagicObjectId).IsEqual(coopMagicObjectId);
@@ -521,7 +502,6 @@ public class SpellVfxBattleViewTests
         finally
         {
             main.UpdateCompleted -= OnUpdated;
-            runner?.Dispose();
         }
     }
 }

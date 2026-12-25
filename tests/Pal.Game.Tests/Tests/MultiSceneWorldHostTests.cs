@@ -614,15 +614,13 @@ public class MultiSceneWorldHostTests
             await host.Wait(() => host.Main.Dynamic?.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
 
             // Advance several UpdateCompleted boundaries without pressing any key: must remain parked!
-            int updatesAtPark = host.Updates;
-            await host.Wait(() => host.Updates >= updatesAtPark + 6);
+            await host.AwaitUpdates(6);
             AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
             AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State).IsEqual(2);
 
             host.Tap(Key.Up);
             host.Tap(Key.H);
-            int afterIgnoredKeys = host.Updates;
-            await host.Wait(() => host.Updates >= afterIgnoredKeys + 4);
+            await host.AwaitUpdates(4);
             AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
 
             // Confirm, then complete the 0x0085 delay (80ms) and set Obj 2 state=0.
@@ -787,8 +785,7 @@ public class MultiSceneWorldHostTests
             AssertThat(DrawnParty(host).Single()).IsEqual(21);
 
             // The first host update of 0x004D clears input left over from starting the trigger.
-            int parkedAt = host.Updates;
-            await host.Wait(() => host.Updates > parkedAt);
+            await host.AwaitUpdates(1);
             AssertThat(DrawnParty(host).Single()).IsEqual(21);
             int version = world.PartyCompositionVersion;
             host.Tap(Key.Space);
@@ -1267,73 +1264,20 @@ public class MultiSceneWorldHostTests
         if (Directory.Exists(path)) Directory.Delete(path, true);
     }
 
-    internal sealed class WorldHost : IDisposable
+    internal sealed class WorldHost(GameSceneConfiguration selection) : WorldUpdateHost(selection, useContainer: true)
     {
-        internal Main Main { get; } = new();
-        private readonly ISceneRunner runner;
-        internal int Updates { get; private set; }
-        private string? failure;
+        internal int Updates => UpdateCount;
+        internal void Hold(Key key) => Press(key);
 
-        internal WorldHost(GameSceneConfiguration selection)
+        // Unlike WaitFor, a condition already true at dispatch is not evidence of input consumption.
+        internal UpdateWait Wait(Func<bool> condition, int maxFrames = 240) =>
+            new(this, updates => updates > 0 && condition(), "world condition", maxFrames: maxFrames);
+
+        internal UpdateWait AwaitUpdates(int count, int maxFrames = 240) => ExactUpdates(count, maxFrames: maxFrames);
+
+        public override void Dispose()
         {
-            Main.Configure(selection);
-            Main.Failed += OnFailed;
-            Main.UpdateCompleted += OnUpdateCompleted;
-            var container = new Node();
-            container.AddChild(Main);
-            runner = ISceneRunner.Load(container, autoFree: true);
-        }
-
-        private void OnFailed(string msg) => failure ??= msg;
-        private void OnUpdateCompleted() => Updates++;
-
-        internal void AssertHealthy()
-        {
-            if (failure is not null || Main.Failure is not null)
-                throw new InvalidOperationException($"Unexpected Main failure: {failure ?? Main.Failure}");
-        }
-
-        internal void Tap(Key key)
-        {
-            runner.SimulateKeyPress(key);
-            runner.SimulateKeyRelease(key);
-        }
-
-        internal void Hold(Key key) => runner.SimulateKeyPress(key);
-        internal void Release(Key key) => runner.SimulateKeyRelease(key);
-
-        internal async Task Wait(Func<bool> condition, int maxFrames = 240)
-        {
-            int observed = Updates;
-            bool matched = false;
-            void Sample()
-            {
-                if (condition()) matched = true;
-            }
-            Main.UpdateCompleted += Sample;
-            try
-            {
-                for (int i = 0; i < maxFrames; i++)
-                {
-                    AssertHealthy();
-                    if (matched || (Updates > observed && condition())) return;
-                    await runner.AwaitIdleFrame();
-                }
-                AssertHealthy();
-                if (matched || (Updates > observed && condition())) return;
-            }
-            finally
-            {
-                Main.UpdateCompleted -= Sample;
-            }
-            throw new TimeoutException($"Condition was not reached within {maxFrames} frames (scene={Main.Dynamic?.World.SceneId}, updates={Updates}).");
-        }
-
-        public void Dispose()
-        {
-            Main.Failed -= OnFailed;
-            Main.UpdateCompleted -= OnUpdateCompleted;
-            runner.Dispose();
+            base.Dispose();
             AssertThat(GodotObject.IsInstanceValid(Main)).IsFalse();
         }
     }

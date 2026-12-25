@@ -202,9 +202,8 @@ public class FullscreenAndKeyConsistencyTests
 
             // Gameplay direction key during RNG must be intercepted and must not move leader or open menu
             host.Hold(Key.Right);
-            int beforeUpdates = host.Updates;
-            await host.Wait(() => host.Updates >= beforeUpdates + 6);
-            host.Release(Key.Right);
+            try { await host.AwaitUpdates(6); }
+            finally { host.Release(Key.Right); }
             AssertThat(host.Main.WorldCutscenePlayer!.IsRngPlaying).IsTrue();
             AssertThat(host.Main.Exploration.Leader.X).IsEqual(startX);
             AssertThat(host.Main.Exploration.Leader.Y).IsEqual(startY);
@@ -272,8 +271,7 @@ public class FullscreenAndKeyConsistencyTests
             // RightCtrl must NOT dismiss the load-failure terminal
             PushKey(host.Main, Key.Ctrl, pressed: true, location: KeyLocation.Right);
             PushKey(host.Main, Key.Ctrl, pressed: false, location: KeyLocation.Right);
-            int u = host.Updates;
-            await host.Wait(() => host.Updates >= u + 5);
+            await host.AwaitUpdates(5);
             AssertThat(host.Main.WorldLoadFailureTerminal).IsTrue();
 
             // LeftCtrl MUST dismiss the load-failure terminal cleanly
@@ -311,25 +309,23 @@ public class FullscreenAndKeyConsistencyTests
 
             // Hold East (Right) until the leader actually moves
             host.Hold(Key.Right);
-            await host.Wait(() => host.Main.Exploration!.Leader.X > initialX);
+            try
+            {
+                await host.Wait(() => host.Main.Exploration!.Leader.X > initialX);
 
-            // Switch mode to Menu WITHOUT releasing Key.Right
-            host.Tap(Key.Escape);
-            await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.MainMenu });
+                // Keep Right physically held through the menu round trip and the sticky-walk check.
+                host.Tap(Key.Escape);
+                await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.MainMenu });
+                host.Tap(Key.Escape);
+                await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.Closed });
 
-            // Close Menu back to exploration (still never having released Key.Right!)
-            host.Tap(Key.Escape);
-            await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.Closed });
-
-            short xAfterClose = host.Main.Exploration!.Leader.X;
-            short yAfterClose = host.Main.Exploration.Leader.Y;
-
-            // Wait across several exploration ticks: leader must NOT keep walking (zero sticky walk)
-            int u = host.Updates;
-            await host.Wait(() => host.Updates >= u + 20);
-            AssertThat(host.Main.Exploration.Leader.X).IsEqual(xAfterClose);
-            AssertThat(host.Main.Exploration.Leader.Y).IsEqual(yAfterClose);
-            host.Release(Key.Right);
+                short xAfterClose = host.Main.Exploration!.Leader.X;
+                short yAfterClose = host.Main.Exploration.Leader.Y;
+                await host.AwaitUpdates(20);
+                AssertThat(host.Main.Exploration.Leader.X).IsEqual(xAfterClose);
+                AssertThat(host.Main.Exploration.Leader.Y).IsEqual(yAfterClose);
+            }
+            finally { host.Release(Key.Right); }
             host.AssertHealthy();
         }
         finally
@@ -367,8 +363,7 @@ public class FullscreenAndKeyConsistencyTests
             while (host.Main.WorldTitleMenu!.Phase != TitleMenuPhase.MainMenu)
             {
                 host.Tap(Key.Enter);
-                int u = host.Updates;
-                await host.Wait(() => host.Updates > u);
+                await host.AwaitUpdates(1);
             }
             AssertThat(host.Main.WorldTitleMenu.SelectedOption).IsEqual(TitleMenuOption.NewGame);
 
@@ -430,9 +425,8 @@ public class FullscreenAndKeyConsistencyTests
             AssertThat(host.Main.WorldBattleSelectedTargetSlot).IsEqual(0);
             foreach (Key nonNavKey in new[] { Key.W, Key.A, Key.S, Key.D })
             {
-                int beforeUpdates = host.Updates;
                 host.Tap(nonNavKey);
-                await host.Wait(() => host.Updates > beforeUpdates);
+                await host.AwaitUpdates(1);
                 AssertThat(host.Main.WorldBattleSelectedTargetSlot).IsEqual(0);
             }
 
@@ -453,9 +447,8 @@ public class FullscreenAndKeyConsistencyTests
             AssertThat(host.Main.WorldBattleSelectedMagicIndex).IsEqual(0);
             foreach (Key nonNavKey in new[] { Key.W, Key.A, Key.S, Key.D })
             {
-                int beforeUpdates = host.Updates;
                 host.Tap(nonNavKey);
-                await host.Wait(() => host.Updates > beforeUpdates);
+                await host.AwaitUpdates(1);
                 AssertThat(host.Main.WorldBattleSelectedMagicIndex).IsEqual(0);
             }
             host.AssertHealthy();

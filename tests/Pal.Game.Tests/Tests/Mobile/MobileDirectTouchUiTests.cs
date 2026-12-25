@@ -13,7 +13,6 @@ using Pal.Game.Cutscene;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests.Mobile;
 
@@ -111,7 +110,10 @@ public sealed class MobileDirectTouchUiTests
 
         // Native touch tap inside middle 320x200 game canvas advances dialogue -> enters 0x000A confirm dialog
         SceneRunnerInput.TapTouch(host.Main, new Vector2(160, 100));
-        await host.WaitFor(() => host.Main.WorldConfirmDialogActive, "confirm dialog opened");
+        // Dialogue completion can advance the script before Main presents the confirm dialog.
+        await host.WaitFor(
+            () => host.Main.WorldConfirmDialogActive && host.Main.WorldConfirmDialogView is { IsShown: true },
+            "confirm dialog opened");
 
         // Confirm dialog shows outer ↩ Back icon below ⚙
         AssertThat(outerHud.IsContextActionVisible).IsTrue();

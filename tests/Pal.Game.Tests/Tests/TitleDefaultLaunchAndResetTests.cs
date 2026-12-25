@@ -78,26 +78,26 @@ public class TitleDefaultLaunchAndResetTests
         map.RawCells = [];
         AssertThat(ResourceSaver.Save(map, uri)).IsEqual(Error.Ok);
         string failure;
-        using (var failed = new ResetTestHost(config))
+        using (var failed = new StartupSceneHost(config))
         {
-            await failed.AwaitFrame();
             failure = failed.Failures.Single();
             AssertThat(failure).Contains("invalid RawCells array length");
             AssertThat(failure.Contains(fixture.DiskRoot, StringComparison.Ordinal)).IsFalse();
-            AssertThat(failed.Updates).IsEqual(0);
+            AssertThat(failed.UpdateCount).IsEqual(0);
             AssertThat(failed.Main.IsProcessingInput()).IsFalse();
             AssertThat(failed.Main.ActiveScene).IsNull();
             AssertThat(failed.Main.WorldCompositor).IsNull();
             AssertThat(failed.Main.AudioHost).IsNull();
             AssertThat(failed.Main.Dynamic).IsNull();
             AssertThat(failed.Main.GetChildCount()).IsEqual(0);
+            await ObserveStoppedStartup(failed);
         }
 
         File.WriteAllBytes(disk, original);
         Pal.Game.Map.ActiveSceneScope scope;
-        using (var restarted = new ResetTestHost(config))
+        using (var restarted = new StartupSceneHost(config))
         {
-            await restarted.Wait(() => restarted.Main.Dynamic!.World.FrameNumber > 0);
+            await restarted.WaitFor(() => restarted.Main.Dynamic!.World.FrameNumber > 0);
             scope = restarted.Main.ActiveScene!;
             restarted.Tap(Key.Escape);
             await restarted.Wait(() => restarted.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
@@ -120,19 +120,19 @@ public class TitleDefaultLaunchAndResetTests
         {
             var storage = new DesktopSettingsStorage(config.SettingsPath);
             AssertThat(storage.Save(new DesktopSettings(MusicMuted: true, SoundMuted: true)).Published).IsTrue();
-            using (var complete = new ResetTestHost(config))
+            using (var complete = new StartupSceneHost(config))
             {
                 complete.AssertHealthy();
                 AssertThat(complete.Main.AudioHost!.MusicMuted && complete.Main.AudioHost.SoundMuted).IsTrue();
                 AssertThat(complete.Main.WorldTitleMenu).IsNotNull();
             }
             File.Delete(ProjectSettings.GlobalizePath(config.AudioManifest));
-            using var missing = new ResetTestHost(config);
-            await missing.AwaitFrame();
+            using var missing = new StartupSceneHost(config);
             AssertThat(missing.Failures.Single()).Contains("missing: " + config.AudioManifest + ".");
             AssertThat(missing.Main.DesktopSettingsStorage).IsNull();
             AssertThat(missing.Main.AudioHost).IsNull();
-            AssertThat(missing.Updates).IsEqual(0);
+            AssertThat(missing.UpdateCount).IsEqual(0);
+            await ObserveStoppedStartup(missing);
         }
         finally { CleanupSaveNamespace(saves); }
     }
@@ -143,8 +143,8 @@ public class TitleDefaultLaunchAndResetTests
         string missingRoot = "res://Assets/RuntimeTests/missing-default-launch-" + Guid.NewGuid().ToString("N");
         var missingConfig = GameSceneConfiguration.Create(assetRootUri: missingRoot, titleMenu: true);
 
-        using var host = new ResetTestHost(missingConfig);
-        await host.AwaitFrame();
+        using var host = new StartupSceneHost(missingConfig);
+        AssertThat(host.Main.IsProcessing()).IsFalse();
         AssertThat(host.Failures.Count).IsEqual(1);
         AssertThat(host.Main.Failure).IsNotNull();
         AssertThat(host.Main.Failure!.StartsWith($"Startup failed (mode=campaign-title, assets-root={missingRoot}):", StringComparison.Ordinal)).IsTrue();
@@ -155,6 +155,7 @@ public class TitleDefaultLaunchAndResetTests
         AssertThat(host.Main.Failure.Contains("make assets-pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Dynamic).IsNull();
         AssertThat(host.Main.WorldTitleMenu).IsNull();
+        await ObserveStoppedStartup(host);
     }
 
     [TestCase(Timeout = 20000)]
@@ -165,13 +166,14 @@ public class TitleDefaultLaunchAndResetTests
         File.Delete(uiSpritePath);
 
         var directConfig = fixture.CreateConfiguration(titleMenu: false);
-        using var host = new ResetTestHost(directConfig);
-        await host.AwaitFrame();
+        using var host = new StartupSceneHost(directConfig);
+        AssertThat(host.Main.IsProcessing()).IsFalse();
         AssertThat(host.Failures.Count).IsEqual(1);
         AssertThat(host.Main.Failure).IsNotNull();
         AssertThat(host.Main.Failure!.StartsWith($"Startup failed (mode=campaign, assets-root={fixture.RootUri}):", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Failure.Contains("UiSprite/Sprites/9.res", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Dynamic).IsNull();
+        await ObserveStoppedStartup(host);
     }
 
     [TestCase]
@@ -207,7 +209,7 @@ public class TitleDefaultLaunchAndResetTests
                 titleMenu: true,
                 saveDirectory: saveNs, battleSeed: 1);
 
-            using var host = new ResetTestHost(config);
+            using var host = new StartupSceneHost(config);
             host.AssertHealthy();
 
             // 1. Advance IntroLogo -> IntroTitleSplash -> MainMenu -> first New Game
@@ -217,7 +219,7 @@ public class TitleDefaultLaunchAndResetTests
             await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing);
-            await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene);
+            await host.WaitFor(() => !host.Main.Dynamic!.World.EnteringScene);
 
             // 2. Save slot 1 to set CurrentRecoverySlot = 1
             await SaveSlotViaMenu(host, slot: 1);
@@ -235,7 +237,7 @@ public class TitleDefaultLaunchAndResetTests
 
             // 4. Trigger 0x00A0 ending and complete it -> returns cleanly to Title Main Menu
             AssertThat(host.Main.StartWorldEndingForHost(rngId: 0)).IsTrue();
-            await host.Wait(() => host.Main.WorldCutscenePlayer!.WaitingForEndingKey, timeoutMs: 25000);
+            await host.WaitFor(() => host.Main.WorldCutscenePlayer!.WaitingForEndingKey, timeoutMs: 25000);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldEndingCompleted
                 && host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu, timeoutMs: 25000);
@@ -255,7 +257,7 @@ public class TitleDefaultLaunchAndResetTests
             // 5. Start a SECOND New Game from Title Main Menu and verify pristine baseline
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing);
-            await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene);
+            await host.WaitFor(() => !host.Main.Dynamic!.World.EnteringScene);
 
             AssertThat(host.Main.CurrentRecoverySlot).IsNull();
             AssertThat(host.Main.WorldSceneSwitches).IsEqual(0);
@@ -317,7 +319,7 @@ public class TitleDefaultLaunchAndResetTests
         return array.ToJsonString();
     }
 
-    private static async Task SaveSlotViaMenu(ResetTestHost host, int slot)
+    private static async Task SaveSlotViaMenu(StartupSceneHost host, int slot)
     {
         var menu = host.Main.Menu!;
         host.Tap(Key.Escape);
@@ -680,64 +682,15 @@ public class TitleDefaultLaunchAndResetTests
         }
     }
 
-    private sealed class ResetTestHost : IDisposable
+    private static async Task ObserveStoppedStartup(StartupSceneHost host)
     {
-        private readonly ISceneRunner runner;
-        public Main Main { get; }
-        public List<string> Failures { get; } = [];
-        public int Updates { get; private set; }
-
-        public ResetTestHost(GameSceneConfiguration selection)
-        {
-            Main = new Main();
-            Main.Configure(selection);
-            Main.Failed += OnFailed;
-            Main.UpdateCompleted += OnUpdated;
-            try { runner = ISceneRunner.Load(Main, autoFree: true); }
-            catch
-            {
-                Main.Failed -= OnFailed;
-                Main.UpdateCompleted -= OnUpdated;
-                if (GodotObject.IsInstanceValid(Main)) Main.Free();
-                throw;
-            }
-        }
-
-        private void OnFailed(string msg) => Failures.Add(msg);
-        private void OnUpdated() => Updates++;
-
-        public void AssertHealthy()
-        {
-            AssertThat(Main.Failure).IsNull();
-            AssertThat(Failures.Count).IsEqual(0);
-        }
-
-        public void Tap(Key key)
-        {
-            runner.SimulateKeyPress(key);
-            runner.SimulateKeyRelease(key);
-        }
-
-        public async Task AwaitFrame() => await runner.AwaitIdleFrame();
-
-        public async Task Wait(Func<bool> predicate, int timeoutMs = 8000)
-        {
-            ulong start = Time.GetTicksMsec();
-            while (!predicate())
-            {
-                AssertHealthy();
-                if (Time.GetTicksMsec() - start > (ulong)timeoutMs)
-                    throw new TimeoutException($"Timed out after {timeoutMs}ms waiting for title/ending reset boundary; updates={Updates}; failure={Main.Failure}");
-                await runner.AwaitIdleFrame();
-            }
-            AssertHealthy();
-        }
-
-        public void Dispose()
-        {
-            Main.Failed -= OnFailed;
-            Main.UpdateCompleted -= OnUpdated;
-            runner.Dispose();
-        }
+        AssertThat(host.Main.IsProcessing()).IsFalse();
+        // _Ready already failed. Bracket a full process pass, not a wait for failure.
+        var tree = host.Main.GetTree();
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        AssertThat(host.UpdateCount).IsEqual(0);
+        AssertThat(host.Failures.Count).IsEqual(1);
+        AssertThat(host.Main.IsProcessing()).IsFalse();
     }
 }

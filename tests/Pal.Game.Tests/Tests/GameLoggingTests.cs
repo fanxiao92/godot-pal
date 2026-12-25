@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Microsoft.Extensions.Logging;
@@ -243,7 +242,7 @@ public class GameLoggingTests
     }
 
     [TestCase(Timeout = 30000)]
-    public async Task MainInjectedLoggerFactoryCapturesMainAndCoreStructuredLogs()
+    public void MainInjectedLoggerFactoryCapturesMainAndCoreStructuredLogs()
     {
         const string minimalCmds = """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""";
         using var fixture = new MultiSceneWorldHostTests.SyntheticNativeWorldFixture(0, 0, 0, 0, 0, 0, 0, 0, minimalCmds);
@@ -268,11 +267,7 @@ public class GameLoggingTests
         tree.Root.AddChild(main);
         try
         {
-            for (int i = 0; i < 60 && main.Dynamic is null && main.Failure is null; i++)
-            {
-                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
-            }
-
+            AssertThat(main.IsNodeReady()).IsTrue();
             AssertThat(main.Failure).IsNull();
             AssertThat(main.Dynamic).IsNotNull();
 

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Battle;
+using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.Menu;
 
@@ -138,6 +139,10 @@ public sealed partial class GameplayDriver
             };
 
             PlaytestAction? action = await policy.DecideNextAsync(obs, ct);
+            // A production update or draw can accept a battle during an external decision.
+            assertHealthy();
+            runBudget.Check(Time.GetTicksMsec());
+            ct.ThrowIfCancellationRequested();
             if (action is null || string.Equals(action.Kind, "stop", StringComparison.OrdinalIgnoreCase))
                 break;
 
@@ -175,6 +180,8 @@ public sealed partial class GameplayDriver
             AppendProgress(stepIdx, "done", action.Kind ?? "wait", afterProbe.WorldSceneId, afterProbe.LeaderX, afterProbe.LeaderY, action);
         }
 
+        assertHealthy();
+        runBudget.Check(Time.GetTicksMsec());
         string tracePath = Path.Combine(artifactsDir, "replay-traces", $"{scenarioName}-{segmentName}.trace.json");
         trace.Save(tracePath);
         return trace;
@@ -240,11 +247,8 @@ public sealed partial class GameplayDriver
                             await awaitFrame();
                     }
                 }
-                finally
-                {
-                    sendKey(key, false);
-                    await awaitFrame();
-                }
+                finally { sendKey(key, false); }
+                await awaitFrame();
                 return null;
             }
             case "wait":
@@ -527,8 +531,8 @@ public sealed partial class GameplayDriver
                 }
                 else
                 {
-                    await awaitFrame();
-                    img = main.GetViewport()?.GetTexture()?.GetImage();
+                    img = await YamlE2ERunner.CaptureNextFramePostDrawAsync(
+                        main.GetViewport(), getUpdates, assertHealthy, stepDeadline);
                 }
                 if (img is null)
                     throw new InvalidDataException("GameplayDriver capture returned null image.");
@@ -607,15 +611,42 @@ public sealed partial class GameplayDriver
     {
         ulong originalStepDeadline = stepDeadline;
         Key? heldKey = null;
+        bool hasCondition = !string.IsNullOrWhiteSpace(action.Condition);
+        bool searchAccepted = false;
+        bool waitingForFade = false;
+        ulong? readyDeadline = null;
+
+        ulong CheckDeadline()
+        {
+            CheckBattleDeadline(deadline);
+            ulong now = Time.GetTicksMsec();
+            ulong excluded = runBudget.ExcludedBattleTime(now) - excludedAtStepStart;
+            stepDeadline = Math.Min(deadline, checked(originalStepDeadline + excluded));
+            return now;
+        }
+
+        ProbeSnapshot Capture() => ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
+        bool Interrupted(ProbeSnapshot state) => waitingForFade || state.DialogueActive || state.WorldEnteringScene
+            || state.DynamicTriggerActive || state.WorldBattleActive || state.BattleActive || state.ShopActive
+            || state.WorldConfirmActive || (state.DynamicPhase is not null && state.DynamicPhase != "Exploring");
+
         try
         {
             while (true)
             {
-                CheckBattleDeadline(deadline);
-                ulong excluded = runBudget.ExcludedBattleTime(Time.GetTicksMsec()) - excludedAtStepStart;
-                stepDeadline = Math.Min(deadline, checked(originalStepDeadline + excluded));
-                var snap = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
-                if (!string.IsNullOrWhiteSpace(action.Condition) && snap.Evaluate(action.Condition, out var cDiag))
+                ulong now = CheckDeadline();
+                if (searchAccepted && now > stepDeadline)
+                    throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) timed out waiting for condition '{action.Condition}' after search.");
+                // Main clears input edges during the scene fade even in Exploring. Abandon the old
+                // search preparation before testing its local deadline; the step clock keeps running.
+                if (waitingForFade && now > stepDeadline)
+                    throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) interrupted by active event/transition: scene fade exceeded step deadline.");
+                waitingForFade = main.IsSceneTransitionFadeActive;
+                if (waitingForFade) readyDeadline = null;
+                if (now > readyDeadline)
+                    throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) timed out preparing search.");
+                var snap = Capture();
+                if (hasCondition && snap.Evaluate(action.Condition!, out var cDiag))
                 {
                     if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; }
                     scenarioResult?.Assertions.Add($"[walk_to] {cDiag}");
@@ -623,10 +654,9 @@ public sealed partial class GameplayDriver
                 }
 
                 // Pause walking automatically if a trigger/dialogue/scene transition/Returning phase interrupted us
-                if (snap.DialogueActive || snap.WorldEnteringScene || snap.DynamicTriggerActive
-                    || snap.WorldBattleActive || snap.BattleActive || snap.ShopActive || snap.WorldConfirmActive
-                    || (snap.DynamicPhase is not null && snap.DynamicPhase != "Exploring"))
+                if (Interrupted(snap))
                 {
+                    readyDeadline = null;
                     if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; await awaitFrame(); continue; }
                     if (Time.GetTicksMsec() > stepDeadline)
                         throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) interrupted by active event/transition at ({snap.LeaderX},{snap.LeaderY}) [scene={snap.WorldSceneId}, dlg={snap.DialogueActive}, enter={snap.WorldEnteringScene}, trig={snap.DynamicTriggerActive}, wBattle={snap.WorldBattleActive}, battle={snap.BattleActive}, shop={snap.ShopActive}, confirm={snap.WorldConfirmActive}, phase={snap.DynamicPhase}].");
@@ -645,6 +675,13 @@ public sealed partial class GameplayDriver
                     continue;
                 }
 
+                // Once PAL_Search accepted this input only the explicit condition can finish the step.
+                if (searchAccepted)
+                {
+                    await awaitFrame();
+                    continue;
+                }
+
                 int targetX = action.TargetX;
                 int targetY = action.TargetY;
                 if (action.ObjectId is int objId && objId > 0 && snap.WorldObjects is not null
@@ -657,56 +694,61 @@ public sealed partial class GameplayDriver
                 int curY = snap.LeaderY ?? targetY;
                 var rules = main.Dynamic?.World.ActiveRules ?? main.ActiveScene?.Rules;
 
-                bool hasCondition = !string.IsNullOrWhiteSpace(action.Condition);
                 var plan = PlanIsometricStep(rules, curX, curY, targetX, targetY, action.InteractOnArrival, requireExactTarget: !action.InteractOnArrival && hasCondition);
                 if (plan.Arrived)
                 {
-                    if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; await awaitFrame(); }
+                    if (heldKey is Key hk)
+                    {
+                        sendKey(hk, false);
+                        heldKey = null;
+                        await awaitFrame();
+                        if (action.InteractOnArrival || main.IsSceneTransitionFadeActive) continue; // Recheck after release.
+                    }
                     if (action.InteractOnArrival)
                     {
+                        if (CheckDeadline() >= stepDeadline)
+                            throw new TimeoutException($"GameplayDriver walk_to({targetX},{targetY}) timed out before search.");
+                        if (main.Dynamic is not { BlocksSceneUpdates: false } session || snap.MenuMode is not (null or "Closed"))
+                        {
+                            readyDeadline ??= Math.Min(stepDeadline, Time.GetTicksMsec() + 500);
+                            await awaitFrame();
+                            continue;
+                        }
+                        readyDeadline = null;
                         if (plan.FaceDir is int faceDir && snap.LeaderDirection != faceDir)
                         {
-                            Key fk = DirectionToKey(faceDir);
-                            sendKey(fk, true);
+                            Key turn = DirectionToKey(faceDir);
+                            heldKey = turn;
+                            sendKey(turn, true);
                             ulong turnDeadline = Math.Min(stepDeadline, Time.GetTicksMsec() + 1000);
-                            while (Time.GetTicksMsec() < turnDeadline)
+                            do
                             {
                                 await awaitFrame();
-                                var turned = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
-                                if (turned.LeaderDirection == faceDir)
-                                    break;
-                            }
-                            sendKey(fk, false);
-                            await awaitFrame();
-                        }
-                        ulong readyDeadline = Math.Min(stepDeadline, Time.GetTicksMsec() + 500);
-                        while (Time.GetTicksMsec() < readyDeadline)
-                        {
-                            var ready = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
-                            if (ready.DynamicPhase == "Exploring")
-                                break;
-                            await awaitFrame();
-                        }
-                        await tapKey(Key.Enter);
-                        bool triggered = false;
-                        for (int retry = 0; retry < 2 && !triggered; retry++)
-                        {
-                            ulong ackDeadline = Math.Min(stepDeadline, Time.GetTicksMsec() + 300);
-                            while (Time.GetTicksMsec() < ackDeadline)
-                            {
-                                await awaitFrame();
-                                var post = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
-                                if (post.DynamicTriggerActive || post.DialogueActive || post.ShopActive
-                                    || post.WorldConfirmActive || post.WorldBattleActive || post.WorldEnteringScene
-                                    || (hasCondition && post.Evaluate(action.Condition!, out _)))
+                                waitingForFade = main.IsSceneTransitionFadeActive;
+                                if (CheckDeadline() > (waitingForFade ? stepDeadline : turnDeadline))
+                                    throw new TimeoutException($"GameplayDriver walk_to({targetX},{targetY}) timed out facing search target.");
+                                snap = Capture();
+                                if (hasCondition && snap.Evaluate(action.Condition!, out var turnedDiag))
                                 {
-                                    triggered = true;
-                                    break;
+                                    sendKey(turn, false);
+                                    heldKey = null;
+                                    scenarioResult?.Assertions.Add($"[walk_to] {turnedDiag}");
+                                    return;
                                 }
-                            }
-                            if (!triggered && retry == 0 && Time.GetTicksMsec() < stepDeadline)
-                                await tapKey(Key.Enter);
+                            } while (snap.LeaderDirection != faceDir && !Interrupted(snap));
+                            sendKey(turn, false);
+                            heldKey = null;
+                            await awaitFrame();
+                            continue;
                         }
+
+                        string? completed = await SearchAsync(session, targetX, targetY);
+                        if (completed is not null)
+                        {
+                            scenarioResult?.Assertions.Add($"[walk_to] {completed}");
+                            return;
+                        }
+                        if (hasCondition) continue;
                     }
                     if (!hasCondition)
                     {
@@ -719,6 +761,7 @@ public sealed partial class GameplayDriver
                     continue;
                 }
 
+                readyDeadline = null;
                 if (Time.GetTicksMsec() > stepDeadline)
                 {
                     var nxt = StepDelta(curX, curY, plan.NextDir);
@@ -737,19 +780,67 @@ public sealed partial class GameplayDriver
                         // Replan from the completed update instead of sending a stale direction.
                         continue;
                     }
-                    sendKey(desiredKey, true);
                     heldKey = desiredKey;
+                    sendKey(desiredKey, true);
                 }
                 await awaitFrame();
             }
         }
-        finally
+        catch (Exception failure) when (heldKey is Key key)
         {
-            if (heldKey is Key hk)
+            // A failing frame must not be awaited again during cleanup, masking its original fault.
+            try { sendKey(key, false); }
+            catch (Exception cleanup) { failure.Data["walk_to.release"] = cleanup; }
+            throw;
+        }
+
+        async Task<string?> SearchAsync(DynamicEventSession session, int x, int y)
+        {
+            var candidate = session.PeekSearchTarget();
+            if (candidate is not null && (action.ObjectId is > 0 ? candidate.ObjectId != action.ObjectId
+                : !SameSearchTile(candidate.WorldX, candidate.WorldY, x, y)))
+                throw new InvalidOperationException($"GameplayDriver walk_to({x},{y}) would search unrelated object {candidate.ObjectId}.");
+            int? targetId = action.ObjectId is > 0 ? action.ObjectId : candidate?.ObjectId;
+            var target = session.World.Objects.FirstOrDefault(obj => obj.Id == targetId);
+            string? completed = null;
+
+            // At script creation the request is still parked, even if it is gone by the next observation.
+            // A menu script or an automatic touch is not a receipt for this search.
+            void ObserveRequest()
             {
-                sendKey(hk, false);
-                await awaitFrame();
+                if (ReferenceEquals(main.Dynamic, session) && session.PendingTrigger is { } request
+                    && target is { TriggerMode: >= 1 and < 4 } && request.Caller == target.Id
+                    && request.SourceAddress == target.TriggerEntry)
+                    searchAccepted = true;
             }
+            void OnScriptCreated(TriggerScriptSession _) => ObserveRequest();
+
+            async Task ObserveFrame(ulong ackDeadline)
+            {
+                await awaitFrame();
+                ulong observed = CheckDeadline();
+                if (observed > stepDeadline || observed > ackDeadline)
+                    throw new TimeoutException($"GameplayDriver walk_to({x},{y}) timed out waiting for search receipt (object={targetId}).");
+                ObserveRequest();
+                if (searchAccepted && hasCondition && completed is null && Capture().Evaluate(action.Condition!, out var diag))
+                    completed = diag;
+            }
+
+            session.ScriptSessionCreated += OnScriptCreated;
+            try
+            {
+                // Preserve the tap's two updates but sample both, including a transient press-side condition.
+                heldKey = Key.Enter;
+                sendKey(Key.Enter, true);
+                await ObserveFrame(deadline);
+                sendKey(Key.Enter, false);
+                heldKey = null;
+                await ObserveFrame(deadline);
+                ulong ackDeadline = Math.Min(stepDeadline, Time.GetTicksMsec() + 300);
+                while (!searchAccepted) await ObserveFrame(ackDeadline);
+                return completed;
+            }
+            finally { session.ScriptSessionCreated -= OnScriptCreated; }
         }
     }
 
@@ -1199,10 +1290,7 @@ public sealed partial class GameplayDriver
                 await tapKey(menu.SelectedEquipRole < clampedRole ? Key.Down : Key.Up);
             }
             await tapKey(Key.Enter);
-            // If equipping displaced an older item onto EquipSelection, leave EquipRoles cleanly.
-            ulong settleDeadline = Math.Min(stepDeadline, Time.GetTicksMsec() + 500);
-            while (menu.Mode == ExplorationMenuMode.EquipRoles && Time.GetTicksMsec() < settleDeadline)
-                await awaitFrame();
+            // A displaced item or ineligible role stays in EquipRoles until the next input.
         }
         await CloseMenuAsync(stepDeadline);
     }

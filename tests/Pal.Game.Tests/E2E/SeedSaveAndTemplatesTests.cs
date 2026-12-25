@@ -126,8 +126,8 @@ public class SeedSaveAndTemplatesTests
                 .Build();
             var config = world.CreateConfiguration(saveDirectory: saveNs, titleMenu: true);
 
-            using var host = new SeedSaveTestHost(config);
-            await host.Wait(() => host.Updates >= 1);
+            using var host = new StartupSceneHost(config);
+            await host.WaitFor(() => host.UpdateCount >= 1);
             AssertThat(host.Main.SaveContentIdentity).IsEqual(world.SourceIdentity);
 
             // Seed C1 template into Slot 1 using live Main.SaveContentIdentity
@@ -213,8 +213,8 @@ public class SeedSaveAndTemplatesTests
                 .Build();
             var config = world.CreateConfiguration(saveDirectory: saveNs, titleMenu: true);
 
-            using var host = new SeedSaveTestHost(config);
-            await host.Wait(() => host.Updates >= 1);
+            using var host = new StartupSceneHost(config);
+            await host.WaitFor(() => host.UpdateCount >= 1);
 
             string wrongSha = new('f', 64);
             AssertThat(host.Main.SaveContentIdentity).IsNotNull();
@@ -293,10 +293,10 @@ public class SeedSaveAndTemplatesTests
             .WithScenes(s => { s.Clear(); s.Add(new SyntheticSceneSpec(1, 1)); s.Add(new SyntheticSceneSpec(2, 1)); })
             .Build();
         var config = world.CreateConfiguration(titleMenu: false);
-        using var host = new SeedSaveTestHost(config);
-        await host.Wait(() => host.Updates >= 1);
+        using var host = new StartupSceneHost(config);
+        await host.WaitFor(() => host.UpdateCount >= 1);
 
-        ProbeSnapshot snap = ProbeSnapshot.Capture(host.Main, host.Updates);
+        ProbeSnapshot snap = ProbeSnapshot.Capture(host.Main, host.UpdateCount);
         AssertThat(snap.PerfStaticMemoryBytes > 0).IsTrue();
         AssertThat(snap.PerfOrphanNodeCount >= 0).IsTrue();
         AssertThat(snap.PerfNodeCount >= 1).IsTrue();
@@ -486,65 +486,6 @@ public class SeedSaveAndTemplatesTests
         {
             string disk = ProjectSettings.GlobalizePath(RootUri);
             if (Directory.Exists(disk)) Directory.Delete(disk, true);
-        }
-    }
-
-    private sealed class SeedSaveTestHost : IDisposable
-    {
-        private readonly ISceneRunner runner;
-        public Main Main { get; }
-        public List<string> Failures { get; } = [];
-        public int Updates { get; private set; }
-
-        public SeedSaveTestHost(GameSceneConfiguration selection)
-        {
-            Main = new Main();
-            Main.Configure(selection);
-            Main.Failed += OnFailed;
-            Main.UpdateCompleted += OnUpdated;
-            try { runner = ISceneRunner.Load(Main, autoFree: true); }
-            catch
-            {
-                Main.Failed -= OnFailed;
-                Main.UpdateCompleted -= OnUpdated;
-                if (GodotObject.IsInstanceValid(Main)) Main.Free();
-                throw;
-            }
-        }
-
-        private void OnFailed(string msg) => Failures.Add(msg);
-        private void OnUpdated() => Updates++;
-
-        public void AssertHealthy()
-        {
-            AssertThat(Main.Failure).IsNull();
-            AssertThat(Failures.Count).IsEqual(0);
-        }
-
-        public void Tap(Key key)
-        {
-            runner.SimulateKeyPress(key);
-            runner.SimulateKeyRelease(key);
-        }
-
-        public async Task Wait(Func<bool> predicate, int timeoutMs = 8000)
-        {
-            ulong start = Time.GetTicksMsec();
-            while (!predicate())
-            {
-                AssertHealthy();
-                if (Time.GetTicksMsec() - start > (ulong)timeoutMs)
-                    throw new TimeoutException($"Timed out after {timeoutMs}ms; updates={Updates}; failure={Main.Failure}");
-                await runner.AwaitIdleFrame();
-            }
-            AssertHealthy();
-        }
-
-        public void Dispose()
-        {
-            Main.Failed -= OnFailed;
-            Main.UpdateCompleted -= OnUpdated;
-            runner.Dispose();
         }
     }
 }

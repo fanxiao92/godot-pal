@@ -7,7 +7,6 @@ using Godot;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -134,27 +133,19 @@ public class WorldEntryTimingTests
             var main = host.Main;
             var original = main.Dynamic;
             var samples = new List<(bool Replaced, Sample State)>();
-            bool held = false;
-            void Capture()
+            void Capture() => samples.Add((main.Dynamic is not null && main.Dynamic != original, Observe(host)));
+            async Task WalkFromReplacement()
             {
-                bool replaced = main.Dynamic is not null && main.Dynamic != original;
-                samples.Add((replaced, Observe(host)));
-                // The title helper can resume after the restored world's first tick.
-                if (!replaced || held) return;
-                held = true;
+                AssertThat(samples.FindIndex(s => s.Replaced)).IsEqual(samples.Count - 1);
+                AssertThat(samples[^1].State.Frame).IsEqual(0u);
+                AssertThat(Input.IsKeyPressed(Key.Right)).IsFalse();
                 host.Press(Key.Right);
+                try { await host.WaitFor(() => main.Dynamic!.World.FrameNumber >= 2, "two restored exploration frames"); }
+                finally { host.Release(Key.Right); }
             }
             main.UpdateCompleted += Capture;
-            try
-            {
-                await WorldScriptWordSaveTests.LoadFromTitle(host);
-                await host.WaitFor(() => main.Dynamic!.World.FrameNumber >= 2, "two restored exploration frames");
-            }
-            finally
-            {
-                main.UpdateCompleted -= Capture;
-                if (held) host.Release(Key.Right);
-            }
+            try { await WorldScriptWordSaveTests.LoadFromTitle(host, WalkFromReplacement); }
+            finally { main.UpdateCompleted -= Capture; }
             var restored = samples.First(s => s.Replaced).State;
             AssertThat((restored.Frame, restored.Cycles, restored.OnEnter, restored.Entering)).IsEqual((0u, saved, 3, false));
             AssertThat(restored.Npc).IsEqual((9, 176, 120));

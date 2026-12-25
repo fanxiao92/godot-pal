@@ -9,7 +9,6 @@ using Pal.Core.Save;
 using Pal.Game.Cutscene;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -156,7 +155,7 @@ public class WorldScriptWordSaveTests
         return PlayerSaveJson.Decode(host.Main.SaveStorage.ReadSlot(1)!, fixture.SourceIdentity);
     }
 
-    internal static async Task LoadFromTitle(WorldBoundaryHost host)
+    internal static async Task LoadFromTitle(WorldBoundaryHost host, Func<Task>? onLoaded = null)
     {
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash, "title splash");
@@ -172,5 +171,7 @@ public class WorldScriptWordSaveTests
         AssertThat(host.Main.TitleMenuSnapshot!.LastLoadError).IsNull();
         AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
         host.AssertHealthy();
+        // Enter the restored scene directly, before returning control through a Task continuation.
+        if (onLoaded is not null) await onLoaded();
     }
 }

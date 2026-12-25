@@ -131,7 +131,7 @@ public class SceneAndBattleResourceLifecycleTests
     }
 
     [TestCase(Timeout = 30000)]
-    public async Task RouteC_battle_skips_redundant_rgba8_and_clears_shared_compositor_sprites_and_effects_on_exit()
+    public void RouteC_battle_skips_redundant_rgba8_and_clears_shared_compositor_sprites_and_effects_on_exit()
     {
         using var fixture = new NativeBattleVisualProfileFixture();
         fixture.AddUiSprite();
@@ -140,7 +140,7 @@ public class SceneAndBattleResourceLifecycleTests
 
         var sharedCompositor = new PalOffscreenCompositor();
         using var runner = ISceneRunner.Load(sharedCompositor, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(sharedCompositor.IsNodeReady()).IsTrue();
 
         var view = new PalStoryBattleView();
         try

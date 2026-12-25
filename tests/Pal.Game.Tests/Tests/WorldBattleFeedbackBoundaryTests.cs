@@ -5,12 +5,12 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Battle;
 using Pal.Core.Dialogue;
+using Pal.Core.Input;
 using Pal.Game.Battle;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using Pal.Tests.Fixtures;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -56,15 +56,14 @@ public class WorldBattleFeedbackBoundaryTests
         var main = host.Main;
         var frames = new List<Frame>();
         var history = new List<RoundSnapshot>();
-        bool sent = false;
+        (int Update, ulong ProcessFrame)? firstContinuation = null;
         void Observe()
         {
             frames.Add(Capture(main));
             history.Add(SampleRound(main));
-            if (!afterReceipt || sent || main.WorldBattle is not { PendingPause: null } session
-                || !session.Events.Any(e => e.Kind == "roundContinued")) return;
-            sent = true;
-            host.Tap(Key.Escape);
+            if (firstContinuation is null && main.WorldBattle is { PendingPause: null } session
+                && session.Events.Any(e => e.Kind == "roundContinued"))
+                firstContinuation = (host.UpdateCount, Engine.GetProcessFrames());
         }
         main.UpdateCompleted += Observe;
         try
@@ -91,7 +90,20 @@ public class WorldBattleFeedbackBoundaryTests
                 AssertThat(battle.PendingPause!.Sequence).IsEqual(receipt);
             }
             int rounds = afterReceipt ? 2 : 1;
-            await host.WaitFor(() => battle.Events.Count(e => e.Kind == "roundContinued") == rounds, "auto rounds completed");
+            bool sent = false;
+            ulong deadline = Time.GetTicksMsec() + 10000;
+            if (afterReceipt)
+            {
+                await host.WaitUntil(() => firstContinuation.HasValue, "first unpaused round continuation", deadline);
+                var edge = firstContinuation!.Value;
+                AssertThat(host.UpdateCount).IsEqual(edge.Update);
+                AssertThat(Engine.GetProcessFrames() > edge.ProcessFrame).IsTrue();
+                AssertThat(main.LogicalInput.HasEdge(LogicalKey.Cancel)).IsFalse();
+                host.Tap(Key.Escape);
+                sent = true;
+            }
+            await host.WaitUntil(() => battle.Events.Count(e => e.Kind == "roundContinued") == rounds,
+                "auto rounds completed", deadline);
             AssertThat(sent).IsEqual(afterReceipt);
             AssertThat(battle.Acknowledge(receipt)).IsFalse();
             AssertThat(main.WorldBattleAutoBattle).IsEqual(story);

@@ -8,7 +8,6 @@ using Pal.Core.Dialogue;
 using Pal.Core.Menu;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -44,7 +43,7 @@ public class WorldMenuPartyChangeTests
         var actor = world.Objects.Single(o => o.Id == 1);
         AssertThat(world.PartyRoles.ToArray()).ContainsExactly(0);
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || actor.TriggerEntry == 5, "search returns or rejects invalid party word");
+        await host.WaitFor(() => actor.TriggerEntry == 5, "search returns or rejects invalid party word", expectFailure: word == 7);
         if (word == 7) AssertThat(main.Failure!).Contains("setParty requires role words in 0..6");
         else host.AssertHealthy();
         AssertThat(world.PartyRoles.ToArray()).ContainsExactly(word == 6 ? 5 : 0);
