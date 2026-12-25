@@ -24,6 +24,7 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
     <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
     <ProjectReference Include="../../src/Pal.Core/Pal.Core.csproj" />
+    <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Compile Include="../Fixtures/BattleContextTestFixture.cs" Link="BattleContextTestFixture.cs" />
     <Compile Include="../Fixtures/BattleSessionTestDriver.cs" Link="BattleSessionTestDriver.cs" />
     <Compile Include="../Fixtures/FakeLoggerFactory.cs" Link="FakeLoggerFactory.cs" />

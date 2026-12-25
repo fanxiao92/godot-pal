@@ -45,7 +45,7 @@ public sealed class PalLockManagerTests : IDisposable
                 Directory.Delete(_tempRoot, recursive: true);
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Best effort temp cleanup.
         }

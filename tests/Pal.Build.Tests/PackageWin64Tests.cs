@@ -178,7 +178,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
                 Directory.Delete(_rootDir, recursive: true);
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Best effort cleanup.
         }

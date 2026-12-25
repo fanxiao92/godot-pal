@@ -219,7 +219,7 @@ public sealed class FakeRepoFixture : IDisposable
                 Directory.Delete(RootDir, recursive: true);
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Best effort temp cleanup.
         }

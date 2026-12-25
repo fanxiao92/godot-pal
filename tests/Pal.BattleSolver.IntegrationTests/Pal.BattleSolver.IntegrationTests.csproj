@@ -15,6 +15,7 @@
     </PackageReference>
     <ProjectReference Include="../../tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj" />
     <ProjectReference Include="../../tools/Pal.Build/Pal.Build.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Compile Include="../Fixtures/SolverBattleFixture.cs" Link="SolverBattleFixture.cs" />
   </ItemGroup>
   <Target Name="CopyCliForProcessTests" AfterTargets="Build">
