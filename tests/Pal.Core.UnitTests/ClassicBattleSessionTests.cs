@@ -205,35 +205,54 @@ public sealed class ClassicBattleSessionTests
         random.AssertExhausted();
     }
 
-    public static IEnumerable<object[]> UnsupportedDefinitions()
+    // Use a serializable scenario key: xUnit otherwise reports all definitions under one test ID.
+    [Theory]
+    [InlineData("no-players"), InlineData("four-players"), InlineData("no-enemies"), InlineData("six-enemies")]
+    [InlineData("gear"), InlineData("short-gear"), InlineData("player-status"), InlineData("player-poison")]
+    [InlineData("dying-script"), InlineData("friend-script"), InlineData("cover")]
+    [InlineData("player-dead"), InlineData("player-overheal"), InlineData("role-id")]
+    [InlineData("player-attack"), InlineData("player-defense"), InlineData("player-dexterity")]
+    [InlineData("enemy-status"), InlineData("enemy-poison"), InlineData("turn-script"), InlineData("ready-script")]
+    [InlineData("dual-move"), InlineData("attack-item"), InlineData("item-rate")]
+    [InlineData("enemy-dead"), InlineData("enemy-overflow"), InlineData("resistance"), InlineData("enemy-attack"), InlineData("level")]
+    public void Unsupported_data_is_preflighted_without_random_or_external_state_changes(string scenario)
     {
         var d = Definition();
-        yield return [d with { Players = [] }];
-        yield return [d with { Players = [d.Players[0], d.Players[0] with { RoleId = 0 }, d.Players[0] with { RoleId = 2 }, d.Players[0] with { RoleId = 1 }] }];
-        yield return [d with { Enemies = [] }];
-        yield return [d with { Enemies = Enumerable.Repeat(d.Enemies[0], 6).ToArray() }];
-        foreach (var player in new[] {
-            d.Players[0] with { Equipment = [1, 0, 0, 0, 0, 0] }, d.Players[0] with { Equipment = [0] },
-            d.Players[0] with { Statuses = [0, 0, 0, 0, 0, 0, 0, 0, 1000] }, d.Players[0] with { Poisons = [1] },
-            d.Players[0] with { DyingScript = 65536 }, d.Players[0] with { FriendDeathScript = -1 },
-            d.Players[0] with { CoveredByRoleId = 6 },
-            d.Players[0] with { Hp = 0 }, d.Players[0] with { Hp = 201 }, d.Players[0] with { RoleId = 6 },
-            d.Players[0] with { Attack = -1 }, d.Players[0] with { Defense = 65536 }, d.Players[0] with { Dexterity = -1 } })
-            yield return [d with { Players = [player] }];
-        foreach (var enemy in new[] {
-            d.Enemies[0] with { Statuses = [1, 0, 0, 0, 0, 0, 0, 0, 0] }, d.Enemies[0] with { Poisons = [1] },
-            d.Enemies[0] with { TurnStartScript = 1 }, d.Enemies[0] with { ReadyScript = 1 },
-            d.Enemies[0] with { DualMove = 1 }, d.Enemies[0] with { AttackEquivItem = 1 },
-            d.Enemies[0] with { AttackEquivItemRate = 1 },
-            d.Enemies[0] with { Hp = 0 }, d.Enemies[0] with { Hp = 32768 }, d.Enemies[0] with { PhysicalResistance = -1 },
-            d.Enemies[0] with { Attack = -32769 }, d.Enemies[0] with { Level = -1 } })
-            yield return [d with { Enemies = [enemy] }];
-    }
-
-    [Theory]
-    [MemberData(nameof(UnsupportedDefinitions))]
-    public void Unsupported_data_is_preflighted_without_random_or_external_state_changes(ClassicBattleDefinition definition)
-    {
+        var player = d.Players[0];
+        var enemy = d.Enemies[0];
+        var definition = scenario switch
+        {
+            "no-players" => d with { Players = [] },
+            "four-players" => d with { Players = [player, player with { RoleId = 0 }, player with { RoleId = 2 }, player with { RoleId = 1 }] },
+            "no-enemies" => d with { Enemies = [] },
+            "six-enemies" => d with { Enemies = Enumerable.Repeat(enemy, 6).ToArray() },
+            "gear" => d with { Players = [player with { Equipment = [1, 0, 0, 0, 0, 0] }] },
+            "short-gear" => d with { Players = [player with { Equipment = [0] }] },
+            "player-status" => d with { Players = [player with { Statuses = [0, 0, 0, 0, 0, 0, 0, 0, 1000] }] },
+            "player-poison" => d with { Players = [player with { Poisons = [1] }] },
+            "dying-script" => d with { Players = [player with { DyingScript = 65536 }] },
+            "friend-script" => d with { Players = [player with { FriendDeathScript = -1 }] },
+            "cover" => d with { Players = [player with { CoveredByRoleId = 6 }] },
+            "player-dead" => d with { Players = [player with { Hp = 0 }] },
+            "player-overheal" => d with { Players = [player with { Hp = 201 }] },
+            "role-id" => d with { Players = [player with { RoleId = 6 }] },
+            "player-attack" => d with { Players = [player with { Attack = -1 }] },
+            "player-defense" => d with { Players = [player with { Defense = 65536 }] },
+            "player-dexterity" => d with { Players = [player with { Dexterity = -1 }] },
+            "enemy-status" => d with { Enemies = [enemy with { Statuses = [1, 0, 0, 0, 0, 0, 0, 0, 0] }] },
+            "enemy-poison" => d with { Enemies = [enemy with { Poisons = [1] }] },
+            "turn-script" => d with { Enemies = [enemy with { TurnStartScript = 1 }] },
+            "ready-script" => d with { Enemies = [enemy with { ReadyScript = 1 }] },
+            "dual-move" => d with { Enemies = [enemy with { DualMove = 1 }] },
+            "attack-item" => d with { Enemies = [enemy with { AttackEquivItem = 1 }] },
+            "item-rate" => d with { Enemies = [enemy with { AttackEquivItemRate = 1 }] },
+            "enemy-dead" => d with { Enemies = [enemy with { Hp = 0 }] },
+            "enemy-overflow" => d with { Enemies = [enemy with { Hp = 32768 }] },
+            "resistance" => d with { Enemies = [enemy with { PhysicalResistance = -1 }] },
+            "enemy-attack" => d with { Enemies = [enemy with { Attack = -32769 }] },
+            "level" => d with { Enemies = [enemy with { Level = -1 }] },
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario)),
+        };
         var random = new ScriptedRandom([]);
         Assert.Throws<InvalidDataException>(() => new ClassicBattleSession(definition, random));
         random.AssertExhausted();

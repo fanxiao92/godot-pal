@@ -9,6 +9,7 @@ namespace Pal.Prepare.Tests;
 // Process contracts for offline PrepareCutscenes & Prepare-CutsceneVideos (M9-9 #314):
 // argv/marker/exit/rejection through the real Godot editor scene and PowerShell wrappers
 // using 100% synthetic PRNG v1, 64 KB FBP, and MGO sprite fixtures.
+[Collection("SharedGameProject")]
 public sealed class CutscenePrepareProcessTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "pal-cutscene-process-" + Guid.NewGuid().ToString("N"));

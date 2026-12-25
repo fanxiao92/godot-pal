@@ -39,13 +39,13 @@ public sealed class ScriptPoisonResistanceTests
     }
 
     [Theory]
-    [InlineData(21, 41, true)]
-    [InlineData(22, 60, false)]
-    [InlineData(22, 61, true)]
-    [InlineData(99, 41, false)]
+    [InlineData(21, 41, true, 0)]
+    [InlineData(22, 60, false, 0)]
+    [InlineData(22, 61, true, 0)]
+    [InlineData(99, 41, false, 0)]
     [InlineData(22, 67, false, 7)]
     [InlineData(22, 68, true, 7)]
-    public void Dying_hook_changes_the_next_enemy_strikes_item_check(int field, int roll, bool applied, int worn = 0)
+    public void Dying_hook_changes_the_next_enemy_strikes_item_check(int field, int roll, bool applied, int worn)
     {
         var fixture = new HookFixture();
         fixture.Commands[5] = Command(5, 0x30, $$"""{"op":"boostStat","field":{{field}},"percent":50,"roleOperand":0}""");

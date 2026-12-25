@@ -151,20 +151,12 @@ public sealed class EventOperandTests
         Assert.Equal((x, y, layer), (target.X, target.Y, target.Layer));
     }
 
-    public static TheoryData<int, int> GuardedWrites
-    {
-        get
-        {
-            var cases = new TheoryData<int, int>();
-            foreach (int opcode in new[] { 0x0016, 0x0024, 0x0025, 0x0040, 0x0049 })
-                foreach (int operand in new[] { 0, 2, 0x9002 })
-                    cases.Add(opcode, operand);
-            return cases;
-        }
-    }
-
     [Theory]
-    [MemberData(nameof(GuardedWrites))]
+    [InlineData(0x0016, 0), InlineData(0x0016, 2), InlineData(0x0016, 0x9002)]
+    [InlineData(0x0024, 0), InlineData(0x0024, 2), InlineData(0x0024, 0x9002)]
+    [InlineData(0x0025, 0), InlineData(0x0025, 2), InlineData(0x0025, 0x9002)]
+    [InlineData(0x0040, 0), InlineData(0x0040, 2), InlineData(0x0040, 0x9002)]
+    [InlineData(0x0049, 0), InlineData(0x0049, 2), InlineData(0x0049, 0x9002)]
     public void Guarded_object_writes_resolve_the_pointer_but_skip_operand_zero(int opcode, int operand)
     {
         var fixture = Script();

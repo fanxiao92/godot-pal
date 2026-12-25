@@ -1,266 +1,317 @@
 {
-  "version": 1,
+  "version": 2,
   "smokeGameCategory": "Smoke",
+  "gameCategories": [
+    "Audio", "Battle", "Cutscene", "Dialogue", "Exploration", "Map", "Mobile", "MultiScene",
+    "Prepare", "Process", "Profiles", "Rendering", "Smoke", "SyntheticFixture", "World"
+  ],
   "testProjects": {
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
     "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj": "extract-integration",
     "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj": "prepare",
     "tests/Pal.Game.Tests/Pal.Game.Tests.csproj": "game:*",
-    "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj": "core-unit",
+    "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj": "analyzers-unit",
     "tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj": "solver-unit",
     "tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj": "solver-integration",
-    "tests/Pal.Build.Tests/Pal.Build.Tests.csproj": "core-unit"
+    "tests/Pal.Build.Tests/Pal.Build.Tests.csproj": "build-unit"
   },
   "rules": [
     {
       "name": "build-and-infra-full",
       "paths": [
-        "*.sln",
-        "*.slnx",
-        "**/*.csproj",
-        "**/Directory.Build.*",
-        "Directory.Packages.props",
-        ".editorconfig",
-        "**/BannedSymbols*.txt",
-        "tools/Pal.Analyzers/**",
-        "global.json",
-        "NuGet.Config",
-        ".config/dotnet-tools.json",
-        "**/*.runsettings",
-        "src/Pal.Game/project.godot",
-        "src/Pal.Game/export_presets.cfg",
-        "src/Pal.Game/addons/**",
-        "tests/Pal.Game.Tests/project.godot",
-        ".gitattributes",
-        ".gitignore",
-        "tools/Pal.Build/**",
-        "tests/Pal.Build.Tests/**",
-        "Makefile",
-        "tests/affected-map.json",
-        ".github/**"
+        "*.sln", "*.slnx", "**/*.csproj", "**/*.props", "**/*.targets", "**/Directory.Build.rsp",
+        ".editorconfig", "**/BannedSymbols*.txt", "global.json", "NuGet.Config", ".config/dotnet-tools.json",
+        "**/*.runsettings", "**/project.godot", "src/Pal.Game/export_presets.cfg", "src/Pal.Game/addons/**",
+        ".gitattributes", ".gitignore", "Makefile", ".github/**", "tools/Pal.Analyzers/**", "tools/Pal.Build/**",
+        "tests/affected-map.json", "tests/Pal.Build.Tests/**", "tests/Pal.Analyzers.Tests/**",
+        "src/Pal.Core/Logging/LogPathRedactor.cs"
       ],
       "action": "full"
     },
     {
-      "name": "docs-and-reference-noop",
-      "paths": [
-        "docs/**",
-        "*.md",
-        "**/*.md",
-        "reference/**"
-      ],
+      "name": "documentation-only",
+      "paths": ["*.md", "docs/**/*.md", "tools/Pal.BattleSolver.Cli/README.md"],
       "action": "none"
     },
     {
-      "name": "project-pal-core",
+      "name": "core-loop-and-dispatch",
       "paths": [
-        "src/Pal.Core/**"
+        "src/Pal.Game/Scenes/Main.tscn", "src/Pal.Game/Scripts/Main.cs", "src/Pal.Game/Scripts/Main.World.cs",
+        "src/Pal.Game/Scripts/Main.WorldCampaign.cs", "src/Pal.Game/Scripts/GameStartup.cs",
+        "src/Pal.Game/Scripts/GameSceneConfiguration.cs", "src/Pal.Game/Scripts/KeyboardLogicalInputAdapter.cs",
+        "src/Pal.Core/Startup.cs", "src/Pal.Core/Input/LogicalInputState.cs", "src/Pal.Core/Input/LogicalInputTypes.cs",
+        "src/Pal.Core/Events/**", "src/Pal.Core/Shared/EventJson.cs", "src/Pal.Core/Battle/BattleScriptState.cs",
+        "src/Pal.Core/Battle/ClassicBattleSession.CombatScripts.cs", "src/Pal.Core/State/RuntimeObjectUnionTable.cs"
       ],
-      "project": "src/Pal.Core/Pal.Core.csproj"
+      "action": "full"
+    },
+    {
+      "name": "save-protocol-and-restore",
+      "paths": [
+        "src/Pal.Core/Save/PlayerSaveContract.cs", "src/Pal.Core/Save/PlayerSaveJson.cs",
+        "src/Pal.Core/Save/PlayerSaveRestorePlan.cs", "src/Pal.Core/Save/PlayerSaveWorldRestorePlan.cs",
+        "src/Pal.Core/Shared/SaveSlotBounds.cs", "src/Pal.Core/State/BattleRoleSnapshots.cs",
+        "src/Pal.Core/Battle/BattleEquipmentState.Snapshot.cs", "src/Pal.Game/Scripts/PlayerSaveStorage.cs"
+      ],
+      "action": "full", "modules": ["SaveLoad"]
+    },
+    {
+      "name": "shared-resource-loading-and-formats",
+      "paths": [
+        "src/Pal.Game/Scripts/Profiles/**", "src/Pal.Game/Scripts/Resources/**", "src/Pal.Game/Editor/**",
+        "src/Pal.Game/Scripts/ExternalAssetPackMounter.cs", "src/Pal.Core/ExternalAssetPackPolicy.cs",
+        "src/Pal.Core/Battle/BattleDataRepository.cs", "src/Pal.Core/Battle/BattleSetupJson.cs",
+        "src/Pal.Core/Dialogue/DialogueLanguagePackage.cs", "src/Pal.Game/Scripts/Map/NativeMapValidation.cs",
+        "src/Pal.Game/Scripts/Rendering/**", "src/Pal.Game/Shaders/**"
+      ],
+      "action": "full", "targets": ["prepare", "game:Profiles", "game:Map"]
+    },
+    {
+      "name": "extract-shared-formats-and-ledger",
+      "paths": [
+        "tools/Pal.Extract/AssetConsumptionRegistry.cs", "tools/Pal.Extract/CapabilityLedgerExporter.cs",
+        "tools/Pal.Extract/DataGameData.cs", "tools/Pal.Extract/DataTableSchema.cs", "tools/Pal.Extract/DataTables.cs",
+        "tools/Pal.Extract/EventArchive.cs", "tools/Pal.Extract/MkfArchive.cs", "tools/Pal.Extract/ObjectUnionTable.cs",
+        "tools/Pal.Extract/OpcodeRegistry.cs", "tools/Pal.Extract/StrictJson.cs", "tools/Pal.Extract/Yj2Decoder.cs",
+        "tools/Pal.Extract/ExportPaths.cs", "tools/Pal.Extract/ExportSupport.cs", "tools/Pal.Extract/WorldBundleExporter.cs",
+        "tools/Pal.Extract/CampaignDataExporter.cs", "tools/Pal.Extract/Win95AssetBaseline.cs",
+        "tools/Pal.Extract/QoaEncoder.cs"
+      ],
+      "action": "full", "modules": ["Extract"]
+    },
+    {
+      "name": "menu-local-input-and-state",
+      "paths": [
+        "src/Pal.Core/Menu/MenuFrameInputLatch.cs", "src/Pal.Core/Menu/ExplorationMenuSession.cs",
+        "src/Pal.Core/Menu/MenuWindowTheme.cs", "src/Pal.Core/Menu/SelectedBlinkClock.cs"
+      ],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Menu"], "sets": ["Menu"]
+    },
+    {
+      "name": "menu-view",
+      "paths": [
+        "src/Pal.Game/Scripts/UI/PalMenuView.cs", "src/Pal.Game/Scripts/UI/PalConfirmDialogView.cs",
+        "src/Pal.Game/Scripts/Cutscene/PalTitleMenuController.cs", "src/Pal.Game/Scripts/Cutscene/PalTitleMenuOverlay.cs"
+      ],
+      "project": "src/Pal.Game/Pal.Game.csproj", "targets": ["core-unit"], "modules": ["Menu"], "sets": ["Menu"]
+    },
+    {
+      "name": "inventory-state",
+      "paths": ["src/Pal.Core/State/InventoryLiveState.cs", "src/Pal.Core/Battle/BattleEquipmentState.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Inventory", "Menu", "Battle", "Shop"],
+      "sets": ["Inventory", "Menu", "Battle", "Shop"]
+    },
+    {
+      "name": "shop-state",
+      "paths": ["src/Pal.Core/Menu/ExplorationShopSession.cs", "src/Pal.Core/State/CashLiveState.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Shop", "Inventory"], "sets": ["Shop", "Inventory"]
+    },
+    {
+      "name": "shop-view", "paths": ["src/Pal.Game/Scripts/UI/PalShopView.cs"],
+      "project": "src/Pal.Game/Pal.Game.csproj", "targets": ["core-unit"], "modules": ["Shop"], "sets": ["Shop"]
+    },
+    {
+      "name": "dialogue-state",
+      "paths": ["src/Pal.Core/Dialogue/DialogueDisplaySession.cs", "src/Pal.Core/Dialogue/DialogueTextTokenizer.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Dialogue"], "sets": ["Dialogue"]
+    },
+    {
+      "name": "dialogue-view",
+      "paths": ["src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs", "src/Pal.Game/Scripts/Dialogue/PalDialoguePaletteSurface.cs", "src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs"],
+      "project": "src/Pal.Game/Pal.Game.csproj", "targets": ["core-unit"], "modules": ["Dialogue"], "sets": ["Dialogue"]
+    },
+    {
+      "name": "exploration-movement",
+      "paths": ["src/Pal.Core/Exploration/ExplorationInput.cs", "src/Pal.Core/Exploration/ExplorationSession.cs", "src/Pal.Core/Exploration/StaticSceneRules.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Exploration"], "sets": ["Exploration"]
+    },
+    {
+      "name": "exploration-scene", "paths": ["src/Pal.Game/Scripts/Map/ActiveSceneScope.cs"],
+      "project": "src/Pal.Game/Pal.Game.csproj", "modules": ["Exploration"], "sets": ["Exploration"]
+    },
+    {
+      "name": "battle-state",
+      "paths": [
+        "src/Pal.Core/Battle/BattleCommand.cs", "src/Pal.Core/Battle/BattleCommandCatalog.cs", "src/Pal.Core/Battle/BattleDirectIntent.cs",
+        "src/Pal.Core/Battle/BattleExecution.cs", "src/Pal.Core/Battle/BattleFixedTables.cs", "src/Pal.Core/Battle/BattleHudLayout.cs",
+        "src/Pal.Core/Battle/BattlePresentationPlan.cs", "src/Pal.Core/Battle/BattleSession.cs", "src/Pal.Core/Battle/BattleVisualIntent.cs",
+        "src/Pal.Core/Battle/ClassicBattleLifecycleSession.cs", "src/Pal.Core/Battle/ClassicBattleSession.cs",
+        "src/Pal.Core/Battle/ClassicBattleSession.Commands.cs", "src/Pal.Core/Battle/OriginalBattleRandom.cs"
+      ],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Battle", "BattleSolver"], "sets": ["Battle", "BattleSolver"]
+    },
+    {
+      "name": "battle-view",
+      "paths": [
+        "src/Pal.Game/Scripts/Battle/PalBattleHudRenderer.cs", "src/Pal.Game/Scripts/Battle/PalStoryBattleView.cs",
+        "src/Pal.Game/Scripts/Battle/StoryBattleActionPresentation.cs", "src/Pal.Game/Scripts/Battle/StoryBattleMagicCastDriver.cs",
+        "src/Pal.Game/Scripts/Battle/StoryBattleNumbers.cs", "src/Pal.Game/Scripts/Battle/StoryBattlePoseClock.cs",
+        "src/Pal.Game/Scripts/Battle/StoryBattleSpellPresentation.cs", "src/Pal.Game/Scripts/Battle/StoryEnemyAttackPresentation.cs",
+        "src/Pal.Game/Scripts/Battle/StoryPlayerAttackPresentation.cs", "src/Pal.Game/Scripts/Battle/StoryPlayerFleePresentation.cs",
+        "src/Pal.Game/Scripts/Main.BattlePresentation.cs", "src/Pal.Game/Scripts/Main.BattlePresentationMode.cs"
+      ],
+      "project": "src/Pal.Game/Pal.Game.csproj", "targets": ["core-unit"], "modules": ["Battle"], "sets": ["Battle"]
+    },
+    {
+      "name": "mobile-layout",
+      "paths": ["src/Pal.Core/Input/MobileOuterHudContext.cs", "src/Pal.Core/Input/MobileViewportLayout.cs", "src/Pal.Core/Input/TouchJoystickController.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Mobile"], "sets": ["Mobile"]
+    },
+    {
+      "name": "mobile-touch-and-hud",
+      "paths": [
+        "src/Pal.Game/Scripts/Main.DirectTouch.cs", "src/Pal.Game/Scripts/Main.MobileViewport.cs",
+        "src/Pal.Game/Scripts/Mobile/MobileDirectTouchOverlay.cs", "src/Pal.Game/Scripts/Mobile/TouchInputGuard.cs",
+        "src/Pal.Game/Scripts/UI/PalMobileExitConfirmDialog.cs", "src/Pal.Game/Scripts/UI/PalMobileExplorationHud.cs",
+        "src/Pal.Game/Scripts/UI/PalMobileOuterHud.cs", "src/Pal.Game/Scripts/UI/PalMobileOuterIconPainter.cs",
+        "src/Pal.Game/Scripts/UI/PalMobileOuterJoystickHud.cs", "src/Pal.Game/Scripts/UI/PalMobileSettingsPanel.cs"
+      ],
+      "project": "src/Pal.Game/Pal.Game.csproj", "targets": ["core-unit"], "modules": ["Mobile"], "sets": ["Mobile"]
+    },
+    {
+      "name": "mobile-battle-hud", "paths": ["src/Pal.Game/Scripts/Battle/PalMobileBattleHud.cs"],
+      "project": "src/Pal.Game/Pal.Game.csproj", "targets": ["core-unit"], "modules": ["Battle", "Mobile"], "sets": ["Battle", "Mobile"]
+    },
+    {
+      "name": "mobile-battle-input", "paths": ["src/Pal.Core/Battle/MobileBattleHud.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Battle", "Mobile"], "sets": ["Battle", "Mobile"]
+    },
+    {
+      "name": "audio-state",
+      "paths": ["src/Pal.Core/Audio/AudioStateMachine.cs", "src/Pal.Core/Audio/Opl2Synth.cs", "src/Pal.Core/Audio/RixSequencer.cs", "src/Pal.Core/Audio/RixStreamPlayer.cs", "src/Pal.Core/Audio/ScriptAudioIntent.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["Audio"], "sets": ["Audio"]
+    },
+    {
+      "name": "audio-host", "paths": ["src/Pal.Game/Scripts/Audio/PalAudioHost.cs"],
+      "project": "src/Pal.Game/Pal.Game.csproj", "targets": ["core-unit"], "modules": ["Audio"], "sets": ["Audio"]
+    },
+    {
+      "name": "save-eligibility", "paths": ["src/Pal.Core/Save/ExplorationSaveGate.cs"],
+      "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["SaveLoad"], "sets": ["SaveLoad"]
     },
     {
       "name": "project-pal-extract",
       "paths": [
-        "tools/Pal.Extract/**"
+        "tools/Pal.Extract/Program.cs", "tools/Pal.Extract/ArchiveInspector.cs", "tools/Pal.Extract/ApkPackageAuditor.cs",
+        "tools/Pal.Extract/AudioExporter.cs", "tools/Pal.Extract/BattleImageExporter.cs", "tools/Pal.Extract/CampaignClosureAuditor.cs",
+        "tools/Pal.Extract/CutsceneExporter.cs", "tools/Pal.Extract/DialogueFontExporter.cs", "tools/Pal.Extract/DialogueImageExporter.cs",
+        "tools/Pal.Extract/DialogueLanguageExporter.cs", "tools/Pal.Extract/MapExporter.cs", "tools/Pal.Extract/ShellPackageAuditor.cs",
+        "tools/Pal.Extract/WorldQueryTool.cs"
       ],
-      "project": "tools/Pal.Extract/Pal.Extract.csproj"
+      "project": "tools/Pal.Extract/Pal.Extract.csproj", "modules": ["Extract"], "sets": ["Extract"]
     },
     {
       "name": "project-pal-battle-solver",
-      "paths": [
-        "src/Pal.BattleSolver/**"
-      ],
-      "project": "src/Pal.BattleSolver/Pal.BattleSolver.csproj"
+      "paths": ["src/Pal.BattleSolver/BattleSolver.cs", "src/Pal.BattleSolver/BattleSolverLog.cs", "src/Pal.BattleSolver/BatchSolveReport.cs", "src/Pal.BattleSolver/NearMiss.cs", "src/Pal.BattleSolver/SolveReportJson.cs"],
+      "project": "src/Pal.BattleSolver/Pal.BattleSolver.csproj", "modules": ["BattleSolver"], "sets": ["BattleSolver"]
     },
     {
-      "name": "project-pal-battle-solver-cli",
-      "paths": [
-        "tools/Pal.BattleSolver.Cli/**"
-      ],
-      "project": "tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj"
+      "name": "project-pal-battle-solver-cli", "paths": ["tools/Pal.BattleSolver.Cli/Program.cs"],
+      "project": "tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj", "targets": ["solver-unit"], "modules": ["BattleSolver"]
     },
     {
-      "name": "tests-solver-unit",
-      "paths": [
-        "tests/Pal.BattleSolver.UnitTests/**"
+      "name": "tests-solver-unit", "paths": ["tests/Pal.BattleSolver.UnitTests/**/*.cs"],
+      "modules": ["BattleSolver"], "targets": ["solver-unit"]
+    },
+    {
+      "name": "tests-solver-integration", "paths": ["tests/Pal.BattleSolver.IntegrationTests/**/*.cs"],
+      "sharedInputs": ["tests/Pal.BattleSolver.IntegrationTests/CliProcessCapture.cs"],
+      "modules": ["BattleSolver"], "targets": ["solver-integration"]
+    },
+    {
+      "name": "tests-extract-unit", "paths": ["tests/Pal.Extract.UnitTests/*.cs"],
+      "sharedInputs": ["tests/Pal.Extract.UnitTests/OpcodeCounterexampleHarness.cs"],
+      "modules": ["Extract"], "targets": ["extract-unit"]
+    },
+    {
+      "name": "tests-extract-integration", "paths": ["tests/Pal.Extract.IntegrationTests/**/*.cs"],
+      "sharedInputs": [
+        "tests/Pal.Extract.IntegrationTests/CliProcess.cs", "tests/Pal.Extract.IntegrationTests/DirectoryLinkFixture.cs",
+        "tests/Pal.Extract.IntegrationTests/MkfFixture.cs", "tests/Pal.Extract.IntegrationTests/OpcodeRegistryCompletenessTests.cs"
       ],
-      "targets": [
-        "solver-unit"
+      "modules": ["Extract"], "targets": ["extract-integration"]
+    },
+    {
+      "name": "tests-core-unit", "paths": ["tests/Pal.Core.UnitTests/**/*.cs"], "targets": ["core-unit"],
+      "sharedInputs": [
+        "tests/Pal.Core.UnitTests/Battle/BattleScriptRuleFixture.cs", "tests/Pal.Core.UnitTests/TriggerEventCollectionTests.cs",
+        "tests/Pal.Core.UnitTests/MidbattleRoleHookTests.cs", "tests/Pal.Core.UnitTests/TriggerScriptSessionTests.cs",
+        "tests/Pal.Core.UnitTests/TriggerScriptControlFlowTests.cs", "tests/Pal.Core.UnitTests/EquipmentEntryRedTests.cs",
+        "tests/Pal.Core.UnitTests/DynamicEventSessionTests.cs", "tests/Pal.Core.UnitTests/PlayerSaveWorldRestorePlanTests.cs"
       ]
     },
     {
-      "name": "tests-solver-integration",
-      "paths": [
-        "tests/Pal.BattleSolver.IntegrationTests/**"
-      ],
-      "targets": [
-        "solver-integration"
-      ]
+      "name": "tests-prepare", "paths": ["tests/Pal.Prepare.Tests/**/*.cs"], "action": "full", "targets": ["prepare"]
     },
     {
-      "name": "linked-solver-fixture",
-      "paths": [
-        "tests/Fixtures/SolverBattleFixture.cs"
+      "name": "godot-game-tests", "paths": ["tests/Pal.Game.Tests/Tests/**/*.cs"],
+      "sharedInputs": [
+        "tests/Pal.Game.Tests/Tests/MultiSceneWorldHostTests.cs", "tests/Pal.Game.Tests/Tests/MainProcessTests.cs",
+        "tests/Pal.Game.Tests/Tests/WorldBattleCommandsTests.cs", "tests/Pal.Game.Tests/Tests/WorldInputAndDialogueBoundaryTests.cs",
+        "tests/Pal.Game.Tests/Tests/WorldScriptWordSaveTests.cs",
+        "tests/Pal.Game.Tests/Tests/CutsceneTitleAndEndingTests.cs", "tests/Pal.Game.Tests/Tests/SoakLifecycleTests.cs",
+        "tests/Pal.Game.Tests/Tests/WorldCampaignHostTests.cs", "tests/Pal.Game.Tests/Tests/WorldMenuInputOwnershipTests.cs",
+        "tests/Pal.Game.Tests/Tests/PalMapSceneTests.cs", "tests/Pal.Game.Tests/Tests/WorldNestedAutoWaitTests.cs"
       ],
-      "targets": [
-        "solver-unit",
-        "solver-integration"
-      ]
+      "targets": ["game:*"], "narrowGameTestCategory": true
     },
     {
-      "name": "tests-core-unit",
-      "paths": [
-        "tests/Pal.Core.UnitTests/**"
-      ],
-      "targets": [
-        "core-unit"
-      ]
+      "name": "shared-game-fixtures", "paths": ["tests/Pal.Game/Fixtures/**", "tests/Pal.Game.Tests/E2E/**"],
+      "action": "full", "targets": ["game:*"]
     },
     {
-      "name": "tests-extract-unit",
-      "paths": [
-        "tests/Pal.Extract.UnitTests/**"
-      ],
-      "targets": [
-        "extract-unit"
-      ]
+      "name": "linked-solver-fixture", "paths": ["tests/Fixtures/SolverBattleFixture.cs"],
+      "action": "full", "targets": ["solver-unit", "solver-integration"]
     },
     {
-      "name": "tests-extract-integration",
-      "paths": [
-        "tests/Pal.Extract.IntegrationTests/**"
-      ],
-      "targets": [
-        "extract-integration"
-      ]
+      "name": "linked-battle-context-fixture", "paths": ["tests/Fixtures/BattleContextTestFixture.cs"],
+      "action": "full", "targets": ["core-unit", "prepare", "game:*"]
     },
     {
-      "name": "tests-prepare",
-      "paths": [
-        "tests/Pal.Prepare.Tests/**"
-      ],
-      "targets": [
-        "prepare"
-      ]
+      "name": "linked-battle-session-driver", "paths": ["tests/Fixtures/BattleSessionTestDriver.cs"],
+      "action": "full", "targets": ["core-unit", "game:*"]
     },
     {
-      "name": "tests-analyzers",
-      "paths": [
-        "tests/Pal.Analyzers.Tests/**"
-      ],
-      "targets": [
-        "core-unit"
-      ]
+      "name": "linked-logging-fixture", "paths": ["tests/Fixtures/FakeLoggerFactory.cs"],
+      "action": "full", "targets": ["core-unit", "solver-unit", "game:*"]
     },
     {
-      "name": "linked-owned-fixture-directory",
-      "paths": [
-        "tests/Fixtures/OwnedFixtureDirectory.cs"
-      ],
-      "targets": [
-        "core-unit",
-        "extract-integration",
-        "prepare"
-      ]
+      "name": "linked-synthetic-world-fixture", "paths": ["tests/Fixtures/SyntheticWorldBundle.cs"],
+      "action": "full", "targets": ["prepare", "game:*"]
     },
     {
-      "name": "linked-battle-context-fixture",
-      "paths": [
-        "tests/Fixtures/BattleContextTestFixture.cs"
-      ],
-      "targets": [
-        "core-unit",
-        "prepare",
-        "game:*"
-      ]
+      "name": "linked-owned-fixture-directory", "paths": ["tests/Fixtures/OwnedFixtureDirectory.cs"],
+      "action": "full", "targets": ["build-unit", "extract-integration", "prepare"]
     },
     {
-      "name": "linked-synthetic-world-fixture",
-      "paths": [
-        "tests/Fixtures/SyntheticWorldBundle.cs"
-      ],
-      "targets": [
-        "prepare",
-        "game:*"
-      ]
+      "name": "linked-process-fixture-control", "paths": ["tests/Fixtures/ProcessFixtureControl.cs"],
+      "action": "full", "targets": ["build-unit", "solver-integration", "game:*"]
     },
     {
-      "name": "linked-prepare-fixtures",
-      "paths": [
-        "tests/Fixtures/M1Bundle.cs",
-        "tests/Fixtures/ProjectedStoryChainTables.cs"
-      ],
-      "targets": [
-        "prepare"
-      ]
+      "name": "linked-process-output-capture", "paths": ["tests/Fixtures/ProcessOutputCapture.cs"],
+      "action": "full", "targets": ["extract-integration", "solver-integration", "prepare", "game:*"]
     },
     {
-      "name": "linked-yj2-fixture",
+      "name": "linked-prepare-fixtures", "paths": ["tests/Fixtures/M1Bundle.cs", "tests/Fixtures/ProjectedStoryChainTables.cs"],
+      "action": "full", "targets": ["prepare"]
+    },
+    {
+      "name": "shared-fixture-data", "paths": ["tests/Fixtures/ModernBattleData/**", "tests/Fixtures/ProjectedBattleData/**", "tests/Fixtures/*.gd"],
+      "action": "full"
+    },
+    {
+      "name": "linked-extract-fixtures",
       "paths": [
-        "tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs"
+        "tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs", "tests/Pal.Extract.UnitTests/Fixtures/BattleProjectionFixture.cs",
+        "tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs", "tests/Pal.Extract.UnitTests/Fixtures/ApkTestFixture.cs"
       ],
-      "targets": [
-        "extract-unit",
-        "extract-integration"
-      ]
+      "action": "full", "targets": ["extract-unit", "extract-integration"]
     },
     {
       "name": "linked-godot-binary-fixture",
-      "paths": [
-        "tests/Pal.Extract.UnitTests/Fixtures/GodotBinaryFixture.cs"
-      ],
-      "targets": [
-        "core-unit",
-        "extract-unit",
-        "extract-integration",
-        "prepare"
-      ]
-    },
-    {
-      "name": "linked-battle-projection-fixture",
-      "paths": [
-        "tests/Pal.Extract.UnitTests/Fixtures/BattleProjectionFixture.cs",
-        "tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs",
-        "tests/Pal.Extract.UnitTests/Fixtures/ApkTestFixture.cs"
-      ],
-      "targets": [
-        "extract-unit",
-        "extract-integration"
-      ]
-    },
-    {
-      "name": "godot-profiles-and-editor",
-      "paths": [
-        "src/Pal.Game/Scripts/Profiles/**",
-        "src/Pal.Game/Scripts/Resources/**",
-        "src/Pal.Game/Editor/**"
-      ],
-      "targets": [
-        "game:Profiles",
-        "game:Map",
-        "prepare"
-      ]
-    },
-    {
-      "name": "godot-game-production",
-      "paths": [
-        "src/Pal.Game/**"
-      ],
-      "targets": [
-        "game:*",
-        "prepare"
-      ]
-    },
-    {
-      "name": "godot-game-tests",
-      "paths": [
-        "tests/Pal.Game.Tests/**"
-      ],
-      "targets": [
-        "game:*"
-      ],
-      "narrowGameTestCategory": true
+      "paths": ["tests/Pal.Extract.UnitTests/Fixtures/GodotBinaryFixture.cs"],
+      "action": "full", "targets": ["build-unit", "extract-unit", "extract-integration", "prepare"]
     }
   ]
 }

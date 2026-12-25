@@ -153,22 +153,21 @@ public sealed class GodotCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "godot import",
-                (ctx, token) => RunGodotImportWarmupAsync(ctx.RepoRoot, godotPath, token, ctx.Io),
+                (ctx, token) => RunGodotImportWarmupAsync(ctx, godotPath, token),
                 ct);
         });
 
         godotCommand.Subcommands.Add(cmd);
     }
 
-    public static async Task RunGodotImportWarmupAsync(
-        string repoRoot,
+    internal static async Task RunGodotImportWarmupAsync(
+        PalCommandContext context,
         string? godotPath,
-        CancellationToken cancellationToken = default,
-        PalCliIo? io = null)
+        CancellationToken cancellationToken)
     {
-        var effectiveIo = io ?? PalCliIo.Null;
-        var logger = effectiveIo.CreateLogger<GodotCommandModule>();
-        await LintCommandModule.RunResourceLintAsync(repoRoot, "Debug", cancellationToken, effectiveIo).ConfigureAwait(false);
+        var repoRoot = context.RepoRoot;
+        var logger = context.Io.CreateLogger<GodotCommandModule>();
+        await Testing.TestOrchestrator.EnsureLintOnceAsync(context, "Debug", cancellationToken).ConfigureAwait(false);
 
         using var engineLock = PalLockManager.AcquireEngineLock(repoRoot, "godot-import");
         var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(godotPath, repoRoot, cancellationToken).ConfigureAwait(false);
@@ -193,9 +192,11 @@ public sealed class GodotCommandModule : IPalCommandModule
                 cancellationToken,
                 envOverrides).ConfigureAwait(false);
 
+            var phase = $"godot-import:{displayRel}";
+            context.Verification?.Executed.LastOrDefault()?.RecordProcess(phase, exitCode);
             if (exitCode != 0)
             {
-                throw new InvalidOperationException($"Godot import warmup failed for {displayRel} (exit {exitCode}).");
+                throw new CheckProcessException(phase, exitCode, $"Godot import warmup failed for {displayRel} (exit {exitCode}).");
             }
         }
     }

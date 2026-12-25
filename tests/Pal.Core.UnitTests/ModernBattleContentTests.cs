@@ -1435,30 +1435,33 @@ public sealed class ModernBattleContentTests
         Assert.Equal(0x12345678u, random.CurrentState); // The formal entry keeps its shared entropy owner untouched.
     }
 
-    public static IEnumerable<object[]> RequiredFields()
-    {
-        string[] paths = ["formatVersion", "roles", "players", "growth", "teams"];
-        foreach (string path in paths) yield return [path];
-        foreach (string field in new[] { "roleId", "level", "hp", "maxHp", "mp", "maxMp", "primaryExperience", "hiddenExperience", "equipment", "magics", "statuses", "coveredByRoleId" })
-            yield return ["roles.0." + field];
-        foreach (string field in new[] { "health", "magic", "attack", "magicPower", "defense", "dexterity", "flee" })
-            yield return ["roles.0.hiddenExperience." + field];
-        foreach (string field in new[] { "value", "level", "count" })
-        {
-            yield return ["roles.0.primaryExperience." + field];
-            yield return ["roles.0.hiddenExperience.attack." + field];
-        }
-        foreach (string field in new[] { "roleId", "hp", "maxHp", "attack", "defense", "dexterity", "equipment", "statuses", "poisons", "dyingScript", "friendDeathScript", "coveredByRoleId", "attackAll" })
-            yield return ["players.0." + field];
-        foreach (string field in new[] { "roleId", "levelUpExperience", "levelUpMagics" }) yield return ["growth.0." + field];
-        foreach (string field in new[] { "level", "magicId" }) yield return ["growth.0.levelUpMagics.0." + field];
-        foreach (string field in new[] { "teamId", "enemies" }) yield return ["teams.0." + field];
-        foreach (string field in new[] { "id", "level", "hp", "attack", "defense", "dexterity", "physicalResistance", "statuses", "poisons", "turnStartScript", "readyScript", "battleEndScript", "magicId", "dualMove", "attackEquivItem", "attackEquivItemRate", "experience", "cash" })
-            yield return ["teams.0.enemies.0." + field];
-    }
-
     [Theory]
-    [MemberData(nameof(RequiredFields))]
+    [InlineData("formatVersion"), InlineData("roles"), InlineData("players"), InlineData("growth"), InlineData("teams")]
+    [InlineData("roles.0.roleId"), InlineData("roles.0.level")]
+    [InlineData("roles.0.hp"), InlineData("roles.0.maxHp"), InlineData("roles.0.mp"), InlineData("roles.0.maxMp")]
+    [InlineData("roles.0.primaryExperience"), InlineData("roles.0.hiddenExperience")]
+    [InlineData("roles.0.equipment"), InlineData("roles.0.magics"), InlineData("roles.0.statuses"), InlineData("roles.0.coveredByRoleId")]
+    [InlineData("roles.0.hiddenExperience.health"), InlineData("roles.0.hiddenExperience.magic")]
+    [InlineData("roles.0.hiddenExperience.attack"), InlineData("roles.0.hiddenExperience.magicPower")]
+    [InlineData("roles.0.hiddenExperience.defense"), InlineData("roles.0.hiddenExperience.dexterity"), InlineData("roles.0.hiddenExperience.flee")]
+    [InlineData("roles.0.primaryExperience.value"), InlineData("roles.0.hiddenExperience.attack.value")]
+    [InlineData("roles.0.primaryExperience.level"), InlineData("roles.0.hiddenExperience.attack.level")]
+    [InlineData("roles.0.primaryExperience.count"), InlineData("roles.0.hiddenExperience.attack.count")]
+    [InlineData("players.0.roleId"), InlineData("players.0.hp"), InlineData("players.0.maxHp")]
+    [InlineData("players.0.attack"), InlineData("players.0.defense"), InlineData("players.0.dexterity")]
+    [InlineData("players.0.equipment"), InlineData("players.0.statuses"), InlineData("players.0.poisons")]
+    [InlineData("players.0.dyingScript"), InlineData("players.0.friendDeathScript")]
+    [InlineData("players.0.coveredByRoleId"), InlineData("players.0.attackAll")]
+    [InlineData("growth.0.roleId"), InlineData("growth.0.levelUpExperience"), InlineData("growth.0.levelUpMagics")]
+    [InlineData("growth.0.levelUpMagics.0.level"), InlineData("growth.0.levelUpMagics.0.magicId")]
+    [InlineData("teams.0.teamId"), InlineData("teams.0.enemies")]
+    [InlineData("teams.0.enemies.0.id"), InlineData("teams.0.enemies.0.level"), InlineData("teams.0.enemies.0.hp")]
+    [InlineData("teams.0.enemies.0.attack"), InlineData("teams.0.enemies.0.defense"), InlineData("teams.0.enemies.0.dexterity")]
+    [InlineData("teams.0.enemies.0.physicalResistance"), InlineData("teams.0.enemies.0.statuses"), InlineData("teams.0.enemies.0.poisons")]
+    [InlineData("teams.0.enemies.0.turnStartScript"), InlineData("teams.0.enemies.0.readyScript"), InlineData("teams.0.enemies.0.battleEndScript")]
+    [InlineData("teams.0.enemies.0.magicId"), InlineData("teams.0.enemies.0.dualMove")]
+    [InlineData("teams.0.enemies.0.attackEquivItem"), InlineData("teams.0.enemies.0.attackEquivItemRate")]
+    [InlineData("teams.0.enemies.0.experience"), InlineData("teams.0.enemies.0.cash")]
     public void Every_numeric_or_capability_field_is_required_even_when_zero_or_null(string path)
     {
         var data = Data();

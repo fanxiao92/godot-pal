@@ -124,12 +124,26 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
     {
         var categoryOption = new Option<string[]>("--category")
         {
-            Description = "GdUnit [TestCategory] filter (repeatable).",
+            Description = "GdUnit category union (repeatable); intersects --set. --compare-full checks filtered keys, never whole-set coverage. Category Smoke is not business Smoke.",
             AllowMultipleArgumentsPerToken = true,
+        };
+        var setsOption = new Option<string[]>("--set")
+        {
+            Description = "Game class union (repeatable): Smoke Menu Inventory Shop Dialogue Exploration Battle Mobile Audio SaveLoad. Writes game-manifest.json; without --compare-full coverage is unverified. Related .NET/Prepare checks are separate.",
+            Arity = ArgumentArity.OneOrMore,
+            AllowMultipleArgumentsPerToken = true,
+        };
+        var exportOption = new Option<bool>("--export-manifest")
+        {
+            Description = "Export unfiltered public Game TRX inventory from a clean checkout. Use a new OUT under .artifacts/ for all regression runs.",
+        };
+        var compareOption = new Option<string?>("--compare-full")
+        {
+            Description = "Run --set and compare each set with an --export-manifest output directory at the same clean commit. Keep its original TRX and summary.",
         };
         var filterOption = new Option<string?>("--filter")
         {
-            Description = "Additional test filter expression.",
+            Description = "Additional intersection. --compare-full supports one literal FullyQualifiedName or TestCategory comparison (=, !=, ~, !~); unsupported or ambiguous filters remain unverified and fail comparison.",
         };
         var includeRealAssetsOption = new Option<bool>("--include-real-assets")
         {
@@ -148,8 +162,11 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             Description = "Explicit Godot executable path.",
         };
 
-        var cmd = new Command("game", "Run tests/Pal.Game.Tests under mandatory lint, engine lock, and isolated user://.");
+        var cmd = new Command("game", "Run tests/Pal.Game.Tests under mandatory lint, engine lock, and isolated user://. Regression sets and manifest export exclude RealAssets/E2E and reject --include-real-assets and --no-build.");
         cmd.Options.Add(categoryOption);
+        cmd.Options.Add(setsOption);
+        cmd.Options.Add(exportOption);
+        cmd.Options.Add(compareOption);
         cmd.Options.Add(filterOption);
         cmd.Options.Add(includeRealAssetsOption);
         cmd.Options.Add(blameHangOption);
@@ -159,6 +176,10 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         cmd.SetAction((parseResult, ct) =>
         {
             var categories = parseResult.GetValue(categoryOption) ?? Array.Empty<string>();
+            var sets = parseResult.GetValue(setsOption) ?? [];
+            var export = parseResult.GetValue(exportOption);
+            var compare = parseResult.GetValue(compareOption);
+            var regression = sets.Length > 0 || export || compare != null;
             var filter = parseResult.GetValue(filterOption);
             var includeRealAssets = parseResult.GetValue(includeRealAssetsOption);
             var blameHang = parseResult.GetValue(blameHangOption);
@@ -176,8 +197,13 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
                     emitJunit: false,
                     blameHang: blameHang,
                     noBuild: noBuild,
-                    cancellationToken: token),
-                ct);
+                    cancellationToken: token,
+                    regressionSets: sets,
+                    exportManifest: export,
+                    compareFull: compare),
+                ct,
+                defaultOutRelativePath: regression ? $".artifacts/pal/game-{Guid.NewGuid():N}" : null,
+                freshOutputRoot: regression ? ".artifacts" : null);
         });
 
         testCommand.Subcommands.Add(cmd);
@@ -321,7 +347,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             Description = "Explicit Godot executable path.",
         };
 
-        var cmd = new Command(name, "Run committable full suite (check-map + lint + unit + integration + game).");
+        var cmd = new Command(name, "Run L3: preflight, ledger, solution build, resource lint, all .NET suites, Prepare and Game.");
         cmd.Options.Add(coverageOption);
         cmd.Options.Add(includeRealAssetsOption);
         cmd.Options.Add(godotPathOption);
@@ -334,7 +360,12 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 $"test {name}",
-                (ctx, token) => TestOrchestrator.RunFullTestSuiteAsync(ctx, coverage, godotPath, includeRealAssets, token),
+                async (ctx, token) =>
+                {
+                    var options = new VerificationOptions(coverage, null, includeRealAssets, godotPath);
+                    ctx.Verification = await VerificationRun.PlanAsync(ctx.RepoRoot, null, true, options, token).ConfigureAwait(false);
+                    await VerificationExecutor.ExecuteAsync(ctx, token).ConfigureAwait(false);
+                },
                 ct);
         });
 
