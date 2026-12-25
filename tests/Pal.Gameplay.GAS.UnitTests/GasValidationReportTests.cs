@@ -83,7 +83,7 @@ public sealed class GasValidationReportTests
     }
 
     [Fact]
-    public void Report_UnverifiedWithoutErrors_ReportsUnverifiedStatus()
+    public void Report_UnverifiedWithoutErrors_ReportsUnverifiedStatusAndIsValidFalse()
     {
         var report = GasValidationReport.Unverified(
         [
@@ -96,7 +96,7 @@ public sealed class GasValidationReportTests
 
         Assert.Equal(GasValidationStatus.Unverified, report.Status);
         Assert.True(report.IsUnverified);
-        Assert.True(report.IsValid);
+        Assert.False(report.IsValid);
         Assert.False(report.HasErrors);
         Assert.Equal(1, report.InfoCount);
     }
@@ -142,6 +142,8 @@ public sealed class GasValidationReportTests
 
         var merged = GasValidationReport.Merge(first, second);
         Assert.Equal(GasValidationStatus.Unverified, merged.Status);
+        Assert.False(merged.IsValid);
+        Assert.False(merged.HasErrors);
         Assert.True(merged.IsUnverified);
         Assert.True(merged.HasWarnings);
         Assert.Equal(["GAS_W1", "GAS_I1"], merged.Diagnostics.Select(d => d.Code).ToArray());
@@ -152,11 +154,29 @@ public sealed class GasValidationReportTests
         ]);
         var mergedWithError = GasValidationReport.Merge(merged, third);
         Assert.Equal(GasValidationStatus.Invalid, mergedWithError.Status);
+        Assert.False(mergedWithError.IsValid);
         Assert.True(mergedWithError.HasErrors);
         Assert.True(mergedWithError.IsUnverified);
         Assert.Equal(["GAS_W1", "GAS_I1", "GAS_E1"], mergedWithError.Diagnostics.Select(d => d.Code).ToArray());
 
         Assert.Throws<ArgumentNullException>(() => GasValidationReport.Merge(null!));
         Assert.Throws<ArgumentException>(() => GasValidationReport.Merge(first, null!));
+    }
+
+    [Fact]
+    public void Report_DiagnosticsCollection_CannotBeMutatedViaArrayOrIListCast()
+    {
+        var original = new GasValidationDiagnostic(GasValidationSeverity.Warning, "GAS_W1", "HP", "warn");
+        var report = GasValidationReport.Valid([original]);
+
+        Assert.False(report.Diagnostics is GasValidationDiagnostic[]);
+        var list = Assert.IsAssignableFrom<IList<GasValidationDiagnostic>>(report.Diagnostics);
+        Assert.True(list.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => list[0] = new GasValidationDiagnostic(GasValidationSeverity.Error, "GAS_E9", "MP", "tampered"));
+        Assert.Throws<NotSupportedException>(() => list.Clear());
+        Assert.Equal(original, report.Diagnostics[0]);
+
+        var empty = GasValidationReport.Valid();
+        Assert.False(empty.Diagnostics is GasValidationDiagnostic[]);
     }
 }

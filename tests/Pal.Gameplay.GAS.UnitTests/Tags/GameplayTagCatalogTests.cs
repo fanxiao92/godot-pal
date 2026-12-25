@@ -215,12 +215,15 @@ public sealed class GameplayTagCatalogTests
         // Valid tags without catalog -> Unverified (never silently Valid)
         var tagsReport = GameplayTagCatalog.ValidateTags([StatusDebuffPoison, StatusBuffShield]);
         Assert.Equal(GasValidationStatus.Unverified, tagsReport.Status);
+        Assert.False(tagsReport.IsValid);
         Assert.True(tagsReport.IsUnverified);
         Assert.False(tagsReport.HasErrors);
         Assert.Single(tagsReport.Diagnostics, d => d.Code == GameplayTagValidationCodes.CatalogUnverified && d.Severity == GasValidationSeverity.Info);
 
         var singleRawReport = GameplayTagCatalog.ValidateTag("Status.Debuff.Poison");
         Assert.Equal(GasValidationStatus.Unverified, singleRawReport.Status);
+        Assert.False(singleRawReport.IsValid);
+        Assert.False(singleRawReport.HasErrors);
         Assert.True(singleRawReport.IsUnverified);
 
         var query = GameplayTagQuery.And(
@@ -228,6 +231,7 @@ public sealed class GameplayTagCatalogTests
             GameplayTagQuery.NoTags(InputBlockExploration));
         var queryReport = GameplayTagCatalog.ValidateQuery(query);
         Assert.Equal(GasValidationStatus.Unverified, queryReport.Status);
+        Assert.False(queryReport.IsValid);
         Assert.True(queryReport.IsUnverified);
         Assert.False(queryReport.HasErrors);
         Assert.Contains(queryReport.Diagnostics, d => d.Code == GameplayTagValidationCodes.CatalogUnverified);

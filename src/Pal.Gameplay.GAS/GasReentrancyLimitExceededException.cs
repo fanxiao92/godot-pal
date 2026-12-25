@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -20,7 +22,9 @@ public sealed class GasReentrancyLimitExceededException : InvalidOperationExcept
         : base(BuildMessage(maxRounds, targets, message))
     {
         MaxRounds = maxRounds;
-        InvolvedTargets = targets;
+        InvolvedTargets = targets.Length == 0
+            ? ReadOnlyCollection<string>.Empty
+            : Array.AsReadOnly(targets);
     }
 
     public int MaxRounds { get; }

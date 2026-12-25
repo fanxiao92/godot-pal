@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -8,7 +10,7 @@ public sealed class AttributeRevocationResult
 {
     private AttributeRevocationResult(
         bool isSuccess,
-        GrantHandle[] revokedHandles,
+        IReadOnlyList<GrantHandle> revokedHandles,
         GasFailureReason failureReason,
         string? message)
     {
@@ -35,7 +37,10 @@ public sealed class AttributeRevocationResult
         ArgumentNullException.ThrowIfNull(revokedHandles);
 
         var copy = revokedHandles.ToArray();
-        return new AttributeRevocationResult(isSuccess: true, copy, GasFailureReason.None, message: null);
+        var snapshot = copy.Length == 0
+            ? ReadOnlyCollection<GrantHandle>.Empty
+            : Array.AsReadOnly(copy);
+        return new AttributeRevocationResult(isSuccess: true, snapshot, GasFailureReason.None, message: null);
     }
 
     public static AttributeRevocationResult Failure(GasFailureReason reason, string? message = null)
@@ -45,7 +50,7 @@ public sealed class AttributeRevocationResult
             throw new ArgumentException("Failure reason must be a defined non-None GasFailureReason.", nameof(reason));
         }
 
-        return new AttributeRevocationResult(isSuccess: false, [], reason, message);
+        return new AttributeRevocationResult(isSuccess: false, ReadOnlyCollection<GrantHandle>.Empty, reason, message);
     }
 
     public GasResult ToResult()

@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -28,6 +30,8 @@ public sealed class AttributeSetDefinition
         _maxAttributeIndices = schema.MaxAttributeIndices;
         _topologicalOrderIndices = schema.TopologicalOrderIndices;
         _directDependents = schema.DirectDependents;
+        Attributes = WrapReadOnly(_attributes);
+        EvaluationOrder = WrapReadOnly(_evaluationOrder);
     }
 
     private AttributeSetDefinition(AttributeSetValidator.BuiltAttributeSchema schema)
@@ -38,18 +42,20 @@ public sealed class AttributeSetDefinition
         _maxAttributeIndices = schema.MaxAttributeIndices;
         _topologicalOrderIndices = schema.TopologicalOrderIndices;
         _directDependents = schema.DirectDependents;
+        Attributes = WrapReadOnly(_attributes);
+        EvaluationOrder = WrapReadOnly(_evaluationOrder);
     }
 
     /// <summary>
     /// Attributes in their original declaration order.
     /// </summary>
-    public IReadOnlyList<AttributeDefinition> Attributes => _attributes;
+    public IReadOnlyList<AttributeDefinition> Attributes { get; }
 
     /// <summary>
     /// Attributes in deterministic DAG topological evaluation order (dynamic upper-bound dependencies
     /// always precede attributes that depend on them).
     /// </summary>
-    public IReadOnlyList<AttributeDefinition> EvaluationOrder => _evaluationOrder;
+    public IReadOnlyList<AttributeDefinition> EvaluationOrder { get; }
 
     public int Count => _attributes.Length;
 
@@ -148,6 +154,9 @@ public sealed class AttributeSetDefinition
     internal ReadOnlySpan<int> GetTopologicalOrderIndices() => _topologicalOrderIndices;
 
     internal ReadOnlySpan<int> GetDirectDependentIndices(int index) => _directDependents[index];
+
+    private static IReadOnlyList<AttributeDefinition> WrapReadOnly(AttributeDefinition[] items)
+        => items.Length == 0 ? ReadOnlyCollection<AttributeDefinition>.Empty : Array.AsReadOnly(items);
 
     private static string BuildFailureMessage(GasValidationReport report)
     {

@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -24,7 +26,9 @@ public sealed class AttributeBreakdown
         WinningOverride = winningOverride;
         RawValue = rawValue;
         CurrentValue = currentValue;
-        Modifiers = modifiers;
+        Modifiers = modifiers.Length == 0
+            ? ReadOnlyCollection<ActiveAttributeModifier>.Empty
+            : Array.AsReadOnly(modifiers);
     }
 
     public string AttributeId { get; }

@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -11,7 +13,9 @@ public sealed class GasValidationReport
         bool isUnverified = false)
     {
         var items = CopyAndValidateDiagnostics(diagnostics);
-        Diagnostics = items;
+        Diagnostics = items.Length == 0
+            ? ReadOnlyCollection<GasValidationDiagnostic>.Empty
+            : Array.AsReadOnly(items);
         IsUnverified = isUnverified;
 
         var errors = 0;
@@ -52,7 +56,7 @@ public sealed class GasValidationReport
 
     public bool HasWarnings => WarningCount > 0;
 
-    public bool IsValid => !HasErrors;
+    public bool IsValid => !HasErrors && !IsUnverified;
 
     public GasValidationStatus Status
         => HasErrors

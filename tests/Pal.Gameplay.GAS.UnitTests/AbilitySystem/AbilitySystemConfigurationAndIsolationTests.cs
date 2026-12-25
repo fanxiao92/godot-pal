@@ -22,18 +22,15 @@ public sealed class AbilitySystemConfigurationAndIsolationTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new AbilitySystemDefinition(attributes, maxReentrancyRounds: -5));
 
         var policy = new FloorClampPolicy();
-        var catalog = new GameplayTagCatalog(["Status.Buff.Haste", "Status.Debuff.Poison", "Input.Block.Exploration"]);
-        var definition = new AbilitySystemDefinition(attributes, policy, catalog, maxReentrancyRounds: 32);
+        var definition = new AbilitySystemDefinition(attributes, policy, maxReentrancyRounds: 32);
 
         Assert.Same(attributes, definition.Attributes);
         Assert.Same(policy, definition.ClampPolicy);
-        Assert.Same(catalog, definition.TagCatalog);
         Assert.Equal(32, definition.MaxReentrancyRounds);
 
         var defaultDefinition = new AbilitySystemDefinition(attributes);
         Assert.Same(attributes, defaultDefinition.Attributes);
         Assert.Null(defaultDefinition.ClampPolicy);
-        Assert.Null(defaultDefinition.TagCatalog);
         Assert.Equal(GasReentrancyLimitExceededException.DefaultMaxRounds, defaultDefinition.MaxReentrancyRounds);
     }
 
@@ -64,8 +61,7 @@ public sealed class AbilitySystemConfigurationAndIsolationTests
     {
         var attributes = CreateCombatAttributes();
         var policy = new FloorClampPolicy();
-        var catalog = new GameplayTagCatalog(["Status.Debuff.Poison", "Status.Buff.Shield"]);
-        var sharedDefinition = new AbilitySystemDefinition(attributes, policy, catalog);
+        var sharedDefinition = new AbilitySystemDefinition(attributes, policy);
 
         var heroA = new AbilitySystem("hero.xiaoyao", sharedDefinition);
         var heroB = new AbilitySystem("hero.linger", sharedDefinition);
@@ -106,7 +102,6 @@ public sealed class AbilitySystemConfigurationAndIsolationTests
         // Shared definitions remain untouched
         Assert.Equal(100.0, sharedDefinition.Attributes.GetDefinition("HP").DefaultBaseValue);
         Assert.Equal(25.0, sharedDefinition.Attributes.GetDefinition("Attack").DefaultBaseValue);
-        Assert.Equal(2, sharedDefinition.TagCatalog!.Count);
     }
 
     [Fact]

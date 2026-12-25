@@ -221,4 +221,35 @@ public sealed class AttributeSetDefinitionValidationTests
         Assert.True(errorReport.HasErrors);
         Assert.Contains(errorReport.Diagnostics, d => d.Code == AttributeValidationCodes.DependencyCycle);
     }
+
+    [Fact]
+    public void AttributeSetDefinition_AttributesAndEvaluationOrder_CannotBeMutatedViaArrayOrIListCast()
+    {
+        var setDefinition = new AttributeSetDefinition(
+        [
+            new AttributeDefinition("HP", defaultBaseValue: 100.0, minValue: 0.0, maxAttributeId: "MaxHP"),
+            new AttributeDefinition("MaxHP", defaultBaseValue: 100.0, minValue: 1.0),
+        ]);
+
+        Assert.False(setDefinition.Attributes is AttributeDefinition[]);
+        Assert.False(setDefinition.EvaluationOrder is AttributeDefinition[]);
+
+        var attributesList = Assert.IsAssignableFrom<IList<AttributeDefinition>>(setDefinition.Attributes);
+        var evalList = Assert.IsAssignableFrom<IList<AttributeDefinition>>(setDefinition.EvaluationOrder);
+        Assert.True(attributesList.IsReadOnly);
+        Assert.True(evalList.IsReadOnly);
+
+        var replacement = new AttributeDefinition("Tampered", defaultBaseValue: 999.0);
+        Assert.Throws<NotSupportedException>(() => attributesList[0] = replacement);
+        Assert.Throws<NotSupportedException>(() => attributesList.Clear());
+        Assert.Throws<NotSupportedException>(() => evalList[0] = replacement);
+        Assert.Throws<NotSupportedException>(() => evalList.Clear());
+
+        Assert.Equal(["HP", "MaxHP"], setDefinition.Attributes.Select(a => a.AttributeId).ToArray());
+        Assert.Equal(["MaxHP", "HP"], setDefinition.EvaluationOrder.Select(a => a.AttributeId).ToArray());
+
+        var empty = new AttributeSetDefinition([]);
+        Assert.False(empty.Attributes is AttributeDefinition[]);
+        Assert.False(empty.EvaluationOrder is AttributeDefinition[]);
+    }
 }

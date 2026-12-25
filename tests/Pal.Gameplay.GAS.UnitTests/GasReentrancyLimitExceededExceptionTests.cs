@@ -20,6 +20,9 @@ public sealed class GasReentrancyLimitExceededExceptionTests
         Assert.IsAssignableFrom<InvalidOperationException>(ex);
         Assert.Equal(64, ex.MaxRounds);
         Assert.Equal(["HP", "Shield"], ex.InvolvedTargets);
+        Assert.False(ex.InvolvedTargets is string[]);
+        var targetList = Assert.IsAssignableFrom<IList<string>>(ex.InvolvedTargets);
+        Assert.Throws<NotSupportedException>(() => targetList[0] = "Tampered");
         Assert.Contains("64", ex.Message, StringComparison.Ordinal);
         Assert.Contains("HP", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Shield", ex.Message, StringComparison.Ordinal);

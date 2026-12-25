@@ -36,10 +36,10 @@ public sealed class GasEndToEndContractAcceptanceTests
         var sharedSchema = CreateRpgCharacterSchema();
         var sharedCatalog = CreateRpgTagCatalog();
         var sharedPolicy = new WholeNumberAttackClampPolicy();
-        var sharedDef = new AbilitySystemDefinition(sharedSchema, sharedPolicy, sharedCatalog);
+        var sharedDef = new AbilitySystemDefinition(sharedSchema, sharedPolicy);
 
-        var runA = ExecuteStandardRpgScenario("hero.xiaoyao", sharedDef);
-        var runB = ExecuteStandardRpgScenario("hero.xiaoyao", sharedDef);
+        var runA = ExecuteStandardRpgScenario("hero.xiaoyao", sharedDef, sharedCatalog);
+        var runB = ExecuteStandardRpgScenario("hero.xiaoyao", sharedDef, sharedCatalog);
 
         // Two isolated instances replaying identical inputs yield 100% identical outputs
         Assert.Equal(runA.Timeline, runB.Timeline);
@@ -57,7 +57,10 @@ public sealed class GasEndToEndContractAcceptanceTests
         Assert.Equal(20.0, sharedSchema.GetDefinition("Attack").DefaultBaseValue);
         Assert.Equal(7, sharedCatalog.Count);
 
-        static ScenarioOutcome ExecuteStandardRpgScenario(string ownerId, AbilitySystemDefinition definition)
+        static ScenarioOutcome ExecuteStandardRpgScenario(
+            string ownerId,
+            AbilitySystemDefinition definition,
+            GameplayTagCatalog catalog)
         {
             var hero = new AbilitySystem(ownerId, definition);
             var bystander = new AbilitySystem("hero.bystander", definition);
@@ -109,7 +112,7 @@ public sealed class GasEndToEndContractAcceptanceTests
             var canActQuery = GameplayTagQuery.And(
                 GameplayTagQuery.AnyTags([GameplayTag.Parse("Status.Buff")]),
                 GameplayTagQuery.NoTags([GameplayTag.Parse("Status.Debuff.Freeze")]));
-            var catalogReport = definition.TagCatalog!.ValidateQuery(canActQuery);
+            var catalogReport = catalog.ValidateQuery(canActQuery);
             Assert.Equal(GasValidationStatus.Valid, catalogReport.Status);
             Assert.False(hero.Tags.Matches(canActQuery)); // blocked by Freeze
 
@@ -199,6 +202,8 @@ public sealed class GasEndToEndContractAcceptanceTests
         var query = GameplayTagQuery.AllTags([GameplayTag.Parse("Status.Debuff.Poison")]);
         var unverifiedReport = GameplayTagCatalog.ValidateQuery(query, catalog: null);
         Assert.Equal(GasValidationStatus.Unverified, unverifiedReport.Status);
+        Assert.False(unverifiedReport.IsValid);
+        Assert.True(unverifiedReport.IsUnverified);
         Assert.False(unverifiedReport.HasErrors);
 
         // Attribute schema validator catches duplicate IDs, inverted bounds, missing targets, and cycles

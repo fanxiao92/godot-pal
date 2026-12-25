@@ -141,10 +141,10 @@ public sealed class AttributeSetProvenanceAndClampPolicyTests
             new AttributeDefinition("HP", defaultBaseValue: 100.0, minValue: 0.0, maxValue: 200.0),
         ]);
 
-        var sharedGenerator = new GrantHandleGenerator();
-        var externalHandle = sharedGenerator.Next(); // Handle 1 belongs to another subsystem
-        var set = new AttributeSet(definition, handleGenerator: sharedGenerator);
         var validSource = new GrantSource("buff.test");
+        var otherTagSet = new GameplayTagSet();
+        var externalHandle = otherTagSet.Grant(GameplayTag.Parse("Status.Buff.Other"), validSource).Handle;
+        var set = new AttributeSet(definition);
 
         // UnknownAttribute on reads, writes, and modifier additions
         Assert.Equal(GasFailureReason.UnknownAttribute, set.GetBaseValue("MP").FailureReason);
@@ -304,6 +304,42 @@ public sealed class AttributeSetProvenanceAndClampPolicyTests
         var boundedResult = set.GetCurrentValue("Bounded");
         Assert.True(boundedResult.IsSuccess);
         Assert.Equal(9999.0, boundedResult.Value);
+    }
+
+    [Fact]
+    public void ReadOnlyCollections_ReturnedByBreakdownQueriesAndRevocation_CannotBeMutatedViaArrayOrIListCast()
+    {
+        var definition = new AttributeSetDefinition([new AttributeDefinition("Attack", defaultBaseValue: 10.0)]);
+        var set = new AttributeSet(definition);
+        var source = new GrantSource("equip.sword", "Equipment");
+
+        Assert.False(set.GetAllActiveModifiers() is ActiveAttributeModifier[]);
+        Assert.False(set.GetModifiersBySource(source) is ActiveAttributeModifier[]);
+        Assert.False(set.GetModifiersByCategory("Equipment") is ActiveAttributeModifier[]);
+        Assert.False(set.GetBreakdown("Attack").Breakdown!.Modifiers is ActiveAttributeModifier[]);
+
+        var grant = set.AddModifier("Attack", AttributeModifierOp.Add, 5.0, source);
+        Assert.True(grant.IsSuccess);
+
+        var allModifiers = set.GetAllActiveModifiers();
+        var bySource = set.GetModifiersBySource(source);
+        var byCategory = set.GetModifiersByCategory("Equipment");
+        var breakdownModifiers = set.GetBreakdown("Attack").Breakdown!.Modifiers;
+
+        Assert.False(allModifiers is ActiveAttributeModifier[]);
+        Assert.False(bySource is ActiveAttributeModifier[]);
+        Assert.False(byCategory is ActiveAttributeModifier[]);
+        Assert.False(breakdownModifiers is ActiveAttributeModifier[]);
+
+        Assert.Throws<NotSupportedException>(() => ((IList<ActiveAttributeModifier>)allModifiers).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<ActiveAttributeModifier>)bySource).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<ActiveAttributeModifier>)byCategory).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<ActiveAttributeModifier>)breakdownModifiers).Clear());
+
+        var revocation = set.RevokeBySource(source);
+        Assert.True(revocation.IsSuccess);
+        Assert.False(revocation.RevokedHandles is GrantHandle[]);
+        Assert.Throws<NotSupportedException>(() => ((IList<GrantHandle>)revocation.RevokedHandles).Clear());
     }
 
     /// <summary>

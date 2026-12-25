@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -32,12 +34,11 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
     public AttributeSet(
         AttributeSetDefinition definition,
         IAttributeClampPolicy? clampPolicy = null,
-        GrantHandleGenerator? handleGenerator = null,
         int maxReentrancyRounds = GasReentrancyLimitExceededException.DefaultMaxRounds)
         : this(
             ValidateDefinition(definition),
             clampPolicy,
-            handleGenerator ?? new GrantHandleGenerator(),
+            new GrantHandleGenerator(),
             new StandaloneAttributeDispatchCoordinator(maxReentrancyRounds))
     {
     }
@@ -243,7 +244,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
     {
         if (_activeModifiersByHandle.Count == 0)
         {
-            return [];
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
         }
 
         var list = new List<ActiveAttributeModifier>(_activeModifiersByHandle.Count);
@@ -253,14 +254,14 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         }
 
         list.Sort(static (left, right) => left.Handle.CompareTo(right.Handle));
-        return list.ToArray();
+        return Array.AsReadOnly(list.ToArray());
     }
 
     public IReadOnlyList<ActiveAttributeModifier> GetModifiersBySource(GrantSource source)
     {
         if (!source.IsValid || _activeModifiersByHandle.Count == 0)
         {
-            return [];
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
         }
 
         var list = new List<ActiveAttributeModifier>();
@@ -274,18 +275,18 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 
         if (list.Count == 0)
         {
-            return [];
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
         }
 
         list.Sort(static (left, right) => left.Handle.CompareTo(right.Handle));
-        return list.ToArray();
+        return Array.AsReadOnly(list.ToArray());
     }
 
     public IReadOnlyList<ActiveAttributeModifier> GetModifiersByCategory(string category)
     {
         if (string.IsNullOrWhiteSpace(category) || _activeModifiersByHandle.Count == 0)
         {
-            return [];
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
         }
 
         var list = new List<ActiveAttributeModifier>();
@@ -299,11 +300,11 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 
         if (list.Count == 0)
         {
-            return [];
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
         }
 
         list.Sort(static (left, right) => left.Handle.CompareTo(right.Handle));
-        return list.ToArray();
+        return Array.AsReadOnly(list.ToArray());
     }
 
     public GasResult SetBaseValue(string attributeId, double value)
