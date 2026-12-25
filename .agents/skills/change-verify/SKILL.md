@@ -9,18 +9,19 @@ Route every change to the minimum sufficient verification tier through `Makefile
 
 ## 1. Selecting Non-GPU Verification
 
-- **Preview incremental selection first**:
+- **Before committing or pushing**, check the comparison base and intended working tree, then preview:
   ```bash
   make affected ARGS="--explain"
   ```
   Rules are driven by `tests/affected-map.json` and static `.csproj` reverse `ProjectReference` closures. Preview does not execute checks. Use a fresh `OUT` per invocation; compare `run-summary.json` → `verification.plan`, `executed`, and `unverified`. `make full` runs L3 including the independent solution build, resource lint, .NET, Prepare and Game.
+  Execute `make affected` for the actual plan and its static checks. For high risk or uncertain scope use L3. Once L3 covers the required checks, do not mechanically repeat the individual commands. Re-evaluate changed inputs; remote jobs decide and execute independently. A preview, filtered result or shadow report never grants coverage.
 - **Fast local feedback & copyright-free gates**:
-  - **Inner-loop iteration**: target a single test project/class with `make unit PROJECT=<core|analyzers|extract|solver|build> FILTER=<ClassOrMethod>` (seconds per cycle) before running the full suite as the final gate.
+  - **Inner-loop iteration**: reproduce with `make unit PROJECT=<core|analyzers|extract|solver|build> FILTER=<ClassOrMethod>` or `make game FILTER=<ClassOrMethod>`. Add a regression for every automatable bug; where possible record the same case failing before and passing after.
   - Pure docs -> `make affected` runs preflight only (`no-tests` on success); still run `make check-arch` when changing docs, skills, or ledger exporters for the additional ledger, analyzer and solution checks.
   - `src/Pal.Core`, `tools/Pal.Extract`, `src/Pal.BattleSolver`, `tools/Pal.BattleSolver.Cli`, `tools/Pal.Build`, or `Makefile` -> `make ci-dotnet` (includes unit boundary, repo hygiene, map self-check, capability ledger check, resource lint contract tests, and all pure-.NET unit + CLI integration suites).
   - Asset-prep logic or native resource profiles -> `make ci-prepare`.
   - **Full Game integration (`Pal.Game.Tests`)**: use `make ci-game` (runs the full non-`RealAssets`/non-`E2E` `Pal.Game.Tests` suite in a single Godot session with `1200s` / `blame-hang 2m` bounds).
-  - **Multi-ticket serial work**: on intermediate tickets, run `make affected` or the targeted layer/category first; reserve full 4-gate runs (`check-arch`, `ci-dotnet`, `ci-prepare`, `ci-game`) for contract-switch milestones, final tickets, and post-rebase integration.
+- **Handoff**: report the tested revision, checks actually run and their evidence, plan exemptions and reasons, and every unverified item. For device-dependent fixes record reproduction, platform and outcome. Keep the PR in Draft until required evidence is available. Before merge, check [main incidents and recovery](../../../docs/ci-recovery.md); only explicitly authorized recovery changes may proceed during a hold.
 - **Engine & result rules**: Follow the engine-lock, process-privacy, and exit-code + TRX/`run-summary.json` stop-loss invariants in [AGENTS.md](../../../AGENTS.md) (details in [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)).
 
 ## 2. Real-GPU E2E
@@ -28,4 +29,4 @@ Route every change to the minimum sufficient verification tier through `Makefile
 Real-GPU E2E (real-asset scenarios, battle solver convergence loops, and DEBUG/E2E battle presentation verification) is owned by **`e2e-verify`**.
 
 - When a change affects rendering, UI/dialogue layout, audio, battle presentation, save/load, exploration, or `tests/Pal.Game.Tests/E2E/**`, hand off to [`.agents/skills/e2e-verify/SKILL.md`](../e2e-verify/SKILL.md) instead of duplicating its loop here.
-- Unit tests, headless `ci-game`, GPU pixel checks, and human desktop visual review do not substitute for one another.
+- Unit tests, headless `ci-game`, GPU pixel checks, target-device input and human visual review do not substitute for one another. Presentation-only battles are not story completion. Real assets stay in local read-only packs; review logs and uploads for private paths, assets and screenshots.

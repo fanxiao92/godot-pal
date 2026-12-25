@@ -16,6 +16,7 @@
 | ADR-0017 | [外部 `.pck` 单一真相源与无版权最小合成测试替身架构](0017-canonical-external-pck-single-source-of-truth.md) | 2026-12-12 | [assets-and-pck.md](../design/assets-and-pck.md) |
 | ADR-0018 | [统一结构化日志架构、双通道解耦与编译期护栏](0018-structured-logging-architecture.md) | 2026-12-15 | [ARCHITECTURE.md](../../ARCHITECTURE.md) |
 | ADR-0019 | [分级验证计划、入口职责与单次执行去重](0019-verification-plan-and-execution.md) | 2026-12-24 | [testing.md](../testing.md) |
+| ADR-0020 | [确定性影响分析、影子证据与主干全量回归](0020-ci-impact-and-main-recovery.md) | 2026-12-25 | [影子对照](../ci-shadow.md)、[门禁](../ci-gate.md)、[恢复](../ci-recovery.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 
