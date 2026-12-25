@@ -71,7 +71,10 @@ public sealed class TestReportAndConsumedAssetsTests
         Assert.Contains("Pal.Core", md, StringComparison.Ordinal);
         Assert.Contains("82.4%", md, StringComparison.Ordinal);
         Assert.Contains("Pal.Core.UnitTests.SampleFail", md, StringComparison.Ordinal);
-        Assert.Contains("Expected 1 but got 2", md, StringComparison.Ordinal);
+        Assert.Contains("`Pal.Core.UnitTests.SampleFail` (Failed)", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("Expected 1 but got 2", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("SampleTests.cs:line 42", md, StringComparison.Ordinal);
+        Assert.Contains("Expected 1 but got 2", File.ReadAllText(trxPath), StringComparison.Ordinal);
         Assert.Contains("GPU 端到端", md, StringComparison.Ordinal);
     }
 
@@ -118,7 +121,8 @@ public sealed class TestReportAndConsumedAssetsTests
             environmentOverrides: fixture.CreateIsolatedEnv());
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("PASS", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("**结论**：UNVERIFIED", result.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("**结论**：PASS", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("5.5s", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("test unit", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("test game", result.StdOut, StringComparison.Ordinal);

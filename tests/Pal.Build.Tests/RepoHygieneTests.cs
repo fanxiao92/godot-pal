@@ -268,6 +268,20 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     [Fact]
+    public void RetiredLiteralScan_ExcludesOnlyGeneratedDirectoriesInsideTheCheckout()
+    {
+        var nested = Path.Combine(_root, ".artifacts", "checkout");
+        Put(".artifacts/checkout/README.md", "# Fixture\n");
+        var source = "class Sample { const string Value = \"--story-" + "profile\"; }\n";
+        Put(".artifacts/checkout/src/Example/obj/Generated.cs", source);
+        Put(".artifacts/checkout/src/Example/Source.cs", source);
+        var result = PalCliProcessRunner.RunCli(["test", "check-hygiene", "--repo-root", nested], nested);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("[hygiene:retired-literal] src/Example/Source.cs", Combined(result));
+        Assert.DoesNotContain("Generated.cs", Combined(result));
+    }
+
+    [Fact]
     public void RetiredDirectoriesAndRetiredLiterals_Rejected()
     {
         foreach (var retiredDir in new[] { "samples", "src/Pal.Game/Samples", "src/Pal.Core/Legacy", "tests/Pal.Game.Tests/Tests/Fixtures" })

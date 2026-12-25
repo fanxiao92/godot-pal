@@ -154,8 +154,10 @@ public static class PalCliProcessRunner
             psi.ArgumentList.Add(arg);
         }
 
-        // A nested CLI may publish only to an explicitly supplied test file, never to the parent job.
-        psi.Environment.Remove("GITHUB_STEP_SUMMARY");
+        // A fixture has its own Git history and can only publish to explicitly supplied test channels.
+        foreach (var key in new[] { "GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH",
+                     "GITHUB_HEAD_REF", "GITHUB_WORKSPACE", "GITHUB_JOB" })
+            psi.Environment.Remove(key);
         if (environmentOverrides is not null)
         {
             foreach (var (key, value) in environmentOverrides)

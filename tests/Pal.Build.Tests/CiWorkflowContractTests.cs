@@ -34,6 +34,9 @@ public sealed class CiWorkflowContractTests
         Assert.Contains("lfs: true", preflight, StringComparison.Ordinal);
         Assert.Contains("-- ci preflight", preflight, StringComparison.Ordinal);
         Assert.DoesNotContain("godot install", preflight, StringComparison.Ordinal);
+        var import = Assert.Single(Regex.Matches(jobs["prepare"], @"(?ms)^      - &warm-import\n.*?(?=^      - )").Cast<Match>()).Value;
+        Assert.Contains("if: github.event_name == 'workflow_dispatch'", import, StringComparison.Ordinal);
+        Assert.Contains("-- godot import", import, StringComparison.Ordinal);
         foreach (var job in new[] { "dotnet", "prepare", "game" })
         {
             var (header, steps) = SplitJob(jobs[job]);
@@ -51,14 +54,106 @@ public sealed class CiWorkflowContractTests
             {
                 Assert.DoesNotContain("if:", header, StringComparison.Ordinal);
                 Assert.Contains("-- godot install", steps, StringComparison.Ordinal);
-                Assert.Contains("-- godot import", steps, StringComparison.Ordinal);
+                var expanded = steps.Replace("      - *warm-import\n", import, StringComparison.Ordinal);
+                Assert.Equal(1, Regex.Count(expanded, "-- godot import"));
+                Assert.Matches(@"(?s)-- godot install.*workflow_dispatch.*-- godot import.*-- ci " + job, expanded);
             }
         }
+    }
+
+    [Fact]
+    public void PublicReceipts_RequireUploadAndKeepTheShadowSeparateFromRequiredJobs()
+    {
+        var jobs = Jobs();
+        var preflight = jobs["preflight"];
+        foreach (var key in new[] { "ci_run_id", "ci_summary_sha256" })
+        {
+            var output = Assert.Single(preflight.Split('\n'), line => line.TrimStart().StartsWith(key + ":"));
+            Assert.Contains("steps.verify.outcome == 'success'", output);
+            Assert.Contains("steps.evidence.outcome == 'success'", output);
+            Assert.Contains("steps.upload.outcome == 'success'", output);
+            Assert.Contains("steps.upload.outputs.artifact-id != ''", output);
+            Assert.Contains("steps.verify.outputs." + key, output);
+        }
+        foreach (var job in new[] { "dotnet", "prepare", "game" })
+        {
+            Assert.Contains("outputs: *job-receipt", jobs[job]);
+            Assert.Contains("- *collect-evidence", jobs[job]);
+            Assert.Contains("- *require-upload", jobs[job]);
+            Assert.DoesNotContain("ci-shadow", jobs[job]);
+        }
+        var shadow = jobs["ci-shadow"];
+        Assert.Contains("always() && !cancelled() && github.event_name == 'pull_request'", shadow);
+        Assert.Contains("needs: [preflight, dotnet, prepare, game]", shadow);
+        Assert.Contains("merge-multiple: false", shadow);
+        Assert.Contains("pattern: ci-*-${{ github.run_id }}-${{ github.run_attempt }}", shadow);
+        Assert.Contains("-- ci shadow --from", shadow);
+        Assert.DoesNotContain("-- ci gate", shadow);
+        Assert.DoesNotContain("dotnet test", shadow);
+        Assert.Contains("$OUT/ci-shadow.json", shadow);
+        Assert.Contains("steps.observe.outputs.shadow_sha256", shadow);
+    }
+
+    [Fact]
+    public void Gate_ObservesEveryPrAttemptWithoutConsumingShadowOrReplacingChecks()
+    {
+        var jobs = Jobs();
+        var (header, steps) = SplitJob(jobs["ci-gate"]);
+        Assert.Contains("types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]", Workflow);
+        Assert.DoesNotContain("pull_request_target", Workflow);
+        Assert.Contains("permissions:\n  contents: read\n", Workflow);
+        Assert.Contains("name: ci-gate\n", header);
+        Assert.Contains("if: always() && !cancelled() && github.event_name == 'pull_request'", header);
+        Assert.Matches(@"(?m)^    needs: \[preflight, dotnet, prepare, game\]$", header);
+        Assert.DoesNotContain("outputs:", header);
+        Assert.DoesNotContain("ci-shadow", steps);
+        Assert.DoesNotContain("dotnet test", steps);
+        Assert.DoesNotContain("godot install", steps);
+        Assert.Contains("- &download-evidence", jobs["ci-shadow"]);
+        Assert.Contains("id: download", jobs["ci-shadow"]);
+        Assert.Contains("PAL_CI_NEEDS: ${{ toJSON(needs) }}", steps);
+        Assert.Contains("PAL_CI_CANCELLED: ${{ cancelled() }}", steps);
+        Assert.Contains("if: always() && !cancelled() && steps.download.outcome == 'success'", steps);
+        Assert.Matches(@"(?s)\*checkout.*\*setup-dotnet.*\*build-pal.*id: dirs.*\*download-evidence.*id: verify.*-- ci gate --from .*\*collect-evidence.*id: upload.*\*require-upload", steps);
+        Assert.Contains("name: gate-${{ github.run_id }}-${{ github.run_attempt }}", steps);
+        Assert.Contains("path: ${{ steps.evidence.outputs.files }}", steps);
+        Assert.Contains("if-no-files-found: error", steps);
+        Assert.Contains("if [[ \"$GITHUB_JOB\" == ci-gate ]]; then\n              [[ \"$count\" == 1 ]]", jobs["preflight"]);
+        foreach (var job in new[] { "dotnet", "prepare", "game", "ci-shadow" })
+            Assert.DoesNotContain("ci-gate", SplitJob(jobs[job]).Header);
     }
 
     private static (string Header, string Steps) SplitJob(string job)
     {
         var parts = job.Split("    steps:\n");
         return (parts[0], parts[1]);
+    }
+
+    [Fact]
+    public void TrustedVerify_RunsFromDefaultBranchReadOnlyWithoutCheckingOutPrCode()
+    {
+        var trustedPath = Path.Combine(PalCliProcessRunner.FindRepositoryRoot(), ".github", "workflows", "ci-trusted-verify.yml");
+        Assert.True(File.Exists(trustedPath));
+        var yaml = File.ReadAllText(trustedPath).ReplaceLineEndings("\n");
+        Assert.Contains("workflow_run:", yaml, StringComparison.Ordinal);
+        Assert.Contains("workflows: [\"CI\"]", yaml, StringComparison.Ordinal);
+        Assert.Contains("types: [completed]", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("pull_request_target", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("continue-on-error", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("write", yaml, StringComparison.Ordinal);
+        Assert.Contains("contents: read", yaml, StringComparison.Ordinal);
+        Assert.Contains("actions: read", yaml, StringComparison.Ordinal);
+        Assert.Contains("issues: read", yaml, StringComparison.Ordinal);
+        Assert.Contains("pull-requests: read", yaml, StringComparison.Ordinal);
+        Assert.Contains("checks: read", yaml, StringComparison.Ordinal);
+        Assert.Contains("ref: main", yaml, StringComparison.Ordinal);
+        Assert.Contains("persist-credentials: false", yaml, StringComparison.Ordinal);
+        Assert.Contains("fetch-depth: 0", yaml, StringComparison.Ordinal);
+        Assert.Contains("-- ci verify --out", yaml, StringComparison.Ordinal);
+        Assert.Contains("name: trusted-verify-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}", yaml, StringComparison.Ordinal);
+        Assert.Contains("if-no-files-found: error", yaml, StringComparison.Ordinal);
+        Assert.Contains("steps.upload.outputs.artifact-id == ''", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("dotnet test", yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("godot install", yaml, StringComparison.Ordinal);
     }
 }

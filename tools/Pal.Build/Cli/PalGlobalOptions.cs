@@ -139,24 +139,30 @@ public sealed class PalCommandExecutor
         var explicitOut = parseResult.GetValue(_globalOptions.Out);
         var emitJson = parseResult.GetValue(_globalOptions.Json);
 
-        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
-        LocalEnvLoader.Load(repoRoot);
-
-        var effectiveOut = string.IsNullOrWhiteSpace(explicitOut) ? defaultOutRelativePath : explicitOut;
-        // Reject reuse before even the error summary can overwrite an earlier evidence bundle.
-        var verification = VerificationRun.IsVerification(commandLabel);
-        bool unsafeOutput = verification && VerificationRun.HasEvidence(repoRoot, effectiveOut);
-        if (unsafeOutput) effectiveOut = null;
-        if (freshOutputRoot != null)
+        var protectedOutput = VerificationRun.ProtectsEvidence(commandLabel);
+        string repoRoot, artifactsDir;
+        bool unsafeOutput;
+        try
         {
-            string target = Path.GetFullPath(effectiveOut ?? freshOutputRoot, repoRoot);
-            string rel = Path.GetRelativePath(Path.Combine(repoRoot, freshOutputRoot), target);
-            unsafeOutput = Path.IsPathRooted(rel) || rel.Split(Path.DirectorySeparatorChar)[0] is "." or ".." ||
-                File.Exists(target) || Directory.Exists(target);
-            if (unsafeOutput) effectiveOut = null;
+            repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
+            LocalEnvLoader.Load(repoRoot);
+            var effectiveOut = string.IsNullOrWhiteSpace(explicitOut) ? defaultOutRelativePath : explicitOut;
+            // Refuse reuse before even an error summary can overwrite the previous bundle.
+            unsafeOutput = protectedOutput && VerificationRun.HasEvidence(repoRoot, effectiveOut);
+            if (freshOutputRoot != null && !unsafeOutput)
+            {
+                string target = Path.GetFullPath(effectiveOut ?? freshOutputRoot, repoRoot);
+                string rel = Path.GetRelativePath(Path.Combine(repoRoot, freshOutputRoot), target);
+                unsafeOutput = Path.IsPathRooted(rel) || rel.Split(Path.DirectorySeparatorChar)[0] is "." or ".." ||
+                    File.Exists(target) || Directory.Exists(target);
+            }
+            var label = protectedOutput ? $"{commandLabel}-{Guid.NewGuid():N}" : commandLabel;
+            artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, unsafeOutput ? null : effectiveOut, label);
         }
-        var label = verification ? $"{commandLabel}-{Guid.NewGuid():N}" : commandLabel;
-        var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, effectiveOut, label);
+        catch (Exception ex) when (protectedOutput)
+        {
+            return RecordError("output setup", ex);
+        }
         var context = new PalCommandContext
         {
             CommandLabel = commandLabel,
@@ -172,7 +178,7 @@ public sealed class PalCommandExecutor
 
         try
         {
-            if (unsafeOutput) throw new InvalidOperationException(verification
+            if (unsafeOutput) throw new InvalidOperationException(freshOutputRoot == null
                 ? "Choose a new output directory; existing verification evidence was preserved."
                 : $"Choose a new output directory under {freshOutputRoot}/.");
             await action(context, cancellationToken).ConfigureAwait(false);
@@ -189,8 +195,16 @@ public sealed class PalCommandExecutor
         {
             status = string.IsNullOrWhiteSpace(context.FailureStatusOverride) ? "error" : context.FailureStatusOverride;
             // Keep detailed Git diagnostics local to check-hygiene; verification also runs in public jobs.
-            errorMsg = context.Verification?.Executed.LastOrDefault() is { Id: "repo-hygiene", FailedPhase: not null } hygiene
-                ? hygiene.DescribeFailure() : ex.Message;
+            errorMsg = ex switch
+            {
+                Arch.AffectedAnalysisException analysis => $"Verification planning failed: {analysis.SafeMessage}",
+                _ when context.Verification?.Executed.LastOrDefault() is { Id: "repo-hygiene", FailedPhase: not null } hygiene => hygiene.DescribeFailure(),
+                _ when !unsafeOutput && commandLabel == "test game" && freshOutputRoot != null =>
+                    $"Game regression failed ({ex.GetType().Name}); check set options and local Game evidence.",
+                _ when protectedOutput && ex is IOException or UnauthorizedAccessException or ArgumentException or System.Xml.XmlException =>
+                    $"{commandLabel} evidence error ({ex.GetType().Name}); check local diagnostics.",
+                _ => ex.Message,
+            };
             exitCode = 1;
             _io.StdErr.WriteLine($"pal ({commandLabel}) failed: {errorMsg}");
         }
@@ -212,22 +226,25 @@ public sealed class PalCommandExecutor
             CoverageFiles = context.CoverageFiles,
             Coverage = context.Coverage,
             TestScope = context.TestScope == null ? null : JsonSerializer.SerializeToElement(context.TestScope, JsonSerializerOptions.Web),
-            ArtifactsDir = verification || context.TestScope != null ? VerificationRun.OutputLabel(repoRoot, artifactsDir) : RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
+            ArtifactsDir = protectedOutput || context.TestScope != null ? VerificationRun.OutputLabel(repoRoot, artifactsDir) : RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
             E2E = context.E2E,
             ExitCode = exitCode,
             Verification = context.Verification is null ? null : JsonSerializer.SerializeToElement(context.Verification, JsonSerializerOptions.Web),
         };
 
-        var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
+        string summaryPath;
+        try { summaryPath = RunSummaryWriter.Write(artifactsDir, summary); }
+        catch (Exception ex) when (protectedOutput) { return RecordError("summary", ex); }
         if (onSummaryWritten is not null)
         {
             try
             {
                 await onSummaryWritten(context, summary, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (verification)
+            catch (Exception ex) when (protectedOutput)
             {
-                context.RecordPublicationFailure(summary, "summary", ex);
+                try { context.RecordPublicationFailure(summary, "summary", ex); }
+                catch (Exception failure) { return RecordError("publication", failure); }
             }
             exitCode = summary.ExitCode ?? exitCode;
         }
@@ -238,5 +255,13 @@ public sealed class PalCommandExecutor
         }
 
         return exitCode;
+
+        int RecordError(string phase, Exception error)
+        {
+            var message = $"{commandLabel} {phase} failed ({error.GetType().Name}).";
+            _io.StdErr.WriteLine(message);
+            PalCliApp.PersistEvidenceError(_io, commandLabel, message, emitJson, explicitRepoRoot);
+            return 1;
+        }
     }
 }

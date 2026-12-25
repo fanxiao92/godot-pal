@@ -4,23 +4,31 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # One running + one replaceable pending push. Dispatch on main must not share its queue.
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   preflight:
+    outputs: &job-receipt
+      # A command receipt is not a job receipt until staging and upload both succeeded.
+      ci_run_id: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_run_id || '' }}
+      ci_summary_sha256: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_summary_sha256 || '' }}
+      # Diagnostic provenance only. Never feed a failed bundle into the success receipt.
+      ci_failure_sha256: ${{ steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.evidence.outputs.ci_failure_sha256 || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - &checkout
         name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
         # Limit both the pre-checkout LFS fetch and checkout to build inputs.
         env:
@@ -29,27 +37,166 @@ jobs:
           GIT_CONFIG_VALUE_0: 'src/**,tests/**,tools/**'
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
           lfs: true
       - &setup-dotnet
         name: Setup .NET SDK
+        id: sdk
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           global-json-file: global.json
       - &build-pal
         name: Build Pal.Build
-        run: dotnet build tools/Pal.Build/Pal.Build.csproj
+        id: build_pal
+        run: |
+          dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Run Pal.Build ci preflight
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci preflight --out "${{ runner.temp }}/pal-ci-preflight"
+        # Adapter/process streams may contain private diagnostics. Publish only the fixed-scope bundle.
+        id: verify
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci preflight --out "$out" > "$RUNNER_TEMP/preflight.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
+      - &collect-evidence
+        name: Stage confirmed evidence or isolated failure diagnostics
+        id: evidence
+        if: always()
+        shell: bash
+        env:
+          VERIFY_OUT: ${{ steps.verify.outputs.out }}
+          VERIFY_RESULT: ${{ steps.verify.outcome }}
+          VERIFY_RUN: ${{ steps.verify.outputs.ci_run_id }}
+          VERIFY_SHA256: ${{ steps.verify.outputs.ci_summary_sha256 }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          case "$GITHUB_JOB" in preflight|dotnet|prepare|game|ci-gate) ;; *) exit 1 ;; esac
+          dir=$(mktemp -d "$RUNNER_TEMP/pal-upload.XXXXXXXX")
+          files=()
+          summary_digest=''
+          stage_bundle() {
+            local manifest="$VERIFY_OUT/ci-upload.sha256" root="$VERIFY_OUT/public" status count hash file extra actual
+            [[ "$VERIFY_OUT" == "$RUNNER_TEMP/pal-ci-$GITHUB_JOB."???????? && ${VERIFY_OUT##*.} =~ ^[A-Za-z0-9]{8}$ &&
+               ! -L "$VERIFY_OUT" && -f "$manifest" && ! -L "$manifest" && ! -L "$root" && ! -L "$root/trx" ]] || return 1
+            mkdir "$dir/trx" || return 1
+            {
+              read -r status count && [[ "$status" == "$1" && "$count" =~ ^[1-9][0-9]*$ ]] || return 1
+              while read -r hash file extra; do
+                [[ "$hash" =~ ^[A-F0-9]{64}$ && -z "$extra" &&
+                   ( "$file" == run-summary.json || "$file" =~ ^trx/[A-Za-z0-9][A-Za-z0-9_.-]*\.trx$ ) &&
+                   -f "$root/$file" && ! -L "$root/$file" && ! -e "$dir/$file" ]] || return 1
+                cp -- "$root/$file" "$dir/$file" || return 1
+                actual=$(sha256sum -- "$dir/$file") || return 1
+                [[ ${actual%% *} == "${hash,,}" ]] || return 1
+                if [[ "$file" == run-summary.json ]]; then summary_digest=$hash; fi
+                files+=("$dir/$file")
+              done
+            } < "$manifest" || return 1
+            [[ -f "$dir/run-summary.json" && ${#files[@]} == "$count" ]] || return 1
+            if [[ "$GITHUB_JOB" == ci-gate ]]; then
+              [[ "$count" == 1 ]]
+            else
+              if [[ "$1" == passed && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+                [[ "$VERIFY_RUN" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ &&
+                   "$VERIFY_SHA256" == "$summary_digest" ]] || return 1
+              fi
+              [[ "$1" != passed || "$GITHUB_JOB" == preflight || ${#files[@]} -gt 1 ]]
+            fi
+          }
+          emit_files() {
+            printf 'files<<PAL_FILES\n' >> "$GITHUB_OUTPUT"
+            printf '%s\n' "${files[@]}" >> "$GITHUB_OUTPUT"
+            printf 'PAL_FILES\n' >> "$GITHUB_OUTPUT"
+          }
+          stage=unknown
+          if [[ "$JOB_STATUS" == success ]]; then
+            if [[ "$VERIFY_RESULT" == success ]] && stage_bundle passed; then emit_files; exit 0; fi
+            stage=publication
+          fi
+          # No partial copy, old public directory, or failed command's passing summary is publishable.
+          if [[ "$GITHUB_JOB" == ci-gate ]]; then
+            # Aggregates publish only a confirmed run-summary, including on the failure path.
+            if [[ "$VERIFY_RESULT" == failure ]] && stage_bundle failed; then emit_files; fi
+            exit 1
+          fi
+          if [[ "$VERIFY_RESULT" != failure ]] || ! stage_bundle failed; then
+            dir=$(mktemp -d "$RUNNER_TEMP/pal-failure.XXXXXXXX")
+            files=()
+          elif [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$JOB_STATUS" == failure && -z "$VERIFY_RUN$VERIFY_SHA256" ]]; then
+            printf 'ci_failure_sha256=%s\n' "$summary_digest" >> "$GITHUB_OUTPUT"
+          fi
+          for step in guard:${{ steps.guard.outcome }} checkout:${{ steps.checkout.outcome }} sdk:${{ steps.sdk.outcome }} \
+                      build-pal:${{ steps.build_pal.outcome }} \
+                      godot-install:${{ steps.install.outcome }} godot-import:${{ steps.import_cache.outcome }} \
+                      "$GITHUB_JOB":${{ steps.verify.outcome }}; do
+            case "${step#*:}" in failure|cancelled) stage=${step%:*}; break ;; esac
+          done
+          observed=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          code=null
+          category=unknown
+          case "$stage" in
+            guard) category=preflight-rejected ;;
+            checkout|sdk|unknown) ;; # Actions do not expose a child exit code.
+            *)
+              if [[ -f "$RUNNER_TEMP/ci.exit" ]] && read -r rc < "$RUNNER_TEMP/ci.exit" &&
+                 [[ "$rc" =~ ^[1-9][0-9]{0,2}$ && "$rc" -le 255 ]]; then code=$rc; fi
+              log="$RUNNER_TEMP/$stage.log"
+              if [[ -f "$log" && ! -L "$log" ]]; then
+                while IFS= read -r line || [[ -n "$line" ]]; do
+                  case "${line,,}" in
+                    *'error nu'[0-9]*) category=restore ;;
+                    *'error cs'[0-9]*|*'error pal'[0-9]*) category=compiler ;;
+                    *'error msb'[0-9]*) category=msbuild ;;
+                    *'timed out'*|*'timeoutexception'*|*'timeout expired'*) category=timeout ;;
+                    *'segmentation fault'*|*'fatal error'*|*'core dumped'*) category=crash ;;
+                    *'connection refused'*|*'name resolution'*|*'http request failed'*|*'response status code does not indicate success'*) category=network ;;
+                    *'permission denied'*|*'access denied'*) category=permissions ;;
+                    *'no space left'*) category=storage ;;
+                    *'checksum mismatch'*|*'hash mismatch'*|*'sha512 does not match'*) category=integrity ;;
+                    *'godot import warmup failed'*) category=import ;;
+                    *) continue ;;
+                  esac
+                  break
+                done < "$log"
+              fi ;;
+          esac
+          printf '{"stage":"%s","exitCode":%s,"firstDiagnostic":"%s","observedAtUtc":"%s"}\n' \
+            "$stage" "$code" "$category" "$observed" > "$dir/failure.json"
+          files+=("$dir/failure.json")
+          emit_files
+          printf 'CI failure: `%s` · exit `%s` · `%s` · %s\n' "$stage" "$code" "$category" "$observed" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Upload preflight evidence
+        id: upload
+        if: always() && steps.evidence.outputs.files != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: ci-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ steps.evidence.outputs.files }}
+      - &require-upload
+        name: Require current evidence upload
+        if: >-
+          always() &&
+          (steps.upload.outcome == 'failure' || steps.upload.outcome == 'cancelled' ||
+           (steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id == '') ||
+           (success() && (steps.evidence.outcome != 'success' || steps.upload.outcome != 'success')))
+        run: |
+          echo '::error::CI evidence publication failed or was not confirmed.'
+          echo '### FAIL — CI evidence publication failed or was not confirmed.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   dotnet:
     needs: preflight
     # Skipped checks can satisfy protection. Keep one existing required check red.
     if: always()
+    outputs: *job-receipt
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Reject unsuccessful preflight
+        id: guard
         if: always() && needs.preflight.result != 'success'
         run: |
           echo '::error::Preflight did not pass. See the preflight job for diagnostics.'
@@ -58,25 +205,26 @@ jobs:
       - *setup-dotnet
       - *build-pal
       - name: Run Pal.Build ci dotnet
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci dotnet --out "${{ runner.temp }}/pal-ci-dotnet"
+        id: verify
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci dotnet --out "$out" > "$RUNNER_TEMP/dotnet.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
+      - *collect-evidence
       - name: Upload dotnet artifacts
-        if: always() && needs.preflight.result == 'success'
+        id: upload
+        if: always() && needs.preflight.result == 'success' && steps.evidence.outputs.files != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
         with:
           name: ci-dotnet-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/pal-ci-dotnet/run-summary.json
-            ${{ runner.temp }}/pal-ci-dotnet/summary.md
-            ${{ runner.temp }}/pal-ci-dotnet/trx/**
-            ${{ runner.temp }}/pal-ci-dotnet/junit/**
-            ${{ runner.temp }}/pal-ci-dotnet/coverage/**
-            ${{ runner.temp }}/pal-ci-dotnet/solver-cli-processes/**
-            ${{ runner.temp }}/pal-ci-dotnet/raw/Pal.BattleSolver.IntegrationTests/console.log
-            ${{ runner.temp }}/pal-ci-dotnet/solve-battle-host/**/stages.jsonl
+          path: ${{ steps.evidence.outputs.files }}
+      - *require-upload
 
   prepare:
     needs: preflight
+    outputs: *job-receipt
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -84,25 +232,39 @@ jobs:
       - *setup-dotnet
       - *build-pal
       - name: Install pinned Godot
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install"
-      - name: Warm Godot import cache
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot import --out "${{ runner.temp }}/pal-godot-import"
+        id: install
+        run: |
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install" > "$RUNNER_TEMP/godot-install.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
+      - &warm-import
+        name: Warm Godot import cache
+        id: import_cache
+        # PR and main push jobs verify the clean checkout before importing under the same Pal.Build lock.
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot import --out "${{ runner.temp }}/pal-godot-import" > "$RUNNER_TEMP/godot-import.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Run Pal.Build ci prepare
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci prepare --out "${{ runner.temp }}/pal-ci-prepare"
+        id: verify
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci prepare --out "$out" > "$RUNNER_TEMP/prepare.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
+      - *collect-evidence
       - name: Upload prepare artifacts
-        if: always()
+        id: upload
+        if: always() && steps.evidence.outputs.files != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
         with:
           name: ci-prepare-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/pal-ci-prepare/run-summary.json
-            ${{ runner.temp }}/pal-ci-prepare/summary.md
-            ${{ runner.temp }}/pal-ci-prepare/trx/**
-            ${{ runner.temp }}/pal-ci-prepare/junit/**
+          path: ${{ steps.evidence.outputs.files }}
+      - *require-upload
 
   game:
     needs: preflight
+    outputs: *job-receipt
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -110,20 +272,117 @@ jobs:
       - *setup-dotnet
       - *build-pal
       - name: Install pinned Godot
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install"
-      - name: Warm Godot import cache
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot import --out "${{ runner.temp }}/pal-godot-import"
+        id: install
+        run: |
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install" > "$RUNNER_TEMP/godot-install.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
+      - *warm-import
       - name: Run Pal.Build ci game
-        run: dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci game --out "${{ runner.temp }}/pal-ci-game"
+        id: verify
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci game --out "$out" > "$RUNNER_TEMP/game.log" 2>&1 ||
+            { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
+      - *collect-evidence
       - name: Upload game artifacts
-        if: always()
+        id: upload
+        if: always() && steps.evidence.outputs.files != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
         with:
           name: ci-game-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
-          path: |
-            ${{ runner.temp }}/pal-ci-game/run-summary.json
-            ${{ runner.temp }}/pal-ci-game/summary.md
-            ${{ runner.temp }}/pal-ci-game/trx/**
-            ${{ runner.temp }}/pal-ci-game/junit/**
-            ${{ runner.temp }}/pal-ci-game/blame/**
+          path: ${{ steps.evidence.outputs.files }}
+      - *require-upload
+
+  ci-shadow:
+    name: PR shadow report (not a gate)
+    if: always() && !cancelled() && github.event_name == 'pull_request'
+    needs: [preflight, dotnet, prepare, game]
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - *build-pal
+      - name: Allocate isolated input and output directories
+        id: dirs
+        run: |
+          echo "from=$(mktemp -d "$RUNNER_TEMP/pal-input.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+          echo "out=$(mktemp -d "$RUNNER_TEMP/pal-shadow.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+      - &download-evidence
+        name: Download this attempt's available evidence without merging jobs
+        id: download
+        if: always() && !cancelled() && steps.dirs.outcome == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: false
+          path: ${{ steps.dirs.outputs.from }}
+      - name: Compare preflight candidate with verified full-run results
+        id: observe
+        if: always() && !cancelled() && steps.dirs.outcome == 'success'
+        env:
+          PAL_CI_NEEDS: ${{ toJSON(needs) }}
+          PAL_CI_CANCELLED: ${{ cancelled() }}
+          INPUT: ${{ steps.dirs.outputs.from }}
+          OUT: ${{ steps.dirs.outputs.out }}
+        run: |
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci shadow --from "$INPUT" --out "$OUT" > "$RUNNER_TEMP/ci-shadow.log" 2>&1
+      - name: Confirm the shadow report bytes
+        id: evidence
+        if: always() && !cancelled() && steps.dirs.outcome == 'success'
+        env:
+          OUT: ${{ steps.dirs.outputs.out }}
+          EXPECTED: ${{ steps.observe.outputs.shadow_sha256 }}
+        run: |
+          file="$OUT/ci-shadow.json"
+          [[ "$EXPECTED" =~ ^[A-F0-9]{64}$ && ! -L "$OUT" && -f "$file" && ! -L "$file" ]]
+          actual=$(sha256sum -- "$file")
+          [[ ${actual%% *} == "${EXPECTED,,}" ]]
+          echo "files=$file" >> "$GITHUB_OUTPUT"
+      - name: Upload only the redacted shadow report
+        id: upload
+        if: always() && !cancelled() && steps.evidence.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: shadow-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ steps.evidence.outputs.files }}
+      - *require-upload
+
+  # Observe alongside the three existing required checks. No shadow output can authorize this job.
+  ci-gate:
+    name: ci-gate
+    if: always() && !cancelled() && github.event_name == 'pull_request'
+    needs: [preflight, dotnet, prepare, game]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *setup-dotnet
+      - *build-pal
+      - name: Allocate isolated gate inputs
+        id: dirs
+        run: echo "from=$(mktemp -d "$RUNNER_TEMP/pal-input.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+      - *download-evidence
+      - name: Verify this PR attempt against the full plan
+        id: verify
+        if: always() && !cancelled() && steps.download.outcome == 'success'
+        env:
+          PAL_CI_NEEDS: ${{ toJSON(needs) }}
+          PAL_CI_CANCELLED: ${{ cancelled() }}
+          INPUT: ${{ steps.dirs.outputs.from }}
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci gate --from "$INPUT" --out "$out" > "$RUNNER_TEMP/ci-gate.log" 2>&1
+      - *collect-evidence
+      - name: Upload only the confirmed gate summary
+        id: upload
+        if: always() && !cancelled() && steps.evidence.outputs.files != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: gate-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ steps.evidence.outputs.files }}
+      - *require-upload

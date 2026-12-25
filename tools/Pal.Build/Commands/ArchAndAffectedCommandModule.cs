@@ -72,7 +72,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
     {
         var baseOption = new Option<string?>("--base")
         {
-            Description = "Git base ref for incremental diff (default: merge-base origin/main HEAD).",
+            Description = "Local Git base (default: origin/main or main); pull requests use the event base and head.",
         };
         var explainOption = new Option<bool>("--explain")
         {
@@ -127,13 +127,20 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
                     ctx.Verification = await VerificationRun.PlanAsync(ctx.RepoRoot, baseRef, forceAll, execOptions, token).ConfigureAwait(false);
                     var sel = ctx.Verification.Plan.Changes!;
                     if (explainOnly) ctx.SuccessStatus = "preview";
-                    ctx.Io.StdOut.WriteLine($"Affected selection (map v{sel.MapVersion}, base {ctx.Verification.Plan.BaseCommit}): mode={sel.Mode}");
-                    ctx.Io.StdOut.WriteLine($"Reason: {sel.Reason}");
+                    var comparisonBase = sel.Git?.MergeBase ?? "<unavailable>";
+                    ctx.Io.StdOut.WriteLine($"Affected selection (map v{sel.MapVersion}, base {comparisonBase}): mode={sel.Mode}");
+                    if (sel.Git is { } git)
+                        ctx.Io.StdOut.WriteLine($"Git {git.Source}: trusted={git.Trusted}, baseTip={git.BaseTip ?? "-"}, mergeBase={git.MergeBase ?? "-"}, prHead={git.PullRequestHead ?? "-"}, tested={git.TestedCommit}");
+                    ctx.Io.StdOut.WriteLine($"Candidate {sel.CandidateLevel}: {string.Join(", ", sel.CandidateTargets)}");
+                    ctx.Io.StdOut.WriteLine($"Modules: {string.Join(", ", sel.Modules)}; required sets: {string.Join(", ", sel.RequiredSets)}");
+                    ctx.Io.StdOut.WriteLine($"Actual {sel.ActualLevel}. Reason: {sel.Reason}");
                     foreach (var dec in sel.FileDecisions)
                     {
                         var rText = dec.Rules.Count > 0 ? string.Join(',', dec.Rules) : "<unmatched>";
-                        var tText = dec.Targets.Count > 0 ? string.Join(',', dec.Targets) : "none";
-                        ctx.Io.StdOut.WriteLine($"  {dec.File} -> [{rText}] -> {tText}");
+                        var scope = dec.Targets.Concat(dec.Sets.Select(set => $"set:{set}"));
+                        var tText = string.Join(',', scope.DefaultIfEmpty(dec.Action == "full" ? "full" : "none"));
+                        var path = dec.File.Any(char.IsControl) ? System.Text.Json.JsonSerializer.Serialize(dec.File) : dec.File;
+                        ctx.Io.StdOut.WriteLine($"  {path} -> [{rText}] -> {tText} ({dec.Action}; {string.Join(',', dec.Modules)})");
                     }
 
                     var selectedText = sel.Targets.Count > 0 ? string.Join(", ", sel.Targets) : "<none (no-op)>";

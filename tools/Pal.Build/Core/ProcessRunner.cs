@@ -114,6 +114,28 @@ public static class ProcessRunner
         return new CapturedProcessResult(exitCode, stdout.ToString(), stderr.ToString());
     }
 
+    // NUL-framed protocols must not pass through line events, newline conversion or BOM detection.
+    internal static async Task<CapturedProcessResult> RunCaptureRawAsync(
+        string executable,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+    {
+        var psi = CreateStartInfo(ResolveExecutableOnPath(executable), arguments, workingDirectory, environmentOverrides);
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        using var process = new Process { StartInfo = psi };
+        if (!process.Start()) throw new InvalidOperationException("Cannot start capture process.");
+
+        using var output = new MemoryStream();
+        var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+        await Task.WhenAll(process.StandardOutput.BaseStream.CopyToAsync(output, cancellationToken), stderr,
+            process.WaitForExitAsync(cancellationToken)).ConfigureAwait(false);
+        var text = new UTF8Encoding(false, true).GetString(output.GetBuffer(), 0, checked((int)output.Length));
+        return new CapturedProcessResult(process.ExitCode, text, await stderr.ConfigureAwait(false));
+    }
+
     public static async Task<CapturedProcessResult> RunStreamingAndCaptureAsync(
         string executable,
         IEnumerable<string> arguments,

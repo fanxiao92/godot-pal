@@ -1155,7 +1155,8 @@ public static class RepoHygieneChecker
 
             foreach (var f in Directory.EnumerateFiles(scanRootAbs, "*", SearchOption.AllDirectories))
             {
-                if (LiteralScanExts.Contains(Path.GetExtension(f)) && !LiteralScanExcludedSegmentRegex.IsMatch(f))
+                // Only generated directories inside this repository are exempt, not ancestors of a worktree.
+                if (LiteralScanExts.Contains(Path.GetExtension(f)) && !LiteralScanExcludedSegmentRegex.IsMatch(Path.GetRelativePath(root, f)))
                 {
                     literalScanFiles.Add(f);
                 }

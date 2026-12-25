@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Pal.Build.Arch;
 using Pal.Build.Cli;
+using Pal.Build.Commands;
 using Pal.Build.Core;
 
 namespace Pal.Build.Testing;
@@ -42,11 +43,17 @@ internal sealed class VerificationStep(string id)
 
 internal static class VerificationExecutor
 {
-    public static async Task RunScopeAsync(PalCommandContext ctx, string? godotPath, CancellationToken token)
+    internal static async Task<VerificationRun> StartScopeAsync(PalCommandContext ctx, string? godotPath, CancellationToken token)
     {
         var commit = Path.Exists(Path.Combine(ctx.RepoRoot, ".git"))
             ? await VerificationRun.ReadHeadAsync(ctx.RepoRoot, token).ConfigureAwait(false) : null;
         ctx.Verification = new VerificationRun(commit, VerificationPlan.ForScope(ctx.CommandLabel, godotPath));
+        return ctx.Verification;
+    }
+
+    public static async Task RunScopeAsync(PalCommandContext ctx, string? godotPath, CancellationToken token)
+    {
+        await StartScopeAsync(ctx, godotPath, token).ConfigureAwait(false);
         await ExecuteAsync(ctx, token).ConfigureAwait(false);
         if (ctx.CommandLabel == "test check-arch")
             ctx.Io.StdOut.WriteLine("PASS check-arch: boundary, repo-hygiene (--all-docs), map, capability-ledger, and compile-time guardrails all passed.");
@@ -109,6 +116,10 @@ internal static class VerificationExecutor
         var output = ctx.Io.StdOut;
         var ci = ctx.CommandLabel.StartsWith("ci ", StringComparison.Ordinal);
         var arch = ctx.CommandLabel == "test check-arch";
+        var boundJob = ci && ctx.Steps.OfType<CiJobBinding>().Any();
+        // Import writes local sidecars. Establish the clean Actions identity first, then reuse the successful lint.
+        if (boundJob && id is ("prepare" or "game:*"))
+            await GodotCommandModule.RunGodotImportWarmupAsync(ctx, options.GodotPath, token).ConfigureAwait(false);
         var logger = ci ? ctx.Io.LoggerFactory.CreateLogger(typeof(VerificationExecutor).FullName!) : null;
         switch (id)
         {
@@ -125,7 +136,8 @@ internal static class VerificationExecutor
             case "check-map":
                 logger?.LogInformation("CI guard: verifying affected map self-check");
                 if (arch) output.WriteLine("==> [check-arch 3/5] Affected map self-check");
-                var map = await AffectedSelector.CheckMapIntegrityAsync(root, cancellationToken: token, processExited: step.RecordProcess).ConfigureAwait(false);
+                var map = await AffectedSelector.CheckMapIntegrityForComparisonAsync(root, ctx.Verification?.Plan.Changes?.Git,
+                    cancellationToken: token, processExited: step.RecordProcess).ConfigureAwait(false);
                 if (!map.Passed) throw new InvalidOperationException("Affected map self-check failed: " + string.Join("; ", map.Errors));
                 output.WriteLine($"PASS map self-check: {map.CheckedProjects} solution projects verified.");
                 break;
@@ -141,6 +153,7 @@ internal static class VerificationExecutor
                     ["build", Path.Combine(root, "GodotPal.sln"), "--configuration", "Debug", "--nologo", "-v", "minimal"], root, token).ConfigureAwait(false);
                 step.ExitCode = exit;
                 if (exit != 0) throw new InvalidOperationException($"GodotPal.sln build failed (exit {exit}).");
+                if (boundJob) ctx.Verification!.DeclaredRows = CiDeclaredRows.Capture(root, token);
                 break;
             case "resource-lint":
                 await TestOrchestrator.EnsureLintOnceAsync(ctx, cancellationToken: token).ConfigureAwait(false);

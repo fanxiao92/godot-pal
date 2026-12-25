@@ -187,7 +187,7 @@ public sealed class TestOrchestrationTests
         Assert.Equal($"{group} {command}", run.GetProperty("plan").GetProperty("scope").GetString());
         Assert.Empty(run.GetProperty("unverified").EnumerateArray());
         Assert.Equal(command == "dotnet" ? 5 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
-        Assert.Equal(command == "check-arch", calls.Any(c => c.Contains("GodotPal.sln")));
+        Assert.Equal(command is "check-arch" or "dotnet" ? 1 : 0, calls.Count(c => c.StartsWith("dotnet build") && c.Contains("GodotPal.sln")));
         Assert.Equal(command is "game" or "prepare", calls.Any(c => c.Contains("Lint.targets")));
         if (command is "game" or "prepare")
         {
@@ -250,11 +250,17 @@ public sealed class TestOrchestrationTests
         using var fixture = new FakeRepoFixture();
         fixture.InitializeVerificationRepository();
         var output = fixture.CreateArtifactDir();
-        Directory.CreateDirectory(Path.Combine(output, "summary.md"));
+        // Fail during publication, after the fresh-directory check has already succeeded.
+        WriteFakeSmartDotnet(fixture);
         var actions = Path.Combine(fixture.RootDir, "actions.md");
         File.WriteAllText(actions, "earlier step\n");
         var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", output], fixture.RepoDir,
-            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = actions }));
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["GITHUB_STEP_SUMMARY"] = actions, ["PAL_FAKE_BLOCK_SUMMARY"] = Path.Combine(output, "summary.md"),
+            }));
+        Assert.False(Directory.Exists(Path.Combine(output, "public")));
+        Assert.False(File.Exists(Path.Combine(output, "ci-upload.sha256")));
         Assert.Equal(1, result.ExitCode);
         var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
         Assert.Equal("error", summary["status"]!.GetValue<string>());
@@ -265,6 +271,88 @@ public sealed class TestOrchestrationTests
         Assert.Contains("FAIL", published);
         Assert.Contains(summary["errorMsg"]!.GetValue<string>(), published);
         Assert.DoesNotContain(fixture.RootDir, published + result.StdErr);
+    }
+
+    public enum SampleMode { First, Second }
+
+    [Theory]
+    [InlineData(1, null, SampleMode.First, 1.125f, 1.5d, new byte[] { 0, 255 }, new[] { "PrivateFilterSentinel", "" })]
+    [InlineData(65535, -4, null, -0.5f, 0d, new byte[] { }, new string[] { }, true)]
+    public void CiDotnet_DeclaresTypedInlineRows(ushort word, int? number, SampleMode? mode, float single, double real,
+        byte[] bytes, string[] strings, bool flag = false) =>
+        AssertAdapterRow(nameof(CiDotnet_DeclaresTypedInlineRows), [(int)word, number, mode, single, real, bytes, strings, flag]);
+
+    [Theory]
+    [InlineData()]
+    [InlineData("PrivateFilterSentinel", "extra")]
+    public void CiDotnet_DeclaresPackedStrings(params string[] args) =>
+        AssertAdapterRow(nameof(CiDotnet_DeclaresPackedStrings), [args]);
+
+    private static void AssertAdapterRow(string name, object?[] arguments)
+    {
+        // Independent oracle: serialize only these fixed inputs with the pinned xUnit package, not the production codec.
+        var encoded = Xunit.Sdk.SerializationHelper.Serialize(arguments);
+        var type = typeof(TestOrchestrationTests);
+        var fields = $"{type.Assembly.GetName().Name}\0{type.FullName}\0{name}\0{encoded}\0";
+        var unique = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(fields)));
+        var adapter = Encoding.Unicode.GetBytes("executor://xunit/VsTestRunner3/netcore/" + unique);
+        var expected = new Guid(System.Security.Cryptography.SHA1.HashData(adapter).AsSpan(0, 16));
+        var rows = BuildDeclarations().GetProperty("rows").EnumerateArray().Where(row => row.GetProperty("method").GetString() == name).ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.Single(rows, row => row.GetProperty("adapterId").GetGuid() == expected && row.GetProperty("parameterized").GetBoolean());
+    }
+
+    private static JsonElement BuildDeclarations()
+    {
+        using var fixture = new FakeRepoFixture();
+        var sha = fixture.InitializeVerificationRepository();
+        WriteFakeSmartDotnet(fixture);
+        File.AppendAllText(Path.Combine(fixture.RepoDir, ".git/info/exclude"), "\nbin/\n");
+        var dll = typeof(TestOrchestrationTests).Assembly.Location;
+        var compiled = Path.Combine(fixture.RepoDir, "tests/Pal.Build.Tests/bin/Debug/net10.0/Pal.Build.Tests.dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(compiled)!);
+        File.Copy(dll, compiled);
+        var env = fixture.CreateMainJobEnv("dotnet", sha);
+        env["PAL_FAKE_TEST_EXIT"] = "7";
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Pal.Core.UnitTests", Assert.Single(fixture.ReadCalls(), line => line.StartsWith("dotnet test")));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var run = doc.RootElement.GetProperty("verification");
+        Assert.Contains("build-unit", run.GetProperty("unverified").ToString());
+        var inventories = run.GetProperty("declaredRows").EnumerateArray().ToArray();
+        Assert.Equal(9, inventories.Length);
+        var inventory = Assert.Single(inventories, item => item.GetProperty("check").GetString() == "build-unit");
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(dll))), inventory.GetProperty("assemblySha256").GetString());
+        Assert.All(inventories.Where(item => item.GetProperty("check").GetString() != "build-unit"), item =>
+        {
+            Assert.Empty(item.GetProperty("rows").EnumerateArray());
+            Assert.True(item.GetProperty("unresolved").GetInt32() > 0);
+        });
+        Assert.Equal(0, inventory.GetProperty("unresolved").GetInt32());
+        Assert.DoesNotContain("PrivateFilterSentinel", inventory.ToString());
+        Assert.False(File.Exists(env["GITHUB_OUTPUT"]) && File.ReadAllText(env["GITHUB_OUTPUT"]!).Contains("ci_run_id="));
+        return inventory.Clone();
+    }
+
+    [Fact]
+    public void CiDotnet_DeclaresBuildCasesBeforeExecutionUsingThePinnedAdapterIds()
+    {
+        var rows = BuildDeclarations().GetProperty("rows").EnumerateArray().ToArray();
+        Guid[] Ids(string method) => rows.Where(r => r.GetProperty("method").GetString() == method)
+            .Select(r => r.GetProperty("adapterId").GetGuid()).Order().ToArray();
+        // Golden IDs from the pinned runner's TRX, not executionId, a display name or this run's results.
+        Assert.Equal(Guid.Parse("ac7d71ce-618d-9994-a6b3-f0fa435d49e3"), Assert.Single(Ids(nameof(CiDotnet_SummaryPublicationFailureCannotLeavePassingRunSummary))));
+        Assert.Equal(new[] { Guid.Parse("2bd25fbe-5040-fe40-dba5-e008465c65e6"), Guid.Parse("d933dabb-602c-e9f5-61f0-1fe0af61ccaf") },
+            Ids(nameof(CiDotnet_LedgerExportFailurePreservesPhaseAndChildExitWithoutStartingTests)));
+        Assert.Equal(new[] { Guid.Parse("2e649d06-2996-3fbe-6b54-9db644d73834"), Guid.Parse("97ad0967-8b97-9c9e-d59a-891d711f726a") },
+            Ids(nameof(DirectFilter_ReportsOnlyTheSelectedProjectAndNeverPublishesTheExpression)));
+        Assert.Equal(new[] { Guid.Parse("07d679d6-25af-0842-1c19-85f0fcc47bc6"), Guid.Parse("c959a31c-4782-3b08-52ac-5cb4f8dd05ba") },
+            Ids(nameof(CiEvidence_PreservesMalformedOrFailedTrxWithoutPublishingRawDiagnostics)));
+        var invalidArgs = Ids(nameof(SolveBattleCommandTests.SolveBattle_InvalidArgs_FailBeforeDotnet_AndPersistErrorSummary));
+        Assert.Equal(16, invalidArgs.Length);
+        Assert.Equal(16, invalidArgs.Distinct().Count());
     }
 
     [Fact]
@@ -432,8 +520,6 @@ public sealed class TestOrchestrationTests
     {
         using var fixture = new FakeRepoFixture();
         fixture.InitializeVerificationRepository();
-        File.AppendAllText(Path.Combine(fixture.RepoDir, "GodotPal.sln"),
-            "Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"Pal.Core\", \"src/Pal.Core/Pal.Core.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject\n");
         fixture.WriteFakeDotnet(23);
         var output = fixture.CreateArtifactDir();
         var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
@@ -449,12 +535,15 @@ public sealed class TestOrchestrationTests
         Assert.Contains("exit 23", File.ReadAllText(Path.Combine(output, "summary.md")));
     }
 
-    [Fact]
-    public void CiDotnet_LedgerExportFailurePreservesPhaseAndChildExitWithoutStartingTests()
+    [Theory]
+    [InlineData(37)]
+    [InlineData(0)]
+    public void CiDotnet_LedgerExportFailurePreservesPhaseAndChildExitWithoutStartingTests(int childExit)
     {
         using var fixture = new FakeRepoFixture();
         fixture.InitializeVerificationRepository();
-        fixture.WriteFakeDotnet(37);
+        // Evaluate the graph normally but never generate an output file, even for a zero exit.
+        fixture.WriteFakeDotnet(childExit, evaluateProjects: true);
         var output = fixture.CreateArtifactDir();
         var result = PalCliProcessRunner.RunCli(["ci", "dotnet", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = null }));
@@ -464,8 +553,7 @@ public sealed class TestOrchestrationTests
         Assert.Contains("CI guard: verifying repo hygiene", result.StdErr);
         Assert.Contains("CI guard: verifying affected map self-check", result.StdErr);
         Assert.Contains("CI guard: verifying capability ledger zero-drift", result.StdErr);
-        Assert.Contains("export-capability-ledger failed (exit 37)", result.StdErr);
-        Assert.Contains("export-capability-ledger", Assert.Single(fixture.ReadCalls()));
+        Assert.Contains("export-capability-ledger", Assert.Single(fixture.ReadCalls(), c => !c.StartsWith("dotnet msbuild")));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var summary = doc.RootElement;
         Assert.Equal("failed", summary.GetProperty("status").GetString());
@@ -476,10 +564,26 @@ public sealed class TestOrchestrationTests
         Assert.Contains("core-unit", run.GetProperty("unverified").ToString());
         var step = run.GetProperty("executed").EnumerateArray().Last();
         Assert.Equal("check-ledger", step.GetProperty("id").GetString());
-        Assert.Equal(37, step.GetProperty("exitCode").GetInt32());
+        var child = Assert.Single(step.GetProperty("processes").EnumerateArray());
+        Assert.Equal("export-capability-ledger", child.GetProperty("phase").GetString());
+        Assert.Equal(childExit, child.GetProperty("exitCode").GetInt32());
         var error = summary.GetProperty("errorMsg").GetString()!;
-        Assert.Contains("export-capability-ledger", error);
-        Assert.Contains("37", error);
+        if (childExit == 0)
+        {
+            Assert.Equal("InvalidOperationException", step.GetProperty("error").GetString());
+            Assert.Equal(JsonValueKind.Null, step.GetProperty("exitCode").ValueKind);
+            Assert.Contains("check-ledger", error);
+            Assert.DoesNotContain("exit 37", error);
+        }
+        else
+        {
+            Assert.Equal("CheckProcessException", step.GetProperty("error").GetString());
+            Assert.Equal("export-capability-ledger", step.GetProperty("failedPhase").GetString());
+            Assert.Equal(37, step.GetProperty("exitCode").GetInt32());
+            Assert.Contains("export-capability-ledger failed (exit 37)", result.StdErr);
+            Assert.Contains("export-capability-ledger", error);
+            Assert.Contains("37", error);
+        }
         var markdown = File.ReadAllText(Path.Combine(output, "summary.md"));
         Assert.Contains(error, markdown);
         Assert.DoesNotContain(fixture.RootDir, error + markdown);
@@ -644,20 +748,152 @@ public sealed class TestOrchestrationTests
         Assert.Contains("HEAD changed", result.StdErr);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         Assert.Equal(initial, doc.RootElement.GetProperty("verification").GetProperty("testedCommit").GetString());
-        Assert.Single(fixture.ReadCalls());
+        Assert.Contains("Pal.Core.UnitTests", Assert.Single(fixture.ReadCalls(), c => c.StartsWith("dotnet test")));
+    }
+
+    [Theory]
+    [InlineData("reordered")]
+    [InlineData("changed-argument")]
+    [InlineData("missing-row")]
+    [InlineData("reused-run")]
+    [InlineData("duplicate-status")]
+    [InlineData("negative-duration")]
+    public void GameComparison_RebuildsTheReferenceAndChecksEveryParameterRow(string scenario)
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        WriteFakeSmartDotnet(fixture);
+        var fake = WriteFakeGodot(fixture);
+        foreach (var project in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
+            Directory.CreateDirectory(Path.Combine(fixture.RepoDir, project, ".godot"));
+        File.AppendAllText(Path.Combine(fixture.RepoDir, ".git/info/exclude"), "\n.artifacts/\n.godot/\n");
+        var trx = Path.Combine(fixture.RootDir, "audio.trx");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trx, ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+        });
+        var full = Path.Combine(fixture.RepoDir, ".artifacts", "full");
+        var candidate = Path.Combine(fixture.RepoDir, ".artifacts", "candidate");
+        FakeRepoFixture.WriteFile(trx, AudioTrx("reference"));
+        var export = PalCliProcessRunner.RunCli(["test", "game", "--export-manifest", "--godot-path", fake, "--out", full], fixture.RepoDir, env);
+        Assert.True(export.ExitCode == 0, export.StdErr);
+        var summaryPath = Path.Combine(full, "run-summary.json");
+        var source = JsonNode.Parse(File.ReadAllText(summaryPath))!;
+        Assert.Equal(7, source["counts"]!["total"]!.GetValue<int>());
+        if (scenario == "duplicate-status")
+            File.WriteAllText(summaryPath, "{\"status\":\"failed\"," + source.ToJsonString()[1..]);
+        if (scenario == "negative-duration")
+        {
+            source["steps"]![0]!["durationSec"] = -1;
+            File.WriteAllText(summaryPath, source.ToJsonString());
+        }
+        if (scenario != "reused-run") FakeRepoFixture.WriteFile(trx, AudioTrx(scenario));
+        var result = PalCliProcessRunner.RunCli(["test", "game", "--set", "Audio", "--compare-full", full, "--godot-path", fake,
+            "--out", candidate], fixture.RepoDir, env);
+        var calls = fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).ToArray();
+        Assert.Equal(scenario == "reordered" ? 0 : 1, result.ExitCode);
+        if (scenario is "duplicate-status" or "negative-duration")
+        {
+            Assert.Single(calls);
+            Assert.False(File.Exists(Path.Combine(candidate, "game-manifest.json")));
+            return;
+        }
+        Assert.Equal(2, calls.Length);
+        Assert.Contains("TestCategory!=RealAssets&TestCategory!=E2E", calls[1]);
+        Assert.Contains("FullyQualifiedName~Pal.Game.Tests.AudioPipelineAndHostTests.", calls[1]);
+        var manifestText = File.ReadAllText(Path.Combine(candidate, "game-manifest.json"));
+        Assert.DoesNotContain("private-argument", manifestText);
+        var diff = Assert.Single(JsonNode.Parse(manifestText)!["differences"]!.AsArray())!;
+        Assert.Equal(7, diff["expected"]!.GetValue<int>());
+        Assert.Equal(scenario == "missing-row" ? 6 : 7, diff["actual"]!.GetValue<int>());
+        Assert.Equal(scenario == "reordered" ? "matched" : "unverified", diff["status"]!.GetValue<string>());
+        if (scenario == "reused-run") Assert.Contains("reused-run", diff["issues"]!.ToString());
+        if (scenario is "missing-row" or "changed-argument") Assert.Single(diff["missing"]!.AsArray());
+        if (scenario == "changed-argument") Assert.Single(diff["unexpected"]!.AsArray());
+        if (scenario != "reordered") return;
+        var replay = PalCliProcessRunner.RunCli(["report", "--from", candidate], fixture.RepoDir);
+        Assert.True(replay.ExitCode == 0, replay.StdErr);
+        Assert.Contains("FILTERED", replay.StdOut);
+        Assert.DoesNotContain("private-argument", replay.StdOut);
+    }
+
+    [Theory]
+    [InlineData("completed", true)]
+    [InlineData("suffix", false)]
+    [InlineData("duplicate", false)]
+    [InlineData("mixed", false)]
+    [InlineData("forged-marker", false)]
+    public void CiGame_ProjectsOnlyTheExactBlameCompletionNotice(string variant, bool expected)
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src/Pal.Game/.godot"));
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/.godot"));
+        const string message = "Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.";
+        const string marker = "PAL_GAME_BLAME_COMPLETE";
+        static string Notice(string text) => $"<RunInfo outcome=\"Warning\"><Text>{text}</Text></RunInfo>";
+        var notices = variant switch
+        {
+            "suffix" => Notice(message + " private-sentinel"),
+            "duplicate" => Notice(message) + Notice(message),
+            "mixed" => Notice(message) + Notice("private-sentinel"),
+            "forged-marker" => Notice(marker),
+            _ => Notice(message),
+        };
+        var trx = Path.Combine(fixture.RootDir, "original.trx");
+        FakeRepoFixture.WriteFile(trx, AudioTrx("reference").Replace("</ResultSummary>", $"<RunInfos>{notices}</RunInfos></ResultSummary>"));
+        var output = fixture.CreateArtifactDir();
+        var result = PalCliProcessRunner.RunCli(["ci", "game", "--godot-path", WriteFakeGodot(fixture), "--out", output],
+            fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["PAL_FAKE_TRX_SRC"] = trx, ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+                ["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, "game.md"),
+            }));
+        Assert.True(result.ExitCode == 0, result.StdErr);
+        var published = Path.Combine(output, "public");
+        var summary = File.ReadAllText(Path.Combine(published, "run-summary.json"));
+        var xml = File.ReadAllText(Path.Combine(published, "trx/Pal.Game.Tests.trx"));
+        var evidence = JsonNode.Parse(summary)!["verification"]!["executed"]!.AsArray().Last()!["rowEvidence"]!;
+        Assert.Equal(expected, evidence["blameCompleted"]?.GetValue<bool>() == true);
+        Assert.Equal(expected, xml.Contains(marker, StringComparison.Ordinal));
+        Assert.Contains("outcome=\"Warning\"", xml);
+        Assert.DoesNotContain(message, xml + summary);
+        Assert.DoesNotContain("private-", xml + summary);
+    }
+
+    // Same display name, new execution/test GUIDs on every run, and independently ordered definitions.
+    private static string AudioTrx(string scenario)
+    {
+        var cases = new List<(string Suite, string Method)>
+        {
+            ("AudioPipelineAndHostTests", "Volume:0 (private-argument A)"),
+            ("AudioPipelineAndHostTests", scenario == "changed-argument" ? "Volume:1 (private-argument C)" : "Volume:1 (private-argument B)"),
+            ("BoundedAudioAndCutsceneCacheTests", "Play"), ("DesktopSettingsAndAudioMenuTests", "Play"),
+            ("CutsceneTitleAndEndingTests", "Play"), ("TitleDefaultLaunchAndResetTests", "Play"),
+            ("Mobile.MobileSettingsPanelTests", "Play"),
+        };
+        if (scenario == "missing-row") cases.RemoveAt(1);
+        if (scenario != "reference") cases.Reverse();
+        var rows = cases.Select(c => new { c.Suite, c.Method, Id = Guid.NewGuid(), Execution = Guid.NewGuid() }).ToArray();
+        var results = rows.Select(r => $"<UnitTestResult testName=\"Same\" testId=\"{r.Id}\" executionId=\"{r.Execution}\" outcome=\"Passed\" duration=\"00:00:00.100\" />");
+        var definitions = rows.Reverse().Select(r => $"<UnitTest id=\"{r.Id}\"><Execution id=\"{r.Execution}\"/><TestMethod className=\"Pal.Game.Tests.{r.Suite}\" name=\"{r.Method}\"/></UnitTest>");
+        return $"""
+            <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010" id="{Guid.NewGuid()}">
+              <Results>{string.Concat(results)}</Results>
+              <TestDefinitions>{string.Concat(definitions)}</TestDefinitions>
+              <ResultSummary outcome="Completed"><Counters total="{rows.Length}" executed="{rows.Length}" passed="{rows.Length}" failed="0" error="0" timeout="0" aborted="0" /></ResultSummary>
+            </TestRun>
+            """;
     }
 
     [Fact]
-    public void AffectedGame_CombinesCategoriesAndFilterOnceWithoutClaimingUnfilteredCoverage()
+    public void AffectedGame_KeepsCandidateCategoriesButNeverFiltersUnadmittedFullRun()
     {
         using var fixture = new FakeRepoFixture();
         var testPath = Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/Tests/Sample.cs");
         FakeRepoFixture.WriteFile(testPath + ".uid", "uid://sample\n");
-        var profilesPath = Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/Tests/Profiles.cs");
-        FakeRepoFixture.WriteFile(profilesPath, "[TestCategory(\"Profiles\")] class Profiles {}\n");
-        FakeRepoFixture.WriteFile(profilesPath + ".uid", "uid://profiles\n");
         fixture.InitializeVerificationRepository();
-        FakeRepoFixture.WriteFile(testPath, "[TestCategory(\"Map\")][TestCategory(\"Smoke\")] class Sample {}\n");
+        FakeRepoFixture.WriteFile(testPath, "namespace Pal.Game.Tests;\n[TestSuite][TestCategory(\"Map\")][TestCategory(\"Smoke\")] public class SampleTests {}\n");
         Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src/Pal.Game/.godot"));
         Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/.godot"));
         WriteFakeSmartDotnet(fixture);
@@ -671,14 +907,34 @@ public sealed class TestOrchestrationTests
                 ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
             }));
         Assert.True(result.ExitCode == 0, result.StdErr);
-        var game = Assert.Single(fixture.ReadCalls(), c => c.StartsWith("dotnet test"));
-        Assert.Contains("TestCategory=Map|TestCategory=Smoke", game);
-        Assert.Contains("FullyQualifiedName~PassingCase", game);
+        var calls = fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).ToArray();
+        Assert.Equal(9, calls.Length);
+        var game = Assert.Single(calls, c => c.Contains("Pal.Game.Tests.csproj"));
+        Assert.DoesNotContain("TestCategory=Map", game);
+        Assert.DoesNotContain(calls, c => c.Contains("FullyQualifiedName~PassingCase"));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
-        Assert.Equal("filtered", doc.RootElement.GetProperty("status").GetString());
+        Assert.Equal("passed", doc.RootElement.GetProperty("status").GetString());
         var run = doc.RootElement.GetProperty("verification");
-        Assert.Equal("L2", run.GetProperty("plan").GetProperty("level").GetString());
-        Assert.Contains("game:Map|Smoke", run.GetProperty("unverified").ToString());
+        var plan = run.GetProperty("plan");
+        Assert.Equal("L3", plan.GetProperty("level").GetString());
+        Assert.Equal("L2", plan.GetProperty("changes").GetProperty("candidateLevel").GetString());
+        Assert.Equal(["game:Map", "game:Smoke"], plan.GetProperty("changes").GetProperty("candidateTargets").EnumerateArray().Select(x => x.GetString()));
+        Assert.Empty(run.GetProperty("unverified").EnumerateArray());
+
+        var direct = fixture.CreateArtifactDir("direct");
+        var filtered = PalCliProcessRunner.RunCli(["test", "game", "--category", "Map", "--category", "Smoke", "--filter", "FullyQualifiedName~PassingCase",
+            "--godot-path", WriteFakeGodot(fixture), "--out", direct], fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["PAL_FAKE_TRX_SRC"] = trx, ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+            }));
+        Assert.True(filtered.ExitCode == 0, filtered.StdErr);
+        var subset = Assert.Single(fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).Skip(calls.Length));
+        Assert.Contains("TestCategory=Map|TestCategory=Smoke", subset);
+        Assert.Contains("FullyQualifiedName~PassingCase", subset);
+        var report = PalCliProcessRunner.RunCli(["report", "--from", direct], fixture.RepoDir);
+        Assert.Equal(0, report.ExitCode);
+        Assert.Contains("FILTERED", report.StdOut);
+        Assert.DoesNotContain("**结论**：PASS", report.StdOut);
     }
 
     [Theory]
@@ -724,6 +980,8 @@ public sealed class TestOrchestrationTests
     [InlineData("failed", 1)]
     [InlineData("zero", 1)]
     [InlineData("contradiction", 1)]
+    [InlineData("duplicate-summary", 1)]
+    [InlineData("extra-results", 1)]
     [InlineData("run-error", 1)]
     [InlineData("missing", 1)]
     [InlineData("process", 1)]
@@ -739,31 +997,40 @@ public sealed class TestOrchestrationTests
             "failed" => FailingTrxXml,
             "zero" => PassingTrxXml.Replace("1\" executed=\"1\" passed=\"1", "0\" executed=\"0\" passed=\"0"),
             "contradiction" => PassingTrxXml.Replace("outcome=\"Passed\"", "outcome=\"Failed\""),
+            "duplicate-summary" => PassingTrxXml.Replace("</TestRun>", "<ResultSummary outcome=\"Failed\"><Counters failed=\"1\" /></ResultSummary></TestRun>"),
+            "extra-results" => PassingTrxXml.Replace("</TestRun>", "<Results /></TestRun>"),
             "run-error" => PassingTrxXml.Replace("</ResultSummary>", "<RunInfos><RunInfo outcome=\"Error\" /></RunInfos></ResultSummary>"),
             _ => PassingTrxXml,
         };
         FakeRepoFixture.WriteFile(source, xml.Replace("PassingCase", "PassingCase(path: /private/example.txt)"));
         var output = fixture.CreateArtifactDir();
-        var result = PalCliProcessRunner.RunCli(["test", "affected", "--out", output], fixture.RepoDir,
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src/Pal.Game/.godot"));
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/.godot"));
+        var result = PalCliProcessRunner.RunCli(["test", "affected", "--godot-path", WriteFakeGodot(fixture), "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_FAKE_TRX_SRC"] = scenario == "missing" ? null : source,
                 ["PAL_FAKE_TEST_EXIT"] = scenario == "process" ? "7" : "0",
+                ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
             }));
         Assert.Equal(expected, result.ExitCode);
-        Assert.Single(fixture.ReadCalls(), c => c.StartsWith("dotnet test"));
+        var tests = fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).ToArray();
+        Assert.Equal(expected == 0 ? 9 : 1, tests.Length);
+        Assert.Contains("Pal.Core.UnitTests", Assert.Single(tests, c => c.Contains("Pal.Core.UnitTests.csproj")));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var summary = doc.RootElement;
         Assert.Equal(expected, summary.GetProperty("exitCode").GetInt32());
         Assert.DoesNotContain("/private/", summary.ToString());
         var run = summary.GetProperty("verification");
-        var step = run.GetProperty("executed").EnumerateArray().Last();
-        Assert.Equal("solver-unit", step.GetProperty("id").GetString());
+        Assert.Equal("L3", run.GetProperty("plan").GetProperty("level").GetString());
+        Assert.Contains("solver-unit", run.GetProperty("plan").GetProperty("changes").GetProperty("candidateTargets").ToString());
+        var step = run.GetProperty("executed").EnumerateArray().Single(s => s.GetProperty("id").GetString() == "core-unit");
+        if (expected != 0) Assert.Equal("core-unit", run.GetProperty("executed").EnumerateArray().Last().GetProperty("id").GetString());
         Assert.Equal(expected == 0 ? "passed" : "failed", step.GetProperty("status").GetString());
         Assert.Equal(scenario == "process" ? 7 : 0, step.GetProperty("exitCode").GetInt32());
         Assert.Equal(expected == 0, !run.GetProperty("unverified").EnumerateArray().Any());
         if (scenario == "missing") return;
-        Assert.Equal("trx/Pal.BattleSolver.UnitTests.trx", step.GetProperty("trx").GetString());
+        Assert.Equal("trx/Pal.Core.UnitTests.trx", step.GetProperty("trx").GetString());
         var row = Assert.Single(step.GetProperty("cases").EnumerateArray());
         Assert.Equal(scenario is "failed" or "contradiction" ? "Failed" : "Passed", row.GetProperty("outcome").GetString());
         Assert.Equal(scenario == "failed" ? 0.2 : 0.1, row.GetProperty("durationSec").GetDouble());
@@ -867,6 +1134,9 @@ public sealed class TestOrchestrationTests
         Assert.Contains("FILTERED", report.StdOut);
         Assert.Contains(project, report.StdOut);
         Assert.Contains("Running dotnet test command", result.StdErr);
+        Assert.Contains("--results-directory <results>", result.StdErr);
+        Assert.DoesNotContain(fixture.RootDir, result.StdErr);
+        Assert.Contains(output, Assert.Single(fixture.ReadCalls()));
         var published = result.StdOut + result.StdErr + json + report.StdOut + report.StdErr;
         Assert.DoesNotContain("PrivateFilterSentinel", published);
         Assert.DoesNotContain("PrivateSecondClause", published);
@@ -1291,7 +1561,7 @@ public sealed class TestOrchestrationTests
         return Path.Combine(fixture.BinDir, OperatingSystem.IsWindows() ? "godot-mono.cmd" : "godot-mono");
     }
 
-    private static void WriteFakeSmartDotnet(FakeRepoFixture fixture)
+    internal static void WriteFakeSmartDotnet(FakeRepoFixture fixture)
     {
         var winScript = """
             @echo off
@@ -1306,8 +1576,18 @@ public sealed class TestOrchestrationTests
               if defined PAL_FAKE_BUILD_EXIT exit /b %PAL_FAKE_BUILD_EXIT%
               exit /b 0
             )
+            if "%~1"=="msbuild" (
+              if defined PAL_FAKE_BLOCK_SUMMARY if not exist "%PAL_FAKE_BLOCK_SUMMARY%" mkdir "%PAL_FAKE_BLOCK_SUMMARY%"
+              type "%~dp0%~nx2.items.json"
+              exit /b 0
+            )
             if "%~1"=="run" (
-              copy /y "docs\generated\capabilities-ledger.md" "%~9" >nul
+              if "%~7"=="export-capability-ledger" (
+                copy /y "docs\generated\capabilities-ledger.md" "%~9" >nul
+              ) else if "%~7"=="export-asset-consumption-ledger" (
+                copy /y "docs\generated\asset-consumption-ledger.md" "%~9" >nul
+              ) else exit /b 1
+              if errorlevel 1 exit /b 1
               exit /b 0
             )
             if defined PAL_FAKE_STDOUT_LINE echo %PAL_FAKE_STDOUT_LINE%
@@ -1351,8 +1631,17 @@ public sealed class TestOrchestrationTests
             if [ "$1" = "build" ]; then
               exit "${PAL_FAKE_BUILD_EXIT:-0}"
             fi
+            if [ "$1" = "msbuild" ]; then
+              if [ -n "${PAL_FAKE_BLOCK_SUMMARY:-}" ]; then mkdir -p "$PAL_FAKE_BLOCK_SUMMARY"; fi
+              cat "${0%/*}/${2##*/}.items.json"
+              exit $?
+            fi
             if [ "$1" = "run" ]; then
-              cp docs/generated/capabilities-ledger.md "$9"
+              case "$7" in
+                export-capability-ledger) cp docs/generated/capabilities-ledger.md "$9" ;;
+                export-asset-consumption-ledger) cp docs/generated/asset-consumption-ledger.md "$9" ;;
+                *) exit 1 ;;
+              esac
               exit $?
             fi
             if [ -n "${PAL_FAKE_STDOUT_LINE:-}" ]; then

@@ -201,7 +201,15 @@ public static class TestOrchestrator
 
         var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
         var consoleLogPath = Path.Combine(rawDir, "console.log");
-        var displayArgs = args.Select((arg, index) => index > 0 && args[index - 1] == "--filter" ? "<redacted>" : arg);
+        // --out may be outside the checkout and home, beyond the roots known to PathRedactor.
+        var displayArgs = args.Select((arg, index) => index == 0 ? arg : args[index - 1] switch
+        {
+            "--filter" => "<redacted>",
+            "--results-directory" => "<results>",
+            "--settings" => options.RunSettingsRelPath,
+            "test" when index == 1 => options.ProjectRelPath,
+            _ => arg,
+        });
         logger.LogInformation("Running dotnet test command: Args={Args}", context.Io.PathRedactor.RedactText(string.Join(' ', displayArgs)));
 
         var sw = Stopwatch.StartNew();
@@ -243,7 +251,8 @@ public static class TestOrchestrator
                 evidence.Trx = context.TrxFiles[^1];
                 evidence.TrxSha256 = VerificationStep.Digest(trxPath);
             }
-            trxCounts = TestReportEngine.ReadTrxSummary(trxPath, evidence, options.EmitJunit ? context.Verification?.Timings : null,
+            var trxDocument = TestReportEngine.ReadSafeXmlDocument(trxPath);
+            trxCounts = TestReportEngine.ReadTrxSummary(trxDocument, evidence, options.EmitJunit ? context.Verification?.Timings : null,
                 requireCases: context.TestScope != null);
             context.Counts.Total += trxCounts.Total;
             context.Counts.Passed += trxCounts.Passed;
@@ -262,7 +271,7 @@ public static class TestOrchestrator
             if (options.EmitJunit)
             {
                 var junitPath = Path.Combine(context.ArtifactsDir, "junit", $"{options.Name}.xml");
-                TestReportEngine.ConvertTrxToJunit(trxPath, junitPath);
+                TestReportEngine.ConvertTrxToJunit(trxDocument, trxPath, junitPath);
             }
         }
         else if (exitCode == 0)
@@ -511,8 +520,19 @@ public static class TestOrchestrator
         bool blameHang = false,
         bool noBuild = false,
         string lockOwner = "test-game",
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? regressionSets = null,
+        bool exportManifest = false,
+        string? compareFull = null)
     {
+        GameRegressionRun? regression = null;
+        if (regressionSets is { Count: > 0 } || exportManifest || compareFull != null)
+        {
+            regression = await GameRegressionRun.StartAsync(context, regressionSets ?? [], categories, filter,
+                exportManifest, compareFull, includeRealAssets, noBuild, cancellationToken).ConfigureAwait(false);
+            filter = regression.SelectFilter(filter);
+        }
+
         await EnsureLintOnceAsync(context, "Debug", cancellationToken).ConfigureAwait(false);
         using var engineLock = PalLockManager.AcquireEngineLock(context.RepoRoot, lockOwner);
         await EnsureGodotImportCacheAsync(context, godotPath, cancellationToken).ConfigureAwait(false);
@@ -536,15 +556,12 @@ public static class TestOrchestrator
             parts.Add($"({catExpr})");
         }
 
-        if (!explicitRealAssets)
+        if (!explicitRealAssets && !explicitE2E)
         {
-            parts.Add("TestCategory!=RealAssets");
+            parts.Add(GameRegressionRun.PublicFilter);
         }
-
-        if (!explicitE2E)
-        {
-            parts.Add("TestCategory!=E2E");
-        }
+        else if (!explicitRealAssets) parts.Add("TestCategory!=RealAssets");
+        else if (!explicitE2E) parts.Add("TestCategory!=E2E");
 
         if (!string.IsNullOrWhiteSpace(filter))
         {
@@ -558,19 +575,29 @@ public static class TestOrchestrator
             extraEnv["PAL_ASSETS_PACK_DIR"] = null;
         }
 
-        await RunDotnetTestStepAsync(
-            context,
-            new DotnetTestStepOptions(
-                Name: "Pal.Game.Tests",
-                ProjectRelPath: "tests/Pal.Game.Tests/Pal.Game.Tests.csproj",
-                RunSettingsRelPath: "tests/Pal.Game.Tests/game.runsettings",
-                Filter: combinedFilter,
-                EmitJunit: emitJunit,
-                BlameHang: emitJunit || blameHang,
-                NoBuild: noBuild,
-                GodotExe: godotExe,
-                ExtraEnv: extraEnv),
-            cancellationToken).ConfigureAwait(false);
+        var options = new DotnetTestStepOptions(
+            Name: "Pal.Game.Tests",
+            ProjectRelPath: "tests/Pal.Game.Tests/Pal.Game.Tests.csproj",
+            RunSettingsRelPath: "tests/Pal.Game.Tests/game.runsettings",
+            Filter: combinedFilter,
+            EmitJunit: emitJunit,
+            BlameHang: emitJunit || blameHang,
+            NoBuild: noBuild,
+            GodotExe: godotExe,
+            ExtraEnv: extraEnv);
+        try
+        {
+            await RunDotnetTestStepAsync(context, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (regression != null && ex is not OperationCanceledException)
+        {
+            await regression.CaptureAsync(context, combinedFilter, completed: false, cancellationToken).ConfigureAwait(false);
+            if (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+                throw new InvalidDataException("Game runner evidence unavailable; inspect local artifacts.", ex);
+            throw;
+        }
+        if (regression != null)
+            await regression.CaptureAsync(context, combinedFilter, completed: true, cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task RunE2ETargetAsync(
