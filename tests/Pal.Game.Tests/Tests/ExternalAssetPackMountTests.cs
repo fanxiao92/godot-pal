@@ -116,6 +116,81 @@ public class ExternalAssetPackMountTests
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
+    [TestCase(Timeout = 30000)]
+    public async Task EmbeddedAcceptsSingleAudioOverlayButComparesTwoExternalSignatures()
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        using var project = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
+        var pair = campaign.BuildPckPair(staging.DirectoryPath, "independent-audio");
+        File.Delete(pair.AssetsPackPath);
+        var single = await project.RunHeadless("--assets-pck-dir", staging.DirectoryPath);
+        AssertThat(single.ExitCode).IsEqual(0);
+        AssertThat(single.Text).Contains("PAL_GAME_READY:Core ready");
+        staging.WritePack("pal-assets.pck", "assets", "other-signature");
+        var mixed = await project.RunHeadless("--assets-pck-dir", staging.DirectoryPath);
+        AssertThat(mixed.ExitCode).IsEqual(1);
+        AssertThat(mixed.Text).Contains("mismatched PrepareSignature");
+        AssertThat(mixed.Text).Contains("make assets-pack");
+        AssertThat(mixed.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase("legacy", Timeout = 30000)]
+    [TestCase("unused-overlay", Timeout = 30000)]
+    [TestCase("missing-overlay", Timeout = 30000)]
+    [TestCase("rsrc", Timeout = 30000)]
+    [TestCase("legacy-patch", Timeout = 30000)]
+    public async Task ManifestMustBelongToItsPackAndBeCompressed(string defect)
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        var pair = campaign.BuildPckPair(staging.DirectoryPath, "sig");
+        const string uri = "res://Assets/Packs/pal-audio.manifest.res";
+        var files = ReadPack(pair.AudioPackPath);
+        bool overlay = defect.EndsWith("-overlay", StringComparison.Ordinal);
+        using var project = overlay ? SyntheticEmbeddedProjectFixture.CreateFrom(campaign) : null;
+        if (overlay) File.Delete(pair.AssetsPackPath);
+        string expected = uri;
+        switch (defect)
+        {
+            case "legacy":
+                files.Remove(uri);
+                expected = "res://Assets/Packs/pal-audio.manifest.tres";
+                files[expected] = "[gd_resource]"u8.ToArray();
+                break;
+            case "unused-overlay":
+                expected = "res://Assets/Audio/unused/nested/file.TrEs";
+                files[expected] = [];
+                break;
+            case "missing-overlay":
+                string embedded = Path.Combine(project!.ProjectDirectory, "Assets", "Packs");
+                Directory.CreateDirectory(embedded);
+                File.WriteAllBytes(Path.Combine(embedded, "pal-audio.manifest.res"), files[uri]);
+                files.Remove(uri);
+                break;
+            case "rsrc":
+                string plain = Path.Combine(staging.DirectoryPath, "plain.res");
+                var resource = new PalAssetPackManifest { PackKind = "audio", PrepareSignature = "sig" };
+                AssertThat(ResourceSaver.Save(resource, plain.Replace('\\', '/'))).IsEqual(Error.Ok);
+                files[uri] = File.ReadAllBytes(plain);
+                AssertThat(files[uri].AsSpan().StartsWith("RSRC"u8)).IsTrue();
+                break;
+            case "legacy-patch":
+                expected = "pal-patch-01.pck";
+                staging.WriteDataPackWithoutManifest(expected, "res://Assets/Packs/pal-patch-01.manifest.TrEs", "[gd_resource]");
+                break;
+        }
+        if (defect != "legacy-patch") Repack(pair.AudioPackPath, files);
+        var result = project is null
+            ? await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath)
+            : await project.RunHeadless("--assets-pck-dir", staging.DirectoryPath);
+        AssertThat(result.ExitCode).IsEqual(1);
+        string diagnostic = result.Text.Split('\n').Single(line => line.StartsWith("Startup failed (mode=pck-mount", StringComparison.Ordinal));
+        AssertThat(diagnostic).Contains(expected);
+        AssertThat(diagnostic.Split("make assets-pack").Length).IsEqual(2);
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
     [TestCase(false, Timeout = 30000)]
     [TestCase(true, Timeout = 30000)]
     public async Task ForeignBaseEntryCannotOverrideOwner(bool embeddedOverlay)
@@ -310,7 +385,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-mount");
         // Optional patch without manifest -> allowed
-        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Packs/patch01-marker.txt", "p1");
+        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Packs/patch01-marker.tres", "[gd_resource type=\"Resource\" format=3]\n\n[resource]\n");
         // Optional patch with valid versionless manifest -> allowed
         staging.WritePack(
             "pal-patch-02-valid.pck",
@@ -454,7 +529,7 @@ public class ExternalAssetPackMountTests
     {
         using var staging = new SyntheticPackDirectoryFixture();
         const string sceneUri = "res://__pal_test_synthetic_pck/SyntheticScene.tscn";
-        const string audioMarkerUri = "res://__pal_test_synthetic_pck/SyntheticAudioMarker.tres";
+        const string audioMarkerUri = "res://__pal_test_synthetic_pck/SyntheticAudioMarker.tscn";
         string looseSceneOnDisk = Path.Combine(
             GameProjectMount.GameProjectRoot,
             "__pal_test_synthetic_pck", "SyntheticScene.tscn");
@@ -474,7 +549,7 @@ public class ExternalAssetPackMountTests
             prepareSignature: "sig-synthetic-e2e",
             extraFiles: new Dictionary<string, string>
             {
-                [audioMarkerUri] = "[gd_resource type=\"Resource\" format=3]\n\n[resource]\n",
+                [audioMarkerUri] = "[gd_scene format=3]\n\n[node name=\"AudioMarker\" type=\"Node\"]\n",
             });
 
         GameProjectMount.EnsureMounted(includeRealAssets: true, externalAssetsPackDir: staging.DirectoryPath);
@@ -841,18 +916,11 @@ public class ExternalAssetPackMountTests
             string? manifestResUri = null)
         {
             string targetUri = manifestResUri ?? ExternalAssetPackPolicy.GetManifestUri(packFileName);
-            string tresFile = Path.Combine(scratchPath, Guid.NewGuid().ToString("N") + ".tres");
-            string tresContent =
-                "[gd_resource type=\"Resource\" script_class=\"PalAssetPackManifest\" load_steps=2 format=3]\n\n" +
-                "[ext_resource type=\"Script\" path=\"res://Scripts/Resources/PalAssetPackManifest.cs\" id=\"1_script\"]\n\n" +
-                "[resource]\n" +
-                "script = ExtResource(\"1_script\")\n" +
-                $"PackKind = \"{packKind}\"\n" +
-                $"PrepareSignature = \"{prepareSignature}\"\n";
+            string source = Path.Combine(scratchPath, Guid.NewGuid().ToString("N") + ".res");
+            var resource = new PalAssetPackManifest { PackKind = packKind, PrepareSignature = prepareSignature };
+            AssertThat(ResourceSaver.Save(resource, source.Replace('\\', '/'), ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
             var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            File.WriteAllText(tresFile, tresContent, utf8NoBom);
-
-            var files = new List<(string ResUri, string SourceFile)> { (targetUri, tresFile) };
+            var files = new List<(string ResUri, string SourceFile)> { (targetUri, source) };
             if (extraFiles is not null)
             {
                 foreach (var kv in extraFiles)

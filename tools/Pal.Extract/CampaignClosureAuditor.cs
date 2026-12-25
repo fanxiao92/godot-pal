@@ -143,7 +143,7 @@ public static partial class CampaignClosureAuditor
         string? templatesDirectory = null)
     {
         if (string.IsNullOrWhiteSpace(packsDirectory) || !Directory.Exists(packsDirectory))
-            throw new InvalidDataException("External asset packs directory does not exist.");
+            throw new InvalidDataException($"External asset packs directory does not exist.{ExternalAssetPackPolicy.RebuildHint}");
 
         return AuditCore(
             rawDirectory,
@@ -550,20 +550,21 @@ public static partial class CampaignClosureAuditor
     {
         const string prefix = ExternalAssetPackPolicy.CanonicalAssetRootUri + "/";
         var violations = structuralViolations ?? [];
+        string? baseSignature = null;
         var entries = new Dictionary<string, (string Pack, GdpcManifest Manifest, GdpcEntry Entry)>(StringComparer.Ordinal);
         var duplicates = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             if (string.IsNullOrWhiteSpace(packsDirectory) || !Directory.Exists(packsDirectory))
-                throw new InvalidDataException("External asset packs directory does not exist.");
+                throw new InvalidDataException($"External asset packs directory does not exist.{ExternalAssetPackPolicy.RebuildHint}");
 
             string root = Path.GetFullPath(packsDirectory);
             string assetsPckPath = Path.Combine(root, ExternalAssetPackPolicy.AssetsPackFileName);
             string audioPckPath = Path.Combine(root, ExternalAssetPackPolicy.AudioPackFileName);
             if (!File.Exists(assetsPckPath))
-                throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AssetsPackFileName}'.");
+                throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AssetsPackFileName}'.{ExternalAssetPackPolicy.RebuildHint}");
             if (!File.Exists(audioPckPath))
-                throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AudioPackFileName}'.");
+                throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AudioPackFileName}'.{ExternalAssetPackPolicy.RebuildHint}");
 
             IndexPack(audioPckPath, ExternalAssetPackPolicy.AudioPackKind);
             IndexPack(assetsPckPath, ExternalAssetPackPolicy.AssetsPackKind);
@@ -584,7 +585,13 @@ public static partial class CampaignClosureAuditor
         {
             using var stream = File.OpenRead(path);
             var manifest = ShellPackageAuditor.ReadGdpc(stream, out var nonCanonicalEntries);
-            ValidatePackEntriesAndManifest(stream, manifest, nonCanonicalEntries, Path.GetFileName(path), kind, violations);
+            string name = Path.GetFileName(path);
+            string? signature = ValidatePackEntriesAndManifest(stream, manifest, nonCanonicalEntries, name, kind, violations);
+            if (signature is not null)
+            {
+                baseSignature ??= signature;
+                if (baseSignature != signature) violations.Add(ExternalAssetPackPolicy.SignatureMismatch(name));
+            }
             foreach (var entry in manifest.Entries)
             {
                 if (nonCanonicalEntries.Contains(entry) || !entry.Path.StartsWith(prefix, StringComparison.Ordinal)
@@ -768,7 +775,7 @@ public static partial class CampaignClosureAuditor
         };
     }
 
-    private static void ValidatePackEntriesAndManifest(
+    private static string? ValidatePackEntriesAndManifest(
         Stream packStream,
         GdpcManifest manifest,
         IReadOnlySet<GdpcEntry> nonCanonicalEntries,
@@ -790,23 +797,24 @@ public static partial class CampaignClosureAuditor
         }
 
         string manifestUri = ExternalAssetPackPolicy.GetManifestUri(packFileName);
-        GdpcEntry? manifestEntry = manifest.Entries.FirstOrDefault(
-            e => !nonCanonicalEntries.Contains(e) && string.Equals(e.Path, manifestUri, StringComparison.Ordinal));
-        if (manifestEntry is null)
+        GodotPackManifestData? data;
+        try
+        {
+            data = GodotBinaryResourceReader.ReadExternalPackManifest(packStream, manifest, nonCanonicalEntries, packFileName);
+        }
+        catch (InvalidDataException error)
+        {
+            violations.Add(error.Message);
+            return null;
+        }
+        if (data is null)
         {
             violations.Add($"{packFileName}: missing native manifest '{manifestUri}'.{ExternalAssetPackPolicy.RebuildHint}");
-            return;
+            return null;
         }
-
-        string manifestText = StrictUtf8.GetString(ShellPackageAuditor.ReadGdpcEntryBytes(packStream, manifest, manifestEntry));
-        Match kindMatch = PackKindRegex().Match(manifestText);
-        string actualKind = kindMatch.Success ? kindMatch.Groups[1].Value : string.Empty;
-        if (!string.Equals(actualKind, expectedPackKind, StringComparison.OrdinalIgnoreCase))
-            violations.Add($"{packFileName}: manifest PackKind '{actualKind}' does not match expected '{expectedPackKind}'.");
-
-        Match sigMatch = PrepareSignatureRegex().Match(manifestText);
-        if (!sigMatch.Success || string.IsNullOrWhiteSpace(sigMatch.Groups[1].Value))
-            violations.Add($"{packFileName}: manifest PrepareSignature is missing or empty.");
+        if (!string.Equals(data.PackKind, expectedPackKind, StringComparison.OrdinalIgnoreCase))
+            violations.Add($"{packFileName}: manifest PackKind does not match expected '{expectedPackKind}'.{ExternalAssetPackPolicy.RebuildHint}");
+        return data.PrepareSignature;
     }
 
     public static CampaignClosureReport AuditFromChunks(
@@ -1538,10 +1546,4 @@ public static partial class CampaignClosureAuditor
 
     [GeneratedRegex(@"[A-Za-z]:[\\/][^\s""']+")]
     private static partial Regex PathFragmentRegex();
-
-    [GeneratedRegex(@"^\s*PackKind\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline)]
-    private static partial Regex PackKindRegex();
-
-    [GeneratedRegex(@"^\s*PrepareSignature\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline)]
-    private static partial Regex PrepareSignatureRegex();
 }

@@ -12,10 +12,9 @@ internal static class SyntheticAssetPack
         Action<List<Entry>>? edit = null, string? kind = null)
     {
         kind ??= name.Split('-')[0];
-        string manifest = $"[gd_resource type=\"Resource\" format=3]\n\n[resource]\nPackKind = \"{kind}\"\nPrepareSignature = \"{signature}\"\n";
         var entries = new List<Entry>
         {
-            new($"res://Assets/Packs/pal-{name}.manifest.tres", Encoding.UTF8.GetBytes(manifest)),
+            new($"res://Assets/Packs/pal-{name}.manifest.res", GodotBinaryFixture.PackManifest(kind, signature)),
         };
         string[] markers = name switch
         {

@@ -21,6 +21,28 @@ public sealed record GodotCampaignStoreData(int StoreId, IReadOnlyList<int> Item
 
 public static partial class GodotBinaryResourceReader
 {
+    // The general resource reader also accepts RSRC. External packs require an actual compressed entry
+    // owned by this directory, then the same typed projection (including script identity and optional root).
+    public static GodotPackManifestData? ReadExternalPackManifest(Stream stream, GdpcManifest directory,
+        IReadOnlySet<GdpcEntry> nonCanonicalEntries, string packFileName)
+    {
+        var index = new ExternalAssetPackPolicy.PackManifestIndex(packFileName);
+        foreach (var entry in directory.Entries)
+            index.Visit(entry.Path, entry.Offset, entry.Size, entry.Flags, nonCanonicalEntries.Contains(entry));
+        if (index.SeekManifest(stream, directory.FileBase) is not int size) return null;
+        byte[] bytes = new byte[size];
+        stream.ReadExactly(bytes);
+        try
+        {
+            return ReadPackManifest(bytes);
+        }
+        catch (InvalidDataException)
+        {
+            // Reader diagnostics can contain untrusted strings. Report only the canonical contract.
+            throw index.InvalidManifest();
+        }
+    }
+
     public static GodotPackManifestData ReadPackManifest(ReadOnlySpan<byte> data)
     {
         GodotInternalResource main = ReadTyped(data, "PalAssetPackManifest").MainResource;

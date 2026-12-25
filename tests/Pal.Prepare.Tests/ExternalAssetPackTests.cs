@@ -7,7 +7,7 @@ namespace Pal.Prepare.Tests;
 
 /// <summary>Synthetic fixture tests for <c>Pal.Build assets pack</c>
 /// and <c>res://Editor/PackExternalAssets.tscn</c>: verifies canonical <c>res://Assets/...</c>
-/// domain split (<c>pal-assets.pck</c> / <c>pal-audio.pck</c>), versionless native <c>.tres</c>
+/// domain split (<c>pal-assets.pck</c> / <c>pal-audio.pck</c>), versionless native <c>.res</c>
 /// manifest embedding, metadata exclusion (<c>.gdignore</c>/<c>.stamps</c>/<c>cache-manifest.json</c>),
 /// and fail-closed rejection of <c>*.import</c> residue and non-allowlisted directories.
 /// Zero real copyrighted assets used.</summary>
@@ -53,7 +53,7 @@ public sealed class ExternalAssetPackTests : IDisposable
         Assert.Empty(Directory.GetFiles(OutDir, "*.tmp.*.pck"));
 
         string[] assetsEntries = ReadGdpcEntries(assetsPck);
-        Assert.Contains("res://Assets/Packs/pal-assets.manifest.tres", assetsEntries);
+        Assert.Contains("res://Assets/Packs/pal-assets.manifest.res", assetsEntries);
         Assert.Contains("res://Assets/World/WorldManifest.res", assetsEntries);
         Assert.Contains("res://Assets/Dialogue/Dialogue/Font.res", assetsEntries);
 
@@ -66,7 +66,7 @@ public sealed class ExternalAssetPackTests : IDisposable
         Assert.DoesNotContain(assetsEntries, e => e.Contains(".import", StringComparison.OrdinalIgnoreCase));
 
         string[] audioEntries = ReadGdpcEntries(audioPck);
-        Assert.Contains("res://Assets/Packs/pal-audio.manifest.tres", audioEntries);
+        Assert.Contains("res://Assets/Packs/pal-audio.manifest.res", audioEntries);
         Assert.Contains("res://Assets/Audio/PalAudioManifest.res", audioEntries);
         Assert.Contains("res://Assets/Audio/Bgm/bgm_0001.res", audioEntries);
 
@@ -77,7 +77,10 @@ public sealed class ExternalAssetPackTests : IDisposable
         Assert.DoesNotContain(audioEntries, e => e.EndsWith("cache-manifest.json", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(audioEntries, e => e.Contains(".ctex", StringComparison.OrdinalIgnoreCase));
 
-        // Verify both packs mount cleanly in headless Godot and their native .tres manifests deserialize as PalAssetPackManifest.
+        AssertManifest(assetsPck, "assets", signature);
+        AssertManifest(audioPck, "audio", signature);
+
+        // Verify both packs mount cleanly in headless Godot and their native .res manifests deserialize as PalAssetPackManifest.
         string verifyScript = Path.Combine(root, "verify_packs.gd");
         File.WriteAllText(verifyScript, """
 extends SceneTree
@@ -99,8 +102,8 @@ func _init() -> void:
 		printerr("failed to load audio pck")
 		quit(1)
 		return
-	var a_res := ResourceLoader.load("res://Assets/Packs/pal-assets.manifest.tres", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
-	var u_res := ResourceLoader.load("res://Assets/Packs/pal-audio.manifest.tres", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+	var a_res := ResourceLoader.load("res://Assets/Packs/pal-assets.manifest.res", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+	var u_res := ResourceLoader.load("res://Assets/Packs/pal-audio.manifest.res", "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
 	if a_res == null or u_res == null:
 		printerr("failed to load manifest resources")
 		quit(1)
@@ -192,6 +195,43 @@ func _init() -> void:
                 Pal.Extract.ShellPackageAuditor.ReadGdpcEntryBytes(stream, manifest, entry));
         }
         Assert.True(File.Exists(Path.Combine(audioOnlyDir, "pal-audio.pck")));
+        AssertManifest(Path.Combine(assetsOnlyDir, "pal-assets.pck"), "assets", "sig-a");
+        AssertManifest(Path.Combine(audioOnlyDir, "pal-audio.pck"), "audio", "sig-u");
+    }
+
+    private static void AssertManifest(string pack, string kind, string signature)
+    {
+        using var stream = File.OpenRead(pack);
+        var directory = Pal.Extract.ShellPackageAuditor.ReadGdpc(stream);
+        Assert.DoesNotContain(directory.Entries, e => e.Path.EndsWith(".tres", StringComparison.OrdinalIgnoreCase));
+        var entry = Assert.Single(directory.Entries, e => e.Path == $"res://Assets/Packs/pal-{kind}.manifest.res");
+        byte[] data = Pal.Extract.ShellPackageAuditor.ReadGdpcEntryBytes(stream, directory, entry);
+        Assert.True(data.AsSpan().StartsWith("RSCC"u8));
+        var manifest = Pal.Extract.GodotBinaryResourceReader.ReadPackManifest(data);
+        Assert.Equal(kind, manifest.PackKind);
+        Assert.Equal(signature, manifest.PrepareSignature);
+        Assert.Null(manifest.AssetRoot);
+        Assert.False(Pal.Extract.GodotBinaryResourceReader.Read(data).MainResource.Properties.ContainsKey("FormatVersion"));
+    }
+
+    [Theory]
+    [InlineData("all", "World/nested/file.TrEs")]
+    [InlineData("assets", "Audio/Packs/unused.tres")]
+    [InlineData("audio", "Dialogue/.stamps/unused.TRES")]
+    public async Task AnyDomainTextResourceBlocksBothOutputs(string only, string relative)
+    {
+        WriteSyntheticStagingFixture();
+        string file = Path.Combine(SourceDir, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "unused");
+        string existing = Path.Combine(OutDir, "pal-assets.pck");
+        File.WriteAllText(existing, "original");
+        var result = await RunPackScript("--only", only, "--prepare-signature", "sig");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(relative, result.Text);
+        Assert.Contains("make assets-pack", result.Text);
+        Assert.Equal("original", File.ReadAllText(existing));
+        Assert.Equal(existing, Assert.Single(Directory.GetFiles(OutDir)));
     }
 
     [Fact]

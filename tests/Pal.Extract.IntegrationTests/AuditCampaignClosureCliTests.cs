@@ -189,9 +189,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         var report = JsonNode.Parse(json)!;
         Assert.False(report["passed"]!.GetValue<bool>());
         Assert.Equal(0, report["totalMissing"]!.GetValue<int>());
-        string reason = Assert.Single(report["structuralViolations"]!.AsArray())!.GetValue<string>();
-        Assert.Contains(manifest, reason);
-        Assert.Contains("make assets-pack", reason);
+        string reason = AssertResourceViolations(report, manifest, pack ? Path.ChangeExtension(manifest, ".tres") : null);
         Assert.Contains("pal-assets.pck", reason);
         Assert.Contains("pal-audio.pck", reason);
         Assert.DoesNotContain(root, json + result.Stdout + result.Stderr);
@@ -299,9 +297,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         var report = JsonNode.Parse(json)!;
         Assert.False(report["passed"]!.GetValue<bool>());
         Assert.Equal(0, report["totalMissing"]!.GetValue<int>());
-        string reason = Assert.Single(report["structuralViolations"]!.AsArray())!.GetValue<string>();
-        Assert.Contains(relative, reason);
-        Assert.Contains("make assets-pack", reason);
+        AssertResourceViolations(report, relative, pack ? Path.ChangeExtension(relative, ".tres") : null);
         Assert.DoesNotContain("secret-private", json + result.Stdout + result.Stderr);
     }
 
@@ -330,14 +326,25 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         AssertStartupViolation(result.Stdout, "FireEffects/Sprites/*.res");
     }
 
-    private static void AssertStartupViolation(string json, string relative)
+    private static string AssertResourceViolations(JsonNode report, string required, string? forbidden)
+    {
+        var violations = report["structuralViolations"]!.AsArray().Select(v => v!.GetValue<string>()).ToArray();
+        Assert.Equal(forbidden is null ? 1 : 2, violations.Length);
+        if (forbidden is not null)
+        {
+            string text = Assert.Single(violations, v => v.Contains("forbidden text resource", StringComparison.Ordinal));
+            Assert.Contains(forbidden, text);
+        }
+        Assert.Equal(2, string.Join("\n", violations).Split("make assets-pack").Length);
+        return Assert.Single(violations, v => v.Contains(required, StringComparison.Ordinal));
+    }
+
+    private static void AssertStartupViolation(string json, string relative, string? forbidden = null)
     {
         var report = JsonNode.Parse(json)!;
         Assert.False(report["passed"]!.GetValue<bool>());
         Assert.Equal(0, report["totalMissing"]!.GetValue<int>());
-        string reason = Assert.Single(report["structuralViolations"]!.AsArray())!.GetValue<string>();
-        Assert.Contains(relative, reason);
-        Assert.Contains("make assets-pack", reason);
+        AssertResourceViolations(report, relative, forbidden);
         Assert.DoesNotContain("secret-private", json);
     }
 
@@ -360,7 +367,8 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         var result = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir,
             pack ? "--pck-dir" : "--prepared", pack ? PackPrepared().DirectoryPath : preparedDir);
         Assert.True(result.ExitCode == 1, $"World companion accepted: {relative} exit={result.ExitCode}");
-        if (defect != "broken") AssertStartupViolation(result.Stdout, relative);
+        if (defect != "broken") AssertStartupViolation(result.Stdout, relative,
+            pack && defect == "legacy" ? Path.ChangeExtension(relative, ".tres") : null);
         Assert.Contains(relative, result.Stderr);
         Assert.Contains("RSCC", result.Stderr);
         Assert.Equal(2, result.Stderr.Split("make assets-pack").Length);
@@ -552,7 +560,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         {
             var result = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, option, location);
             Assert.Equal(1, result.ExitCode);
-            AssertStartupViolation(result.Stdout, directory + "/*.res");
+            AssertStartupViolation(result.Stdout, directory + "/*.res", option == "--pck-dir" ? directory + "/0.tres" : null);
             Assert.Contains("RSCC", result.Stdout);
         }
     }
@@ -625,7 +633,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         string alias = removed ? uri.Replace("sentinel", "Sentinel") : uri[6..];
         string directory = PackPrepared(files =>
         {
-            if (files.ContainsKey($"res://Assets/Packs/pal-{kind}.manifest.tres"))
+            if (files.ContainsKey($"res://Assets/Packs/pal-{kind}.manifest.res"))
             {
                 files.Add(uri, CompressedResource);
                 files.Add(alias, [0]);
@@ -658,7 +666,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
     public void FormalPackRequiresCanonicalResourceAndManifestPaths(string spelling)
     {
         var (directory, assets) = PackPrepared();
-        foreach (string relative in new[] { "World/WorldManifest.res", "World/Maps/Map-50.res", "Packs/pal-assets.manifest.tres" })
+        foreach (string relative in new[] { "World/WorldManifest.res", "World/Maps/Map-50.res", "Packs/pal-assets.manifest.res" })
         {
             string path = "Assets/" + relative;
             Assert.True(assets.Remove("res://" + path, out var data));
@@ -681,7 +689,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         else
         {
             Assert.Equal(2, violations.Count);
-            Assert.Contains(violations, v => v.Contains("missing native manifest 'res://Assets/Packs/pal-assets.manifest.tres'", StringComparison.Ordinal));
+            Assert.Contains(violations, v => v.Contains("missing native manifest 'res://Assets/Packs/pal-assets.manifest.res'", StringComparison.Ordinal));
             Assert.Contains(violations, v => v.Contains("Missing required domain resource 'World/WorldManifest.res'", StringComparison.Ordinal));
         }
     }
@@ -993,7 +1001,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         string name = $"pal-{kind}.pck";
         var (directory, _) = PackPrepared(files =>
         {
-            if (files.ContainsKey($"res://Assets/Packs/pal-{kind}.manifest.tres")) files.Add(uri, CompressedResource);
+            if (files.ContainsKey($"res://Assets/Packs/pal-{kind}.manifest.res")) files.Add(uri, CompressedResource);
             return files;
         });
         var result = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--pck-dir", directory);
@@ -1085,6 +1093,40 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         Assert.DoesNotContain(root, result.Stderr);
     }
 
+    [Theory]
+    [InlineData("signature")]
+    [InlineData("rsrc")]
+    [InlineData("text")]
+    [InlineData("old-and-new")]
+    [InlineData("unused")]
+    public void FormalAuditRejectsBadManifestOrUnreferencedText(string defect)
+    {
+        var (directory, files) = PackPrepared();
+        const string uri = "res://Assets/Packs/pal-assets.manifest.res";
+        switch (defect)
+        {
+            case "signature": files[uri] = GodotBinaryFixture.PackManifest("assets", "private-signature"); break;
+            case "rsrc": files[uri] = GodotBinaryFixture.PackManifest("assets", "raw:sha256-0123456789abcdef", compressed: false); break;
+            case "text": files[uri] = "[gd_resource]"u8.ToArray(); break;
+            case "old-and-new": files[uri[..^3] + "tres"] = "[gd_resource]"u8.ToArray(); break;
+            case "unused": files["res://Extras/unused/hidden.TrEs"] = []; break;
+        }
+        WriteMinimalGdpc(Path.Combine(directory, "pal-assets.pck"), files);
+        var violations = new List<string>();
+        CampaignClosureAuditor.CreatePacksAvailability(directory, violations);
+        string reason = Assert.Single(violations);
+        Assert.Contains("pal-assets.pck", reason);
+        Assert.Contains(defect switch
+        {
+            "signature" => "PrepareSignature",
+            "old-and-new" => "pal-assets.manifest.tres",
+            "unused" => "hidden.TrEs",
+            _ => "RSCC",
+        }, reason);
+        Assert.Contains("make assets-pack", reason);
+        Assert.DoesNotContain("private-signature", reason);
+    }
+
     [Fact]
     public async Task MisCasedPackMapDoesNotSupplyId()
     {
@@ -1119,7 +1161,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         {
             Assert.Equal(5, violations.Count);
             foreach (string path in new[] { "World/WorldManifest.res", "Audio/PalAudioManifest.res",
-                "Dialogue/Dialogue/Language.zh-Hans.res", "CampaignData/PalCampaignData.res", "Packs/pal-assets.manifest.tres" })
+                "Dialogue/Dialogue/Language.zh-Hans.res", "CampaignData/PalCampaignData.res", "Packs/pal-assets.manifest.res" })
                 Assert.Contains(violations, reason => reason.Contains(path, StringComparison.Ordinal));
         }
 
@@ -1130,7 +1172,7 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
             {
                 if (uri is "res://Assets/World/WorldManifest.res" or "res://Assets/Audio/PalAudioManifest.res"
                     or "res://Assets/Dialogue/Dialogue/Language.zh-Hans.res" or "res://Assets/CampaignData/PalCampaignData.res"
-                    or "res://Assets/Packs/pal-assets.manifest.tres" or "res://Assets/Audio/Bgm/bgm_0001.res")
+                    or "res://Assets/Packs/pal-assets.manifest.res" or "res://Assets/Audio/Bgm/bgm_0001.res")
                 {
                     // Place malformed aliases first: even the byte reader must select the exact entry.
                     rewritten.Add(uri.ToLowerInvariant(), [0]);
@@ -1305,13 +1347,11 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         Directory.CreateDirectory(pckDir);
         var assetsFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
-            ["res://Assets/Packs/pal-assets.manifest.tres"] = Encoding.UTF8.GetBytes(
-                "[gd_resource type=\"Resource\" script_class=\"PalAssetPackManifest\" format=3]\n[resource]\nPackKind = \"assets\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n"),
+            ["res://Assets/Packs/pal-assets.manifest.res"] = GodotBinaryFixture.PackManifest("assets", "raw:sha256-0123456789abcdef"),
         };
         var audioFiles = new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
-            ["res://Assets/Packs/pal-audio.manifest.tres"] = Encoding.UTF8.GetBytes(
-                "[gd_resource type=\"Resource\" script_class=\"PalAssetPackManifest\" format=3]\n[resource]\nPackKind = \"audio\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n"),
+            ["res://Assets/Packs/pal-audio.manifest.res"] = GodotBinaryFixture.PackManifest("audio", "raw:sha256-0123456789abcdef"),
         };
         foreach (string file in Directory.EnumerateFiles(preparedDir, "*", SearchOption.AllDirectories))
         {

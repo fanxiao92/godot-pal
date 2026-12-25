@@ -292,6 +292,55 @@ public sealed class UnitBoundaryTests : IDisposable
     }
 
     [Fact]
+    public void FileAttributesDirectoryEnum_IsAllowedWhileDirectoryCallsAndLookalikesRemainRejected()
+    {
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs",
+            """
+            using System.IO;
+            class C
+            {
+                static FileAttributes A(bool d) => d ? FileAttributes.Directory : FileAttributes.Normal;
+                static FileAttributes B => System.IO.FileAttributes.Directory;
+                static FileAttributes G => global::System.IO.FileAttributes.Directory;
+                static FileAttributes R() { return FileAttributes.Directory; }
+                static FileAttributes T(bool d) => d?FileAttributes.Normal:FileAttributes.Directory;
+            }
+            """);
+        var okRes = RunBoundary("core");
+        Assert.Equal(0, okRes.ExitCode);
+
+        string[] rejected =
+        [
+            "using System.IO;\nclass C {\n    FileAttributes A = FileAttributes.Directory;\n    bool Leak = Directory.Exists(\"x\");\n}",
+            "using FileAttributes = System.IO;\nclass C { bool Leak = FileAttributes.Directory.Exists(\"x\"); }",
+            "using FileAttributes = System.IO;\nclass C { bool Leak = FileAttributes.Directory/**/.Exists(\"x\"); }",
+            "using FileAttributes = System.IO;\nclass C { object Leak = typeof(FileAttributes.Directory); }",
+            "class C { object Leak = FakeFileAttributes.Directory; }",
+            "class C { object Leak = Fake.FileAttributes.Directory; }",
+            "class C { object Leak = Fake. FileAttributes.Directory; }",
+            "class C { object Leak = Fake./**/FileAttributes.Directory; }",
+            "class C { object Leak = Fake. System.IO.FileAttributes.Directory; }",
+            "class C { object Leak = alias::FileAttributes.Directory; }",
+            "class C { object Leak = alias:: FileAttributes.Directory; }",
+            "class C { object Leak = alias::/**/FileAttributes.Directory; }",
+            "class C { bool Leak = System.IO.Directory.Exists(\"x\"); }",
+            "using static System.IO.Directory;\nclass C {}",
+        ];
+        foreach (var source in rejected)
+        {
+            Put("tests/Pal.Core.UnitTests/人工 Tests.cs", source);
+            var badRes = RunBoundary("core");
+            Assert.Equal(1, badRes.ExitCode);
+            Assert.Contains("[boundary:source-forbidden]", CombinedOutput(badRes), StringComparison.Ordinal);
+            Assert.Contains("forbidden unit fixture token: Directory", CombinedOutput(badRes), StringComparison.Ordinal);
+        }
+
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs", rejected[0]);
+        var lineRes = RunBoundary("core");
+        Assert.Contains("人工 Tests.cs:4 forbidden unit fixture token: Directory", CombinedOutput(lineRes), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SelectionValidation_AndSourceLinkRules_Enforced()
     {
         Assert.Contains("[boundary:selection]", CombinedOutput(RunBoundary("integration")), StringComparison.Ordinal);

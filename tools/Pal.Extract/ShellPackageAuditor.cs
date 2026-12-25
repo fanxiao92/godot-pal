@@ -77,7 +77,7 @@ public static class ShellPackageAuditor
 
     public static GdpcManifest ReadGdpc(Stream stream) => ReadGdpc(stream, out _);
 
-    internal static GdpcManifest ReadGdpc(Stream stream, out HashSet<GdpcEntry> nonCanonicalEntries)
+    public static GdpcManifest ReadGdpc(Stream stream, out IReadOnlySet<GdpcEntry> nonCanonicalEntries)
     {
         var entries = new List<GdpcEntry>();
         // Different stored names can normalize to value-equal records even after sorting.
