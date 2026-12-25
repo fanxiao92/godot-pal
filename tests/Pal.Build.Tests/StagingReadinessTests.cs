@@ -80,7 +80,7 @@ public sealed class StagingReadinessTests
     }
 
     [Fact]
-    public void GoldensHitFollowsManifestThroughDirectoryLinkLikeStatusAndConfig()
+    public async Task GoldensHitFollowsManifestThroughDirectoryLinkLikeStatusAndConfig()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (raw, cache, _) = CreateFullyStagedFixture(fixture.RootDir);
@@ -91,7 +91,7 @@ public sealed class StagingReadinessTests
         Directory.CreateDirectory(target);
         File.WriteAllText(Path.Combine(target, "golden-manifest.json"), "{}");
         Directory.CreateDirectory(Path.Combine(cache, "goldens"));
-        fixture.CreateDirectoryLink(before.GoldensDir!, target);
+        await fixture.CreateDirectoryLinkAsync(before.GoldensDir!, target);
         foreach (string name in new[] { "assets", "audio" })
             SyntheticAssetPack.Write(fixture.RepoDir, name, before.PrepareSignature!);
         Assert.True(ExternalAssetPackInspector.ResolveExternalAssetPackConfig(fixture.RepoDir, fixture.RepoDir).GoldensHit);

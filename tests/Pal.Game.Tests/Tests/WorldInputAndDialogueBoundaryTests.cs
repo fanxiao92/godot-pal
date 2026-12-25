@@ -198,11 +198,28 @@ public class WorldInputAndDialogueBoundaryTests
         host.Release(Key.D);
         var leaderAtRelease = host.Main.Exploration!.Leader;
         uint frameAtRelease = world.FrameNumber;
-        await host.WaitFor(() => world.FrameNumber > frameAtRelease, "first exploration tick after releasing D");
-        var stopped = host.Main.Exploration!;
-        AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
-        AssertThat((stopped.Leader.X, stopped.Leader.Y)).IsEqual((leaderAtRelease.X, leaderAtRelease.Y));
-        AssertThat(stopped.IsWalking).IsFalse();
+        // The second and fourth completions can fall on either side of the first exploration tick.
+        var samples = new List<(uint Frame, short X, short Y, LogicalDirection? Direction, bool Walking)>();
+        void Capture()
+        {
+            var state = host.Main.Exploration!;
+            samples.Add((world.FrameNumber, state.Leader.X, state.Leader.Y,
+                host.Main.LogicalInput.CurrentDirection, state.IsWalking));
+        }
+        host.Main.UpdateCompleted += Capture;
+        try
+        {
+            await host.WaitFor(() => samples.Count >= 4 && samples[^1].Frame > frameAtRelease,
+                "updates 2 and 4 and the first exploration tick after releasing D");
+        }
+        finally { host.Main.UpdateCompleted -= Capture; }
+        AssertThat(samples[3].X).IsEqual(samples[1].X);
+        AssertThat(samples.Any(s => s.X != leaderAtRelease.X || s.Y != leaderAtRelease.Y)).IsFalse();
+        var stopped = samples.First(s => s.Frame > frameAtRelease);
+        AssertThat(stopped.Frame).IsEqual(frameAtRelease + 1);
+        AssertThat(stopped.Direction).IsNull();
+        AssertThat((stopped.X, stopped.Y)).IsEqual((leaderAtRelease.X, leaderAtRelease.Y));
+        AssertThat(stopped.Walking).IsFalse();
         host.AssertHealthy();
     }
 
@@ -698,7 +715,7 @@ public class WorldInputAndDialogueBoundaryTests
         {
             Healthy();
             Observe("await");
-            await YamlE2ERunner.AwaitWorldFrameAsync(host.Main, host.Runner.AwaitIdleFrame);
+            await YamlE2ERunner.AwaitWorldFrameAsync(host.Main, async () => await host.AwaitUpdates(1));
             Observe("resume");
             Healthy();
             // A release in the driver's finally may wait again. Keep the original failure.

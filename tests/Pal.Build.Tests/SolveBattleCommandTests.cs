@@ -7,13 +7,13 @@ namespace Pal.Build.Tests;
 public sealed class SolveBattleCommandTests
 {
     [Fact]
-    public void SolveBattle_Help_ExitsZero_WithoutInvokingDotnet()
+    public async Task SolveBattle_Help_ExitsZero_WithoutInvokingDotnet()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 99);
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["solve-battle", "--help"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -41,7 +41,7 @@ public sealed class SolveBattleCommandTests
     [InlineData("--input setup.json --beam-width 999999999999999999999")]
     [InlineData("--input setup.json --input setup.json")]
     [InlineData("--input setup.json --unknown 1")]
-    public void SolveBattle_InvalidArgs_FailBeforeDotnet_AndPersistErrorSummary(string tokens)
+    public async Task SolveBattle_InvalidArgs_FailBeforeDotnet_AndPersistErrorSummary(string tokens)
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
@@ -55,7 +55,7 @@ public sealed class SolveBattleCommandTests
         // All tokens in this matrix are space-free. Inline rows give each argument vector a declaration before execution.
         args.AddRange(tokens.Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             args,
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -72,7 +72,7 @@ public sealed class SolveBattleCommandTests
     }
 
     [Fact]
-    public void SolveBattle_HappyPath_RedirectsBuildToStdErr_PersistsStagesAndSummary_AndKeepsJsonStdOutClean()
+    public async Task SolveBattle_HappyPath_RedirectsBuildToStdErr_PersistsStagesAndSummary_AndKeepsJsonStdOutClean()
     {
         using var fixture = new FakeRepoFixture();
         var artifactsBase = Path.Combine(fixture.RootDir, "pal-artifacts");
@@ -86,7 +86,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "solve-battle",
                 "--repo-root", fixture.RepoDir,
@@ -142,7 +142,7 @@ public sealed class SolveBattleCommandTests
     }
 
     [Fact]
-    public void SolveBattle_LeadingGlobalRepoRoot_ParsesViaSystemCommandLine_WithoutDroppingArgs()
+    public async Task SolveBattle_LeadingGlobalRepoRoot_ParsesViaSystemCommandLine_WithoutDroppingArgs()
     {
         using var fixture = new FakeRepoFixture();
         var artifactsBase = Path.Combine(fixture.RootDir, "pal-artifacts");
@@ -156,7 +156,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "--repo-root", fixture.RepoDir,
                 "solve-battle",
@@ -189,7 +189,7 @@ public sealed class SolveBattleCommandTests
     }
 
     [Fact]
-    public void SolveBattle_BuildFailure_StopsBeforeSolver_AndPreservesNativeExitCodeInArtifacts()
+    public async Task SolveBattle_BuildFailure_StopsBeforeSolver_AndPreservesNativeExitCodeInArtifacts()
     {
         using var fixture = new FakeRepoFixture();
         var artifactsBase = Path.Combine(fixture.RootDir, "pal-artifacts");
@@ -202,7 +202,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["solve-battle", "--repo-root", fixture.RepoDir, "--input", inputPath],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -224,7 +224,7 @@ public sealed class SolveBattleCommandTests
     }
 
     [Fact]
-    public void SolveBattle_SolverNonZeroExit_PropagatesNativeExitCode_AndRecordsSummary()
+    public async Task SolveBattle_SolverNonZeroExit_PropagatesNativeExitCode_AndRecordsSummary()
     {
         using var fixture = new FakeRepoFixture();
         var artifactsBase = Path.Combine(fixture.RootDir, "pal-artifacts");
@@ -237,7 +237,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["solve-battle", "--repo-root", fixture.RepoDir, "--input", inputPath],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

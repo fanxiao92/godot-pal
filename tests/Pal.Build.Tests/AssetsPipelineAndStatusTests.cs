@@ -21,18 +21,18 @@ public sealed class AssetsPipelineAndStatusTests
     [Theory]
     [InlineData("--source-dir", false)]
     [InlineData("--input-dir", true)]
-    public void DirectPackRejectsLinkedSourceBeforeOutput(string option, bool ancestor)
+    public async Task DirectPackRejectsLinkedSourceBeforeOutput(string option, bool ancestor)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string target = Path.Combine(fixture.RootDir, "private-target");
         Directory.CreateDirectory(Path.Combine(target, "child"));
         string link = Path.Combine(fixture.RootDir, "private-link");
-        fixture.CreateDirectoryLink(link, target);
+        await fixture.CreateDirectoryLinkAsync(link, target);
         string source = ancestor ? Path.Combine(link, "child") : link;
         // A file sentinel stops the old CLI before it can create output or launch Godot.
         string output = Path.Combine(fixture.RepoDir, "sentinel");
         File.WriteAllText(output, "original");
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["assets", "pack", option, source, "--out-dir", output, "--only", "audio", "--repo-root", fixture.RepoDir],
             fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
@@ -47,7 +47,7 @@ public sealed class AssetsPipelineAndStatusTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void PreparedProjectionRejectsReplacedDirectories(bool indexed)
+    public async Task PreparedProjectionRejectsReplacedDirectories(bool indexed)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string root = Path.Combine(fixture.RootDir, "prepared");
@@ -59,7 +59,7 @@ public sealed class AssetsPipelineAndStatusTests
         string replaced = indexed ? maps : root;
         string target = Path.Combine(fixture.RootDir, "private-target");
         Directory.Move(replaced, target);
-        fixture.CreateDirectoryLink(replaced, target);
+        await fixture.CreateDirectoryLinkAsync(replaced, target);
         var error = Record.Exception(() => available.HasMap(1));
         Assert.True(error is InvalidDataException, "Prepared projection read through a replacement link");
         Assert.DoesNotContain(fixture.RootDir, error.ToString());
@@ -67,7 +67,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsStatus_ValidatesGdpcManifests_OutputsRedactedTextAndPureJson()
+    public async Task AssetsStatus_ValidatesGdpcManifests_OutputsRedactedTextAndPureJson()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var packDir = Path.Combine(fixture.RootDir, "packs-secret-dir");
@@ -81,7 +81,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_DIR"] = Path.Combine(fixture.RootDir, "cache"),
         });
 
-        var textResult = PalCliProcessRunner.RunCli(
+        var textResult = await PalCliProcessRunner.RunCliAsync(
             ["assets", "status", "--assets-pck-dir", packDir, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -93,7 +93,7 @@ public sealed class AssetsPipelineAndStatusTests
         Assert.Contains("packs=pal-assets.pck,pal-audio.pck", textResult.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("packs-secret-dir", textResult.StdOut, StringComparison.OrdinalIgnoreCase);
 
-        var jsonResult = PalCliProcessRunner.RunCli(
+        var jsonResult = await PalCliProcessRunner.RunCliAsync(
             ["assets", "status", "--assets-pck-dir", packDir, "--json", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -114,29 +114,29 @@ public sealed class AssetsPipelineAndStatusTests
     [InlineData("audio", false)]
     [InlineData("assets", true)]
     [InlineData("audio", true)]
-    public void BasePackRejectsRemapAfterManifest(string kind, bool resolver) =>
-        AssertRejectedBaseEntry(kind, resolver, $"res://Assets/Packs/pal-{kind}.manifest.res.ReMaP");
+    public Task BasePackRejectsRemapAfterManifest(string kind, bool resolver) =>
+        AssertRejectedBaseEntryAsync(kind, resolver, $"res://Assets/Packs/pal-{kind}.manifest.res.ReMaP");
 
     [Theory]
     [InlineData("assets", false)]
     [InlineData("audio", true)]
-    public void BasePackRejectsForeignDomainAfterManifest(string kind, bool resolver) =>
-        AssertRejectedBaseEntry(kind, resolver, kind == "audio" ? "res://Assets/World/WorldManifest.res" : "res://Assets/Audio/Bgm/song.res");
+    public Task BasePackRejectsForeignDomainAfterManifest(string kind, bool resolver) =>
+        AssertRejectedBaseEntryAsync(kind, resolver, kind == "audio" ? "res://Assets/World/WorldManifest.res" : "res://Assets/Audio/Bgm/song.res");
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void BasePackDiagnosticsOmitRootedEntries(bool resolver)
+    public async Task BasePackDiagnosticsOmitRootedEntries(bool resolver)
     {
-        string message = RejectedBaseEntryMessage("assets", resolver, "/Assets/Audio/sentinel.res");
+        string message = await RejectedBaseEntryMessageAsync("assets", resolver, "/Assets/Audio/sentinel.res");
         bool omitted = message.Contains("pal-assets.pck: resource '<omitted>' belongs to the other base pack.", StringComparison.Ordinal);
         Assert.True(omitted && !message.Contains("sentinel", StringComparison.Ordinal), "Rooted entry exposed in pack diagnostics");
     }
 
-    private static void AssertRejectedBaseEntry(string kind, bool resolver, string entry) =>
-        Assert.Contains(entry, RejectedBaseEntryMessage(kind, resolver, entry));
+    private static async Task AssertRejectedBaseEntryAsync(string kind, bool resolver, string entry) =>
+        Assert.Contains(entry, await RejectedBaseEntryMessageAsync(kind, resolver, entry));
 
-    private static string RejectedBaseEntryMessage(string kind, bool resolver, string entry)
+    private static async Task<string> RejectedBaseEntryMessageAsync(string kind, bool resolver, string entry)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string dir = Path.Combine(fixture.RepoDir, "private-packs");
@@ -156,7 +156,7 @@ public sealed class AssetsPipelineAndStatusTests
         }
         else
         {
-            var status = PalCliProcessRunner.RunCli(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
+            var status = await PalCliProcessRunner.RunCliAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
                 fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_CACHE_DIR"] = fixture.RootDir }));
             Assert.True(status.ExitCode == 1, $"Unexpected status exit={status.ExitCode}");
             message = status.StdErr;
@@ -170,8 +170,8 @@ public sealed class AssetsPipelineAndStatusTests
     [Theory]
     [InlineData("assets", false)]
     [InlineData("audio", true)]
-    public void UnusedTextAfterManifestInvalidatesTheEntireBasePack(string kind, bool resolver) =>
-        AssertRejectedBaseEntry(kind, resolver, "res://Assets/unused/nested/entry.TrEs");
+    public Task UnusedTextAfterManifestInvalidatesTheEntireBasePack(string kind, bool resolver) =>
+        AssertRejectedBaseEntryAsync(kind, resolver, "res://Assets/unused/nested/entry.TrEs");
 
     [Theory]
     [InlineData("legacy")]
@@ -252,7 +252,7 @@ public sealed class AssetsPipelineAndStatusTests
     [InlineData("audio", false)]
     [InlineData("assets", true)]
     [InlineData("audio", true)]
-    public void SameSignatureCannotHideLegacyPack(string legacy, bool resolver)
+    public async Task SameSignatureCannotHideLegacyPack(string legacy, bool resolver)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string dir = Path.Combine(fixture.RepoDir, "private-packs");
@@ -275,7 +275,7 @@ public sealed class AssetsPipelineAndStatusTests
         }
         else
         {
-            var status = PalCliProcessRunner.RunCli(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
+            var status = await PalCliProcessRunner.RunCliAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
                 fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_CACHE_DIR"] = fixture.RootDir }));
             Assert.False(status.ExitCode == 0 && status.StdOut.Contains("status=READY", StringComparison.Ordinal), "Status reported READY for a same-signature legacy pack");
             Assert.Equal(1, status.ExitCode);
@@ -352,7 +352,7 @@ public sealed class AssetsPipelineAndStatusTests
     [InlineData("rooted")]
     [InlineData("backslash")]
     [InlineData("case")]
-    public void BaseManifestRequiresCanonicalPathInStatusAndConfig(string spelling)
+    public async Task BaseManifestRequiresCanonicalPathInStatusAndConfig(string spelling)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string dir = fixture.RepoDir;
@@ -368,7 +368,7 @@ public sealed class AssetsPipelineAndStatusTests
                 _ => path,
             } };
         });
-        var status = PalCliProcessRunner.RunCli(["assets", "status", "--assets-pck-dir", dir, "--repo-root", dir],
+        var status = await PalCliProcessRunner.RunCliAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", dir],
             dir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_CACHE_DIR"] = fixture.RootDir }));
         var error = Record.Exception(() => ResolvePacks(fixture, dir));
         if (spelling == "short")
@@ -410,7 +410,7 @@ public sealed class AssetsPipelineAndStatusTests
     [InlineData("missing-dir")]
     [InlineData("bad-magic")]
     [InlineData("wrong-kind")]
-    public void AssetsStatus_InvalidPacks_FailClosed(string kind)
+    public async Task AssetsStatus_InvalidPacks_FailClosed(string kind)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var packDir = Path.Combine(fixture.RootDir, "bad-packs");
@@ -429,7 +429,7 @@ public sealed class AssetsPipelineAndStatusTests
             }
         }
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["assets", "status", "--assets-pck-dir", packDir, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             fixture.CreateIsolatedEnv());
@@ -438,7 +438,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsInspect_RedactsPrivatePaths_AndOutputsPureJsonWhenRequested()
+    public async Task AssetsInspect_RedactsPrivatePaths_AndOutputsPureJsonWhenRequested()
     {
         using var fixture = new FakeRepoFixture();
         var rawDir = Path.Combine(fixture.RootDir, "super-secret-raw-dir");
@@ -463,7 +463,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_DIR"] = Path.Combine(fixture.RootDir, "cache"),
         });
 
-        var jsonResult = PalCliProcessRunner.RunCli(
+        var jsonResult = await PalCliProcessRunner.RunCliAsync(
             ["assets", "inspect", "--json", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -482,7 +482,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsAudit_InvokesClosureAudit_AndOutputsPureJsonWhenRequested()
+    public async Task AssetsAudit_InvokesClosureAudit_AndOutputsPureJsonWhenRequested()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var rawDir = Path.Combine(fixture.RootDir, "raw-audit");
@@ -539,7 +539,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_DIR"] = Path.Combine(fixture.RootDir, "cache"),
         });
 
-        var jsonResult = PalCliProcessRunner.RunCli(
+        var jsonResult = await PalCliProcessRunner.RunCliAsync(
             ["assets", "audit", "--assets-pck-dir", packDir, "--json", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -552,7 +552,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsPrepare_Full12DomainPipeline_StagesIncrementally_HitsCacheOnSecondRun_AndAuditsClosure()
+    public async Task AssetsPrepare_Full12DomainPipeline_StagesIncrementally_HitsCacheOnSecondRun_AndAuditsClosure()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var gameDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
@@ -585,7 +585,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         // First run: stages all 12 domains + runs Layer A closure audit.
         var cold = fixture.CreateArtifactDir("cold");
-        var first = PalCliProcessRunner.RunCli(
+        var first = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir, "--out", cold],
             fixture.RepoDir,
             env,
@@ -605,7 +605,7 @@ public sealed class AssetsPipelineAndStatusTests
         // Second run: cache hit (zero new Godot invocations, still runs Layer A audit).
         File.Delete(fixture.CallsLogPath);
         var warm = fixture.CreateArtifactDir("warm");
-        var second = PalCliProcessRunner.RunCli(
+        var second = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir, "--out", warm],
             fixture.RepoDir,
             env,
@@ -669,7 +669,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsStage_Full12DomainPipeline_StagesIncrementally_WritesAuditMarker_HitsCache_AndRebuildsDirtySubdomain()
+    public async Task AssetsStage_Full12DomainPipeline_StagesIncrementally_WritesAuditMarker_HitsCache_AndRebuildsDirtySubdomain()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (gameDir, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
@@ -681,7 +681,7 @@ public sealed class AssetsPipelineAndStatusTests
         });
 
         // 1. Cold run: stages all 12 domains, cleans transient src/Pal.Game/Assets, runs closure audit, writes audit marker.
-        var first = PalCliProcessRunner.RunCli(
+        var first = await PalCliProcessRunner.RunCliAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -711,7 +711,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         // 2. Warm run: cache hit (zero Godot invocations), still runs closure audit.
         File.Delete(fixture.CallsLogPath);
-        var second = PalCliProcessRunner.RunCli(
+        var second = await PalCliProcessRunner.RunCliAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -728,7 +728,7 @@ public sealed class AssetsPipelineAndStatusTests
         File.WriteAllText(dialogueStampPath, """{"name":"dialogue","hash":"stale-legacy-hash"}""", Utf8NoBom);
         File.Delete(fixture.CallsLogPath);
 
-        var third = PalCliProcessRunner.RunCli(
+        var third = await PalCliProcessRunner.RunCliAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -744,7 +744,7 @@ public sealed class AssetsPipelineAndStatusTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AssetsStage_StaleStampOrBrokenMarker_RebuildsOnlyWorld_ThenHitsCacheAndStillAudits(bool brokenMarker)
+    public async Task AssetsStage_StaleStampOrBrokenMarker_RebuildsOnlyWorld_ThenHitsCacheAndStillAudits(bool brokenMarker)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (_, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
@@ -755,10 +755,10 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
         });
 
-        (string Output, IReadOnlyList<string> Calls) Stage(int timeoutSeconds)
+        async Task<(string Output, IReadOnlyList<string> Calls)> StageAsync(int timeoutSeconds)
         {
             File.Delete(fixture.CallsLogPath);
-            var result = PalCliProcessRunner.RunCli(
+            var result = await PalCliProcessRunner.RunCliAsync(
                 ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
                 fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(timeoutSeconds));
             Assert.True(result.ExitCode == 0, result.StdOut + "\n" + result.StdErr);
@@ -785,7 +785,7 @@ public sealed class AssetsPipelineAndStatusTests
         var compactHash = WorldHash(legacyParameters + ";map=u32");
         var compressedHash = WorldHash(legacyParameters + ";map=u32;resource=rscc-v1");
         Assert.NotEqual(legacyHash, compressedHash);
-        Assert.Contains("staging=staged(12 rebuilt)", Stage(120).Output);
+        Assert.Contains("staging=staged(12 rebuilt)", (await StageAsync(120)).Output);
         var stagingDir = Directory.EnumerateDirectories(Path.Combine(cacheDir, "staging")).Single();
         var stampPath = Path.Combine(stagingDir, ".stamps", "world.json");
         var stamp = JsonNode.Parse(File.ReadAllText(stampPath, Encoding.UTF8))!.AsObject();
@@ -804,7 +804,7 @@ public sealed class AssetsPipelineAndStatusTests
             File.WriteAllText(stampPath, stamp.ToJsonString(), Utf8NoBom);
         }
 
-        var rebuilt = Stage(60);
+        var rebuilt = await StageAsync(60);
         Assert.False(rebuilt.Output.Contains("staging=staging-hit", StringComparison.Ordinal), "Stage reused a damaged World cache");
         Assert.Contains("staging=staged(1 rebuilt)", rebuilt.Output);
         Assert.Equal(original, File.ReadAllBytes(marker));
@@ -813,7 +813,7 @@ public sealed class AssetsPipelineAndStatusTests
         using var repaired = JsonDocument.Parse(File.ReadAllText(stampPath, Encoding.UTF8));
         Assert.Equal(compressedHash, repaired.RootElement.GetProperty("hash").GetString());
 
-        var warm = Stage(30);
+        var warm = await StageAsync(30);
         Assert.Contains("staging=staging-hit", warm.Output);
         Assert.DoesNotContain(warm.Calls, line => line.StartsWith("godot ", StringComparison.Ordinal));
     }
@@ -866,7 +866,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsPack_DirtyDialogueRejectsRemapInCachedAudioBeforeManifestAndAudit()
+    public async Task AssetsPack_DirtyDialogueRejectsRemapInCachedAudioBeforeManifestAndAudit()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (gameDir, rawDir, cacheDir, godot) = SetupFakeStagingToolchain(fixture);
@@ -878,7 +878,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
             ["TMP"] = temp, ["TEMP"] = temp, ["TMPDIR"] = temp,
         });
-        var initial = PalCliProcessRunner.RunCli(
+        var initial = await PalCliProcessRunner.RunCliAsync(
             ["assets", "stage", "--godot-path", godot, "--repo-root", fixture.RepoDir],
             fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, initial.ExitCode);
@@ -896,7 +896,7 @@ public sealed class AssetsPipelineAndStatusTests
         File.Delete(fixture.CallsLogPath);
         string output = fixture.CreateArtifactDir();
         string packs = Path.Combine(fixture.RootDir, "packs");
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["assets", "pack", "--out-dir", packs, "--godot-path", godot, "--out", output, "--repo-root", fixture.RepoDir],
             fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(60));
 
@@ -931,7 +931,7 @@ public sealed class AssetsPipelineAndStatusTests
     [InlineData("fire-file")]
     [InlineData("bad-frame")]
     [InlineData("clean-audit")]
-    public void AssetsStage_RepairsMarker(string defect)
+    public async Task AssetsStage_RepairsMarker(string defect)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (_, raw, cache, godot) = SetupFakeStagingToolchain(fixture);
@@ -942,12 +942,12 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
         });
 
-        string Stage(string step, int seconds, bool failAudit = false)
+        async Task<string> StageAsync(string step, int seconds, bool failAudit = false)
         {
             File.Delete(fixture.CallsLogPath);
             env["PAL_TEST_FAIL_AUDIT"] = failAudit ? "1" : null;
             var output = fixture.CreateArtifactDir(step);
-            var result = PalCliProcessRunner.RunCli(
+            var result = await PalCliProcessRunner.RunCliAsync(
                 ["assets", "stage", "--godot-path", godot, "--repo-root", fixture.RepoDir, "--out", output],
                 fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(seconds));
             Assert.True(result.ExitCode == (failAudit ? 1 : 0), $"{step}: {result.StdErr}");
@@ -963,7 +963,7 @@ public sealed class AssetsPipelineAndStatusTests
             return failAudit ? result.StdErr : result.StdOut;
         }
 
-        Assert.Contains("staging=staged(12 rebuilt)", Stage("cold", 120));
+        Assert.Contains("staging=staged(12 rebuilt)", await StageAsync("cold", 120));
         string staging = Directory.EnumerateDirectories(Path.Combine(cache, "staging")).Single();
         string world = Path.Combine(staging, "World", "WorldManifest.res");
         string sprites = Path.Combine(staging, "FireEffects", "Sprites");
@@ -997,7 +997,7 @@ public sealed class AssetsPipelineAndStatusTests
                     Pal.Extract.Tests.GodotBinaryFixture.WrapRscc([1, 2, 3], compressionMode: 2, blockSize: 64));
                 string stamps = Path.Combine(staging, ".stamps");
                 var plan = ExternalAssetPackInspector.GetSubdomainPlan(ExternalAssetPackInspector.GetRawArchiveMap(raw));
-                string error = Stage("audit", 60, failAudit: true);
+                string error = await StageAsync("audit", 60, failAudit: true);
                 Assert.DoesNotContain(fixture.ReadCalls(), line => line.StartsWith("godot ", StringComparison.Ordinal));
                 Assert.False(File.Exists(Path.Combine(stamps, "closure-audit.json")));
                 foreach (var sub in plan)
@@ -1009,13 +1009,13 @@ public sealed class AssetsPipelineAndStatusTests
 
         if (defect != "clean-audit")
         {
-            Assert.Contains("staging=staged(1 rebuilt)", Stage("repair", 60));
+            Assert.Contains("staging=staged(1 rebuilt)", await StageAsync("repair", 60));
             var call = Assert.Single(fixture.ReadCalls(), line => line.StartsWith("godot ", StringComparison.Ordinal));
             Assert.Contains(defect is "fire-case" or "fire-file" ? "PrepareFireEffects.tscn" : "PrepareWorld.tscn", call);
             Assert.Equal(original, File.ReadAllBytes(world));
             Assert.True(Directory.Exists(sprites));
         }
-        Assert.Contains("staging=staging-hit", Stage("warm", 30));
+        Assert.Contains("staging=staging-hit", await StageAsync("warm", 30));
         Assert.DoesNotContain(fixture.ReadCalls(), line => line.StartsWith("godot ", StringComparison.Ordinal));
     }
 
@@ -1032,12 +1032,12 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsStage_AuditBuildFailurePreservesDomainStamps() => AssertAuditBuildFailure("build");
+    public Task AssetsStage_AuditBuildFailurePreservesDomainStamps() => AssertAuditBuildFailureAsync("build");
 
     [Fact]
-    public void AssetsStage_MissingAuditBuildProductRejectsStaleDebugDll() => AssertAuditBuildFailure("missing");
+    public Task AssetsStage_MissingAuditBuildProductRejectsStaleDebugDll() => AssertAuditBuildFailureAsync("missing");
 
-    private static void AssertAuditBuildFailure(string failure)
+    private static async Task AssertAuditBuildFailureAsync(string failure)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (_, raw, cache, godot) = SetupFakeStagingToolchain(fixture);
@@ -1055,7 +1055,7 @@ public sealed class AssetsPipelineAndStatusTests
         env["OutDir"] = "bin/alternate/";
         string output = fixture.CreateArtifactDir("audit-build");
         string[] args = ["assets", "stage", "--godot-path", godot, "--repo-root", fixture.RepoDir, "--out", output];
-        var cold = PalCliProcessRunner.RunCli(args, fixture.RepoDir, env, TimeSpan.FromSeconds(120));
+        var cold = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env, TimeSpan.FromSeconds(120));
         Assert.Equal(0, cold.ExitCode);
         string staging = Directory.EnumerateDirectories(Path.Combine(cache, "staging")).Single();
         string stamps = Path.Combine(staging, ".stamps");
@@ -1069,7 +1069,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         File.Delete(fixture.CallsLogPath);
         env["PAL_TEST_FAIL_AUDIT"] = failure;
-        var result = PalCliProcessRunner.RunCli(args, fixture.RepoDir, env, TimeSpan.FromSeconds(60));
+        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env, TimeSpan.FromSeconds(60));
         var calls = fixture.ReadCalls();
         if (calls.Contains("audit-entered"))
             Assert.Fail("Staging audit started without a product from this build.");
@@ -1100,7 +1100,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsStage_AuditFailure_FailsClosed_AndInvalidatesAuditMarker()
+    public async Task AssetsStage_AuditFailure_FailsClosed_AndInvalidatesAuditMarker()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (gameDir, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
@@ -1112,7 +1112,7 @@ public sealed class AssetsPipelineAndStatusTests
         });
 
         // First stage succeeds and creates closure-audit.json.
-        var initial = PalCliProcessRunner.RunCli(
+        var initial = await PalCliProcessRunner.RunCliAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             envPass,
@@ -1131,7 +1131,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_TEST_FAIL_AUDIT"] = "1",
         };
         var outDir = fixture.CreateArtifactDir("stage-audit-fail");
-        var failed = PalCliProcessRunner.RunCli(
+        var failed = await PalCliProcessRunner.RunCliAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--out", outDir, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             envFail,
@@ -1149,7 +1149,7 @@ public sealed class AssetsPipelineAndStatusTests
     }
 
     [Fact]
-    public void AssetsPack_CanonicalPipeline_ReusesStagedIntermediate_AndWorksOutOfTheBoxOnColdCache()
+    public async Task AssetsPack_CanonicalPipeline_ReusesStagedIntermediate_AndWorksOutOfTheBoxOnColdCache()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (gameDir, rawDir, cacheDir, fakeGodotPath) = SetupFakeStagingToolchain(fixture);
@@ -1162,7 +1162,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         // 1. Cold cache: `assets pack` triggers stage + closure audit + pack out-of-the-box.
         var coldPackOut = Path.Combine(fixture.RootDir, "packs-cold");
-        var coldPack = PalCliProcessRunner.RunCli(
+        var coldPack = await PalCliProcessRunner.RunCliAsync(
             ["assets", "pack", "--out-dir", coldPackOut, "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -1180,7 +1180,7 @@ public sealed class AssetsPipelineAndStatusTests
         // 2. Warm cache: `assets pack` reuses staged intermediate (zero Prepare*.tscn calls), runs PackExternalAssets.tscn.
         File.Delete(fixture.CallsLogPath);
         var warmPackOut = Path.Combine(fixture.RootDir, "packs-warm");
-        var warmPack = PalCliProcessRunner.RunCli(
+        var warmPack = await PalCliProcessRunner.RunCliAsync(
             ["assets", "pack", "--out-dir", warmPackOut, "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,

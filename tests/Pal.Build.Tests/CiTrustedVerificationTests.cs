@@ -152,16 +152,16 @@ public sealed class CiTrustedVerificationTests
     [InlineData("pr-shared-distrust-independent-l3")]
     [InlineData("pr-shadow-open-miss-blocks-admission")]
     [InlineData("main-push-pass")]
-    public void CiVerify_EndToEndTrustedVerificationAgainstLoopbackGitHubApi(string scenario)
+    public async Task CiVerify_EndToEndTrustedVerificationAgainstLoopbackGitHubApi(string scenario)
     {
         using var repo = new FakeRepoFixture();
-        var prSetup = CiPolicyContractTests.PrCheckout(repo, "synchronize", "tests/Pal.BattleSolver.UnitTests/Sample.cs");
+        var prSetup = await CiPolicyContractTests.PrCheckoutAsync(repo, "synchronize", "tests/Pal.BattleSolver.UnitTests/Sample.cs");
         var mainHead = prSetup.Base;
         var prHead = prSetup.Head;
         var testedCommit = prSetup.Merge;
 
         // Checkout clean main HEAD (trusted default-branch verifier NEVER checks out PR code).
-        var checkoutMain = PalCliProcessRunner.RunProcess("git", ["checkout", "--detach", mainHead], repo.RepoDir);
+        var checkoutMain = await PalCliProcessRunner.RunProcessAsync("git", ["checkout", "--detach", mainHead], repo.RepoDir);
         Assert.True(checkoutMain.ExitCode == 0, checkoutMain.StdErr);
 
         const string repository = "fixture/project";
@@ -172,10 +172,10 @@ public sealed class CiTrustedVerificationTests
 
         var isMainPush = scenario == "main-push-pass";
         var artifacts = isMainPush
-            ? BuildMainArtifactZips(repo, repository, mainHead, targetRunId, targetAttempt)
+            ? await BuildMainArtifactZipsAsync(repo, repository, mainHead, targetRunId, targetAttempt)
             : BuildPrArtifactZips(prSetup, targetRunId, targetAttempt);
 
-        using var server = new LoopbackGitHubServer();
+        await using var server = new LoopbackGitHubServer();
         server.AddJson($"/repos/{repository}/git/ref/heads/main", new { @ref = "refs/heads/main", @object = new { sha = mainHead } });
 
         var effectivePrHead = scenario == "pr-stale-head" ? Sha('e') : prHead;
@@ -394,7 +394,7 @@ public sealed class CiTrustedVerificationTests
             ["PAL_CI_CANCELLED"] = "false",
         };
 
-        var result = PalCliProcessRunner.RunCli(["ci", "verify", "--out", outDir], repo.RepoDir, env);
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "verify", "--out", outDir], repo.RepoDir, env);
         var summaryText = File.ReadAllText(Path.Combine(outDir, "run-summary.json"));
         var summary = JsonNode.Parse(summaryText)!;
         var md = File.ReadAllText(actionsSummary);
@@ -445,12 +445,12 @@ public sealed class CiTrustedVerificationTests
     }
 
     [Fact]
-    public void CiVerify_RejectsLocalNonWorkflowRunInvocation()
+    public async Task CiVerify_RejectsLocalNonWorkflowRunInvocation()
     {
         using var repo = new FakeRepoFixture();
-        repo.InitializeVerificationRepository();
+        await repo.InitializeVerificationRepositoryAsync();
         var outDir = repo.CreateArtifactDir("local-verify");
-        var result = PalCliProcessRunner.RunCli(["ci", "verify", "--out", outDir], repo.RepoDir);
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "verify", "--out", outDir], repo.RepoDir);
         Assert.Equal(1, result.ExitCode);
         var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "run-summary.json")))!;
         Assert.Equal("failed", summary["status"]!.GetValue<string>());
@@ -474,7 +474,7 @@ public sealed class CiTrustedVerificationTests
         return result;
     }
 
-    private static Dictionary<string, byte[]> BuildMainArtifactZips(
+    private static async Task<Dictionary<string, byte[]>> BuildMainArtifactZipsAsync(
         FakeRepoFixture repo, string repository, string mainHead, long runId, int attempt)
     {
         var env = repo.CreateMainJobEnv("preflight", mainHead);
@@ -487,7 +487,7 @@ public sealed class CiTrustedVerificationTests
         File.WriteAllText(env["GITHUB_EVENT_PATH"]!, payload.ToJsonString());
 
         var preOut = repo.CreateArtifactDir("main-pre");
-        var preRes = PalCliProcessRunner.RunCli(["ci", "preflight", "--out", preOut], repo.RepoDir, env);
+        var preRes = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", preOut], repo.RepoDir, env);
         Assert.True(preRes.ExitCode == 0, preRes.StdErr);
         var preSummaryBytes = File.ReadAllBytes(Path.Combine(preOut, "public", "run-summary.json"));
         var preSummary = JsonNode.Parse(preSummaryBytes)!;
@@ -678,7 +678,7 @@ public sealed class CiTrustedVerificationTests
         return ms.ToArray();
     }
 
-    private sealed class LoopbackGitHubServer : IDisposable
+    private sealed class LoopbackGitHubServer : IAsyncDisposable
     {
         private readonly HttpListener _listener;
         private readonly Dictionary<string, (byte[] Body, string ContentType)> _routes = new(StringComparer.Ordinal);
@@ -758,20 +758,18 @@ public sealed class CiTrustedVerificationTests
             }
         }
 
-        public void Dispose()
+        public async ValueTask DisposeAsync()
         {
             _cts.Cancel();
             _listener.Stop();
             _listener.Close();
             try
             {
-                _loop.Wait(TimeSpan.FromSeconds(5));
+                await _loop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
-            catch (AggregateException ex)
+            catch (Exception ex) when (ex is OperationCanceledException or HttpListenerException or ObjectDisposedException or IOException)
             {
-                Assert.All(ex.InnerExceptions, inner => Assert.True(
-                    inner is OperationCanceledException or HttpListenerException or ObjectDisposedException or IOException,
-                    $"Unexpected loopback server shutdown error: {inner}"));
+                Assert.True(_cts.IsCancellationRequested);
             }
             _cts.Dispose();
         }

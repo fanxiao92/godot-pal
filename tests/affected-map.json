@@ -285,6 +285,14 @@
       "action": "full", "targets": ["build-unit", "extract-integration", "prepare"]
     },
     {
+      "name": "linked-process-fixture-control", "paths": ["tests/Fixtures/ProcessFixtureControl.cs"],
+      "action": "full", "targets": ["build-unit", "solver-integration", "game:*"]
+    },
+    {
+      "name": "linked-process-output-capture", "paths": ["tests/Fixtures/ProcessOutputCapture.cs"],
+      "action": "full", "targets": ["extract-integration", "solver-integration", "prepare", "game:*"]
+    },
+    {
       "name": "linked-prepare-fixtures", "paths": ["tests/Fixtures/M1Bundle.cs", "tests/Fixtures/ProjectedStoryChainTables.cs"],
       "action": "full", "targets": ["prepare"]
     },

@@ -9,25 +9,29 @@ using Xunit;
 namespace Pal.Build.Tests;
 
 // Only the clean synthetic checkout and preflight bytes are shared. Each case has its own downloads and outputs.
-public sealed class CiBatchFixture : IDisposable
+public sealed class CiBatchFixture : IAsyncLifetime
 {
     internal FakeRepoFixture Repo { get; } = new();
-    internal Dictionary<string, string?> Environment { get; }
-    internal Dictionary<string, string> Outputs { get; }
-    internal string Receipt { get; }
+    internal Dictionary<string, string?> Environment { get; private set; } = [];
+    internal Dictionary<string, string> Outputs { get; private set; } = [];
+    internal string Receipt { get; private set; } = string.Empty;
 
-    public CiBatchFixture()
+    public async Task InitializeAsync()
     {
         var outside = Path.Combine(Repo.RepoDir, "tests/Pal.Game.Tests/Tests/OutsideSmokeTests.cs");
         FakeRepoFixture.WriteFile(outside, "namespace Pal.Game.Tests;\n[TestSuite][TestCategory(\"Battle\")] public class OutsideSmokeTests {}\n");
         FakeRepoFixture.WriteFile(outside + ".uid", "uid://outside\n");
-        var initial = CiPolicyContractTests.PrCheckout(Repo, "reopened", "tests/Pal.BattleSolver.UnitTests/Sample.cs");
+        var initial = await CiPolicyContractTests.PrCheckoutAsync(Repo, "reopened", "tests/Pal.BattleSolver.UnitTests/Sample.cs");
         Environment = initial.Environment;
         Outputs = initial.Outputs;
         Receipt = initial.Receipt;
     }
 
-    public void Dispose() => Repo.Dispose();
+    public Task DisposeAsync()
+    {
+        Repo.Dispose();
+        return Task.CompletedTask;
+    }
 }
 
 // Synthetic download only. No test host, engine or network is used to manufacture a real job receipt.
@@ -292,10 +296,10 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     }
 
     [Fact]
-    public void Shadow_TwoModules_UnionHitDoesNotClearStandaloneMissOrSupplyTiming()
+    public async Task Shadow_TwoModules_UnionHitDoesNotClearStandaloneMissOrSupplyTiming()
     {
         using var repo = new FakeRepoFixture();
-        var pr = CiPolicyContractTests.PrCheckout(repo, "synchronize", "src/Pal.BattleSolver/BattleSolver.cs", "tests/Pal.Extract.UnitTests/Sample.cs");
+        var pr = await CiPolicyContractTests.PrCheckoutAsync(repo, "synchronize", "src/Pal.BattleSolver/BattleSolver.cs", "tests/Pal.Extract.UnitTests/Sample.cs");
         var first = JsonNode.Parse(File.ReadAllText(pr.Receipt))!;
         foreach (var problem in new[] { "solver-only-failure", "missing-duration" })
         {
@@ -311,7 +315,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
                 ["GITHUB_OUTPUT"] = Path.Combine(repo.RootDir, problem + ".outputs"),
             };
             var output = repo.CreateArtifactDir(problem);
-            var result = PalCliProcessRunner.RunCli(["ci", "shadow", "--from", download, "--out", output], repo.RepoDir, env);
+            var result = await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", output], repo.RepoDir, env);
             Assert.True(result.ExitCode == 0, result.StdErr);
             var report = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "ci-shadow.json")))!;
             Assert.Equal("L2", report["candidate"]!["level"]!.GetValue<string>());
@@ -353,7 +357,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     [InlineData("shadow-nonassertion", 1, 0, 1)]
     [InlineData("shadow-fingerprint", 0, 0, 0)]
     [InlineData("shadow-plan-failed", 0, 0, 0)]
-    public void Shadow_PreservesOnlyIndependentlyVerifiableFailures(string problem, int hits, int misses, int uncertain)
+    public async Task Shadow_PreservesOnlyIndependentlyVerifiableFailures(string problem, int hits, int misses, int uncertain)
     {
         var fixture = batch.Repo;
         var download = Path.Combine(fixture.RootDir, problem);
@@ -381,7 +385,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             ["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, problem + ".outputs"),
         };
         var output = fixture.CreateArtifactDir(problem);
-        var result = PalCliProcessRunner.RunCli(["ci", "shadow", "--from", download, "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", output], fixture.RepoDir, env);
         Assert.True(result.ExitCode == 0, result.StdErr);
         var path = Path.Combine(output, "ci-shadow.json");
         var text = File.ReadAllText(path);
@@ -422,10 +426,10 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     [InlineData("mixed", false)]
     [InlineData("wrong-method", false)]
     [InlineData("prelinked", false)]
-    public void ExtractSkip_ProjectOnlyLinkedFactWarnings(string variant, bool expected)
+    public async Task ExtractSkip_ProjectOnlyLinkedFactWarnings(string variant, bool expected)
     {
         using var fixture = new FakeRepoFixture();
-        fixture.InitializeVerificationRepository();
+        await fixture.InitializeVerificationRepositoryAsync();
         TestOrchestrationTests.WriteFakeSmartDotnet(fixture);
         var directory = fixture.RootDir;
         Directory.CreateDirectory(Path.Combine(directory, "trx"));
@@ -452,7 +456,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         if (variant == "wrong-method") notices.Descendants(Trx + "Text").First().Value = $"[xUnit.net 00:00:03.30]     {ExtractClass}.{ExtractCase} [SKIP]";
         xml.Save(source);
         var output = fixture.CreateArtifactDir();
-        var result = PalCliProcessRunner.RunCli(["ci", "dotnet", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_FAKE_TRX_SRC"] = source, ["GITHUB_STEP_SUMMARY"] = Path.Combine(directory, "dotnet.md"),
@@ -513,7 +517,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     [InlineData("extra-definition", "failed")]
     [InlineData("extra-entry", "failed")]
     [InlineData("extra-fact", "failed")]
-    public void Gate_RequiresFourMatchingJobsAndExactDefinitionLinks(string problem, string expected)
+    public async Task Gate_RequiresFourMatchingJobsAndExactDefinitionLinks(string problem, string expected)
     {
         var fixture = batch.Repo;
         var download = Path.Combine(fixture.RootDir, "download-" + problem);
@@ -533,7 +537,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, problem + ".md");
         env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, problem + ".outputs");
         var output = fixture.CreateArtifactDir("gate-" + problem);
-        var result = PalCliProcessRunner.RunCli(["ci", "gate", "--from", download, "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "gate", "--from", download, "--out", output], fixture.RepoDir, env);
         var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
         Assert.True(result.ExitCode == (expected == "passed" ? 0 : 1), $"{problem}: {result.StdErr} {summary["steps"]}");
         Assert.Equal(expected, summary["status"]!.GetValue<string>());
@@ -549,7 +553,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
                 Assert.Equal(20, summary["counts"]!["passed"]!.GetValue<int>());
                 Assert.Equal(2, summary["counts"]!["skipped"]!.GetValue<int>());
                 Assert.Contains("平台例外 2", markdown);
-                var partial = Preview();
+                var partial = await PreviewAsync();
                 Assert.Equal("unverified", partial["status"]!.GetValue<string>());
                 Assert.Equal(2, partial["cases"]!["outcomes"]!["Skipped"]!.GetValue<int>());
                 Assert.Null(partial["cases"]!["proposedOmissions"]);
@@ -560,7 +564,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             Assert.Null(summary["verification"]);
             Assert.Empty(summary["trxFiles"]!.AsArray());
 
-            var report = Preview();
+            var report = await PreviewAsync();
             Assert.Equal("compared", report["status"]!.GetValue<string>());
             Assert.Equal("L1", report["candidate"]!["level"]!.GetValue<string>());
             Assert.Equal(21, report["cases"]!["matchedKeys"]!.GetValue<int>());
@@ -593,7 +597,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             }, summary["steps"]!.ToString());
             if (problem is "joint-category" or "wrong-category" or "wrong-slot" or "bare-single" or "self-authorized-skip")
             {
-                var report = Preview();
+                var report = await PreviewAsync();
                 Assert.Equal("unverified", report["status"]!.GetValue<string>());
                 Assert.Null(report["cases"]!["proposedOmissions"]);
                 if (problem == "self-authorized-skip") Assert.Equal(1, report["cases"]!["outcomes"]!["Skipped"]!.GetValue<int>());
@@ -602,13 +606,13 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         }
 
         // The very same four artifacts may be compared but must not give the shadow job a gate receipt.
-        JsonNode Preview()
+        async Task<JsonNode> PreviewAsync()
         {
             env["GITHUB_JOB"] = "ci-shadow";
             env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, problem + "-shadow.md");
             env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, problem + "-shadow.outputs");
             var shadow = fixture.CreateArtifactDir("shadow-" + problem);
-            var preview = PalCliProcessRunner.RunCli(["ci", "shadow", "--from", download, "--out", shadow], fixture.RepoDir, env);
+            var preview = await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", shadow], fixture.RepoDir, env);
             Assert.True(preview.ExitCode == 0, preview.StdErr);
             var report = JsonNode.Parse(File.ReadAllText(Path.Combine(shadow, "ci-shadow.json")))!;
             Assert.Equal("retain-full", Assert.Single(report["modules"]!.AsArray())!["review"]!.GetValue<string>());

@@ -72,13 +72,15 @@ public class WorldPartyFidelityTests
             // Walk South (Down) for at least 2 steps, then turn East (Right) for at least 2 steps.
             var startPos = (world.Leader.X, world.Leader.Y);
             host.Hold(Key.Down);
-            await host.Wait(() => world.Leader.Y >= startPos.Y + 16);
-            host.Release(Key.Down);
+            try { await host.Wait(() => world.Leader.Y >= startPos.Y + 16); }
+            finally { host.Release(Key.Down); }
+            AssertThat((int)world.Leader.Y).IsEqual(startPos.Y + 16);
 
             var turnPos = (world.Leader.X, world.Leader.Y);
             host.Hold(Key.Right);
-            await host.Wait(() => world.Leader.X >= turnPos.X + 32);
-            host.Release(Key.Right);
+            try { await host.Wait(() => world.Leader.X >= turnPos.X + 32); }
+            finally { host.Release(Key.Right); }
+            AssertThat((int)world.Leader.X).IsEqual(turnPos.X + 32);
 
             // Wait one update boundary after release so standing pose settles.
             await host.Wait(() => !world.IsPartyWalking);

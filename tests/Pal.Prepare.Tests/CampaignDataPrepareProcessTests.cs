@@ -90,6 +90,39 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
+    [Fact]
+    public async Task Wrapper_keeps_a_separate_error_summary_for_each_duplicate_input_invocation()
+    {
+        async Task<string> RejectDuplicateInput()
+        {
+            var result = await Wrapper("--input", Input, "--input", Input, "--output", output, "--json");
+            Assert.Equal(2, result.ExitCode);
+            Assert.True(result.Text.Contains("Prepare argument error:", StringComparison.Ordinal));
+            Assert.False(result.Text.Contains(Marker, StringComparison.Ordinal));
+            Assert.False(Directory.Exists(output));
+
+            const string prefix = "PAL_SUMMARY_JSON=";
+            string line = result.Text.Split('\n', StringSplitOptions.TrimEntries)
+                .Single(line => line.StartsWith(prefix, StringComparison.Ordinal));
+            return line[prefix.Length..];
+        }
+
+        string first = await RejectDuplicateInput();
+        string second = await RejectDuplicateInput();
+        // Check the child-reported invocation IDs, not whether the calls landed in the same second.
+        Assert.NotEqual(ReadInvocationId(first), ReadInvocationId(second));
+
+        static Guid ReadInvocationId(string path)
+        {
+            Assert.True(File.Exists(path));
+            var summary = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            Assert.Equal("assets prepare", summary["command"]!.GetValue<string>());
+            Assert.Equal("error", summary["status"]!.GetValue<string>());
+            Assert.True(Guid.TryParseExact(Path.GetFileName(Path.GetDirectoryName(path)), "N", out var id));
+            return id;
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -8,7 +8,7 @@ namespace Pal.Build.Tests;
 public sealed class TestReportAndConsumedAssetsTests
 {
     [Fact]
-    public void Report_SingleDir_PrComment_RendersSummaryTableCoverageAndTrxFailures()
+    public async Task Report_SingleDir_PrComment_RendersSummaryTableCoverageAndTrxFailures()
     {
         using var fixture = new FakeRepoFixture();
         var artDir = fixture.CreateArtifactDir("run1");
@@ -57,7 +57,7 @@ public sealed class TestReportAndConsumedAssetsTests
         FakeRepoFixture.WriteFile(Path.Combine(artDir, "run-summary.json"), summaryJson);
 
         var reportOut = Path.Combine(fixture.RootDir, "pr-report.md");
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["report", "--repo-root", fixture.RepoDir, "--from", artDir, "--format", "pr-comment", "--out", reportOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -79,7 +79,7 @@ public sealed class TestReportAndConsumedAssetsTests
     }
 
     [Fact]
-    public void Report_MultiDir_SummaryFormat_AggregatesToStdout()
+    public async Task Report_MultiDir_SummaryFormat_AggregatesToStdout()
     {
         using var fixture = new FakeRepoFixture();
         var artDir1 = fixture.CreateArtifactDir("run-a");
@@ -115,7 +115,7 @@ public sealed class TestReportAndConsumedAssetsTests
             }
             """);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["report", "--repo-root", fixture.RepoDir, "--from", artDir1, "--from", artDir2, "--format", "summary"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -129,7 +129,7 @@ public sealed class TestReportAndConsumedAssetsTests
     }
 
     [Fact]
-    public void Report_RanksTrxCasesClassesAndModulesWithoutPublishingArguments()
+    public async Task Report_RanksTrxCasesClassesAndModulesWithoutPublishingArguments()
     {
         using var fixture = new FakeRepoFixture();
         var dir = fixture.CreateArtifactDir();
@@ -152,7 +152,7 @@ public sealed class TestReportAndConsumedAssetsTests
               </TestDefinitions>
             </TestRun>
             """);
-        var result = PalCliProcessRunner.RunCli(["report", "--repo-root", fixture.RepoDir, "--from", dir]);
+        var result = await PalCliProcessRunner.RunCliAsync(["report", "--repo-root", fixture.RepoDir, "--from", dir]);
         Assert.Equal(0, result.ExitCode);
         var md = result.StdOut;
         Assert.Contains("TRX 会话累计 `10s`，用例累计 `7.25s`", md, StringComparison.Ordinal);
@@ -165,10 +165,10 @@ public sealed class TestReportAndConsumedAssetsTests
     }
 
     [Fact]
-    public void Report_WithoutFrom_ExitsOneAndEmitsSummaryJson()
+    public async Task Report_WithoutFrom_ExitsOneAndEmitsSummaryJson()
     {
         using var fixture = new FakeRepoFixture();
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["report", "--repo-root", fixture.RepoDir, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());

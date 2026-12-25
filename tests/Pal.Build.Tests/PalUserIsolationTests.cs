@@ -118,18 +118,16 @@ public sealed class PalUserIsolationTests : IDisposable
     }
 
     [Fact]
-    public void GetIsolatedUserEnv_LinksHostExportTemplatesDirectory()
+    public async Task GetIsolatedUserEnv_LinksHostExportTemplatesDirectory()
     {
-        var repoRoot = Path.Combine(_tempRoot, "wt-link");
-        var hostTemplates = Path.Combine(_tempRoot, "host-templates", "4.7.2.stable.mono");
+        var repoRoot = Path.Combine(_tempRoot, "wt link");
+        var hostTemplates = Path.Combine(_tempRoot, "host templates", "4.7.2.stable.mono");
         Directory.CreateDirectory(repoRoot);
         Directory.CreateDirectory(hostTemplates);
         File.WriteAllText(Path.Combine(hostTemplates, "version.txt"), "4.7.2.stable.mono\n");
 
-        var envMap = PalUserIsolation.GetIsolatedUserEnv(
-            repoRoot,
-            linkExportTemplates: true,
-            explicitExportTemplatesDir: hostTemplates);
+        var envMap = await PalUserIsolation.GetIsolatedUserEnvWithTemplatesAsync(
+            repoRoot, null, hostTemplates, CancellationToken.None);
 
         var expectedLink = OperatingSystem.IsWindows()
             ? Path.Combine(envMap["APPDATA"], "Godot", "export_templates", "4.7.2.stable.mono")
@@ -139,12 +137,33 @@ public sealed class PalUserIsolationTests : IDisposable
         Assert.Equal("4.7.2.stable.mono", File.ReadAllText(Path.Combine(expectedLink, "version.txt")).Trim());
 
         // Re-running is idempotent and updates link cleanly
-        var envMap2 = PalUserIsolation.GetIsolatedUserEnv(
-            repoRoot,
-            linkExportTemplates: true,
-            explicitExportTemplatesDir: hostTemplates);
+        var envMap2 = await PalUserIsolation.GetIsolatedUserEnvWithTemplatesAsync(
+            repoRoot, null, hostTemplates, CancellationToken.None);
         Assert.Equal(envMap["APPDATA"], envMap2["APPDATA"]);
         Assert.Equal("4.7.2.stable.mono", File.ReadAllText(Path.Combine(expectedLink, "version.txt")).Trim());
+    }
+
+    [Fact]
+    public async Task SetDirectoryLinkAsync_RespectsCancellationAndReplacesOnlyTheLink()
+    {
+        var original = Directory.CreateDirectory(Path.Combine(_tempRoot, "original")).FullName;
+        var replacement = Directory.CreateDirectory(Path.Combine(_tempRoot, "replacement")).FullName;
+        var link = Path.Combine(_tempRoot, "link");
+        File.WriteAllText(Path.Combine(original, "keep"), "unchanged");
+        File.WriteAllText(Path.Combine(replacement, "new"), "replacement");
+        await PalUserIsolation.SetDirectoryLinkAsync(link, original, CancellationToken.None);
+
+        var canceled = new CancellationToken(canceled: true);
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            PalUserIsolation.SetDirectoryLinkAsync(link, replacement, canceled));
+        Assert.Equal(canceled, error.CancellationToken);
+        Assert.Equal("unchanged", File.ReadAllText(Path.Combine(link, "keep")));
+
+        await PalUserIsolation.SetDirectoryLinkAsync(link, replacement, CancellationToken.None);
+        Assert.Equal("replacement", File.ReadAllText(Path.Combine(link, "new")));
+        await PalUserIsolation.SetDirectoryLinkAsync(original, replacement, CancellationToken.None);
+        Assert.Null(new DirectoryInfo(original).LinkTarget);
+        Assert.Equal("unchanged", File.ReadAllText(Path.Combine(original, "keep")));
     }
 
     [Fact]

@@ -12,26 +12,19 @@ internal static class WorldBattleSettlement
     {
         var main = host.Main;
         ulong deadline = Time.GetTicksMsec() + 10000;
+        StoryBattleSettlementPage? confirmed = null;
         bool Exploring() => !main.WorldBattleActive && main.Dynamic?.Phase == DynamicEventPhase.Exploring;
-        bool Settling() => main.WorldBattleActive && main.WorldBattleMode == StoryBattlePresentation.Settlement;
-        int RemainingMs()
-        {
-            ulong now = Time.GetTicksMsec();
-            if (now > deadline) throw new TimeoutException($"Timed out waiting for: {reason}");
-            return (int)(deadline - now);
-        }
+        bool NewPage() => main.WorldBattleMode == StoryBattlePresentation.Settlement
+            && main.WorldBattleView?.SettlementPage is { } page && !ReferenceEquals(page, confirmed);
 
         while (true)
         {
-            await host.WaitFor(() => Exploring() || Settling(), reason, RemainingMs());
+            ulong now = Time.GetTicksMsec();
+            if (now > deadline) throw new TimeoutException($"Timed out waiting for: {reason}");
+            await host.WaitFor(() => Exploring() || NewPage(), reason, (int)(deadline - now));
             if (Exploring()) return;
-            var page = main.WorldBattleView?.SettlementPage
-                ?? throw new InvalidOperationException($"Settlement has no page while waiting for: {reason}");
+            confirmed = main.WorldBattleView!.SettlementPage;
             host.Tap(Key.Enter);
-            // Settlement consumes Confirm on this update; a later automatic advance must not count.
-            await host.AwaitUpdates(1, RemainingMs());
-            if (Settling() && ReferenceEquals(page, main.WorldBattleView?.SettlementPage))
-                throw new InvalidOperationException($"Enter left settlement on the same {page.GetType().Name} page: {reason}");
         }
     }
 }

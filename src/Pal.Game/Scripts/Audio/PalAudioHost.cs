@@ -62,6 +62,14 @@ public partial class PalAudioHost : Node
     private const int RixPushChunkFrames = 512;
     // CD tracks occupy their own range in the native music catalog (PAL_CDTRACK_BASE).
     private const int CdTrackBase = 10000;
+    // Workaround for Godot 4.7.2-stable upstream bug (godotengine/godot#92349):
+    // AudioStreamGeneratorPlayback stores a raw non-owning AudioStreamGenerator* pointer while
+    // AudioServer fades out stopped playbacks asynchronously on the audio thread. Releasing the
+    // only Ref<AudioStreamGenerator> on Stop()+Stream=null or _ExitTree() frees the generator
+    // mid-mix, reading garbage mix_rate -> NaN -> mix_increment=2^63 -> infinite loop holding
+    // AudioDriver::lock(). AudioStreamGenerator is stateless config (mix_rate + buffer_length),
+    // so sharing one immutable instance per sample rate keeps the pointer valid across fades.
+    private static readonly Dictionary<int, AudioStreamGenerator> RixGeneratorsBySampleRate = new();
 
     private readonly AudioStreamPlayer bgmPlayer;
     private readonly AudioStreamPlayer[] sfxPool;
@@ -335,6 +343,21 @@ public partial class PalAudioHost : Node
         }
     }
 
+    private static AudioStreamGenerator GetOrCreateRixGenerator(int sampleRate)
+    {
+        if (RixGeneratorsBySampleRate.TryGetValue(sampleRate, out AudioStreamGenerator? cached)
+            && GodotObject.IsInstanceValid(cached))
+            return cached;
+
+        var created = new AudioStreamGenerator
+        {
+            MixRate = sampleRate,
+            BufferLength = RixGeneratorBufferSeconds,
+        };
+        RixGeneratorsBySampleRate[sampleRate] = created;
+        return created;
+    }
+
     private static void ApplyWavLoop(AudioStreamWav wav, PalAudioTrackRecord record, bool loop)
     {
         if (loop)
@@ -408,11 +431,7 @@ public partial class PalAudioHost : Node
                             bgmPlayer.Stop();
                         int sampleRate = rix.SampleRate > 0 ? rix.SampleRate : RixSequencer.OutputSampleRate;
                         activeRixPlayer = new RixStreamPlayer(rix.RixBytes, sampleRate, loop: activeBgmLoop);
-                        bgmPlayer.Stream = new AudioStreamGenerator
-                        {
-                            MixRate = sampleRate,
-                            BufferLength = RixGeneratorBufferSeconds,
-                        };
+                        bgmPlayer.Stream = GetOrCreateRixGenerator(sampleRate);
                         activeStreamUri = record.StreamUri;
                         bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
                         PalAssetConsumptionProbe.RecordAudioBgm(activeBgmId);

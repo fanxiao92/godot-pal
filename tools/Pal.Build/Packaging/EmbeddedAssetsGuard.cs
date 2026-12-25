@@ -1,6 +1,5 @@
-using System.Diagnostics;
-using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using Pal.Build.Assets;
 using Pal.Build.Core;
 
@@ -98,7 +97,12 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
 
     public int StagedFileCount { get; }
 
-    public static EmbeddedAssetsGuard Enter(string repoRoot, string targetPresetName)
+    public static Task<EmbeddedAssetsGuard> EnterAsync(
+        string repoRoot, string targetPresetName, CancellationToken cancellationToken = default) =>
+        EnterAsync(repoRoot, targetPresetName, logger: null, cancellationToken);
+
+    internal static async Task<EmbeddedAssetsGuard> EnterAsync(
+        string repoRoot, string targetPresetName, ILogger? logger, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(repoRoot))
         {
@@ -116,7 +120,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
         var stagedAssetsDir = Path.Combine(gameProjectDir, "Assets");
 
         // Precondition 1: export_presets.cfg exists and has zero uncommitted dirty changes.
-        AssertExportPresetsClean(fullRepoRoot, exportPresetsPath);
+        await AssertExportPresetsCleanAsync(fullRepoRoot, exportPresetsPath, cancellationToken).ConfigureAwait(false);
 
         // Precondition 2: upstream shared staging is ready & closure-audited (never implicitly extracts).
         var stagingInfo = ExternalAssetPackInspector.ValidateStagingReadyOrThrow();
@@ -126,6 +130,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
         var originalBytes = File.ReadAllBytes(exportPresetsPath);
         var patchedBytes = PatchExportPresetsBytes(originalBytes, targetPresetName);
 
+        cancellationToken.ThrowIfCancellationRequested();
         var guard = new EmbeddedAssetsGuard(
             stagedAssetsDir,
             exportPresetsPath,
@@ -159,9 +164,9 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
                 _exportPresetsPatched = true,
             };
         }
-        catch
+        catch (Exception error)
         {
-            guard.Dispose();
+            PackagingHelper.RestoreWorkspace(error, guard.Dispose, logger);
             throw;
         }
     }
@@ -208,11 +213,13 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
         }
     }
 
-    internal static void AssertExportPresetsClean(
+    internal static async Task AssertExportPresetsCleanAsync(
         string repoRoot,
         string exportPresetsPath,
+        CancellationToken cancellationToken,
         string operationLabel = "--embed-assets")
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(exportPresetsPath))
         {
             throw new InvalidOperationException(
@@ -225,11 +232,15 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
             return;
         }
 
-        var gitRes = RunGitStatus(repoRoot, "src/Pal.Game/export_presets.cfg");
+        // Git inherits the packaging environment. Its output is only a clean/dirty signal, not safe diagnostics.
+        var gitRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
+            "git", ["status", "--porcelain", "--", "src/Pal.Game/export_presets.cfg"], repoRoot,
+            timeoutSeconds: 15, environmentOverrides: null, cancellationToken,
+            sanitizeDiagnostics: static _ => "<git status output omitted>", killTreeOnTimeout: true).ConfigureAwait(false);
         if (gitRes.ExitCode != 0)
         {
             throw new InvalidOperationException(
-                $"Unable to verify git cleanliness of src/Pal.Game/export_presets.cfg (git status exited {gitRes.ExitCode}): {gitRes.StdErr.Trim()}");
+                $"Unable to verify git cleanliness of src/Pal.Game/export_presets.cfg (git status exited {gitRes.ExitCode}).");
         }
 
         if (!string.IsNullOrWhiteSpace(gitRes.StdOut))
@@ -237,41 +248,6 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
             throw new InvalidOperationException(
                 $"Refusing to run {operationLabel}: src/Pal.Game/export_presets.cfg has uncommitted changes. Commit, stash, or revert local changes to export_presets.cfg first.");
         }
-    }
-
-    private static CapturedProcessResult RunGitStatus(string repoRoot, string relativePath)
-    {
-        var resolvedGit = ProcessRunner.ResolveExecutableOnPath("git");
-        var psi = new ProcessStartInfo
-        {
-            FileName = resolvedGit,
-            WorkingDirectory = repoRoot,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = PackagingHelper.Utf8NoBom,
-            StandardErrorEncoding = PackagingHelper.Utf8NoBom,
-        };
-        psi.ArgumentList.Add("status");
-        psi.ArgumentList.Add("--porcelain");
-        psi.ArgumentList.Add("--");
-        psi.ArgumentList.Add(relativePath);
-
-        using var process = new Process { StartInfo = psi };
-        if (!process.Start())
-        {
-            throw new InvalidOperationException("Failed to start git to verify export_presets.cfg cleanliness.");
-        }
-
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(15_000))
-        {
-            try { process.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-            throw new TimeoutException("Timed out waiting for git status on src/Pal.Game/export_presets.cfg.");
-        }
-
-        return new CapturedProcessResult(process.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult());
     }
 
     private static int CopyAllowedDomains(string stagingDir, string targetAssetsDir)

@@ -366,7 +366,7 @@ public sealed class ExportBattleImagesCliTests : IDisposable
         if (kind == "nonempty") { Directory.CreateDirectory(output); File.Copy(sentinel, Path.Combine(output, "keep.txt")); }
         string link = Path.Combine(directory, "link");
         bool linked = kind.Contains("link");
-        if (linked) DirectoryLinkFixture.Create(link, input);
+        if (linked) await DirectoryLinkFixture.CreateAsync(link, input);
         var before = Directory.GetFiles(input).ToDictionary(path => path,
             path => (Hash: Hash(path), Modified: File.GetLastWriteTimeUtc(path), Attributes: File.GetAttributes(path)));
         try
@@ -779,7 +779,7 @@ public sealed class ExportBattleImagesCliTests : IDisposable
         if (kind == "nonempty") { Directory.CreateDirectory(output); File.Copy(sentinel, Path.Combine(output, "keep.txt")); }
         string link = Path.Combine(directory, "link");
         bool linked = kind.Contains("link");
-        if (linked) DirectoryLinkFixture.Create(link, input);
+        if (linked) await DirectoryLinkFixture.CreateAsync(link, input);
         var before = Directory.GetFiles(input).ToDictionary(path => path, Hash);
         try
         {

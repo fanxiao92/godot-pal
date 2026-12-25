@@ -1,198 +1,213 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
 namespace Pal.Build.Tests.Fixtures;
 
-/// <summary>
-/// Spawns a real child OS process that holds an exclusive FileStream (FileShare.None)
-/// on a lock file and optionally writes a matching .owner.json sidecar until disposed.
-/// </summary>
-public sealed class CrossProcessLockHolder : IDisposable
+/// <summary>Holds a real cross-process FileShare.None lock for the duration of the supplied action.</summary>
+public sealed class CrossProcessLockHolder(string lockPath, string ownerLabel = "external-holder", int? slot = null,
+    string? worktree = null, string? worktreeKey = null, bool writeSidecar = true)
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private readonly Process _process;
-    private readonly string _lockPath;
-    private readonly bool _wroteSidecar;
-    private bool _disposed;
+    public int Pid { get; private set; }
+    public string? Token { get; } = writeSidecar ? Guid.NewGuid().ToString("N") : null;
 
-    private CrossProcessLockHolder(Process process, string lockPath, string? token, bool wroteSidecar)
+    public Task RunAsync(Action action) => RunAsync(() =>
     {
-        _process = process;
-        _lockPath = lockPath;
-        Token = token;
-        _wroteSidecar = wroteSidecar;
-    }
+        action();
+        return Task.CompletedTask;
+    });
 
-    public int Pid => _process.Id;
-
-    public string LockPath => _lockPath;
-
-    public string? Token { get; }
-
-    public static CrossProcessLockHolder Start(
-        string lockPath,
-        string? ownerLabel = null,
-        int? slot = null,
-        string? worktree = null,
-        string? worktreeKey = null,
-        bool writeSidecar = true)
+    public Task RunAsync(Func<Task> action)
     {
         var dir = Path.GetDirectoryName(lockPath);
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-        var token = writeSidecar ? Guid.NewGuid().ToString("N") : null;
-        var sidecarJson = writeSidecar
-            ? BuildSidecarTemplate(ownerLabel ?? "external-holder", slot, worktree, worktreeKey, token!)
-            : string.Empty;
+        var metadata = new Dictionary<string, object?> { ["pid"] = 0, ["owner"] = ownerLabel };
+        if (slot.HasValue) metadata["slot"] = slot.Value;
+        if (!string.IsNullOrWhiteSpace(worktree)) metadata["worktree"] = worktree;
+        if (!string.IsNullOrWhiteSpace(worktreeKey)) metadata["worktreeKey"] = worktreeKey;
+        metadata["acquiredAtUtc"] = DateTime.UtcNow.ToString("O");
+        metadata["token"] = Token;
 
-        var script = BuildPwshHolderScript(lockPath, writeSidecar, sidecarJson);
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = ResolvePowerShellExecutable(),
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Utf8NoBom,
-            StandardErrorEncoding = Utf8NoBom,
-        };
-        psi.ArgumentList.Add("-NoProfile");
-        psi.ArgumentList.Add("-NonInteractive");
-        psi.ArgumentList.Add("-EncodedCommand");
-        psi.ArgumentList.Add(encoded);
-
-        var process = new Process { StartInfo = psi };
-        if (!process.Start())
-        {
-            throw new InvalidOperationException("Failed to start CrossProcessLockHolder child process.");
-        }
-
-        var readyTask = process.StandardOutput.ReadLineAsync();
-        if (!readyTask.Wait(TimeSpan.FromSeconds(15)) || !string.Equals(readyTask.Result?.Trim(), "READY", StringComparison.Ordinal))
-        {
-            var err = process.StandardError.ReadToEnd();
-            TestCleanupHelper.TryKillProcessTree(process);
-
-            throw new InvalidOperationException($"CrossProcessLockHolder failed to acquire '{lockPath}'. StdOut='{readyTask.Result}', StdErr='{err}'");
-        }
-
-        return new CrossProcessLockHolder(process, lockPath, token, writeSidecar);
+        const string script = """
+            $ErrorActionPreference = 'Stop'
+            $lockPath = $env:PAL_TEST_LOCK_PATH
+            $sidecar = $lockPath + '.owner.json'
+            $json = ([string]$env:PAL_TEST_LOCK_METADATA).Replace('"pid":0', '"pid":' + $PID)
+            $stream = [IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            try {
+                if ($json) {
+                    $json += "`n"
+                    [IO.File]::WriteAllText($sidecar, $json, [Text.UTF8Encoding]::new($false))
+                }
+                [Console]::Out.WriteLine('READY')
+                [Console]::Out.Flush()
+                [void][Console]::In.ReadLine()
+            } finally {
+                try {
+                    if ($json -and [IO.File]::Exists($sidecar) -and [IO.File]::ReadAllText($sidecar) -ceq $json) {
+                        [IO.File]::Delete($sidecar)
+                    }
+                } finally { $stream.Dispose() }
+            }
+            """;
+        // Keep paths and tokens out of the command line without changing the parent's environment.
+        var start = new ProcessStartInfo(ResolvePowerShellExecutable());
+        start.Environment["PAL_TEST_LOCK_PATH"] = lockPath;
+        start.Environment["PAL_TEST_LOCK_METADATA"] = writeSidecar ? JsonSerializer.Serialize(metadata) : string.Empty;
+        start.ArgumentList.Add("-NoProfile");
+        start.ArgumentList.Add("-NonInteractive");
+        start.ArgumentList.Add("-EncodedCommand");
+        start.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+        return RunChildAsync(start, TimeSpan.FromSeconds(15), action);
     }
 
-    private static string BuildSidecarTemplate(string owner, int? slot, string? worktree, string? worktreeKey, string token)
+    internal async Task RunChildAsync(ProcessStartInfo start, TimeSpan readyTimeout, Func<Task> action,
+        Func<Process, Task, Task>? beforeTerminate = null, Action<Task>? observeDeferredRelease = null)
     {
-        var dict = new Dictionary<string, object?>
+        start.UseShellExecute = false;
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.StandardInputEncoding = start.StandardOutputEncoding = start.StandardErrorEncoding = new UTF8Encoding(false);
+        using var deadline = new CancellationTokenSource(readyTimeout);
+        var child = new Process { StartInfo = start };
+        var pending = new List<Task>();
+        Task? exit = null;
+        Task cleanupWork = Task.CompletedTask;
+        CancellationTokenSource? budget = null;
+        bool started = false;
+        int? ownerPid = null;
+        try
         {
-            ["pid"] = 0, // replaced with $PID inside child process
-            ["owner"] = owner,
-        };
-        if (slot.HasValue)
-        {
-            dict["slot"] = slot.Value;
-        }
-        if (!string.IsNullOrWhiteSpace(worktree))
-        {
-            dict["worktree"] = worktree;
-        }
-        if (!string.IsNullOrWhiteSpace(worktreeKey))
-        {
-            dict["worktreeKey"] = worktreeKey;
-        }
+            try { started = child.Start(); }
+            catch (Win32Exception error)
+            {
+                throw new InvalidOperationException($"Lock holder could not start (OS error {error.NativeErrorCode}).");
+            }
+            if (!started) throw new InvalidOperationException("Lock holder did not start.");
 
-        dict["acquiredAtUtc"] = DateTime.UtcNow.ToString("O");
-        dict["token"] = token;
-        return JsonSerializer.Serialize(dict);
+            // Arm once: Windows can expose a termination code before the handle is signaled.
+            exit = child.WaitForExitAsync();
+            pending.Add(exit);
+            ownerPid = Pid = child.Id;
+            // Discard diagnostics: even a failed PowerShell command can echo script text and tokens.
+            pending.Add(DrainAsync(child.StandardError));
+            var ready = child.StandardOutput.ReadLineAsync();
+            pending.Add(ready);
+            try
+            {
+                var first = await Task.WhenAny(ready, exit).WaitAsync(deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                if (first != ready || (await ready)?.Trim() != "READY" || child.HasExited)
+                    throw new InvalidOperationException("Lock holder failed before READY.");
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException("Lock holder timed out waiting for READY.");
+            }
+
+            deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+            pending.Add(DrainAsync(child.StandardOutput));
+            await action();
+            if (child.HasExited) throw new InvalidOperationException("Lock holder exited before release.");
+
+            // EOF also releases the lock if the parent dies. Never wait for output before signaling it.
+            pending.Add(child.StandardInput.DisposeAsync().AsTask());
+            var released = Task.WhenAll(pending);
+            pending = [released];
+            await released.WaitAsync(TimeSpan.FromSeconds(5));
+            if (child.ExitCode != 0) throw new InvalidOperationException($"Lock holder exited with code {child.ExitCode}.");
+        }
+        catch (Exception primary) when (started)
+        {
+            // A failed assertion or handshake stays primary even when termination also fails.
+            budget = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var token = budget.Token;
+            pending.Add(Task.Run(() => child.StandardInput.BaseStream.Dispose()));
+            pending.Add(Task.Run(() => child.StandardOutput.Dispose()));
+            pending.Add(Task.Run(() => child.StandardError.Dispose()));
+            pending.Add(Task.Run(async () =>
+            {
+                if (beforeTerminate is not null && exit is not null) await beforeTerminate(child, exit);
+                if (exit?.IsCompletedSuccessfully == true || child.HasExited) return;
+                try { child.Kill(); }
+                catch (InvalidOperationException) when (child.HasExited) { }
+            }));
+            // Even a failed Kill must not bypass exit confirmation or sidecar ownership checks.
+            var cleanup = Task.Run(async () =>
+            {
+                if (exit is null) throw new InvalidOperationException("No exit notification.");
+                await exit.WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (ownerPid.HasValue) RemoveAbandonedSidecar(ownerPid.Value, token);
+            });
+            pending.Add(cleanup);
+            cleanupWork = Task.WhenAll(pending);
+            try { await cleanupWork.WaitAsync(token); }
+            catch (Exception secondary)
+            {
+                primary.Data["LockHolderCleanup"] = cleanup.IsCompletedSuccessfully
+                    ? $"Process exit confirmed; cleanup: {secondary.GetType().Name}"
+                    : $"Cleanup incomplete: {cleanup.Exception?.GetBaseException().GetType().Name ?? secondary.GetType().Name}";
+            }
+            throw;
+        }
+        finally
+        {
+            // The original exit task remains in cleanupWork even if the sidecar check has timed out.
+            void Release(Task completed)
+            {
+                _ = completed.Exception;
+                budget?.Dispose();
+                child.Dispose();
+            }
+            if (cleanupWork.IsCompleted) Release(cleanupWork);
+            else
+            {
+                var release = cleanupWork.ContinueWith(Release, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+                observeDeferredRelease?.Invoke(release);
+            }
+        }
     }
 
-    private static string BuildPwshHolderScript(string lockPath, bool writeSidecar, string sidecarJson)
+    private static async Task DrainAsync(StreamReader reader)
     {
-        var escapedLock = lockPath.Replace("'", "''");
-        var escapedJson = sidecarJson.Replace("'", "''");
-        var sb = new StringBuilder();
-        sb.AppendLine("$ErrorActionPreference = 'Stop'");
-        sb.AppendLine($"$lockPath = '{escapedLock}'");
-        sb.AppendLine("$stream = [IO.FileStream]::new($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)");
-        sb.AppendLine("try {");
-        if (writeSidecar)
+        using (reader)
         {
-            sb.AppendLine($"  $json = '{escapedJson}'.Replace('\"pid\":0', '\"pid\":' + $PID)");
-            sb.AppendLine("  [IO.File]::WriteAllText($lockPath + '.owner.json', $json + \"`n\", [Text.UTF8Encoding]::new($false))");
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            await reader.BaseStream.CopyToAsync(Stream.Null);
         }
-        sb.AppendLine("  [Console]::Out.WriteLine('READY')");
-        sb.AppendLine("  [Console]::Out.Flush()");
-        sb.AppendLine("  [void][Console]::In.ReadLine()");
-        sb.AppendLine("} finally {");
-        if (writeSidecar)
+    }
+
+    private void RemoveAbandonedSidecar(int ownerPid, CancellationToken cancellation)
+    {
+        var sidecar = lockPath + ".owner.json";
+        if (Token is null || !File.Exists(sidecar)) return;
+        // A killed child cannot run its finally. Reacquire before inspecting and deleting, never after unlocking.
+        using var lease = File.Open(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        if (!File.Exists(sidecar)) return;
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(sidecar));
+        if (doc.RootElement.TryGetProperty("token", out var token) && token.GetString() == Token &&
+            doc.RootElement.TryGetProperty("pid", out var pid) && pid.GetInt32() == ownerPid)
         {
-            sb.AppendLine("  try { if (Test-Path -LiteralPath ($lockPath + '.owner.json')) { Remove-Item -LiteralPath ($lockPath + '.owner.json') -Force -ErrorAction SilentlyContinue } } catch {}");
+            cancellation.ThrowIfCancellationRequested();
+            File.Delete(sidecar);
         }
-        sb.AppendLine("  try { $stream.Dispose() } catch {}");
-        sb.AppendLine("}");
-        return sb.ToString();
     }
 
     private static string ResolvePowerShellExecutable()
     {
         var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        var candidates = OperatingSystem.IsWindows()
-            ? new[] { "pwsh.exe", "powershell.exe" }
-            : new[] { "pwsh" };
-
+        var candidates = OperatingSystem.IsWindows() ? new[] { "pwsh.exe", "powershell.exe" } : new[] { "pwsh" };
         foreach (var rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             var dir = rawDir.Trim().Trim('"');
             foreach (var name in candidates)
             {
                 var full = Path.Combine(dir, name);
-                if (File.Exists(full))
-                {
-                    return full;
-                }
+                if (File.Exists(full)) return full;
             }
         }
-
-        return OperatingSystem.IsWindows() ? "pwsh.exe" : "pwsh";
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        try
-        {
-            if (!_process.HasExited)
-            {
-                _process.StandardInput.WriteLine("EXIT");
-                _process.StandardInput.Flush();
-                _process.StandardInput.Close();
-                if (!_process.WaitForExit(5000))
-                {
-                    _process.Kill(entireProcessTree: true);
-                    _process.WaitForExit(2000);
-                }
-            }
-        }
-        catch
-        {
-            TestCleanupHelper.TryKillProcessTree(_process);
-        }
-        finally
-        {
-            _process.Dispose();
-            if (_wroteSidecar)
-            {
-                TestCleanupHelper.TryDeleteFile(_lockPath + ".owner.json");
-            }
-        }
+        return candidates[0];
     }
 }

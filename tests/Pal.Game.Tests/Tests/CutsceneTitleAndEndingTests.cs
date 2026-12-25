@@ -505,9 +505,9 @@ public class CutsceneTitleAndEndingTests
         AssertThat(config.TitleMenu).IsFalse();
         AssertThat(config.CutsceneManifest).IsEqual(world.AssetRootUri + "/Cutscenes/PalCutsceneManifest.res");
 
-        using var host = new CutsceneWorldHost(config);
+        using var host = new StartupSceneHost(config);
         host.AssertHealthy();
-        await host.Wait(() => host.Main.Dynamic is not null && host.Main.ActiveScene is not null);
+        await host.WaitFor(() => host.Main.Dynamic is not null && host.Main.ActiveScene is not null);
         AssertThat(host.Main.WorldTitleMenu).IsNull();
         AssertThat(host.Main.TitleMenuSnapshot).IsNull();
         AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(1);
@@ -629,7 +629,7 @@ public class CutsceneTitleAndEndingTests
             AssertThat(config.TitleMenu).IsTrue();
 
             // 1. Launch into WIN95 intro sequence: 1.avi fallback -> RNG 6 -> 2.avi fallback -> FBP 3 + 0x49 + 0x47 -> Main Menu FBP 2
-            using (var host = new CutsceneWorldHost(config))
+            using (var host = new StartupSceneHost(config))
             {
                 host.AssertHealthy();
                 AssertThat(host.Main.WorldTitleMenu).IsNotNull();
@@ -677,7 +677,7 @@ public class CutsceneTitleAndEndingTests
                 AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(1);
 
                 // Wait for Scene 1 onEnter to settle, then trigger Object 1 -> switches to Scene 2
-                await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene);
+                await host.WaitFor(() => !host.Main.Dynamic!.World.EnteringScene);
                 host.Tap(Key.Enter);
                 await host.Wait(() => host.Main.Dynamic!.World.SceneId == 2 && !host.Main.Dynamic.World.EnteringScene);
 
@@ -686,7 +686,7 @@ public class CutsceneTitleAndEndingTests
             }
 
             // 2. Relaunch into Title Main Menu -> "旧的回忆" -> verify 5 slots, empty slot 1 fails cleanly, slot 2 loads Scene 2!
-            using (var host2 = new CutsceneWorldHost(config))
+            using (var host2 = new StartupSceneHost(config))
             {
                 host2.AssertHealthy();
                 // Skip IntroLogo -> IntroTitleSplash -> MainMenu
@@ -804,24 +804,19 @@ public class CutsceneTitleAndEndingTests
             (0x0037, """{"op":"playRng","startFrame":0,"endFrame":0,"speed":16}"""),
             (0, """{"op":"end","mode":"keep"}""")));
         using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
-        using var host = new CutsceneWorldHost(GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
+        using var host = new StartupSceneHost(GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
             saveDirectory: world.SaveDirectory, battleSeed: 1));
-        await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene);
+        await host.WaitFor(() => !host.Main.Dynamic!.World.EnteringScene);
         var player = host.Main.WorldCutscenePlayer!;
         var palette = host.Main.WorldCompositor!.Palette;
         bool sawIntermediate = false;
-        void Sample()
+        host.Tap(Key.Enter);
+        await host.Wait(() =>
         {
             if (player.RngFramesPresented == 1 && palette.ActivePalette[42].R is > 0 and < 126)
                 sawIntermediate = true;
-        }
-        host.Main.UpdateCompleted += Sample;
-        try
-        {
-            host.Tap(Key.Enter);
-            await host.Wait(() => player.RngFramesPresented == 2);
-        }
-        finally { host.Main.UpdateCompleted -= Sample; }
+            return player.RngFramesPresented == 2;
+        }, reason: "second RNG frame after palette fade");
         AssertThat(sawIntermediate).IsTrue();
         AssertThat(palette.ActivePalette[42].R).IsEqual((byte)126);
         AssertThat(host.Main.Dynamic!.World.NeedToFadeIn).IsFalse();
@@ -853,17 +848,16 @@ public class CutsceneTitleAndEndingTests
         var config = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
             saveDirectory: world.SaveDirectory, battleSeed: 1);
 
-        using var host = new CutsceneWorldHost(config);
+        using var host = new StartupSceneHost(config);
         host.AssertHealthy();
-        await host.Wait(() => host.Main.Dynamic is not null && !host.Main.Dynamic.World.EnteringScene);
+        await host.WaitFor(() => host.Main.Dynamic is not null && !host.Main.Dynamic.World.EnteringScene);
 
         // Trigger Object 1 to run the full RNG -> dialog backup -> 0x0005 restore -> 0x0076 clear chain
         host.Tap(Key.Enter);
         await host.Wait(() => host.Main.Dynamic!.World.ScreenRestoreRevision == 1);
-        int restoredAt = host.Updates;
-        await host.Wait(() => host.Updates > restoredAt);
+        await host.NextUpdate();
         AssertThat(host.Main.Dynamic!.World.ScreenClearRevision).IsEqual(1);
-        await host.Wait(() => host.Main.Dynamic.Trigger is null);
+        await host.WaitFor(() => host.Main.Dynamic.Trigger is null);
 
         host.AssertHealthy();
         AssertThat(host.Main.Dynamic!.World.CurrentPlayingRng).IsEqual(1);
@@ -984,7 +978,7 @@ public class CutsceneTitleAndEndingTests
         // 1. Direct automation mode: emits EndingCompleted and stops cleanly (NEVER calls GetTree().Quit())
         var autoConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false,
             saveDirectory: world.SaveDirectory, battleSeed: 1);
-        using (var autoHost = new CutsceneWorldHost(autoConfig))
+        using (var autoHost = new StartupSceneHost(autoConfig))
         {
             int signalCount = 0;
             void OnEnding() => signalCount++;
@@ -992,13 +986,13 @@ public class CutsceneTitleAndEndingTests
             try
             {
                 autoHost.AssertHealthy();
-                await autoHost.Wait(() => !autoHost.Main.Dynamic!.World.EnteringScene);
+                await autoHost.WaitFor(() => !autoHost.Main.Dynamic!.World.EnteringScene);
                 autoHost.Tap(Key.Enter);
                 await autoHost.Wait(() => autoHost.Main.WorldEndingActive);
                 AssertThat(autoHost.Main.WorldCutscenePlayer!.EndingSession!.IncludesAdditionalCredits).IsFalse();
 
                 // Wait until EndingSequenceSession reaches the unique WaitForAnyKey step, then press Enter
-                await autoHost.Wait(() => autoHost.Main.WorldCutscenePlayer!.WaitingForEndingKey, timeoutMs: 25000);
+                await autoHost.WaitFor(() => autoHost.Main.WorldCutscenePlayer!.WaitingForEndingKey, timeoutMs: 25000);
                 autoHost.Tap(Key.Enter);
 
                 await autoHost.Wait(() => autoHost.Main.WorldEndingCompleted, timeoutMs: 25000);
@@ -1018,7 +1012,7 @@ public class CutsceneTitleAndEndingTests
         // 2. Title menu mode: emits EndingCompleted AND returns to Title Main Menu!
         var titleConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: true,
             saveDirectory: world.SaveDirectory, battleSeed: 1);
-        using (var titleHost = new CutsceneWorldHost(titleConfig))
+        using (var titleHost = new StartupSceneHost(titleConfig))
         {
             int signalCount = 0;
             void OnEnding() => signalCount++;
@@ -1033,7 +1027,7 @@ public class CutsceneTitleAndEndingTests
                 await titleHost.Wait(() => titleHost.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu);
                 titleHost.Tap(Key.Enter);
                 await titleHost.Wait(() => titleHost.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing);
-                await titleHost.Wait(() => !titleHost.Main.Dynamic!.World.EnteringScene);
+                await titleHost.WaitFor(() => !titleHost.Main.Dynamic!.World.EnteringScene);
 
                 // Trigger 0x00A0 ending
                 titleHost.Tap(Key.Enter);
@@ -1068,7 +1062,7 @@ public class CutsceneTitleAndEndingTests
         return array.ToJsonString();
     }
 
-    private static async Task SaveSlotViaMenu(CutsceneWorldHost host, int slot)
+    private static async Task SaveSlotViaMenu(StartupSceneHost host, int slot)
     {
         var menu = host.Main.Menu!;
         host.Tap(Key.Escape);
@@ -1563,65 +1557,6 @@ public class CutsceneTitleAndEndingTests
             };
             campaign.Roles.Add(new PalCampaignRole { RoleId = 0, Level = 1, Hp = 100, MaxHp = 100, Mp = 50, MaxMp = 50, AttackStrength = 10, MagicStrength = 10, Defense = 10, Dexterity = 10, FleeRate = 10, WalkFrames = 3 });
             SaveAt(assetRootUri + "/CampaignData/PalCampaignData.res", campaign);
-        }
-    }
-
-    private sealed class CutsceneWorldHost : IDisposable
-    {
-        private readonly ISceneRunner runner;
-        public Main Main { get; }
-        public List<string> Failures { get; } = [];
-        public int Updates { get; private set; }
-
-        public CutsceneWorldHost(GameSceneConfiguration selection)
-        {
-            Main = new Main();
-            Main.Configure(selection);
-            Main.Failed += OnFailed;
-            Main.UpdateCompleted += OnUpdated;
-            try { runner = ISceneRunner.Load(Main, autoFree: true); }
-            catch
-            {
-                Main.Failed -= OnFailed;
-                Main.UpdateCompleted -= OnUpdated;
-                if (GodotObject.IsInstanceValid(Main)) Main.Free();
-                throw;
-            }
-        }
-
-        private void OnFailed(string msg) => Failures.Add(msg);
-        private void OnUpdated() => Updates++;
-
-        public void AssertHealthy()
-        {
-            AssertThat(Main.Failure).IsNull();
-            AssertThat(Failures.Count).IsEqual(0);
-        }
-
-        public void Tap(Key key)
-        {
-            runner.SimulateKeyPress(key);
-            runner.SimulateKeyRelease(key);
-        }
-
-        public async Task Wait(Func<bool> predicate, int timeoutMs = 8000)
-        {
-            ulong start = Time.GetTicksMsec();
-            while (!predicate())
-            {
-                AssertHealthy();
-                if (Time.GetTicksMsec() - start > (ulong)timeoutMs)
-                    throw new TimeoutException($"Timed out after {timeoutMs}ms waiting for cutscene/title/ending boundary; updates={Updates}; failure={Main.Failure}");
-                await runner.AwaitIdleFrame();
-            }
-            AssertHealthy();
-        }
-
-        public void Dispose()
-        {
-            Main.Failed -= OnFailed;
-            Main.UpdateCompleted -= OnUpdated;
-            runner.Dispose();
         }
     }
 }

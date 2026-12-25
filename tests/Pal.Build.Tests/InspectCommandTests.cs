@@ -6,14 +6,14 @@ namespace Pal.Build.Tests;
 public sealed class InspectCommandTests
 {
     [Fact]
-    public void Inspect_Help_ExitsZero_ListsCorpusAudit_AndWritesZeroFilesInRepo()
+    public async Task Inspect_Help_ExitsZero_ListsCorpusAudit_AndWritesZeroFilesInRepo()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 99);
         var env = fixture.CreateIsolatedEnv();
         var beforeFiles = SnapshotRepoFiles(fixture.RepoDir);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["inspect", "--help"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -26,14 +26,14 @@ public sealed class InspectCommandTests
     }
 
     [Fact]
-    public void Inspect_MissingRawDir_FailsClosed_WithoutInvokingDotnetOrWritingInRepo()
+    public async Task Inspect_MissingRawDir_FailsClosed_WithoutInvokingDotnetOrWritingInRepo()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
         var env = fixture.CreateIsolatedEnv();
         var beforeFiles = SnapshotRepoFiles(fixture.RepoDir);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["inspect", "--repo-root", fixture.RepoDir, "--scene", "4"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -45,7 +45,7 @@ public sealed class InspectCommandTests
     }
 
     [Fact]
-    public void Inspect_ReusesEnvLocalRawDir_RedirectsBuildToStdErr_AcquiresZeroLocks_AndWritesZeroRepoFiles()
+    public async Task Inspect_ReusesEnvLocalRawDir_RedirectsBuildToStdErr_AcquiresZeroLocks_AndWritesZeroRepoFiles()
     {
         using var fixture = new FakeRepoFixture();
         var rawDir = Path.Combine(fixture.RootDir, "raw-mkf");
@@ -59,48 +59,51 @@ public sealed class InspectCommandTests
         var engineLockPath = Path.Combine(fixture.RootDir, "locks", "engine.lock");
         var oracleLockPath = Path.Combine(fixture.RootDir, "locks", "oracle.lock");
         var gpuLockDir = Path.Combine(fixture.RootDir, "locks", "gpu");
-        using var engineHolder = CrossProcessLockHolder.Start(engineLockPath, ownerLabel: "busy-godot");
-        using var oracleHolder = CrossProcessLockHolder.Start(oracleLockPath, ownerLabel: "busy-oracle");
-
-        var env = fixture.CreateIsolatedEnv(
-            disableEnvLocal: false,
-            extra: new Dictionary<string, string?>
+        await new CrossProcessLockHolder(engineLockPath, ownerLabel: "busy-godot").RunAsync(async () =>
+        {
+            await new CrossProcessLockHolder(oracleLockPath, ownerLabel: "busy-oracle").RunAsync(async () =>
             {
-                ["PAL_ENGINE_LOCK_PATH"] = engineLockPath,
-                ["PAL_ORACLE_LOCK_PATH"] = oracleLockPath,
-                ["PAL_GPU_SLOT_LOCK_DIR"] = gpuLockDir,
+                var env = fixture.CreateIsolatedEnv(
+                    disableEnvLocal: false,
+                    extra: new Dictionary<string, string?>
+                    {
+                        ["PAL_ENGINE_LOCK_PATH"] = engineLockPath,
+                        ["PAL_ORACLE_LOCK_PATH"] = oracleLockPath,
+                        ["PAL_GPU_SLOT_LOCK_DIR"] = gpuLockDir,
+                    });
+
+                var beforeFiles = SnapshotRepoFiles(fixture.RepoDir);
+
+                var result = await PalCliProcessRunner.RunCliAsync(
+                    ["inspect", "--repo-root", fixture.RepoDir, "--scene", "4", "--corpus-audit"],
+                    workingDirectory: fixture.RepoDir,
+                    environmentOverrides: env);
+
+                Assert.Equal(0, result.ExitCode);
+                Assert.Equal("{\"scene\":4}", result.StdOut.Trim());
+                Assert.Contains("FAKE_BUILD_NOISE", result.StdErr, StringComparison.Ordinal);
+                Assert.DoesNotContain("FAKE_BUILD_NOISE", result.StdOut, StringComparison.Ordinal);
+
+                var calls = fixture.ReadCalls();
+                Assert.Equal(2, calls.Count);
+                Assert.StartsWith("dotnet build ", calls[0], StringComparison.Ordinal);
+                Assert.Contains("Pal.Extract.csproj", calls[0], StringComparison.Ordinal);
+                Assert.Contains("--configuration Debug", calls[0], StringComparison.Ordinal);
+                Assert.Contains("--disable-build-servers", calls[0], StringComparison.Ordinal);
+
+                Assert.Contains("Pal.Extract.dll", calls[1], StringComparison.Ordinal);
+                Assert.Contains("query-world", calls[1], StringComparison.Ordinal);
+                Assert.Contains($"--input {rawDir}", calls[1], StringComparison.Ordinal);
+                Assert.Contains("--scene 4", calls[1], StringComparison.Ordinal);
+                Assert.Contains("--corpus-audit", calls[1], StringComparison.Ordinal);
+
+                Assert.Equal(beforeFiles, SnapshotRepoFiles(fixture.RepoDir));
             });
-
-        var beforeFiles = SnapshotRepoFiles(fixture.RepoDir);
-
-        var result = PalCliProcessRunner.RunCli(
-            ["inspect", "--repo-root", fixture.RepoDir, "--scene", "4", "--corpus-audit"],
-            workingDirectory: fixture.RepoDir,
-            environmentOverrides: env);
-
-        Assert.Equal(0, result.ExitCode);
-        Assert.Equal("{\"scene\":4}", result.StdOut.Trim());
-        Assert.Contains("FAKE_BUILD_NOISE", result.StdErr, StringComparison.Ordinal);
-        Assert.DoesNotContain("FAKE_BUILD_NOISE", result.StdOut, StringComparison.Ordinal);
-
-        var calls = fixture.ReadCalls();
-        Assert.Equal(2, calls.Count);
-        Assert.StartsWith("dotnet build ", calls[0], StringComparison.Ordinal);
-        Assert.Contains("Pal.Extract.csproj", calls[0], StringComparison.Ordinal);
-        Assert.Contains("--configuration Debug", calls[0], StringComparison.Ordinal);
-        Assert.Contains("--disable-build-servers", calls[0], StringComparison.Ordinal);
-
-        Assert.Contains("Pal.Extract.dll", calls[1], StringComparison.Ordinal);
-        Assert.Contains("query-world", calls[1], StringComparison.Ordinal);
-        Assert.Contains($"--input {rawDir}", calls[1], StringComparison.Ordinal);
-        Assert.Contains("--scene 4", calls[1], StringComparison.Ordinal);
-        Assert.Contains("--corpus-audit", calls[1], StringComparison.Ordinal);
-
-        Assert.Equal(beforeFiles, SnapshotRepoFiles(fixture.RepoDir));
+        });
     }
 
     [Fact]
-    public void Inspect_ExplicitRawDir_PropagatesQueryExitCode_AndStopsOnBuildFailure()
+    public async Task Inspect_ExplicitRawDir_PropagatesQueryExitCode_AndStopsOnBuildFailure()
     {
         using var fixture = new FakeRepoFixture();
         var rawDir = Path.Combine(fixture.RootDir, "explicit-raw");
@@ -108,7 +111,7 @@ public sealed class InspectCommandTests
         var env = fixture.CreateIsolatedEnv();
 
         WriteFakeInspectDotnet(fixture, buildExit: 42, queryExit: 0, queryOutput: "SHOULD_NOT_RUN");
-        var buildFail = PalCliProcessRunner.RunCli(
+        var buildFail = await PalCliProcessRunner.RunCliAsync(
             ["inspect", "--repo-root", fixture.RepoDir, "--raw-dir", rawDir, "--team", "19"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -119,7 +122,7 @@ public sealed class InspectCommandTests
 
         File.Delete(fixture.CallsLogPath);
         WriteFakeInspectDotnet(fixture, buildExit: 0, queryExit: 7, queryOutput: "query-err-out");
-        var queryFail = PalCliProcessRunner.RunCli(
+        var queryFail = await PalCliProcessRunner.RunCliAsync(
             ["inspect", "--repo-root", fixture.RepoDir, "--raw-dir", rawDir, "--team", "19"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

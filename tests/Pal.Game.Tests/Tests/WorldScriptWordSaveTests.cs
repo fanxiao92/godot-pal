@@ -163,7 +163,7 @@ public class WorldScriptWordSaveTests
         await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu, "title menu");
     }
 
-    internal static async Task LoadFromTitle(WorldBoundaryHost host)
+    internal static async Task LoadFromTitle(WorldBoundaryHost host, Func<Task>? onLoaded = null)
     {
         await OpenTitleMenu(host);
         host.Tap(Key.Down);
@@ -176,5 +176,7 @@ public class WorldScriptWordSaveTests
         AssertThat(host.Main.TitleMenuSnapshot!.LastLoadError).IsNull();
         AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
         host.AssertHealthy();
+        // Enter the restored scene directly, before returning control through a Task continuation.
+        if (onLoaded is not null) await onLoaded();
     }
 }

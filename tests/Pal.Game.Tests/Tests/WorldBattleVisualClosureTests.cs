@@ -348,35 +348,15 @@ public class WorldBattleVisualClosureTests
             saveDirectory: saveRoot,
             battleSeed: 1);
 
-        var main = new Main();
-        main.Configure(selection);
-        var container = new Node();
-        container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
         {
-            int updates = 0;
-            void OnUpdate() => updates++;
-            main.UpdateCompleted += OnUpdate;
-            try
-            {
-                for (int f = 0; f < 120 && (updates == 0 || main.Dynamic is not { Phase: DynamicEventPhase.Exploring }); f++)
-                    await runner.AwaitIdleFrame();
-                AssertThat(main.Failure).IsNull();
-
-                runner.SimulateKeyPress(Key.Enter);
-                runner.SimulateKeyRelease(Key.Enter);
-
-                for (int frame = 0; frame < 180 && main.Failure is null; frame++)
-                    await runner.AwaitIdleFrame();
-
-                AssertThat(main.Failure is not null).IsTrue();
-                AssertThat(main.Failure!.Contains("FBP 99", StringComparison.Ordinal)).IsTrue();
-            }
-            finally
-            {
-                main.UpdateCompleted -= OnUpdate;
-            }
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }, maxFrames: 120);
+            AssertThat(host.Main.Failure).IsNull();
+            host.Tap(Key.Enter);
+            await host.WaitForFailure(maxFrames: 180);
+            AssertThat(host.Main.Failure is not null).IsTrue();
+            AssertThat(host.Main.Failure!.Contains("FBP 99", StringComparison.Ordinal)).IsTrue();
         }
         finally
         {
@@ -655,38 +635,18 @@ public class WorldBattleVisualClosureTests
             language: "zh-Hans",
             saveDirectory: saveRoot);
 
-        var main = new Main();
-        main.Configure(selection);
-        var container = new Node();
-        container.AddChild(main);
-        using var runner = ISceneRunner.Load(container, autoFree: true);
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
         {
-            int updates = 0;
-            void OnUpdate() => updates++;
-            main.UpdateCompleted += OnUpdate;
-            try
-            {
-                for (int f = 0; f < 120 && (updates == 0 || main.Dynamic is not { Phase: DynamicEventPhase.Exploring }); f++)
-                    await runner.AwaitIdleFrame();
-                AssertThat(main.Failure).IsNull();
-
-                runner.SimulateKeyPress(Key.Enter);
-                runner.SimulateKeyRelease(Key.Enter);
-
-                for (int frame = 0; frame < 180 && main.Failure is null; frame++)
-                    await runner.AwaitIdleFrame();
-
-                AssertThat(main.Failure is not null).IsTrue();
-                AssertThat(main.Failure!.Contains("missing bound dialogue portrait 77", StringComparison.Ordinal)).IsTrue();
-                AssertThat(main.Failure!.Split("make assets-pack").Length == 2)
-                    .OverrideFailureMessage("Missing portrait rebuild hint: 77").IsTrue();
-                AssertThat(main.Failure!).Contains(selection.WorldDialogueDirectory + "/Portrait-077.res");
-            }
-            finally
-            {
-                main.UpdateCompleted -= OnUpdate;
-            }
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }, maxFrames: 120);
+            AssertThat(host.Main.Failure).IsNull();
+            host.Tap(Key.Enter);
+            await host.WaitForFailure(maxFrames: 180);
+            AssertThat(host.Main.Failure is not null).IsTrue();
+            AssertThat(host.Main.Failure!.Contains("missing bound dialogue portrait 77", StringComparison.Ordinal)).IsTrue();
+            AssertThat(host.Main.Failure!.Split("make assets-pack").Length == 2)
+                .OverrideFailureMessage("Missing portrait rebuild hint: 77").IsTrue();
+            AssertThat(host.Main.Failure!).Contains(selection.WorldDialogueDirectory + "/Portrait-077.res");
         }
         finally
         {

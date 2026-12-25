@@ -367,7 +367,7 @@ public class WorldMenuAndConfirmTests
         async Task Move(Key key, int expected)
         {
             host.Tap(key);
-            await host.Wait(() => true);
+            await host.AwaitUpdates(1);
             AssertThat(menu.SelectedEquipItem).IsEqual(expected);
         }
     }
@@ -379,16 +379,38 @@ public class WorldMenuAndConfirmTests
         using var host = fixture.CreateHost();
         await OpenLongInventory(host, ExplorationMenuPage.Equipment);
         var menu = host.Main.Menu!;
-        host.Hold(Key.Right);
-        await host.Wait(() => true);
-        ulong start = Time.GetTicksMsec();
-        await host.Wait(() => Time.GetTicksMsec() - start >= 350, maxFrames: 10000);
-        host.Release(Key.Right);
-        int released = menu.SelectedEquipItem;
-        AssertThat(released).IsGreater(1);
-        start = Time.GetTicksMsec();
-        await host.Wait(() => Time.GetTicksMsec() - start >= 250, maxFrames: 10000);
-        AssertThat(menu.SelectedEquipItem).IsEqual(released);
+        AssertThat(menu.SelectedEquipItem).IsEqual(0);
+        ulong lastUpdate = 0;
+        int? firstRepeat = null, released = null;
+        bool movedAfterRelease = false;
+        void Sample()
+        {
+            lastUpdate = Time.GetTicksMsec();
+            if (released is int stopped) movedAfterRelease |= menu.SelectedEquipItem != stopped;
+            else if (menu.SelectedEquipItem != 1) firstRepeat ??= menu.SelectedEquipItem;
+        }
+        host.Main.UpdateCompleted += Sample;
+        try
+        {
+            host.Hold(Key.Right);
+            try
+            {
+                await host.AwaitUpdates(1);
+                AssertThat(menu.SelectedEquipItem).IsEqual(1);
+                // The first repeat is not the end of the hold: subsequent repeats can still land.
+                ulong until = Time.GetTicksMsec() + 350;
+                await host.Wait(() => lastUpdate >= until, maxFrames: 10000);
+            }
+            finally { host.Release(Key.Right); }
+            released = menu.SelectedEquipItem;
+            ulong stoppedUntil = Time.GetTicksMsec() + 250;
+            AssertThat(firstRepeat ?? -1).IsEqual(2);
+            AssertThat(released.Value).IsGreater(1);
+            await host.Wait(() => lastUpdate >= stoppedUntil, maxFrames: 10000);
+            AssertThat(movedAfterRelease).IsFalse();
+            AssertThat(menu.SelectedEquipItem).IsEqual(released.Value);
+        }
+        finally { host.Main.UpdateCompleted -= Sample; }
         host.AssertHealthy();
     }
 
@@ -406,11 +428,11 @@ public class WorldMenuAndConfirmTests
         AssertThat(text.GetPixel(15, 12).Index).IsEqual(page == ExplorationMenuPage.Items
             ? PalMenuView.HighlightTextPaletteIndex : (byte)0x1C);
         host.Tap(Key.Pagedown);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(host.Main.Menu!.SelectedEquipItem).IsEqual(21);
         AssertThat(text.GetPixel(15, 84).Index).IsEqual((byte)0x1C); // four preceding rows
         host.Tap(Key.End);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(text.GetPixel(215, 84).Index).IsEqual((byte)0x1C);
         AssertThat(text.GetPixel(215, 120).Alpha).IsEqual((byte)0);
         AssertThat(view.RenderedNumberDigitCount).IsEqual(15);
@@ -421,7 +443,7 @@ public class WorldMenuAndConfirmTests
         AssertThat(view.RenderedDescriptionLines).ContainsExactly("TEST");
         AssertThat(text.GetPixel(75, 150).Alpha).IsEqual((byte)255);
         host.Tap(Key.Enter);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(host.Main.Menu.SelectedEquipItem).IsEqual(23);
         AssertThat(host.Main.Menu.Mode).IsEqual(page == ExplorationMenuPage.Items
             ? ExplorationMenuMode.Items : ExplorationMenuMode.EquipItems);
@@ -449,20 +471,20 @@ public class WorldMenuAndConfirmTests
         AssertThat(view.TextBuffer.GetPixel(209, 126).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
         AssertThat(view.RenderedNumberDigitCount).IsEqual(3); // cost 8 / caster 50
         host.Tap(Key.Kp3);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(menu.SelectedMagic).IsEqual(315);
         AssertThat(view.TextBuffer.GetPixel(35, 90).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
         AssertThat(view.TextBuffer.GetPixel(209, 126).Alpha).IsEqual((byte)0);
         host.Tap(Key.Right);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
         AssertThat(view.TextBuffer.GetPixel(122, 90).Index).IsEqual((byte)0x1C);
         host.Tap(Key.End);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(view.TextBuffer.GetPixel(209, 90).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
         AssertThat(view.RenderedDescriptionLines).ContainsExactly("TEST");
         host.Tap(Key.KpEnter);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
         AssertThat(menu.MagicTargetsView().ObjectId).IsEqual(317);
         host.AssertHealthy();
@@ -497,18 +519,18 @@ public class WorldMenuAndConfirmTests
         AssertThat(view.TextBuffer.GetPixel(15, 126).Index).IsEqual((byte)0x18);
         AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
         host.Tap(Key.Kp2);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(view.TextBuffer.GetPixel(15, 108).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
         AssertThat(view.TextBuffer.GetPixel(15, 126).Index).IsEqual((byte)0x1C);
         AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
         AssertThat(view.RenderedNumberDigitCount).IsEqual(11); // role 1 attack is 7
         host.Tap(Key.Enter);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(inventory.GetAmount(160)).IsEqual(12);
         host.Tap(Key.Up);
         await host.Wait(() => menu.SelectedEquipRole == 0);
         host.Tap(Key.Enter);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(menu.EquipSelection).IsEqual(161);
         AssertThat(menu.EquipRolesView().Attributes.Attack).IsEqual(115);
         AssertThat(menu.EquipRolesView().Amount).IsEqual(1);
@@ -525,10 +547,10 @@ public class WorldMenuAndConfirmTests
         host.Main.WorldInventory!.AddItem(151, 10);
         var menu = host.Main.Menu!;
         host.Tap(Key.End);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(menu.SelectedEquipItem).IsEqual(24);
         host.Tap(Key.Enter);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.ItemTargets);
         var view = host.Main.MenuView!;
         AssertThat(view.RenderedNumberDigitCount).IsEqual(22); // level, 60/100, 50/50, five attributes and 10 copies
@@ -559,14 +581,14 @@ public class WorldMenuAndConfirmTests
         host.Tap(Key.Up);
         await host.Wait(() => menu.SelectedEntry == 3);
         host.Tap(Key.Enter);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicCasters);
         host.Tap(Key.Enter);
         await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicList);
         host.Tap(Key.Enter);
         await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicTargets);
         host.Tap(Key.Down);
-        await host.Wait(() => true);
+        await host.AwaitUpdates(1);
         AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
         AssertThat(menu.SelectedMagicTarget).IsEqual(1);
         var view = host.Main.MenuView!;

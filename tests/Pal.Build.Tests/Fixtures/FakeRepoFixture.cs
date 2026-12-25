@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using Pal.Build.Core;
 
 namespace Pal.Build.Tests.Fixtures;
 
@@ -69,20 +70,33 @@ public sealed class FakeRepoFixture : IDisposable
         return dir;
     }
 
+    internal static Dictionary<string, string?> CreateGitEnvironment(string repoDir) =>
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            // Git may use the fixture's own .git, but must not discover a checkout above it.
+            ["GIT_CEILING_DIRECTORIES"] = Directory.GetParent(repoDir)!.FullName,
+            ["GIT_DIR"] = null,
+            ["GIT_WORK_TREE"] = null,
+            ["GIT_COMMON_DIR"] = null,
+            ["GIT_INDEX_FILE"] = null,
+            ["GIT_OBJECT_DIRECTORY"] = null,
+            ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = null,
+            ["GIT_SHALLOW_FILE"] = null,
+            ["GIT_NAMESPACE"] = null,
+        };
+
     public Dictionary<string, string?> CreateIsolatedEnv(
         bool disableEnvLocal = true,
         bool prependFakeBinToPath = true,
         IReadOnlyDictionary<string, string?>? extra = null)
     {
-        var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["PAL_RAW_DATA_DIR"] = null,
-            ["PAL_REFERENCE_RUNNER_DIR"] = null,
-            ["PAL_CACHE_DIR"] = null,
-            ["PAL_ASSETS_PACK_DIR"] = null,
-            ["PAL_NO_ENV_LOCAL"] = disableEnvLocal ? "1" : null,
-            ["PAL_TEST_CALLS_LOG"] = CallsLogPath,
-        };
+        var env = CreateGitEnvironment(RepoDir);
+        env["PAL_RAW_DATA_DIR"] = null;
+        env["PAL_REFERENCE_RUNNER_DIR"] = null;
+        env["PAL_CACHE_DIR"] = null;
+        env["PAL_ASSETS_PACK_DIR"] = null;
+        env["PAL_NO_ENV_LOCAL"] = disableEnvLocal ? "1" : null;
+        env["PAL_TEST_CALLS_LOG"] = CallsLogPath;
 
         if (prependFakeBinToPath)
         {
@@ -115,6 +129,24 @@ public sealed class FakeRepoFixture : IDisposable
             ["GITHUB_SHA"] = commit, ["GITHUB_WORKFLOW_SHA"] = commit, ["GITHUB_RUN_ID"] = "123", ["GITHUB_RUN_ATTEMPT"] = "2",
             ["GITHUB_OUTPUT"] = Path.Combine(RootDir, "job.outputs"), ["GITHUB_STEP_SUMMARY"] = Path.Combine(RootDir, "job.md"),
         });
+    }
+
+    public async Task InitGitRepoAndCommitAsync()
+    {
+        await RunGitAsync("init");
+        await RunGitAsync("config", "user.email", "test@example.com");
+        await RunGitAsync("config", "user.name", "Test User");
+        await RunGitAsync("add", ".");
+        await RunGitAsync("commit", "-m", "initial");
+
+        async Task RunGitAsync(params string[] args)
+        {
+            var result = await PalCliProcessRunner.RunProcessAsync("git", args, RepoDir);
+            if (result.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"Fixture git {args[0]} failed (exit {result.ExitCode}).");
+            }
+        }
     }
 
     public void WriteFakeDotnet(int exitCode = 0, string[]? dumpEnvVars = null, bool evaluateProjects = false)
@@ -158,6 +190,40 @@ public sealed class FakeRepoFixture : IDisposable
         unixLines.Add($"exit {exitCode}");
 
         WriteFakeExecutable("dotnet", string.Join("\r\n", winLines) + "\r\n", string.Join("\n", unixLines) + "\n");
+    }
+
+    // A null exit code hands control to the existing pipe/lease fixture after emitting both diagnostics.
+    internal string WriteDiagnosticTool(string name, Dictionary<string, string?> env, string stdout, string stderr, int? exitCode)
+    {
+        env["PAL_TEST_STDOUT"] = stdout;
+        env["PAL_TEST_STDERR"] = stderr;
+        env["PAL_TEST_HOST"] = PalCliProcessRunner.GetRealDotnetPath();
+        env["PAL_TEST_CLI"] = PalCliProcessRunner.CliDllPath;
+        // Bypass the fake dotnet in the first PATH entry. Keep the shell as the direct child on both platforms.
+        var winEnd = exitCode.HasValue ? $"exit /b {exitCode}" : "\"%PAL_TEST_HOST%\" \"%PAL_TEST_CLI%\" process-fixture --mode Live";
+        var unixEnd = exitCode.HasValue ? $"exit {exitCode}" : "PATH=\"${PATH#*:}\" \"$PAL_TEST_HOST\" \"$PAL_TEST_CLI\" process-fixture --mode Live\nexit $?";
+        var win = $"""
+            @echo off
+            if "%~1"=="--version" (
+              echo {GodotToolchain.PinnedGodotVersion}
+              exit /b 0
+            )
+            if "%~1"=="status" >> "%PAL_TEST_CALLS_LOG%" echo %*
+            if "%~1"=="rev-parse" >> "%PAL_TEST_CALLS_LOG%" echo %*
+            echo %PAL_TEST_STDOUT%
+            >&2 echo %PAL_TEST_STDERR%
+            {winEnd}
+            """;
+        var unix = $$"""
+            #!/bin/sh
+            if [ "$1" = --version ]; then echo {{GodotToolchain.PinnedGodotVersion}}; exit 0; fi
+            if [ "$1" = status ] || [ "$1" = rev-parse ]; then printf '%s\n' "$*" >> "$PAL_TEST_CALLS_LOG"; fi
+            printf '%s\n' "$PAL_TEST_STDOUT"
+            printf '%s\n' "$PAL_TEST_STDERR" >&2
+            {{unixEnd}}
+            """;
+        WriteFakeExecutable(name, win.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unix + "\n");
+        return Path.Combine(BinDir, OperatingSystem.IsWindows() ? name + ".cmd" : name);
     }
 
     public void WriteFakeExecutable(string name, string windowsCmdContent, string unixShellContent)
@@ -216,7 +282,7 @@ public sealed class FakeRepoFixture : IDisposable
         return full;
     }
 
-    public string InitializeVerificationRepository()
+    public async Task<string> InitializeVerificationRepositoryAsync()
     {
         var repo = PalCliProcessRunner.FindRepositoryRoot();
         // Keep the real graph and rule names. Only stage project metadata, synthetic inputs and evaluated item lists.
@@ -288,16 +354,16 @@ public sealed class FakeRepoFixture : IDisposable
         foreach (var ledger in new[] { "capabilities", "asset-consumption" })
             WriteFile(Path.Combine(RepoDir, $"docs/generated/{ledger}-ledger.md"), "# Ledger\n");
 
-        string Git(params string[] args)
+        async Task<string> GitAsync(params string[] args)
         {
-            var result = PalCliProcessRunner.RunProcess("git", args, RepoDir);
+            var result = await PalCliProcessRunner.RunProcessAsync("git", args, RepoDir);
             if (result.ExitCode != 0) throw new InvalidOperationException(result.StdErr);
             return result.StdOut.Trim();
         }
-        Git("init", "-b", "main");
-        Git("add", ".");
-        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base");
-        return Git("rev-parse", "HEAD");
+        await GitAsync("init", "-b", "main");
+        await GitAsync("add", ".");
+        await GitAsync("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base");
+        return await GitAsync("rev-parse", "HEAD");
     }
 
     public static FakeRepoFixture CreateFakeLedgerRepo(string fakeLedgerContent = "# Fake Ledger")
@@ -360,10 +426,10 @@ public sealed class FakeRepoFixture : IDisposable
         File.WriteAllText(path, content, Utf8NoBom);
     }
 
-    internal void CreateDirectoryLink(string link, string target)
+    internal Task CreateDirectoryLinkAsync(string link, string target)
     {
         if (_linkedFixture is null) throw new InvalidOperationException("Use CreateWithLinks for link tests.");
-        _linkedFixture.CreateDirectoryLink(link, target);
+        return _linkedFixture.CreateDirectoryLinkAsync(link, target);
     }
 
     public void Dispose()

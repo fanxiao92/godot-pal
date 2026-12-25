@@ -135,7 +135,6 @@ public class WorldLoadObjectFrameTests
             // From raw pose 2, the first NPC step wraps modulo 3 only for the automatic fallback.
             if (scenario == "automatic three") AssertThat(obj.CurrentFrame).IsEqual(0);
             if (scenario == "directional three") AssertThat(obj.CurrentFrame).IsEqual(3);
-
             var mode = main.Dynamic!.MovementMode;
             AssertThat(mode).IsEqual(ExplorationMovementMode.Classic);
             var start = (world.Leader.X, world.Leader.Y);

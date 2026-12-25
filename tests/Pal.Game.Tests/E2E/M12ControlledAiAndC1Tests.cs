@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -27,10 +26,6 @@ public class M12ControlledAiAndC1Tests
             throw new InvalidOperationException("M12-4 GPU test requires a graphical renderer.");
 
         string repoRoot = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", ".."));
-        string palCliDll = Path.Combine(repoRoot, "tools", "Pal.Build", "bin", "Debug", "net10.0", "Pal.Build.dll");
-        string[] policyArgs = File.Exists(palCliDll)
-            ? [palCliDll, "c1-demo-policy"]
-            : ["run", "--project", Path.Combine(repoRoot, "tools", "Pal.Build", "Pal.Build.csproj"), "--", "c1-demo-policy"];
 
         string artifactsDir = OS.GetEnvironment("PAL_E2E_ARTIFACTS_DIR");
         if (string.IsNullOrWhiteSpace(artifactsDir))
@@ -44,61 +39,43 @@ public class M12ControlledAiAndC1Tests
         string settingsPath = "user://m12-4-settings-" + runId + ".json";
 
         // Phase 1: Drive controlled C1 subsegment via out-of-process ExternalPolicyBridge & record ReplayTrace
-        ReplayTraceDocument recordedTrace;
+        var config = GameSceneConfiguration.Create(
+            titleMenu: false,
+            saveDirectory: saveNs,
+            settingsPath: settingsPath);
+        var main = new Main();
+        main.Configure(config);
+        var runBudget = new PlaytestRunBudget(Time.GetTicksMsec(), 90_000, battleCapacity: 0, maximumBattleMilliseconds: 90_000);
+        using var budgetBinding = runBudget.Bind(main, artifactsDir);
+        using var host = new StartupSceneHost(main, useContainer: true);
+        using var boundBudgetLifetime = budgetBinding;
+        try
         {
-            var config = GameSceneConfiguration.Create(
-                titleMenu: false,
-                saveDirectory: saveNs,
-                settingsPath: settingsPath);
-            var main = new Main();
-            int updates = 0;
-            int endingSignals = 0;
-            var failures = new List<string>();
-            main.Failed += msg => failures.Add(msg);
-            main.UpdateCompleted += () => updates++;
-            main.EndingCompleted += () => endingSignals++;
-            main.Configure(config);
-            var runBudget = new PlaytestRunBudget(Time.GetTicksMsec(), 90_000, battleCapacity: 0, maximumBattleMilliseconds: 90_000);
-            using var budgetBinding = runBudget.Bind(main, artifactsDir);
-
-            var container = new Node();
-            container.AddChild(main);
-            using var runner = ISceneRunner.Load(container, autoFree: true);
-            using var boundBudgetLifetime = budgetBinding;
             ulong deadline = Time.GetTicksMsec() + 90000UL;
 
             void AssertHealthy()
             {
-                if (failures.Count > 0 || main.Failure is not null)
-                    throw new InvalidOperationException($"Main failed: {main.Failure ?? failures[0]}");
+                if (host.Failures.Count > 0 || main.Failure is not null)
+                    throw new InvalidOperationException($"Main failed: {main.Failure ?? host.Failures[0]}");
                 if (main.WorldLoadFailureTerminal)
                     throw new InvalidOperationException($"WorldLoadFailureTerminal=true: {main.WorldLoadFailure}");
+                runBudget.FlushBattleObservations();
                 if (Time.GetTicksMsec() > deadline)
                     throw new TimeoutException("M12-4 AI phase timed out.");
             }
 
-            async Task AwaitFrame()
-            {
-                AssertHealthy();
-                await runner.AwaitIdleFrame();
-                AssertHealthy();
-            }
+            async Task AwaitFrame() => await host.NextUpdate(AssertHealthy);
 
-            async Task TapKey(Key key)
-            {
-                runner.SimulateKeyPress(key);
-                await AwaitFrame();
-                runner.SimulateKeyRelease(key);
-                await AwaitFrame();
-            }
+            Task TapKey(Key key) => YamlE2ERunner.TapKeyAsync(host, key, AssertHealthy, AwaitFrame);
+            AssertHealthy();
 
             // Wait for Scene 1 and advance opening intro dialogue into Scene 2 (Inn Room) exploring
-            while (updates < 1 || main.Dynamic is null)
+            while (host.UpdateCount < 1 || main.Dynamic is null)
                 await AwaitFrame();
             int ticks = 0;
             while (main.Dynamic.World.SceneId != 2 || main.Dynamic.Phase != DynamicEventPhase.Exploring || main.Dynamic.Trigger is not null || main.Dynamic.World.EnteringScene)
             {
-                var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                 if (snap.DialogueActive || (ticks & 3) == 0)
                     await TapKey(Key.Enter);
                 else
@@ -107,35 +84,39 @@ public class M12ControlledAiAndC1Tests
             }
 
             var driver = new GameplayDriver(
-                main, runner, () => updates, () => endingSignals, AssertHealthy, AwaitFrame, TapKey,
-                (k, p) => { if (p) runner.SimulateKeyPress(k); else runner.SimulateKeyRelease(k); },
+                main, host.Runner, () => host.UpdateCount, () => host.EndingSignals, AssertHealthy, AwaitFrame, TapKey,
+                (key, pressed) => host.SendRaw(key, pressed),
                 artifactsDir, goldenDir, updateGolden: false, commitSha: OS.GetEnvironment("PAL_E2E_COMMIT_SHA") ?? "", runBudget: runBudget);
 
-            using var bridge = new ExternalPolicyBridge(
-                "c1-demo-ai",
-                System.Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-                policyArgs,
-                stepTimeoutMs: 15000);
+            await PalBuildProcessFixture.CreateDemoPolicy().RunAndDisposeAsync(async bridge =>
+            {
+                var recordedTrace = await driver.RunPolicyAsync(
+                    bridge, "m12-4-c1-subsegment", "S0-inn-ai", "Explore inn room and capture L3 verified frame", deadline, maxSteps: 10);
 
-            recordedTrace = await driver.RunPolicyAsync(
-                bridge, "m12-4-c1-subsegment", "S0-inn-ai", "Explore inn room and capture L3 verified frame", deadline, maxSteps: 10);
+                AssertThat(recordedTrace.Entries.Count >= 2).IsTrue();
+                string tracePath = Path.Combine(artifactsDir, "replay-traces", "m12-4-c1-subsegment-S0-inn-ai.trace.json");
+                AssertThat(File.Exists(tracePath)).IsTrue();
 
-            AssertThat(recordedTrace.Entries.Count >= 2).IsTrue();
-            string tracePath = Path.Combine(artifactsDir, "replay-traces", "m12-4-c1-subsegment-S0-inn-ai.trace.json");
-            AssertThat(File.Exists(tracePath)).IsTrue();
+                // Phase 2: Offline replay using ReplayTracePolicy (zero external process!) on the exact same live host
+                var reloadedTrace = ReplayTraceDocument.Load(tracePath);
+                var replayPolicy = new ReplayTracePolicy(reloadedTrace);
+                var replayed = await driver.RunPolicyAsync(
+                    replayPolicy, "m12-4-c1-subsegment-replay", "S0-inn-replay", "Offline deterministic ReplayTrace verification", deadline, maxSteps: 10);
 
-            // Phase 2: Offline replay using ReplayTracePolicy (zero external process!) on the exact same live host
-            var reloadedTrace = ReplayTraceDocument.Load(tracePath);
-            var replayPolicy = new ReplayTracePolicy(reloadedTrace);
-            var replayed = await driver.RunPolicyAsync(
-                replayPolicy, "m12-4-c1-subsegment-replay", "S0-inn-replay", "Offline deterministic ReplayTrace verification", deadline, maxSteps: 10);
+                AssertThat(replayed.Entries.Count).IsEqual(recordedTrace.Entries.Count);
 
-            AssertThat(replayed.Entries.Count).IsEqual(recordedTrace.Entries.Count);
-
-            // Verify Diagnostic Bundle captured both AI and offline-replay L3-passing checkpoints
-            var manifest = DiagnosticBundleWriter.ReadManifest(artifactsDir);
-            AssertThat(manifest.Checkpoints.Count >= 2).IsTrue();
-            AssertThat(manifest.Checkpoints.All(c => c.PixelMetrics is { Passed: true })).IsTrue();
+                // Verify Diagnostic Bundle captured both AI and offline-replay L3-passing checkpoints
+                var manifest = DiagnosticBundleWriter.ReadManifest(artifactsDir);
+                AssertThat(manifest.Checkpoints.Count >= 2).IsTrue();
+                AssertThat(manifest.Checkpoints.All(c => c.PixelMetrics is { Passed: true })).IsTrue();
+            });
         }
+        catch (Exception error)
+        {
+            runBudget.DetachAfterFailure(error);
+            throw;
+        }
+        runBudget.FlushBattleObservations();
+        host.AssertHealthy();
     }
 }

@@ -1,22 +1,14 @@
-using System.Diagnostics;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Extract.Tests;
 
 internal static class DirectoryLinkFixture
 {
-    internal static void Create(string link, string target)
+    internal static async Task CreateAsync(string link, string target)
     {
         if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
-        var start = new ProcessStartInfo("cmd.exe")
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        foreach (string arg in new[] { "/c", "mklink", "/J", link, target }) start.ArgumentList.Add(arg);
-        using var process = Process.Start(start)!;
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd());
+        var result = await ProcessOutputCapture.RunJunctionAsync(link, target);
+        Assert.True(result.ExitCode == 0, $"mklink /J failed with exit code {result.ExitCode}.");
     }
 }

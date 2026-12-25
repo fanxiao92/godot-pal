@@ -417,7 +417,7 @@ public class ExportMapCliTests : IDisposable
         string target = kind == "output-link" ? Path.Combine(directory, "empty-target") : input;
         Directory.CreateDirectory(target);
         string link = Path.Combine(directory, "link");
-        DirectoryLinkFixture.Create(link, target);
+        await DirectoryLinkFixture.CreateAsync(link, target);
         try
         {
             var result = kind == "input-link"

@@ -5,6 +5,7 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Battle;
 using Pal.Core.Events;
+using Pal.Core.Input;
 using Pal.Game.Battle;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
@@ -44,8 +45,7 @@ public class WorldBattleTurnStartScriptTests
             }
             var session = request.Session;
             opening = new(trigger, request, session, session.Current.Round, session.State.Cash, main.WorldCash!.Cash,
-                session.RandomState, main.WorldBattlesCompleted);
-            host.Tap(Key.Enter);
+                session.RandomState, main.WorldBattlesCompleted, host.UpdateCount, Engine.GetProcessFrames());
         }
 
         main.UpdateCompleted += Sample;
@@ -54,6 +54,10 @@ public class WorldBattleTurnStartScriptTests
             host.Tap(Key.Enter);
             await host.WaitFor(() => opening is not null, "story battle request");
             var sample = opening!;
+            AssertThat(host.UpdateCount).IsEqual(sample.Update);
+            AssertThat(Engine.GetProcessFrames() > sample.ProcessFrame).IsTrue();
+            AssertThat(main.LogicalInput.HasEdge(LogicalKey.Confirm)).IsFalse();
+            host.Tap(Key.Enter);
             var battle = sample.Session;
             AssertThat(sample.Round).IsEqual(0);
             AssertThat(sample.Completed).IsEqual(0);
@@ -83,7 +87,7 @@ public class WorldBattleTurnStartScriptTests
     }
 
     private sealed record OpeningSample(TriggerScriptSession Trigger, TriggerBattleRequest Request, BattleSession Session,
-        int Round, uint? Cash, uint WorldCash, uint RandomState, int Completed);
+        int Round, uint? Cash, uint WorldCash, uint RandomState, int Completed, int Update, ulong ProcessFrame);
 
     // Both slots only advance their entry at opening. At the next turn, 8 writes loss,
     // 17 kills both enemies; the second slot adds cash and optionally changes the outcome.

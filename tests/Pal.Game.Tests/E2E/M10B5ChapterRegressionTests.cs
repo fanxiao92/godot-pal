@@ -80,7 +80,7 @@ public class M10B5ChapterRegressionTests
         string settingsPath = "user://m10-b5-settings-" + runId + ".json";
         var totalSw = Stopwatch.StartNew();
         var report = new ChapterRegressionReport();
-        ChapterRegressionHost? host = null;
+        StartupSceneHost? host = null;
 
         try
         {
@@ -90,8 +90,8 @@ public class M10B5ChapterRegressionTests
                 saveDirectory: saveNs,
                 settingsPath: settingsPath);
 
-            host = new ChapterRegressionHost(config);
-            await host.Wait(() => host.Updates >= 1, timeoutMs: 25000);
+            host = new StartupSceneHost(config, defaultTimeoutMs: 10000);
+            await host.WaitFor(() => host.UpdateCount >= 1, timeoutMs: 25000);
             host.AssertHealthy();
 
             AssertThat(host.Main.WorldManifest).IsNotNull();
@@ -119,10 +119,10 @@ public class M10B5ChapterRegressionTests
                 }
                 host.Tap(Key.Enter);
                 tappedNewGame = true;
-                await host.AwaitFrame();
-                await host.AwaitFrame();
+                await host.NextUpdate();
+                await host.NextUpdate();
             }
-            await host.Wait(
+            await host.WaitFor(
                 () => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
                       && host.Main.Dynamic?.World.SceneId == 1,
                 timeoutMs: 25000);
@@ -177,7 +177,7 @@ public class M10B5ChapterRegressionTests
                 AssertThat(host.Main.Dynamic.World.Audio.MusicId).IsEqual(spec.ExpectedMusicId);
                 AssertThat(host.Main.WorldRenderPlan is { Commands.Count: > 0 }).IsTrue();
 
-                ProbeSnapshot postLoadSnap = ProbeSnapshot.Capture(host.Main, host.Updates, host.EndingSignals);
+                ProbeSnapshot postLoadSnap = ProbeSnapshot.Capture(host.Main, host.UpdateCount, host.EndingSignals);
                 AssertThat(postLoadSnap.Failure).IsNull();
                 AssertThat(postLoadSnap.WorldSceneId).IsEqual(spec.ExpectedSceneId);
                 AssertThat(postLoadSnap.WorldNightPalette).IsEqual(spec.ExpectedNightPalette);
@@ -198,8 +198,8 @@ public class M10B5ChapterRegressionTests
             }
 
             // Allow any deferred Godot QueueFree() calls to settle before measuring orphan nodes
-            await host.AwaitFrame();
-            await host.AwaitFrame();
+            await host.NextUpdate();
+            await host.NextUpdate();
             long activeOrphans = CaptureOrphanNodeCount();
             AssertThat(activeOrphans).IsEqual(0L);
 
@@ -232,16 +232,15 @@ public class M10B5ChapterRegressionTests
     }
 
     private static async Task CaptureAndInspectChapterFrameAsync(
-        ChapterRegressionHost host,
+        StartupSceneHost host,
         string chapter,
         ProbeSnapshot probe)
     {
         if (DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase))
             return;
 
-        await host.AwaitFrame();
-        var viewport = host.Main.GetViewport();
-        var img = viewport?.GetTexture()?.GetImage();
+        var img = await YamlE2ERunner.CaptureNextFramePostDrawAsync(host.Main.GetViewport(),
+            () => host.UpdateCount, host.AssertHealthy, Time.GetTicksMsec() + (ulong)host.DefaultTimeoutMs);
         if (img is null)
             throw new InvalidDataException($"M10B5 chapter '{chapter}' viewport GetImage() returned null.");
         if (img.GetWidth() != L3PixelInspector.ExpectedWidth || img.GetHeight() != L3PixelInspector.ExpectedHeight)
@@ -281,7 +280,7 @@ public class M10B5ChapterRegressionTests
     }
 
     private static async Task<string> VerifyChapterProgressionAsync(
-        ChapterRegressionHost host,
+        StartupSceneHost host,
         ChapterCheckpointSpec spec,
         ProbeSnapshot postLoadSnap)
     {
@@ -328,7 +327,7 @@ public class M10B5ChapterRegressionTests
 
                 await LoadSlotViaSystemMenuAsync(host, slot: 2, expectedSceneId: spec.ExpectedSceneId);
                 AssertThat(host.Main.CurrentRecoverySlot).IsEqual(2);
-                ProbeSnapshot roundTripSnap = ProbeSnapshot.Capture(host.Main, host.Updates, host.EndingSignals);
+                ProbeSnapshot roundTripSnap = ProbeSnapshot.Capture(host.Main, host.UpdateCount, host.EndingSignals);
                 AssertThat(roundTripSnap.WorldObjects is not null && roundTripSnap.WorldObjects.ContainsKey(1)).IsTrue();
                 AssertThat(roundTripSnap.WorldObjects![1].State).IsEqual(1);
                 return "sparseObj1State=1;saveLoadSlot2RoundTripOk";
@@ -383,7 +382,7 @@ public class M10B5ChapterRegressionTests
                     bool pressAny = host.Main.WorldCutscenePlayer!.WaitingForEndingKey
                         || host.Main.WorldCutscenePlayer.IsVideoPlaying;
                     host.Main.StepWorldEndingForHost(600, anyKeyPressed: pressAny);
-                    await host.AwaitFrame();
+                    await host.NextUpdate();
                 }
 
                 AssertThat(host.Main.WorldEndingCompleted).IsTrue();
@@ -411,7 +410,7 @@ public class M10B5ChapterRegressionTests
                             $"C8 second New Game did not enter Scene 1 within 25s; phase={host.Main.TitleMenuSnapshot?.Phase}; scene={host.Main.Dynamic?.World.SceneId}");
                     if (host.Main.TitleMenuSnapshot!.Phase != TitleMenuPhase.Playing)
                         host.Tap(Key.Enter);
-                    await host.AwaitFrame();
+                    await host.NextUpdate();
                 }
 
                 AssertThat(host.Main.Failure).IsNull();
@@ -432,7 +431,7 @@ public class M10B5ChapterRegressionTests
         }
     }
 
-    private static async Task AdvanceTitleToMainMenuAsync(ChapterRegressionHost host)
+    private static async Task AdvanceTitleToMainMenuAsync(StartupSceneHost host)
     {
         while (host.Main.TitleMenuSnapshot!.Phase != TitleMenuPhase.MainMenu)
         {
@@ -443,7 +442,7 @@ public class M10B5ChapterRegressionTests
     }
 
     private static async Task AdvanceDialogueUntilAsync(
-        ChapterRegressionHost host,
+        StartupSceneHost host,
         Func<bool> predicate,
         int timeoutMs)
     {
@@ -456,28 +455,28 @@ public class M10B5ChapterRegressionTests
                 throw new TimeoutException(
                     $"AdvanceDialogueUntilAsync timed out after {timeoutMs}ms; scene={host.Main.Dynamic?.World.SceneId}; switches={host.Main.WorldSceneSwitches}; phase={host.Main.Dynamic?.Phase}");
 
-            var snap = ProbeSnapshot.Capture(host.Main, host.Updates, host.EndingSignals);
+            var snap = ProbeSnapshot.Capture(host.Main, host.UpdateCount, host.EndingSignals);
             if (snap.DialogueActive && (snap.DialoguePhase == "WaitingForAdvance" || (ticks & 7) == 0))
             {
                 host.Tap(Key.Enter);
-                await host.AwaitFrame();
+                await host.NextUpdate();
             }
             else if (host.Main.Dynamic?.Trigger?.PendingTransition?.Kind == "waitForAnyKey"
                      || host.Main.Dynamic?.PendingAutoTransition?.Kind == "waitForAnyKey")
             {
                 host.Tap(Key.Enter);
-                await host.AwaitFrame();
+                await host.NextUpdate();
             }
             else
             {
-                await host.AwaitFrame();
+                await host.NextUpdate();
             }
             ticks++;
         }
         host.AssertHealthy();
     }
 
-    private static async Task EnsureExploringReadyAsync(ChapterRegressionHost host)
+    private static async Task EnsureExploringReadyAsync(StartupSceneHost host)
     {
         if (host.Main.Menu is { Mode: not ExplorationMenuMode.Closed })
         {
@@ -491,24 +490,27 @@ public class M10B5ChapterRegressionTests
             timeoutMs: 20000);
     }
 
-    private static async Task PerformExplorationStepAsync(ChapterRegressionHost host, Key directionKey)
+    internal static async Task PerformExplorationStepAsync(StartupSceneHost host, Key directionKey)
     {
-        int startUpdates = host.Updates;
-        host.Press(directionKey);
+        int startUpdates = host.UpdateCount;
         try
         {
-            await host.Wait(() => host.Updates >= startUpdates + 3, timeoutMs: 8000);
+            host.Press(directionKey);
+            await host.Wait(() => host.UpdateCount >= startUpdates + 3, timeoutMs: 8000);
         }
-        finally
+        catch (Exception failure)
         {
-            host.Release(directionKey);
-            await host.AwaitFrame();
+            try { host.Release(directionKey); }
+            catch (Exception cleanup) { failure.Data["exploration.release"] = cleanup; }
+            throw;
         }
+        host.Release(directionKey);
+        await host.NextUpdate();
         AssertThat(host.Main.Failure).IsNull();
         AssertThat(host.Main.WorldRenderPlan is { Commands.Count: > 0 }).IsTrue();
     }
 
-    private static async Task OpenMainMenuAndSelectPageAsync(ChapterRegressionHost host, ExplorationMenuPage targetPage)
+    private static async Task OpenMainMenuAndSelectPageAsync(StartupSceneHost host, ExplorationMenuPage targetPage)
     {
         var menu = host.Main.Menu ?? throw new InvalidOperationException("Main.Menu is null.");
         if (menu.Mode == ExplorationMenuMode.Closed)
@@ -537,7 +539,7 @@ public class M10B5ChapterRegressionTests
         }
     }
 
-    private static async Task CloseMenuAsync(ChapterRegressionHost host)
+    private static async Task CloseMenuAsync(StartupSceneHost host)
     {
         while (host.Main.Menu is { Mode: not ExplorationMenuMode.Closed })
         {
@@ -547,7 +549,7 @@ public class M10B5ChapterRegressionTests
         }
     }
 
-    private static async Task<ExplorationMenuStatusView> InspectStatusPageAndCloseAsync(ChapterRegressionHost host)
+    private static async Task<ExplorationMenuStatusView> InspectStatusPageAndCloseAsync(StartupSceneHost host)
     {
         await OpenMainMenuAndSelectPageAsync(host, ExplorationMenuPage.Status);
         host.Tap(Key.Enter);
@@ -557,7 +559,7 @@ public class M10B5ChapterRegressionTests
         return status;
     }
 
-    private static async Task<int> InspectItemsCountAndCloseAsync(ChapterRegressionHost host)
+    private static async Task<int> InspectItemsCountAndCloseAsync(StartupSceneHost host)
     {
         await OpenMainMenuAndSelectPageAsync(host, ExplorationMenuPage.Items);
         host.Tap(Key.Enter);
@@ -567,7 +569,7 @@ public class M10B5ChapterRegressionTests
         return count;
     }
 
-    private static async Task<(int Casters, int LeaderMagics)> InspectMagicPageAndCloseAsync(ChapterRegressionHost host)
+    private static async Task<(int Casters, int LeaderMagics)> InspectMagicPageAndCloseAsync(StartupSceneHost host)
     {
         await OpenMainMenuAndSelectPageAsync(host, ExplorationMenuPage.Magic);
         host.Tap(Key.Enter);
@@ -592,7 +594,7 @@ public class M10B5ChapterRegressionTests
         return (casters, magics);
     }
 
-    private static async Task SaveSlotViaSystemMenuAsync(ChapterRegressionHost host, int slot)
+    private static async Task SaveSlotViaSystemMenuAsync(StartupSceneHost host, int slot)
     {
         await OpenMainMenuAndSelectPageAsync(host, ExplorationMenuPage.System);
         host.Tap(Key.Enter);
@@ -623,7 +625,7 @@ public class M10B5ChapterRegressionTests
         await CloseMenuAsync(host);
     }
 
-    private static async Task LoadSlotViaSystemMenuAsync(ChapterRegressionHost host, int slot, int expectedSceneId)
+    private static async Task LoadSlotViaSystemMenuAsync(StartupSceneHost host, int slot, int expectedSceneId)
     {
         await OpenMainMenuAndSelectPageAsync(host, ExplorationMenuPage.System);
         host.Tap(Key.Enter);
@@ -700,103 +702,5 @@ public class M10B5ChapterRegressionTests
         string path = ProjectSettings.GlobalizePath(settingsPath);
         if (File.Exists(path))
             File.Delete(path);
-    }
-
-    private sealed class ChapterRegressionHost : IDisposable
-    {
-        private readonly ISceneRunner runner;
-        private readonly HashSet<Key> heldKeys = [];
-        private bool disposed;
-
-        public Main Main { get; }
-        public List<string> Failures { get; } = [];
-        public int Updates { get; private set; }
-        public int EndingSignals { get; private set; }
-
-        public ChapterRegressionHost(GameSceneConfiguration selection)
-        {
-            Main = new Main();
-            Main.Configure(selection);
-            Main.Failed += OnFailed;
-            Main.UpdateCompleted += OnUpdated;
-            Main.EndingCompleted += OnEndingCompleted;
-            try
-            {
-                runner = ISceneRunner.Load(Main, autoFree: true);
-            }
-            catch
-            {
-                Main.Failed -= OnFailed;
-                Main.UpdateCompleted -= OnUpdated;
-                Main.EndingCompleted -= OnEndingCompleted;
-                if (GodotObject.IsInstanceValid(Main))
-                    Main.Free();
-                throw;
-            }
-        }
-
-        private void OnFailed(string msg) => Failures.Add(msg);
-        private void OnUpdated() => Updates++;
-        private void OnEndingCompleted() => EndingSignals++;
-
-        public void AssertHealthy()
-        {
-            AssertThat(Main.Failure).IsNull();
-            AssertThat(Failures.Count).IsEqual(0);
-        }
-
-        public void Press(Key key)
-        {
-            runner.SimulateKeyPress(key);
-            heldKeys.Add(key);
-        }
-
-        public void Release(Key key)
-        {
-            runner.SimulateKeyRelease(key);
-            heldKeys.Remove(key);
-        }
-
-        public void Tap(Key key)
-        {
-            runner.SimulateKeyPress(key);
-            runner.SimulateKeyRelease(key);
-        }
-
-        public async Task AwaitFrame()
-        {
-            AssertHealthy();
-            await runner.AwaitIdleFrame();
-            AssertHealthy();
-        }
-
-        public async Task Wait(Func<bool> predicate, int timeoutMs = 10000)
-        {
-            ulong start = Time.GetTicksMsec();
-            while (!predicate())
-            {
-                AssertHealthy();
-                if (Time.GetTicksMsec() - start > (ulong)timeoutMs)
-                    throw new TimeoutException(
-                        $"Timed out after {timeoutMs}ms; updates={Updates}; scene={Main.Dynamic?.World.SceneId}; failure={Main.Failure}");
-                await runner.AwaitIdleFrame();
-            }
-            AssertHealthy();
-        }
-
-        public void Dispose()
-        {
-            if (disposed) return;
-            disposed = true;
-            Main.Failed -= OnFailed;
-            Main.UpdateCompleted -= OnUpdated;
-            Main.EndingCompleted -= OnEndingCompleted;
-            foreach (Key key in heldKeys.ToArray())
-                runner.SimulateKeyRelease(key);
-            heldKeys.Clear();
-            runner.Dispose();
-            if (GodotObject.IsInstanceValid(Main))
-                Main.Free();
-        }
     }
 }

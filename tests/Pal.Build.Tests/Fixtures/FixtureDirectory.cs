@@ -8,7 +8,7 @@ internal sealed class FixtureDirectory : OwnedFixtureDirectory
 {
     private (string Path, string Target)? _link;
 
-    public void CreateDirectoryLink(string link, string target)
+    public async Task CreateDirectoryLinkAsync(string link, string target)
     {
         try
         {
@@ -25,7 +25,7 @@ internal sealed class FixtureDirectory : OwnedFixtureDirectory
             RequireAbsent(link);
             if (junctionArgs is not null)
             {
-                var result = PalCliProcessRunner.RunProcess("cmd.exe", junctionArgs, Root);
+                var result = await PalCliProcessRunner.RunProcessAsync("cmd.exe", junctionArgs, Root).ConfigureAwait(false);
                 if (result.ExitCode != 0) throw new IOException();
             }
             else

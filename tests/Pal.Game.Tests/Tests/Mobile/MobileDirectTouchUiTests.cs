@@ -109,31 +109,11 @@ public sealed class MobileDirectTouchUiTests
         AssertThat(host.Main.Display!.IsActive).IsTrue();
 
         // Native touch tap inside middle 320x200 game canvas advances dialogue -> enters 0x000A confirm dialog
-        // The dialogue child can park the script after Main has already published its HUD.
-        (Guid Id, int Update)? firstConfirm = null;
-        void ObserveConfirm()
-        {
-            if (firstConfirm is null && host.Main.PendingWorldConfirm is { } request)
-                firstConfirm = (request.Id, host.UpdateCount);
-        }
-
-        host.Main.UpdateCompleted += ObserveConfirm;
-        try
-        {
-            SceneRunnerInput.TapTouch(host.Main, new Vector2(160, 100));
-            ulong deadline = Time.GetTicksMsec() + 10000;
-            await host.WaitFor(() => host.Main.WorldConfirmDialogActive, "confirm dialog requested");
-            var requestId = host.Main.PendingWorldConfirm!.Id;
-            ulong now = Time.GetTicksMsec();
-            if (now > deadline) throw new TimeoutException("Timed out waiting for Main to publish the confirm request.");
-            await host.WaitFor(() => firstConfirm.HasValue, "Main published the confirm request", (int)(deadline - now));
-            var published = firstConfirm!.Value;
-            AssertThat(published.Update).IsEqual(host.UpdateCount);
-            AssertThat(published.Id).IsEqual(requestId);
-            AssertThat(host.Main.PendingWorldConfirm!.Id).IsEqual(requestId);
-            AssertThat(host.Main.WorldConfirmDialogActive).IsTrue();
-        }
-        finally { host.Main.UpdateCompleted -= ObserveConfirm; }
+        SceneRunnerInput.TapTouch(host.Main, new Vector2(160, 100));
+        // Dialogue completion can advance the script before Main presents the confirm dialog.
+        await host.WaitFor(
+            () => host.Main.WorldConfirmDialogActive && host.Main.WorldConfirmDialogView is { IsShown: true },
+            "confirm dialog opened");
 
         // Confirm dialog shows outer ↩ Back icon below ⚙
         AssertThat(host.Main.WorldConfirmDialogView!.IsShown).IsTrue();

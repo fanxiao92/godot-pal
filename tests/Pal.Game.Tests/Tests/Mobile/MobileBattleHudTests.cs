@@ -7,6 +7,7 @@ using Godot;
 using Pal.Core.Battle;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
+using Pal.Core.Input;
 using Pal.Core.Settings;
 using Pal.Game.Battle;
 using static GdUnit4.Assertions;
@@ -496,9 +497,15 @@ public sealed class MobileBattleHudTests
             SceneRunnerInput.TapTouch(host.Main, new Vector2(yesRect.Position.X + yesRect.Size.X / 2f, yesRect.Position.Y + yesRect.Size.Y / 2f));
 
             // 3. Battle HookDialogue waitForAnyKey (0x004D): tap screen to resume battle
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue && !host.Main.WorldConfirmDialogActive, maxFrames: 600);
-            int beforeWaitTap = host.Updates;
-            await host.Wait(() => host.Updates > beforeWaitTap + 2);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue
+                && !host.Main.WorldConfirmDialogActive, maxFrames: 600);
+            // Check readiness at the original third update, not at an arbitrary later Skip publication.
+            await host.AwaitUpdates(3);
+            AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.HookDialogue);
+            AssertThat(host.Main.WorldConfirmDialogActive).IsFalse();
+            AssertThat(host.Main.WorldBattle?.PendingPause is { Transition.Kind: "waitForAnyKey" }).IsTrue();
+            AssertThat(host.Main.MobileOuterHud!.ActiveContextAction == MobileContextActionKind.Skip).IsTrue();
+            AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
             SceneRunnerInput.TapTouch(host.Main, new Vector2(160, 100));
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu, maxFrames: 600);
 
@@ -513,14 +520,41 @@ public sealed class MobileBattleHudTests
 
             // 5. Hard pause for 3200ms (> 3000ms settlement auto-advance) -> resume MUST NOT skip settlement
             var settingsPanel = host.Main.MobileSettingsPanel!;
+            var page = host.Main.WorldBattleView!.SettlementPage;
+            AssertThat(page).IsNotNull();
+            void AssertSameSettlement()
+            {
+                AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.Settlement);
+                AssertThat(ReferenceEquals(host.Main.WorldBattleView?.SettlementPage, page)).IsTrue();
+                AssertThat(host.Main.WorldBattlesCompleted).IsEqual(0);
+            }
+
             SceneRunnerInput.TapScreenTouch(host.Main, host.Main.MobileOuterHud!.SettingsGearRect.GetCenter(), index: 0);
             await host.Wait(() => settingsPanel.IsPanelOpen);
-            await Task.Delay(3200);
+            await host.AssertFor(3200, () =>
+            {
+                AssertSameSettlement();
+                AssertThat(settingsPanel.IsPanelOpen).IsTrue();
+                AssertThat(host.Main.IsMobileSettingsOpen).IsTrue();
+                AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
+                AssertThat(host.Main.IsLifecycleSuspended).IsFalse();
+                AssertThat(host.Main.AudioHost!.IsLifecycleSuspended).IsFalse();
+                AssertThat(AudioServer.IsBusMute(0)).IsFalse();
+            });
             SceneRunnerInput.TapTouch(host.Main, settingsPanel.CloseButtonRect.GetCenter());
-            await host.Wait(() => !settingsPanel.IsPanelOpen);
+            await host.Wait(() =>
+            {
+                AssertSameSettlement();
+                return !settingsPanel.IsPanelOpen;
+            });
 
             int afterResume = host.Updates;
-            await host.Wait(() => host.Updates >= afterResume + 3);
+            await host.Wait(() =>
+            {
+                AssertSameSettlement();
+                AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
+                return host.Updates >= afterResume + 3;
+            });
             AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.Settlement);
 
             // 6. Direct touch tap advances Settlement and exits battle cleanly

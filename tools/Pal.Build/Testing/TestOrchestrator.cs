@@ -199,6 +199,12 @@ public static class TestOrchestrator
             }
         }
 
+        // Game, CI and E2E use different step names but the same project. Never inherit a stale fixture path.
+        if (options.ProjectRelPath == "tests/Pal.Game.Tests/Pal.Game.Tests.csproj")
+        {
+            envOverrides["PAL_GAME_TEST_BUILD_ASSEMBLY"] = typeof(TestOrchestrator).Assembly.Location;
+        }
+
         var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
         var consoleLogPath = Path.Combine(rawDir, "console.log");
         // --out may be outside the checkout and home, beyond the roots known to PathRedactor.

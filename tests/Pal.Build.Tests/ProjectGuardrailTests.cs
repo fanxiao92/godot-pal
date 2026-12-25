@@ -816,7 +816,7 @@ public sealed class ProjectGuardrailTests : IDisposable
     }
 
     [Fact]
-    public void CiPreflight_ReportsForbiddenDependencyBeforeAnyTestOrBuild()
+    public async Task CiPreflight_ReportsForbiddenDependencyBeforeAnyTestOrBuild()
     {
         ReplaceInFile("src/Pal.BattleSolver/Pal.BattleSolver.csproj",
             "<ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" />",
@@ -824,7 +824,7 @@ public sealed class ProjectGuardrailTests : IDisposable
         using var processes = new FakeRepoFixture();
         processes.WriteFakeDotnet();
         var output = processes.CreateArtifactDir();
-        var result = PalCliProcessRunner.RunCli(["ci", "preflight", "--repo-root", _root, "--out", output],
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--repo-root", _root, "--out", output],
             environmentOverrides: processes.CreateIsolatedEnv());
 
         Assert.Equal(1, result.ExitCode);

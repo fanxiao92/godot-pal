@@ -17,6 +17,8 @@
     <ProjectReference Include="../../tools/Pal.Build/Pal.Build.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Compile Include="../Fixtures/SolverBattleFixture.cs" Link="SolverBattleFixture.cs" />
+    <Compile Include="../Fixtures/ProcessFixtureControl.cs" Link="ProcessFixtureControl.cs" />
+    <Compile Include="../Fixtures/ProcessOutputCapture.cs" Link="ProcessOutputCapture.cs" />
   </ItemGroup>
   <Target Name="CopyCliForProcessTests" AfterTargets="Build">
     <ItemGroup>
