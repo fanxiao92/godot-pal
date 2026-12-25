@@ -1043,6 +1043,49 @@ public class AudioPipelineAndHostTests
         AssertThat(stream.Data.AsSpan().SequenceEqual(QoaEncoder.EncodeMono16Pcm(wav.AsSpan(44), stream.MixRate))).IsTrue();
     }
 
+    [TestCase(Timeout = 15000)]
+    public void PalAudioHost_reuses_stateless_rix_generator_across_stop_and_host_teardown()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+
+        AudioStreamGenerator firstGenerator;
+        {
+            var state = new AudioStateMachine();
+            var host = new PalAudioHost(sfxPoolSize: 2);
+            using var runner = ISceneRunner.Load(host, autoFree: true);
+            host.Bind(state, manifest);
+            state.ApplySetMusic(1, 0);
+            host.Sync(0.0);
+
+            firstGenerator = (AudioStreamGenerator)host.BgmPlayer.Stream;
+            AssertThat(firstGenerator.MixRate).IsEqual(49716.0f);
+            AssertThat(host.BgmPlayer.GetStreamPlayback()).IsInstanceOf<AudioStreamGeneratorPlayback>();
+
+            state.PlayMusic(0, loop: false, fadeSeconds: 0);
+            host.Sync(0.0);
+            AssertThat(host.GetSnapshot().BgmStreamLoaded).IsFalse();
+            AssertThat(host.BgmPlayer.Stream).IsNull();
+            AssertThat(GodotObject.IsInstanceValid(firstGenerator)).IsTrue();
+        }
+
+        // Godot 4.7.2 AudioStreamGeneratorPlayback retains a raw AudioStreamGenerator* during async fade-out
+        // (godotengine/godot#92349); the shared stateless generator must remain valid after host teardown.
+        AssertThat(GodotObject.IsInstanceValid(firstGenerator)).IsTrue();
+
+        {
+            var state = new AudioStateMachine();
+            var host = new PalAudioHost(sfxPoolSize: 2);
+            using var runner = ISceneRunner.Load(host, autoFree: true);
+            host.Bind(state, manifest);
+            state.ApplySetMusic(1, 0);
+            host.Sync(0.0);
+
+            AssertThat(ReferenceEquals(firstGenerator, host.BgmPlayer.Stream)).IsTrue();
+            AssertThat(host.GetSnapshot().BgmPlayerPlaying).IsTrue();
+        }
+    }
+
     private static string AudioStagingPath(string id)
     {
         // PrepareAudio requires input outside res:// (tests/Pal.Game.Tests), but still under tests/.
