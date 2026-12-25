@@ -14,6 +14,7 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <ProjectReference Include="../../tools/Pal.Extract/Pal.Extract.csproj" />
+    <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <Compile Include="../Fixtures/ProcessOutputCapture.cs" Link="Fixtures/ProcessOutputCapture.cs" />
     <Compile Include="../Fixtures/OwnedFixtureDirectory.cs" Link="OwnedFixtureDirectory.cs" />
     <Compile Include="../Pal.Extract.Tests/Fixtures/Yj2TestData.cs" Link="Fixtures/Yj2TestData.cs" />

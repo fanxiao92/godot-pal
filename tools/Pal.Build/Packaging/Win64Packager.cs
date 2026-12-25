@@ -189,7 +189,7 @@ public static partial class Win64Packager
                 var templatesDir = AssertExportTemplatesReady(options.TemplatesDir, godotExe);
                 isoEnv = await PalUserIsolation.GetIsolatedUserEnvWithTemplatesAsync(
                     repoRoot, godotExe, templatesDir, cancellationToken).ConfigureAwait(false);
-                var isoOverrides = ToNullableDict(isoEnv);
+                var importEnv = BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: false);
                 logger.LogInformation("Godot toolchain ready: GodotVersion={GodotVersion}, TemplateVersion={TemplateVersion}", GodotToolchain.PinnedGodotVersion, GodotToolchain.PinnedTemplateVersionDirName);
 
                 // Step 4: Godot headless import warmup + Release builds of Pal.Game and Pal.Extract
@@ -199,7 +199,7 @@ public static partial class Win64Packager
                     ["--headless", "--path", gameProjectDir, "--editor", "--import"],
                     repoRoot,
                     options.TimeoutSeconds,
-                    isoOverrides,
+                    importEnv,
                     cancellationToken,
                     sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (importRes.ExitCode != 0)
@@ -259,10 +259,7 @@ public static partial class Win64Packager
                     createdEphemeralSln = true;
                 }
 
-                var exportEnv = ToNullableDict(isoEnv);
-                exportEnv["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1";
-                exportEnv["MSBUILDDISABLENODEREUSE"] = "1";
-                exportEnv["UseSharedCompilation"] = "false";
+                var exportEnv = BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: true);
 
                 var exportRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     godotExe,
@@ -539,6 +536,32 @@ public static partial class Win64Packager
         }
 
         return dir;
+    }
+
+    /// <summary>
+    /// Builds the isolated environment for headless Win64 Godot import/export.
+    /// Explicitly strips Android SDK variables so Godot's Android export plugin does not spawn
+    /// a background <c>adb</c> daemon on Windows that inherits redirected stdio pipes and
+    /// deadlocks headless Godot shutdown after <c>savepack</c>.
+    /// </summary>
+    public static Dictionary<string, string?> BuildWin64GodotEnv(
+        IReadOnlyDictionary<string, string> isoEnv,
+        bool disableDotnetBuildServers)
+    {
+        var result = ToNullableDict(isoEnv);
+        result["ANDROID_HOME"] = null;
+        result["ANDROID_SDK_ROOT"] = null;
+        result["ANDROID_NDK_HOME"] = null;
+        result["ANDROID_NDK_ROOT"] = null;
+
+        if (disableDotnetBuildServers)
+        {
+            result["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1";
+            result["MSBUILDDISABLENODEREUSE"] = "1";
+            result["UseSharedCompilation"] = "false";
+        }
+
+        return result;
     }
 
     private static Dictionary<string, string?> ToNullableDict(IReadOnlyDictionary<string, string> source)

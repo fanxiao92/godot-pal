@@ -44,17 +44,7 @@ public sealed class PalLockManagerTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            if (Directory.Exists(_tempRoot))
-            {
-                Directory.Delete(_tempRoot, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best effort temp cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(_tempRoot);
     }
 
     [Fact]

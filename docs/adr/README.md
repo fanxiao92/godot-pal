@@ -16,6 +16,7 @@
 | ADR-0017 | [外部 `.pck` 单一真相源与无版权最小合成测试替身架构](0017-canonical-external-pck-single-source-of-truth.md) | 2026-12-12 | [assets-and-pck.md](../design/assets-and-pck.md) |
 | ADR-0018 | [统一结构化日志架构、双通道解耦与编译期护栏](0018-structured-logging-architecture.md) | 2026-12-15 | [ARCHITECTURE.md](../../ARCHITECTURE.md) |
 | ADR-0019 | [正式基础包全索引禁用文本资源，顶层清单统一为压缩 `.res`](0019-compressed-external-pack-manifests.md) | 2026-12-25 | [assets-and-pck.md](../design/assets-and-pck.md) |
+| ADR-0020 | [编译期 Roslyn 语义护栏与 MSBuild 工程元检查职责边界](0020-roslyn-semantic-guardrails-and-project-meta-check.md) | 2026-12-25 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[testing.md](../testing.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 

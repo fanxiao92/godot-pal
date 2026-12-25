@@ -36,8 +36,11 @@ public static partial class PackagingHelper
         EndGlobal
         """;
 
-    private const string BenignShutdownAdbMarker =
-        "EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".";
+    private static readonly string[] BenignHeadlessEditorSettingMarkers =
+    [
+        "EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".",
+        "EditorSettings not instantiated yet when getting setting \"export/android/android_sdk_path\".",
+    ];
 
     private const string BenignEditorGetStackPrefix =
         "at: _EDITOR_GET (editor/settings/editor_settings.cpp:";
@@ -52,8 +55,9 @@ public static partial class PackagingHelper
         string.IsNullOrEmpty(text) ? text : AnsiEscapeRegex().Replace(text, string.Empty);
 
     /// <summary>Scans Godot headless export output for fatal <c>ERROR:</c> or <c>Unhandled exception</c>
-    /// lines while ignoring ONLY the known benign Godot 4.7.2 headless shutdown noise for
-    /// <c>export/android/shutdown_adb_on_exit</c> (and its immediately following <c>_EDITOR_GET</c> frame).</summary>
+    /// lines while ignoring ONLY the known benign Godot 4.7.2 headless Android teardown noise for
+    /// <c>export/android/shutdown_adb_on_exit</c> and <c>export/android/android_sdk_path</c>
+    /// (and each immediately following <c>_EDITOR_GET</c> frame).</summary>
     public static bool HasFatalExportErrors(string rawOutput)
     {
         if (string.IsNullOrWhiteSpace(rawOutput))
@@ -67,7 +71,7 @@ public static partial class PackagingHelper
         {
             var trimmed = lines[i].Trim();
             if (trimmed.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase) &&
-                trimmed.Contains(BenignShutdownAdbMarker, StringComparison.Ordinal))
+                BenignHeadlessEditorSettingMarkers.Any(marker => trimmed.Contains(marker, StringComparison.Ordinal)))
             {
                 if (i + 1 < lines.Length &&
                     lines[i + 1].Trim().StartsWith(BenignEditorGetStackPrefix, StringComparison.Ordinal))

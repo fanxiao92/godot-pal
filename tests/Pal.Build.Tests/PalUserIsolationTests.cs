@@ -1,4 +1,5 @@
 using Pal.Build.Core;
+using Pal.Build.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Build.Tests;
@@ -32,17 +33,7 @@ public sealed class PalUserIsolationTests : IDisposable
             Environment.SetEnvironmentVariable(k, v);
         }
 
-        try
-        {
-            if (Directory.Exists(_tempRoot))
-            {
-                Directory.Delete(_tempRoot, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(_tempRoot);
     }
 
     [Fact]

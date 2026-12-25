@@ -199,7 +199,7 @@ public sealed class FakeConsoleExeFixture : IAsyncLifetime
 
     public Task DisposeAsync()
     {
-        if (Directory.Exists(_rootDir)) Directory.Delete(_rootDir, recursive: true);
+        TestCleanupHelper.TryDeleteDirectory(_rootDir);
         return Task.CompletedTask;
     }
 }
@@ -898,6 +898,14 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
         Assert.False(PackagingHelper.HasFatalExportErrors(benignOnly));
 
+        const string benignWithSdkPathTeardown =
+            "Godot Engine v4.7.2.stable.mono\n" +
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/android_sdk_path\".\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1656)\n" +
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1656)\n";
+        Assert.False(PackagingHelper.HasFatalExportErrors(benignWithSdkPathTeardown));
+
         const string benignWithAnsi =
             "\x1B[31mERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\x1B[0m\n" +
             "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
@@ -915,6 +923,35 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         const string unhandledException =
             "Unhandled exception. System.InvalidOperationException: boom\n";
         Assert.True(PackagingHelper.HasFatalExportErrors(unhandledException));
+    }
+
+    [Fact]
+    public void Win64Packager_BuildWin64GodotEnv_ClearsAndroidSdkVarsAndTogglesDotnetBuildServers()
+    {
+        var isoEnv = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["APPDATA"] = @"C:\isolated\appdata",
+            ["XDG_DATA_HOME"] = "/isolated/data",
+        };
+
+        var importEnv = Win64Packager.BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: false);
+        Assert.Equal(@"C:\isolated\appdata", importEnv["APPDATA"]);
+        Assert.Equal("/isolated/data", importEnv["XDG_DATA_HOME"]);
+        Assert.Null(importEnv["ANDROID_HOME"]);
+        Assert.Null(importEnv["ANDROID_SDK_ROOT"]);
+        Assert.Null(importEnv["ANDROID_NDK_HOME"]);
+        Assert.Null(importEnv["ANDROID_NDK_ROOT"]);
+        Assert.False(importEnv.ContainsKey("DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"));
+
+        var exportEnv = Win64Packager.BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: true);
+        Assert.Equal(@"C:\isolated\appdata", exportEnv["APPDATA"]);
+        Assert.Null(exportEnv["ANDROID_HOME"]);
+        Assert.Null(exportEnv["ANDROID_SDK_ROOT"]);
+        Assert.Null(exportEnv["ANDROID_NDK_HOME"]);
+        Assert.Null(exportEnv["ANDROID_NDK_ROOT"]);
+        Assert.Equal("1", exportEnv["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"]);
+        Assert.Equal("1", exportEnv["MSBUILDDISABLENODEREUSE"]);
+        Assert.Equal("false", exportEnv["UseSharedCompilation"]);
     }
 
     private static async Task<string> WriteExportPresetsAndCommitGitAsync(FakeRepoFixture fixture)

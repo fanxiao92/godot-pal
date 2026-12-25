@@ -16,8 +16,8 @@ public static class ArchCheckOrchestrator
         var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repositoryRoot);
 
-        writer.WriteLine("==> [check-arch 1/5] Unit boundary");
-        UnitBoundaryChecker.Verify(root, projects: null, output: writer);
+        writer.WriteLine("==> [check-arch 1/5] Project guardrails");
+        ProjectGuardrailChecker.Verify(root, output: writer);
 
         writer.WriteLine("==> [check-arch 2/5] Repo hygiene (--all-docs)");
         await RepoHygieneChecker.VerifyAsync(root, allDocs: true, output: writer, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -41,7 +41,7 @@ public static class ArchCheckOrchestrator
             logger: loggerFactory?.CreateLogger(typeof(CapabilityLedgerChecker).FullName!),
             pathRedactor: pathRedactor).ConfigureAwait(false);
 
-        writer.WriteLine("==> [check-arch 5/5] Compile-time guardrails tests & build (RS0030 + PAL0001~PAL0007)");
+        writer.WriteLine("==> [check-arch 5/5] Compile-time guardrails tests & build (RS0030 + PAL0001~PAL0017)");
         var analyzerTests = Path.Combine(root, "tests", "Pal.Analyzers.Tests", "Pal.Analyzers.Tests.csproj");
         var testExit = await ProcessRunner.RunStreamingAsync(
             "dotnet",
@@ -64,6 +64,6 @@ public static class ArchCheckOrchestrator
             throw new InvalidOperationException($"check-arch failed at dotnet build GodotPal.sln (exit {buildExit}).");
         }
 
-        writer.WriteLine("PASS check-arch: boundary, repo-hygiene (--all-docs), map, capability-ledger, and compile-time guardrails all passed.");
+        writer.WriteLine("PASS check-arch: project-guardrails, repo-hygiene (--all-docs), map, capability-ledger, and compile-time guardrails all passed.");
     }
 }
