@@ -64,7 +64,7 @@ public class WorldMenuScriptReturnTests
         AssertThat(campaign.ObjectVariant).IsEqual("win95");
         using var fixture = ShopCampaign(1, false).WithSourceIdentity(identity)
             .WithRoles(rows => { rows.Clear(); rows.AddRange(campaign.Roles); }).Build();
-        AssertThat(ResourceSaver.Save(campaign, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(campaign, fixture.CampaignDataUri);
         string saves = $"user://prepared-{fixture.Guid}";
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration(language, saves, titleMenu: true,
             battleSeed: 1, settingsPath: saves + "/settings.json"));

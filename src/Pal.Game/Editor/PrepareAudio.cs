@@ -22,7 +22,7 @@ public sealed record PrepareAudioResult(string ManifestUri, int BgmCount, int Sf
 
 /// <summary>Explicit offline audio preparation (M9-5 #310): consumes one Pal.Extract export-audio
 /// package (audio-manifest.json + 16-bit mono WAV PCM) and publishes binary AudioStreamWav (.res)
-/// tracks plus an independent PalAudioManifest.tres. Never referenced by Main or runtime scripts.</summary>
+/// tracks plus an independent PalAudioManifest.res. Never referenced by Main or runtime scripts.</summary>
 public partial class PrepareAudio : Node
 {
     public const string Marker = "PAL_PREPARE_AUDIO:";
@@ -176,9 +176,9 @@ public partial class PrepareAudio : Node
                 manifest.SfxStreamUris[entry.Id] = streamUri;
             }
 
-            string manifestUri = $"{outputUri}/PalAudioManifest.tres";
-            string manifestDiskPath = Path.Combine(output, "PalAudioManifest.tres");
-            Require(ResourceSaver.Save(manifest, manifestUri) == Error.Ok, "could not save PalAudioManifest.tres: " + manifestUri);
+            string manifestUri = $"{outputUri}/PalAudioManifest.res";
+            string manifestDiskPath = Path.Combine(output, "PalAudioManifest.res");
+            Require(ResourceSaver.Save(manifest, manifestUri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save PalAudioManifest.res: " + manifestUri);
             publishedFiles.Add(manifestDiskPath);
 
             RequireOutputPublished(output, publishedFiles);

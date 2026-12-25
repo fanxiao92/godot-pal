@@ -60,6 +60,19 @@ internal static class PrepareProcessRunner
         }
     }
 
+    internal static async Task CreateDirectoryLink(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
+        var result = await Run("cmd.exe", "/c", "mklink", "/J", link, target);
+        Xunit.Assert.True(result.ExitCode == 0, result.Text);
+    }
+
+    internal static void DeleteDirectoryLink(string link)
+    {
+        if (OperatingSystem.IsWindows()) Directory.Delete(link, recursive: false);
+        else File.Delete(link);
+    }
+
     internal static Task<Result> Run(string file, params string[] args)
     {
         Task<Result> Start() => RunWithEnv(file, environment: null, args);

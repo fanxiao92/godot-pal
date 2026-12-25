@@ -30,7 +30,7 @@ public class WorldBattleVictoryHandoffTests
         var manifest = ResourceLoader.Load<PalWorldManifest>(fixture.WorldManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         foreach (var role in manifest.NewGameBaseline.Roles) role.NameWord = 36 + role.RoleId;
         manifest.PartyRoleNameWords = [36, 37, 38, 39, 40, 41];
-        AssertThat(ResourceSaver.Save(manifest, fixture.WorldManifestUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(manifest, fixture.WorldManifestUri);
         string saves = $"user://victory-handoff-{fixture.Guid}";
         try
         {
@@ -116,7 +116,7 @@ public class WorldBattleVictoryHandoffTests
         {
             var manifest = ResourceLoader.Load<PalCutsceneManifest>(fixture.CutsceneManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             manifest.RngFrameCounts[0] = 2; // registered movie has only one frame
-            AssertThat(ResourceSaver.Save(manifest, fixture.CutsceneManifestUri)).IsEqual(Error.Ok);
+            SyntheticCampaignFixture.RewriteDomainResource(manifest, fixture.CutsceneManifestUri);
         }
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://victory-rejection-{fixture.Guid}", battleSeed: 1));
         await host.AwaitUpdates(1);

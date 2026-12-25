@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using Godot;
+using Pal.Core;
 using Pal.Core.Battle;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
@@ -14,8 +15,8 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
 
-/// <summary>Resident multi-scene world runtime manifest loaded directly from PalWorldManifest.tres
-/// and native event .tres resources (zero MKF, zero offline JSON, CacheMode.IgnoreDeep).</summary>
+/// <summary>Resident multi-scene world runtime manifest loaded directly from PalWorldManifest.res
+/// and native event .res resources (zero MKF, zero offline JSON, CacheMode.IgnoreDeep).</summary>
 public sealed class NativeWorldManifest
 {
     public string ManifestUri { get; }
@@ -79,8 +80,8 @@ public sealed class NativeWorldManifest
 
     public static NativeWorldManifest Load(string manifestUri)
     {
-        NativeContentDependencies.ValidateUri(manifestUri);
-        Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native world manifest missing; prepare world resources explicitly");
+        NativeContentDependencies.ValidateDomainUri(manifestUri);
+        NativeContentDependencies.RequireResource(manifestUri, "native world manifest missing; prepare world resources explicitly");
         var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalWorldManifest;
         Require(manifest != null, manifestUri + ": expected PalWorldManifest");
         Require(manifest.FormatVersion == 1, manifestUri + ": FormatVersion must be 1");
@@ -91,19 +92,19 @@ public sealed class NativeWorldManifest
         Require(!string.IsNullOrWhiteSpace(manifest.GlobalEventObjectsUri), manifestUri + ": GlobalEventObjectsUri is required");
         Require(!string.IsNullOrWhiteSpace(manifest.EventArchiveUri), manifestUri + ": EventArchiveUri is required");
 
-        NativeContentDependencies.ValidateUri(manifest.GlobalEventObjectsUri);
-        NativeContentDependencies.ValidateUri(manifest.EventArchiveUri);
+        NativeContentDependencies.ValidateDomainUri(manifest.GlobalEventObjectsUri);
+        NativeContentDependencies.ValidateDomainUri(manifest.EventArchiveUri);
 
-        // 1. Load GlobalEventObjects.tres
-        Require(ResourceLoader.Exists(manifest.GlobalEventObjectsUri), manifest.GlobalEventObjectsUri + ": missing GlobalEventObjects.tres");
+        // 1. Load GlobalEventObjects.res
+        NativeContentDependencies.RequireResource(manifest.GlobalEventObjectsUri, "missing GlobalEventObjects.res");
         var globalObjects = ResourceLoader.Load(manifest.GlobalEventObjectsUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalGlobalEventObjects;
         Require(globalObjects != null && globalObjects.FormatVersion == 1 && globalObjects.Objects != null,
             manifest.GlobalEventObjectsUri + ": invalid PalGlobalEventObjects");
         Require(globalObjects.SourceIdentity == manifest.BundleSha256,
             manifest.GlobalEventObjectsUri + ": SourceIdentity mismatch with manifest BundleSha256");
 
-        // 2. Load EventArchive.tres (zero MKF, zero offline JSON)
-        Require(ResourceLoader.Exists(manifest.EventArchiveUri), manifest.EventArchiveUri + ": missing EventArchive.tres");
+        // 2. Load EventArchive.res (zero MKF, zero offline JSON)
+        NativeContentDependencies.RequireResource(manifest.EventArchiveUri, "missing EventArchive.res");
         var archive = ResourceLoader.Load(manifest.EventArchiveUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalEventArchive;
         Require(archive != null && archive.FormatVersion == 1, manifest.EventArchiveUri + ": invalid PalEventArchive");
         Require(archive.SourceIdentity == manifest.BundleSha256,
@@ -125,7 +126,7 @@ public sealed class NativeWorldManifest
             Require(row != null && row.SceneId is >= 1 and <= 300 && !scenesById.ContainsKey(row.SceneId),
                 "Invalid or duplicate PalWorldSceneRecord SceneId");
             if (row.Selected)
-                NativeContentDependencies.ValidateUri(row.SceneResourceUri);
+                NativeContentDependencies.ValidateDomainUri(row.SceneResourceUri);
             scenesById[row.SceneId] = row;
             campaignScenes.Add(new CampaignSceneDefinition(
                 row.SceneId, row.MapId, row.WScriptOnEnter, row.WScriptOnTeleport,
@@ -140,8 +141,8 @@ public sealed class NativeWorldManifest
         {
             Require(mapRow != null && mapRow.MapId is >= 1 and <= ushort.MaxValue && !mapsById.ContainsKey(mapRow.MapId),
                 "Invalid or duplicate PalWorldMapRecord MapId");
-            NativeContentDependencies.ValidateUri(mapRow.MapResourceUri);
-            NativeContentDependencies.ValidateUri(mapRow.TilesResourceUri);
+            NativeContentDependencies.ValidateDomainUri(mapRow.MapResourceUri);
+            NativeContentDependencies.ValidateDomainUri(mapRow.TilesResourceUri);
             mapsById[mapRow.MapId] = mapRow;
             validMapIds.Add(mapRow.MapId);
         }
@@ -278,8 +279,8 @@ public sealed class NativeWorldManifest
         else if (Manifest.PaletteUris != null && Manifest.PaletteUris.TryGetValue(paletteId, out var dayUri))
             uri = dayUri;
         Require(!string.IsNullOrWhiteSpace(uri), $"Palette {paletteId} (night={night}) is missing from manifest");
-        NativeContentDependencies.ValidateUri(uri!);
-        Require(ResourceLoader.Exists(uri!), uri + ": native palette missing");
+        NativeContentDependencies.ValidateDomainUri(uri!);
+        NativeContentDependencies.RequireResource(uri!, "native palette missing");
         var palette = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalPalette;
         Require(palette != null && palette.Rgb != null && palette.Rgb.Length == 768, uri + ": expected 256-color PalPalette");
         var loaded = new PaletteRgb[256];
@@ -461,8 +462,8 @@ public sealed class NativeWorldManifest
         string? uri = null;
         Require(manifest.SpriteUris != null && manifest.SpriteUris.TryGetValue(spriteId, out uri) && !string.IsNullOrWhiteSpace(uri),
             $"Sprite {spriteId} URI missing from PalWorldManifest");
-        NativeContentDependencies.ValidateUri(uri!);
-        Require(ResourceLoader.Exists(uri!), uri + ": native sprite missing");
+        NativeContentDependencies.ValidateDomainUri(uri!);
+        NativeContentDependencies.RequireResource(uri!, "native sprite missing");
         var sprite = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalSprite;
         Require(sprite != null && sprite.SpriteId == spriteId, uri + ": expected PalSprite with matching SpriteId");
         var sceneSprite = ValidateAndConvertSprite(sprite);

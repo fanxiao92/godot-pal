@@ -86,6 +86,185 @@ public class ExternalAssetPackMountTests
         }
     }
 
+    [TestCase(false, Timeout = 30000)]
+    [TestCase(true, Timeout = 30000)]
+    public async Task BasePackRejectsRemapBeforeMount(bool embeddedOverlay)
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        var pair = campaign.BuildPckPair(staging.DirectoryPath);
+        string path = embeddedOverlay ? pair.AudioPackPath : pair.AssetsPackPath;
+        if (embeddedOverlay) File.Delete(pair.AssetsPackPath);
+        var files = ReadPack(path);
+        string uri = embeddedOverlay ? "res://Assets/Audio/PalAudioManifest.res" : "res://Assets/EffectSprite/Sprites/10.res";
+        string target = uri[..^4] + ".exported.res";
+        AssertThat(files[uri].AsSpan().StartsWith("RSCC"u8)).IsTrue();
+        files[target] = files[uri];
+        files[uri + ".remap"] = Encoding.UTF8.GetBytes($"[remap]\n\npath=\"{target}\"\n");
+        Repack(path, files);
+
+        using var project = embeddedOverlay ? SyntheticEmbeddedProjectFixture.CreateFrom(campaign) : null;
+        var result = project is null
+            ? await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath)
+            : await project.RunHeadless("--assets-pck-dir", staging.DirectoryPath);
+        AssertThat(result.ExitCode).OverrideFailureMessage($"Expected base remap rejection: exit={result.ExitCode}").IsEqual(1);
+        string diagnostic = result.Text.Split('\n').Single(line => line.StartsWith("Startup failed (mode=pck-mount", StringComparison.Ordinal));
+        AssertThat(diagnostic).Contains(Path.GetFileName(path));
+        AssertThat(diagnostic).Contains(uri + ".remap");
+        AssertThat(diagnostic.Split("make assets-pack").Length).IsEqual(2);
+        AssertThat(diagnostic.Contains("pck-mount-", StringComparison.Ordinal)).IsFalse();
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase(false, Timeout = 30000)]
+    [TestCase(true, Timeout = 30000)]
+    public async Task ForeignBaseEntryCannotOverrideOwner(bool embeddedOverlay)
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        var pair = campaign.BuildPckPair(staging.DirectoryPath);
+        string path = embeddedOverlay ? pair.AssetsPackPath : pair.AudioPackPath;
+        string owner = embeddedOverlay ? pair.AudioPackPath : pair.AssetsPackPath;
+        string uri = embeddedOverlay ? "res://Assets/Audio/PalAudioManifest.res" : "res://Assets/World/WorldManifest.res";
+        var files = ReadPack(path);
+        files.Add(uri, ReadPack(owner)[uri]);
+        Repack(path, files);
+        if (embeddedOverlay) File.Delete(owner);
+        using var project = embeddedOverlay ? SyntheticEmbeddedProjectFixture.CreateFrom(campaign) : null;
+        var result = project is null
+            ? await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath)
+            : await project.RunHeadless("--assets-pck-dir", staging.DirectoryPath);
+        AssertThat(result.ExitCode).OverrideFailureMessage($"Foreign base entry accepted: exit={result.ExitCode}").IsEqual(1);
+        string diagnostic = result.Text.Split('\n').Single(line => line.StartsWith("Startup failed (mode=pck-mount", StringComparison.Ordinal));
+        AssertThat(diagnostic).Contains(Path.GetFileName(path));
+        AssertThat(diagnostic).Contains(uri);
+        AssertThat(diagnostic.Split("make assets-pack").Length).IsEqual(2);
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task ValidPatchRemapSelectsAlternateWorldOverBase()
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        campaign.BuildPckPair(staging.DirectoryPath);
+        using var alternate = SyntheticCampaignFixture.Create().WithScenes(scenes =>
+            scenes[0] = scenes[0] with { MapId = 2 }).Build();
+        using var other = new SyntheticPackDirectoryFixture();
+        var files = ReadPack(alternate.BuildPckPair(other.DirectoryPath).AssetsPackPath)
+            .Where(kv => kv.Key.StartsWith("res://Assets/World/", StringComparison.Ordinal))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+        // Neither the manifest nor the scene at its original URI is replaced by the patch.
+        foreach (string uri in new[] { "res://Assets/World/WorldManifest.res", "res://Assets/World/Scenes/Scene-1.res" })
+        {
+            string target = uri[..^4] + ".exported.res";
+            files[target] = files[uri];
+            files.Remove(uri);
+            files[uri + ".remap"] = Encoding.UTF8.GetBytes($"[remap]\n\npath=\"{target}\"\n");
+        }
+        Repack(Path.Combine(staging.DirectoryPath, "pal-patch-01-world.pck"), files);
+
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
+        AssertThat(result.ExitCode).IsEqual(0);
+        AssertThat(result.Text).Contains("scene=1; map=2;");
+        AssertThat(result.Text).Contains("PAL_GAME_READY:Core ready");
+    }
+
+    [TestCase(false, Timeout = 20000)]
+    [TestCase(true, Timeout = 20000)]
+    public async Task UncompressedRequiredSpriteIsRejectedAfterMount(bool remappedOverlay)
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        var pair = campaign.BuildPckPair(staging.DirectoryPath);
+        const string uri = "res://Assets/EffectSprite/Sprites/10.res";
+        string source = campaign.EffectSpritesDirectoryUri + "/Sprites/10.res";
+        var sprite = ResourceLoader.Load<PalSprite>(source, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(ResourceSaver.Save(sprite, source)).IsEqual(Error.Ok);
+        byte[] uncompressed = File.ReadAllBytes(ProjectSettings.GlobalizePath(source));
+        AssertThat(uncompressed.AsSpan().StartsWith("RSRC"u8)).IsTrue();
+        AssertThat(ResourceLoader.Load<PalSprite>(source, cacheMode: ResourceLoader.CacheMode.IgnoreDeep).SpriteId).IsEqual(10);
+        if (remappedOverlay)
+        {
+            // The original RSCC still exists in the base pack. Godot follows the overlay remap first.
+            const string target = "res://Assets/EffectSprite/Sprites/10.exported.res";
+            Repack(Path.Combine(staging.DirectoryPath, "pal-patch-01-sprite.pck"), new()
+            {
+                [uri + ".remap"] = Encoding.UTF8.GetBytes($"[remap]\n\npath=\"{target}\"\n"),
+                [target] = uncompressed,
+            });
+        }
+        else
+        {
+            var files = ReadPack(pair.AssetsPackPath);
+            files[uri] = uncompressed;
+            Repack(pair.AssetsPackPath, files);
+        }
+
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
+        AssertThat(result.ExitCode).OverrideFailureMessage($"Expected RSCC rejection at {uri}, exit={result.ExitCode}").IsEqual(1);
+        string diagnostic = result.Text.Split('\n').Single(line => line.StartsWith("Startup failed (mode=campaign-title", StringComparison.Ordinal));
+        AssertThat(diagnostic).Contains(uri + ":");
+        AssertThat(diagnostic).Contains("RSCC");
+        AssertThat(diagnostic.Split("make assets-pack").Length).IsEqual(2);
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [TestCase(false, Timeout = 20000)]
+    [TestCase(true, Timeout = 20000)]
+    public async Task SpriteDirectoryRejectsUncompressedDirectChild(bool overlay) =>
+        await CheckSpriteDirectory(overlay, validSibling: false);
+
+    [TestCase(false, Timeout = 20000)]
+    [TestCase(true, Timeout = 20000)]
+    public async Task SpriteDirectoryAcceptsValidDirectSiblingOrExport(bool overlay) =>
+        await CheckSpriteDirectory(overlay, validSibling: true);
+
+    private static async Task CheckSpriteDirectory(bool overlay, bool validSibling)
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        var pair = campaign.BuildPckPair(staging.DirectoryPath);
+        var files = ReadPack(pair.AssetsPackPath);
+        const string directory = "res://Assets/FireEffects/Sprites/";
+        const string uri = directory + "0.res";
+        const string target = directory + "nested/exported.res";
+        byte[] compressed = files[uri];
+        foreach (string name in files.Keys.Where(key => key.StartsWith(directory, StringComparison.Ordinal)).ToArray())
+            files.Remove(name);
+        string source = campaign.FireSpritesDirectoryUri + "/Sprites/0.res";
+        var sprite = ResourceLoader.Load<PalSprite>(source, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(ResourceSaver.Save(sprite, source)).IsEqual(Error.Ok);
+        byte[] uncompressed = File.ReadAllBytes(ProjectSettings.GlobalizePath(source));
+        AssertThat(uncompressed.AsSpan().StartsWith("RSRC"u8)).IsTrue();
+        // A nested RSCC never qualifies by itself. A patch can hide a valid original,
+        // or supply an exported logical child without any original at that URI.
+        files[directory + "nested/1.res"] = compressed;
+        if (!overlay || !validSibling) files[uri] = overlay ? compressed : uncompressed;
+        if (validSibling) files[directory + (overlay ? "-invalid.res" : "1.res")] = overlay ? uncompressed : compressed;
+        Repack(pair.AssetsPackPath, files);
+        if (overlay)
+            Repack(Path.Combine(staging.DirectoryPath, "pal-patch-01-sprite.pck"), new()
+            {
+                [uri + ".remap"] = Encoding.UTF8.GetBytes($"[remap]\n\npath=\"{target}\"\n"),
+                [target] = validSibling ? compressed : uncompressed,
+            });
+
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
+        if (validSibling)
+        {
+            AssertThat(result.ExitCode).IsEqual(0);
+            AssertThat(result.Text).Contains("PAL_GAME_READY:Core ready");
+            return;
+        }
+        AssertThat(result.ExitCode).OverrideFailureMessage($"Fire directory accepted RSRC: exit={result.ExitCode}").IsEqual(1);
+        string diagnostic = result.Text.Split('\n').Single(line => line.StartsWith("Startup failed (mode=campaign-title", StringComparison.Ordinal));
+        AssertThat(diagnostic).Contains(uri);
+        AssertThat(diagnostic).Contains("RSCC");
+        AssertThat(diagnostic.Split("make assets-pack").Length).IsEqual(2);
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
     [TestCase("UiSprite/Sprites/9.res", Timeout = 20000)]
     [TestCase("EffectSprite/Sprites/10.res", Timeout = 20000)]
     public async Task MissingPackedSpriteFailsAtTheCampaignGateAfterBothManifestsPass(string relative)
@@ -153,9 +332,9 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         var pair = campaign.BuildPckPair(staging.DirectoryPath);
         var files = ReadPack(pair.AssetsPackPath);
-        const string uri = "res://Assets/World/GlobalEventObjects.tres";
-        files[uri] = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(files[uri])
-            .Replace(campaign.SourceIdentity, new string('b', 64), StringComparison.Ordinal));
+        const string uri = "res://Assets/World/GlobalEventObjects.res";
+        using var other = SyntheticCampaignFixture.Create().WithSourceIdentity(new string('b', 64)).Build();
+        files[uri] = File.ReadAllBytes(Path.Combine(other.DiskRoot, "World/GlobalEventObjects.res"));
         Repack(pair.AssetsPackPath, files);
 
         var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
@@ -419,6 +598,23 @@ public class ExternalAssetPackMountTests
     }
 
     [TestCase(Timeout = 30000)]
+    public async Task LegacyEmbeddedMarkerRequiresRebuildingAssetsAndEmbeddedPackage()
+    {
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        using var project = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
+        string marker = Path.Combine(project.ProjectDirectory, "Assets", "Audio", "PalAudioManifest.res");
+        File.Move(marker, Path.ChangeExtension(marker, ".tres"));
+        var result = await project.RunHeadless();
+        AssertThat(result.ExitCode).IsEqual(1);
+        AssertThat(result.Text).Contains("Startup failed");
+        AssertThat(result.Text).Contains("Remove loose assets");
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+        AssertThat(result.Text.Contains("make assets-pack", StringComparison.Ordinal))
+            .OverrideFailureMessage("Missing embedded assets rebuild hint").IsTrue();
+        AssertThat(result.Text).Contains("rebuild the embedded package");
+    }
+
+    [TestCase(Timeout = 30000)]
     public async Task EmbeddedCoreAssetsStartDirectlyWithoutExternalPacks()
     {
         using var campaign = SyntheticCampaignFixture.Create().Build();
@@ -455,7 +651,7 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         using var embeddedProject = SyntheticEmbeddedProjectFixture.CreateFrom(campaign);
 
-        // Simulate Godot 4 exported package where .tres markers are replaced by .tres.remap + remapped resource
+        // Simulate Godot 4 exported package where .res markers are replaced by .res.remap + remapped resource
         var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         foreach (string markerUri in ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris)
         {
@@ -463,7 +659,7 @@ public class ExternalAssetPackMountTests
             string originalFile = Path.Combine(embeddedProject.ProjectDirectory, relPath);
             AssertThat(File.Exists(originalFile)).IsTrue();
 
-            string remappedUri = markerUri[..^".tres".Length] + ".exported.tres";
+            string remappedUri = markerUri[..^".res".Length] + ".exported.res";
             string remappedFile = Path.Combine(
                 embeddedProject.ProjectDirectory,
                 remappedUri["res://".Length..].Replace('/', Path.DirectorySeparatorChar));

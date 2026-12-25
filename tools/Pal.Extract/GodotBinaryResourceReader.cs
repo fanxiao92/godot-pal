@@ -166,7 +166,7 @@ public sealed record GodotBinaryResource(
 /// </summary>
 public static partial class GodotBinaryResourceReader
 {
-    private const int MaxUncompressedBytes = 128 * 1024 * 1024;
+    internal const int MaxUncompressedBytes = 128 * 1024 * 1024;
     private const uint MaxBlockCount = 1_048_576;
     private const uint MaxBlockSize = 64 * 1024 * 1024;
     private const uint MaxStringTableEntries = 1_048_576;
@@ -266,7 +266,7 @@ public static partial class GodotBinaryResourceReader
 
         if (data[..4].SequenceEqual("RSCC"u8))
         {
-            byte[] uncompressed = DecompressRscc(data);
+            byte[] uncompressed = DecompressRscc(data, ReadRsccEnvelope(data), reuseBlock: false);
             return ParseRsrc(uncompressed, headerOffset: 0);
         }
 
@@ -279,7 +279,40 @@ public static partial class GodotBinaryResourceReader
             $"Unsupported Godot binary resource magic '0x{data[0]:X2}{data[1]:X2}{data[2]:X2}{data[3]:X2}' (expected 'RSCC' or 'RSRC').");
     }
 
-    private static byte[] DecompressRscc(ReadOnlySpan<byte> data)
+    /// <summary>Checks one bounded RSCC envelope at the current position without decompressing its blocks.</summary>
+    public static void ValidateRsccEnvelope(Stream stream, ulong size) =>
+        ValidateRscc(stream, size, validateBlocks: false);
+
+    /// <summary>Checks bounded RSCC frames without projecting the decompressed resource.</summary>
+    public static void ValidateRsccBlocks(Stream stream, ulong size) =>
+        ValidateRscc(stream, size, validateBlocks: true);
+
+    private static void ValidateRscc(Stream stream, ulong size, bool validateBlocks)
+    {
+        if (size > MaxUncompressedBytes)
+            throw new InvalidDataException("RSCC input exceeds the resource size limit.");
+        byte[] data = new byte[(int)size];
+        stream.ReadExactly(data);
+        ValidateRscc(data, validateBlocks);
+    }
+
+    // Typed projections already decompress every block in Read. Other closure probes
+    // validate the same frames without retaining the entire decompressed resource.
+    internal static void ValidateRscc(ReadOnlySpan<byte> data, bool validateBlocks)
+    {
+        if (data.Length > MaxUncompressedBytes || !data.StartsWith("RSCC"u8))
+            throw new InvalidDataException("Expected a bounded compressed Godot resource (RSCC).");
+        var envelope = ReadRsccEnvelope(data);
+        if (envelope.UncompressedLength == 0)
+            throw new InvalidDataException("Empty RSCC payload.");
+        if (validateBlocks)
+            DecompressRscc(data, envelope, reuseBlock: true);
+    }
+
+    private readonly record struct RsccEnvelope(
+        uint Mode, uint BlockSize, uint UncompressedLength, uint[] Sizes, int PayloadOffset);
+
+    private static RsccEnvelope ReadRsccEnvelope(ReadOnlySpan<byte> data)
     {
         var reader = new SpanReader(data, position: 4);
         uint compressionMode = reader.ReadUInt32("RSCC compression mode");
@@ -323,21 +356,28 @@ public static partial class GodotBinaryResourceReader
         if (payloadLength != data.Length - reader.Position - 4 || !data[^4..].SequenceEqual("RSCC"u8))
             throw new InvalidDataException("RSCC block sizes or end-of-file trailer are invalid.");
 
-        byte[] output = new byte[totalUncompressed];
+        return new RsccEnvelope(compressionMode, blockSize, totalUncompressed, compressedSizes, reader.Position);
+    }
+
+    private static byte[] DecompressRscc(ReadOnlySpan<byte> data, RsccEnvelope envelope, bool reuseBlock)
+    {
+        var (compressionMode, blockSize, totalUncompressed, compressedSizes, payloadOffset) = envelope;
+        var reader = new SpanReader(data, payloadOffset);
+        byte[] output = new byte[reuseBlock ? Math.Min(blockSize, totalUncompressed) : totalUncompressed];
         int outputOffset = 0;
         Decompressor? zstdDecompressor = compressionMode == CompressionModeZstd ? new Decompressor() : null;
         try
         {
-            for (uint i = 0; i < blockCount; i++)
+            for (uint i = 0; i < compressedSizes.Length; i++)
             {
                 uint csize = compressedSizes[i];
                 ReadOnlySpan<byte> compressedBlock = reader.ReadBytes((int)csize, $"RSCC block {i} payload");
-                int remaining = output.Length - outputOffset;
+                int remaining = (int)totalUncompressed - outputOffset;
                 int expectedOut = Math.Min((int)blockSize, remaining);
 
                 if (expectedOut == 0 && csize == 0) continue;
 
-                Span<byte> dest = output.AsSpan(outputOffset, expectedOut);
+                Span<byte> dest = output.AsSpan(reuseBlock ? 0 : outputOffset, expectedOut);
                 if (compressionMode == CompressionModeZstd)
                 {
                     int written;
@@ -368,9 +408,9 @@ public static partial class GodotBinaryResourceReader
             zstdDecompressor?.Dispose();
         }
 
-        if (outputOffset != output.Length)
+        if (outputOffset != totalUncompressed)
         {
-            throw new InvalidDataException($"RSCC decompressed {outputOffset} bytes, expected {output.Length}.");
+            throw new InvalidDataException($"RSCC decompressed {outputOffset} bytes, expected {totalUncompressed}.");
         }
 
         return output;

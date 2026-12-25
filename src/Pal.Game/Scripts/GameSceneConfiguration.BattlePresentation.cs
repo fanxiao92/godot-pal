@@ -45,8 +45,8 @@ public sealed partial class GameSceneConfiguration
         string? resolvedMetadata = selection.NativeWorldMetadata;
         if (native)
         {
-            resolvedMetadata ??= $"{normalizedRoot}/World/WorldManifest.tres";
-            NativeContentDependencies.ValidateUri(resolvedMetadata);
+            resolvedMetadata ??= $"{normalizedRoot}/World/WorldManifest.res";
+            NativeContentDependencies.ValidateDomainUri(resolvedMetadata);
         }
 
         string? validatedExport = battleExportDirectory is not null

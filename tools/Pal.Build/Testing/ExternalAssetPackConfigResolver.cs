@@ -96,9 +96,9 @@ public static partial class ExternalAssetPackConfigResolver
             CacheKey: $"pck:{prepareSignature}",
             GoldensDir: goldensDir,
             GoldensHit: File.Exists(goldenManifest),
-            AudioManifestUri: "res://Assets/Audio/PalAudioManifest.tres",
-            CutsceneManifestUri: "res://Assets/Cutscenes/PalCutsceneManifest.tres",
-            CampaignDataUri: "res://Assets/CampaignData/PalCampaignData.tres");
+            AudioManifestUri: "res://Assets/Audio/PalAudioManifest.res",
+            CutsceneManifestUri: "res://Assets/Cutscenes/PalCutsceneManifest.res",
+            CampaignDataUri: "res://Assets/CampaignData/PalCampaignData.res");
     }
 
     public static ExternalAssetPackManifest ReadManifest(string packPath, string manifestUri)

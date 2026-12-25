@@ -49,7 +49,7 @@ public class WorldBattleOrdinaryActionTests
         {
             var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
             data.Objects.Single(o => o.ObjectId == 101).RawWords = [0, 50, 0, 0, 0, 0, 0];
-            AssertThat(ResourceSaver.Save(data, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+            Synthetic.SyntheticCampaignFixture.RewriteDomainResource(data, fixture.CampaignDataUri);
         }
         await InStoryBattle(fixture, async (host, battle) =>
         {
@@ -188,7 +188,7 @@ public class WorldBattleOrdinaryActionTests
         data.Enemies.Single().Dexterity = 400;
         data.Enemies.Single().Health = 1000;
         data.Objects.Add(new PalCampaignObject { ObjectId = 1, View = "enemy", RawWords = [1, 0, 0, 0, readyScript, 0, 0] });
-        AssertThat(ResourceSaver.Save(data, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        Synthetic.SyntheticCampaignFixture.RewriteDomainResource(data, fixture.CampaignDataUri);
     }
 
     private static async Task InStoryBattle(Campaign fixture, Func<WorldHost, BattleSession, Task> check)

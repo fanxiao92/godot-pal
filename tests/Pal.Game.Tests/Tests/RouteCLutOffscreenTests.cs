@@ -18,7 +18,7 @@ namespace Pal.Game.Tests;
 /// <summary>M9-4 (#309) Headless integration tests for Route C 8-bit indexed RG8 + 256x1 RGBA8 LUT
 /// and 320x200 offscreen compositing pipeline:
 /// - Background vs Sprite/Cover layer separation (PAL_ApplyWave isolated to BgIndexViewport)
-/// - 1 KB LUT updates and UI _activePalette[index] synchronization (zero changes to Scripts/Resources/*.tres)
+/// - 1 KB LUT updates and UI _activePalette[index] synchronization (zero changes to Scripts/Resources/*.res)
 /// - 0x00A6/0x008E pure-GPU / headless-guarded backup &amp; restore with zero dummy-renderer errors
 /// - 0x0071 waveScreen, 0x0035 shakeScreen, 0x0073/0x009B 16-level 6-phase interlaced fade
 /// - 0x0050/0x0051/0x0053/0x0054 NeedToFadeIn gating, 0x008B setPalette, 0x0080 toggleDayNightPalette, 0x008C colorFade.</summary>
@@ -367,7 +367,7 @@ public class RouteCLutOffscreenTests
         private const string FakeSha = "2222222222222222222222222222222222222222222222222222222222222222";
         public string AssetRootUri { get; } = "res://Assets/RuntimeTests/RouteC-" + Guid.NewGuid().ToString("N");
         public string RootUri => AssetRootUri + "/World";
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string ManifestUri => RootUri + "/WorldManifest.res";
         public PaletteRgb Palette0NightEntry15 { get; }
 
         public RouteCWorldFixture(int scene1OnEnter, int obj1Trigger, string commandsJson)
@@ -382,17 +382,17 @@ public class RouteCLutOffscreenTests
 
             Palette0NightEntry15 = new PaletteRgb(pal0NightRgb[15 * 3], pal0NightRgb[15 * 3 + 1], pal0NightRgb[15 * 3 + 2]);
 
-            var pal0Day = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = pal0DayRgb }, "Palettes/Palette-0.tres");
-            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = pal0NightRgb }, "Palettes/Palette-0-night.tres");
-            Save(new PalPalette { PaletteId = 1, Lighting = "day", SelectedLighting = "day", Rgb = pal1DayRgb }, "Palettes/Palette-1.tres");
-            Save(new PalPalette { PaletteId = 1, Lighting = "night", SelectedLighting = "night", Rgb = pal1NightRgb }, "Palettes/Palette-1-night.tres");
+            var pal0Day = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = pal0DayRgb }, "Palettes/Palette-0.res");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = pal0NightRgb }, "Palettes/Palette-0-night.res");
+            Save(new PalPalette { PaletteId = 1, Lighting = "day", SelectedLighting = "day", Rgb = pal1DayRgb }, "Palettes/Palette-1.res");
+            Save(new PalPalette { PaletteId = 1, Lighting = "night", SelectedLighting = "night", Rgb = pal1NightRgb }, "Palettes/Palette-1-night.res");
 
             var map1 = SaveMap(1);
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             var sprites = new Dictionary<int, PalSprite>();
             foreach (int sid in new[] { 1, 2, 3, 4, 5, 6, 10 })
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -405,7 +405,7 @@ public class RouteCLutOffscreenTests
                     TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1, Direction = 0, CurrentFrame = 0,
                 }
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
@@ -423,7 +423,7 @@ public class RouteCLutOffscreenTests
                 IndexText = indexText,
             };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1 = new PalSceneData
             {
@@ -432,7 +432,7 @@ public class RouteCLutOffscreenTests
                 SpriteIds = [10], Map = map1, Palette = pal0Day,
             };
             scene1.Sprites.Add(sprites[10]);
-            Save(scene1, "Scenes/Scene-1.tres");
+            Save(scene1, "Scenes/Scene-1.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -463,17 +463,17 @@ public class RouteCLutOffscreenTests
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3],
                 PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
-            manifest.PaletteUris[1] = RootUri + "/Palettes/Palette-1.tres";
-            manifest.NightPaletteUris[1] = RootUri + "/Palettes/Palette-1-night.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.res";
+            manifest.PaletteUris[1] = RootUri + "/Palettes/Palette-1.res";
+            manifest.NightPaletteUris[1] = RootUri + "/Palettes/Palette-1-night.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            Save(manifest, "WorldManifest.res");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
@@ -492,7 +492,7 @@ public class RouteCLutOffscreenTests
                     Texture = ImageTexture.CreateFromImage(img),
                 });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
             var map = new PalMap
             {
@@ -501,7 +501,7 @@ public class RouteCLutOffscreenTests
                 Tiles = tiles,
                 RawCells = new int[cells],
             };
-            return Save(map, $"Maps/Map-{mapId}.tres");
+            return Save(map, $"Maps/Map-{mapId}.res");
         }
 
         private PalSprite SaveSprite(int spriteId, string rel)
@@ -527,7 +527,7 @@ public class RouteCLutOffscreenTests
             string uri = RootUri + "/" + rel;
             string full = ProjectSettings.GlobalizePath(uri);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            var err = ResourceSaver.Save(resource, uri);
+            var err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
             resource.SetPathCache(uri);
             return resource;

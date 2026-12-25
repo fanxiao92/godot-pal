@@ -6,11 +6,15 @@ internal static class PackageAuditRules
 {
     public static readonly string[] RequiredEmbeddedAssetFiles =
     [
-        "Dialogue/Dialogue/Font.tres",
-        "World/WorldManifest.tres",
-        "Audio/PalAudioManifest.tres",
-        "Cutscenes/PalCutsceneManifest.tres",
-        "CampaignData/PalCampaignData.tres",
+        "Dialogue/Dialogue/Font.res",
+        "Dialogue/Dialogue/Language.zh-Hans.res",
+        "Dialogue/Dialogue/Prompt-00.res",
+        "Dialogue/Dialogue/Prompt-01.res",
+        "Dialogue/Dialogue/Prompt-02.res",
+        "World/WorldManifest.res",
+        "Audio/PalAudioManifest.res",
+        "Cutscenes/PalCutsceneManifest.res",
+        "CampaignData/PalCampaignData.res",
         "UiSprite/Sprites/9.res",
         "EffectSprite/Sprites/10.res",
     ];
@@ -70,9 +74,11 @@ internal static class PackageAuditRules
         foreach (string requiredDir in RequiredEmbeddedAssetDirectories)
         {
             string expectedPrefix = "Assets/" + requiredDir;
-            bool hasAny = virtualAssetPaths.Any(p =>
-                p.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)
-                && p.Length > expectedPrefix.Length);
+            bool hasAny = virtualAssetPaths.Any(path =>
+                path.StartsWith(expectedPrefix, StringComparison.Ordinal)
+                && !path.AsSpan(expectedPrefix.Length).ContainsAny('/', '\\')
+                && (path.EndsWith(".res", StringComparison.Ordinal)
+                    || path.EndsWith(".res.remap", StringComparison.Ordinal)));
             if (!hasAny)
             {
                 violations.Add($"{containerLabel} is missing required core modern asset domain files under: '{pathPrefix}{expectedPrefix}'");

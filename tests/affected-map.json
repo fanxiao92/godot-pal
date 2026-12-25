@@ -160,6 +160,7 @@
       ],
       "targets": [
         "core-unit",
+        "extract-integration",
         "prepare"
       ]
     },
@@ -202,6 +203,18 @@
       "targets": [
         "extract-unit",
         "extract-integration"
+      ]
+    },
+    {
+      "name": "linked-godot-binary-fixture",
+      "paths": [
+        "tests/Pal.Extract.UnitTests/Fixtures/GodotBinaryFixture.cs"
+      ],
+      "targets": [
+        "core-unit",
+        "extract-unit",
+        "extract-integration",
+        "prepare"
       ]
     },
     {

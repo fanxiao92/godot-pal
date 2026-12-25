@@ -240,10 +240,33 @@ public class WorldInputAndDialogueBoundaryTests
     [TestCase("lower", 5, Timeout = 20000)]
     [TestCase("upper", 0, Timeout = 20000)]
     [TestCase("lower", 6, Timeout = 20000)]
-    public async Task First_dialogue_display_binds_the_requested_portrait_or_reports_its_id(string box, int portrait)
+    public async Task First_dialogue_display_binds_the_requested_portrait_or_reports_its_id(string box, int portrait) =>
+        await AssertFirstPortrait(box, portrait, mountAliases: false);
+
+    [TestCase(Timeout = 20000)]
+    public async Task MountedPortraitAliasesCannotSupplyOrReplaceCanonicalImages()
+    {
+        await AssertFirstPortrait("upper", 6, mountAliases: true);
+        await AssertFirstPortrait("upper", 5, mountAliases: true);
+        await AssertFirstPortrait("lower", 1005, mountAliases: true);
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task MountedInvalidPortraitFailsOnlyAtFirstUse()
+    {
+        try { await AssertFirstPortrait("upper", 999, mountAliases: false); }
+        catch (System.InvalidOperationException error) when (error.Message.Contains("Startup failed (mode=campaign")
+            && error.Message.Contains("Portrait-999.res:") && error.Message.Contains("RSCC"))
+        {
+            AssertThat(error.Message.Contains("Portrait-999.res:")).OverrideFailureMessage("Startup preloaded RSRC portrait 999").IsFalse();
+            throw;
+        }
+    }
+
+    private static async Task AssertFirstPortrait(string box, int portrait, bool mountAliases)
     {
         int opcode = box == "upper" ? 0x003C : 0x003D;
-        using var fixture = SyntheticCampaignFixture.Create().WithPortraits(5).WithEventObject1Trigger(1)
+        using var fixture = SyntheticCampaignFixture.Create().WithPortraits(5, 1005).WithEventObject1Trigger(1)
             .WithCommandsJson($$$"""
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
@@ -252,16 +275,68 @@ public class WorldInputAndDialogueBoundaryTests
               {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
             ]
             """).Build();
+        if (portrait == 999)
+        {
+            string dir = fixture.DialogueDirectoryUri;
+            string uri = dir + "/Portrait-999.res";
+            var image = ResourceLoader.Load<PalDialogueIndexedImage>(dir + "/Portrait-005.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            AssertThat(ResourceSaver.Save(image, uri)).IsEqual(Error.Ok);
+            string path = System.IO.Path.Combine(fixture.DiskRoot, "invalid-portrait.pck");
+            var pack = new PckPacker();
+            AssertThat(pack.PckStart(path)).IsEqual(Error.Ok);
+            AssertThat(pack.AddFile(uri, ProjectSettings.GlobalizePath(uri))).IsEqual(Error.Ok);
+            AssertThat(pack.Flush()).IsEqual(Error.Ok);
+            AssertThat(ProjectSettings.LoadResourcePack(path)).IsTrue();
+            AssertThat(ResourceLoader.ListDirectory(dir).Contains("Portrait-999.res")).IsTrue();
+        }
+        if (mountAliases)
+        {
+            string dir = fixture.DialogueDirectoryUri;
+            System.IO.File.Delete(ProjectSettings.GlobalizePath(dir + "/Portrait-1005.res"));
+            string path = System.IO.Path.Combine(fixture.DiskRoot, "aliases.pck");
+            var pack = new PckPacker();
+            AssertThat(pack.PckStart(path)).IsEqual(Error.Ok);
+            // Aliases are 16x16, canonical portraits are 48x48. The alias-only ID always fails
+            // on the old loader, even if a canonical entry happens to enumerate last for ID 5.
+            foreach (string name in new[] { "6", "0006", "5", "0005" })
+                AssertThat(pack.AddFile($"{dir}/Portrait-{name}.res", ProjectSettings.GlobalizePath(dir + "/Prompt-00.res"))).IsEqual(Error.Ok);
+            AssertThat(pack.AddFile(dir + "/Portrait-005.res", ProjectSettings.GlobalizePath(dir + "/Portrait-005.res"))).IsEqual(Error.Ok);
+            string remap = $"[remap]\n\npath=\"{dir}/Portrait-005.res\"\n";
+            AssertThat(pack.AddFileFromBuffer(dir + "/Portrait-1005.res.remap", System.Text.Encoding.UTF8.GetBytes(remap))).IsEqual(Error.Ok);
+            AssertThat(pack.Flush()).IsEqual(Error.Ok);
+            AssertThat(ProjectSettings.LoadResourcePack(path)).IsTrue();
+            var names = ResourceLoader.ListDirectory(dir);
+            foreach (string id in new[] { "6", "0006", "5", "0005", "005" })
+                AssertThat(names.Contains($"Portrait-{id}.res")).IsTrue();
+        }
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://portrait-{fixture.Guid}"));
         await host.AwaitUpdates(1);
         host.AssertHealthy();
         var main = host.Main;
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
-            "first bound dialogue or missing portrait diagnostic", expectFailure: portrait == 6);
+        const string boundary = "first bound dialogue or missing portrait diagnostic";
+        try
+        {
+            await host.WaitFor(() => main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
+                boundary, expectFailure: portrait is 6 or 999);
+        }
+        catch (System.InvalidOperationException ex) when (mountAliases && portrait == 6 && ex.Message == "Expected Main.Failure before: " + boundary)
+        {
+            AssertThat(main.Failure is not null).OverrideFailureMessage("Alias supplied portrait 6").IsTrue();
+            throw;
+        }
+        if (portrait == 999)
+        {
+            AssertThat(main.Failure!).Contains(fixture.DialogueDirectoryUri + "/Portrait-999.res:");
+            AssertThat(main.Failure!).Contains("RSCC");
+            AssertThat(main.Failure!.Split("make assets-pack").Length).IsEqual(2);
+            return;
+        }
         if (portrait == 6)
         {
             AssertThat(main.Failure!).Contains("missing bound dialogue portrait 6.");
+            AssertThat(main.Failure!).Contains(fixture.DialogueDirectoryUri + "/Portrait-006.res");
+            AssertThat(main.Failure!.Split("make assets-pack").Length).IsEqual(2);
             return;
         }
         host.AssertHealthy();

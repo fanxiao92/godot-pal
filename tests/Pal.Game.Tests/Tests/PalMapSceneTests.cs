@@ -149,7 +149,7 @@ public class PalMapSceneTests
         {
             // [y=7,x=5,h=1] is world (176,120); its h=0 neighbor is (160,112).
             map.RawCells[907] = raw;
-            AssertThat(ResourceSaver.Save(map, mapUri)).IsEqual(Error.Ok);
+            Synthetic.SyntheticCampaignFixture.RewriteDomainResource(map, mapUri);
         }
 
         SaveCell(unchecked((int)0x83022500u));

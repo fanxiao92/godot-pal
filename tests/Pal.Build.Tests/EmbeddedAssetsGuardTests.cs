@@ -3,6 +3,8 @@ using System.Text.Json;
 using Pal.Build.Assets;
 using Pal.Build.Packaging;
 using Pal.Build.Tests.Fixtures;
+using Pal.Core;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Build.Tests;
@@ -50,7 +52,8 @@ public sealed class EmbeddedAssetsGuardTests
         FakeRepoFixture.WriteFile(exportPresetsPath, dirtyContent);
         var dirtyBytes = File.ReadAllBytes(exportPresetsPath);
 
-        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(staging.Root);
         using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", rawDir), ("PAL_CACHE_DIR", cacheDir));
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
@@ -73,7 +76,8 @@ public sealed class EmbeddedAssetsGuardTests
         InitGitRepoAndCommit(fixture.RepoDir);
         var originalBytes = File.ReadAllBytes(exportPresetsPath);
 
-        var (rawDir, cacheDir, stagingDir) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, stagingDir) = CreateFullyStagedFixture(staging.Root);
         if (scenario == "missing-staging")
         {
             Directory.Delete(stagingDir, recursive: true);
@@ -93,6 +97,290 @@ public sealed class EmbeddedAssetsGuardTests
         Assert.Equal(originalBytes, File.ReadAllBytes(exportPresetsPath));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StagedRemapOmitsUnsafeNames(bool copy)
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
+        var collect = typeof(EmbeddedAssetsGuard).GetMethod("CopyAllowedDomains",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .CreateDelegate<Func<string, string, int>>();
+        foreach (string name in new[] { "sentinel\u202e", "sentinel\u2028", "sentinel make assets-pack", "sentinel make assets-stage" })
+        {
+            string file = Path.Combine(staging, "World", name + ".ReMaP");
+            FakeRepoFixture.WriteFile(file, "[remap]");
+            var error = Assert.Throws<InvalidOperationException>(() =>
+            {
+                if (copy) collect(staging, Path.Combine(fixture.RootDir, "target"));
+                else ExternalAssetPackInspector.ValidateStagingReadyOrThrow();
+            });
+            Assert.True(!error.Message.Contains("sentinel", StringComparison.Ordinal), "Staged remap exposed unsafe name");
+            Assert.Contains("Forbidden resource remap '<omitted>'", error.Message);
+            Assert.Equal(2, error.Message.Split("make assets-stage").Length);
+            Assert.DoesNotContain("make assets-pack", error.Message);
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void CopyAllowedDomainsRedactsLateCopyFailures()
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        const string relative = "World/nested/late.res";
+        FakeRepoFixture.WriteFile(Path.Combine(staging, relative), "synthetic");
+        Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
+
+        var copy = typeof(EmbeddedAssetsGuard).GetMethod("CopyAllowedDomains",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .CreateDelegate<Func<string, string, int>>();
+        string target = Path.Combine(fixture.RootDir, "private-target");
+        string destination = Path.Combine(target, relative);
+        Assert.True(copy(staging, target) > 0);
+        Assert.Equal("synthetic", File.ReadAllText(destination));
+        File.Delete(destination);
+        Directory.CreateDirectory(destination);
+        var failure = Record.Exception(() => copy(staging, target));
+        Assert.True(failure is InvalidOperationException, "Late copy propagated a filesystem exception");
+        Assert.Equal("Cannot copy prepared assets for embedding. Run `make assets-stage`.", failure.Message);
+        Assert.Null(failure.InnerException);
+        Assert.DoesNotContain(fixture.RootDir, failure.ToString());
+    }
+
+    [Fact]
+    public void PreparedRemapChecksFileLinkNamesButNeverDescendsDirectoryLinks()
+    {
+        const FileAttributes link = FileAttributes.ReparsePoint;
+        const FileAttributes dir = FileAttributes.Directory;
+        const string file = "root/plain.remap/song.ReMaP";
+        string? found = ExternalAssetPackPolicy.FindPreparedRemap("root", path => path switch
+        {
+            "root" => [("root/plain.remap", "plain.remap", dir), ("root/alias.remap", "alias.remap", dir | link)],
+            "root/plain.remap" => [("root/plain.remap/track.res", "track.res", link), (file, "song.ReMaP", link)],
+            _ => throw new InvalidOperationException("Followed a directory link"),
+        });
+        Assert.True(found == file, $"File link name missed: {found ?? "none"}");
+    }
+
+    [Fact]
+    public void ReadyCacheChecksFileLinkNamesButSkipsDirectoryLinks()
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        string target = Path.Combine(fixture.RootDir, "sentinel");
+        FakeRepoFixture.WriteFile(Path.Combine(target, "must-not-visit.remap"), "sentinel");
+        fixture.CreateDirectoryLink(Path.Combine(staging, "Audio", "dir.remap"), target);
+        Directory.CreateDirectory(Path.Combine(staging, "Audio", "empty.remap"));
+        Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
+        const string relative = "Audio/unused/deep/link.ReMaP";
+        string file = Path.Combine(staging, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        string absent = Path.Combine(target, "absent");
+        try
+        {
+            try { File.CreateSymbolicLink(file, absent); }
+            catch (Exception ex) when (OperatingSystem.IsWindows() && (ex.HResult & 0xffff) == 1314)
+            {
+                // No symlink privilege: exercise the regular-file control, not the link case.
+                File.WriteAllText(file, "control");
+            }
+            var readiness = ExternalAssetPackInspector.InspectStagingReadiness();
+            Assert.False(readiness.IsReady);
+            Assert.Contains(relative, readiness.Reason);
+            Assert.DoesNotContain(staging, readiness.Reason);
+        }
+        finally
+        {
+            try { if (new FileInfo(file).LinkTarget == absent) File.Delete(file); }
+            catch (Exception ex) { throw new AggregateException("Failed to remove fixture file link.", ex); }
+        }
+    }
+
+    [Theory]
+    [InlineData("staging")]
+    [InlineData(".stamps")]
+    [InlineData("World")]
+    [InlineData("Dialogue/Dialogue")]
+    [InlineData("FireEffects/Sprites")]
+    public void StagingWritePreflightRejectsLinkedPaths(string relative)
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        var plan = ExternalAssetPackInspector.GetSubdomainPlan(ExternalAssetPackInspector.GetRawArchiveMap(raw),
+            ExternalAssetPackInspector.GetCutsceneAviFingerprint(raw));
+        string stamp = Path.Combine(staging, ExternalAssetPackInspector.ClosureAuditStampRelPath);
+        byte[] before = File.ReadAllBytes(stamp);
+        string link = Path.GetFullPath(Path.Combine(relative == "staging" ? cache : staging, relative));
+        string target = Path.Combine(fixture.RootDir, "private-target");
+        Directory.Move(link, target);
+        fixture.CreateDirectoryLink(link, target);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ExternalAssetPackInspector.ValidateStagingPathsForWrite(staging, plan));
+        Assert.Contains("Unsafe staging path", error.Message);
+        Assert.DoesNotContain(fixture.RootDir, error.Message);
+        string originalStamp = relative is "staging" or ".stamps" ? Path.Combine(target, Path.GetRelativePath(link, stamp)) : stamp;
+        Assert.Equal(before, File.ReadAllBytes(originalStamp));
+    }
+
+    [Fact]
+    public void StagingWritePreflightAllowsMissingAndUnrelatedPaths()
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        var plan = ExternalAssetPackInspector.GetSubdomainPlan(ExternalAssetPackInspector.GetRawArchiveMap(raw),
+            ExternalAssetPackInspector.GetCutsceneAviFingerprint(raw));
+        string missing = Path.Combine(cache, "not-created", "new");
+        ExternalAssetPackInspector.ValidateStagingPathsForWrite(missing, plan);
+        Assert.False(Directory.Exists(missing));
+        ExternalAssetPackInspector.ValidateStagingPathsForWrite(staging, plan);
+        string target = Directory.CreateDirectory(Path.Combine(fixture.RootDir, "unrelated")).FullName;
+        fixture.CreateDirectoryLink(Path.Combine(staging, "World", "unrelated"), target);
+        ExternalAssetPackInspector.ValidateStagingPathsForWrite(staging, plan);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(target));
+    }
+
+    [Theory]
+    [InlineData("World", false)]
+    [InlineData("World", true)]
+    [InlineData("Dialogue/Dialogue", false)]
+    [InlineData("FireEffects/Sprites", false)]
+    [InlineData(".stamps", false)]
+    [InlineData("staging", false)]
+    public void MatchingStampsCannotAuthorizeLinkedCachePath(string relative, bool embed)
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        string presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
+        FakeRepoFixture.WriteFile(presets, DualPresetExportConfig);
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
+        string link = Path.GetFullPath(Path.Combine(relative == "staging" ? cache : staging, relative));
+        string target = Path.Combine(fixture.RootDir, "private-target");
+        Directory.Move(link, target);
+        fixture.CreateDirectoryLink(link, target);
+        if (embed)
+        {
+            var error = Record.Exception(() =>
+            {
+                using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+            });
+            Assert.True(error is not null, "Embed accepted linked World");
+            Assert.IsType<InvalidOperationException>(error);
+            Assert.Contains("make assets-stage", error.Message);
+            Assert.DoesNotContain(fixture.RootDir, error.Message);
+            Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+            Assert.Equal(DualPresetExportConfig, File.ReadAllText(presets));
+        }
+        var readiness = ExternalAssetPackInspector.InspectStagingReadiness();
+        Assert.False(readiness.IsReady, $"Readiness followed linked {relative}");
+        Assert.DoesNotContain(fixture.RootDir, readiness.Reason);
+        if (relative is ".stamps" or "staging") Assert.False(readiness.ClosureAuditReady);
+        else Assert.Contains(relative switch
+        {
+            "World" => "world",
+            "Dialogue/Dialogue" => "dialogue",
+            "FireEffects/Sprites" => "fire-effects",
+            _ => throw new ArgumentException(relative),
+        }, readiness.MissingOrStaleSubdomains);
+    }
+
+    [Theory]
+    [InlineData("World")]
+    [InlineData("Dialogue/Dialogue")]
+    public void MarkerCaseCannotAuthorizeEmbed(string relative)
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        string presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
+        FakeRepoFixture.WriteFile(presets, DualPresetExportConfig);
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
+        string path = Path.Combine(staging, relative);
+        Directory.Move(path, path + ".tmp");
+        Directory.Move(path + ".tmp", Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileName(path).ToLowerInvariant()));
+
+        var readiness = ExternalAssetPackInspector.InspectStagingReadiness();
+        Assert.False(readiness.IsReady, "Readiness accepted a mis-cased marker path");
+        Assert.Equal(relative == "World" ? "world" : "dialogue", Assert.Single(readiness.MissingOrStaleSubdomains));
+        var error = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+        });
+        Assert.Contains("make assets-stage", error.Message);
+        Assert.Equal(DualPresetExportConfig, File.ReadAllText(presets));
+        Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+    }
+
+    [Fact]
+    public void MatchingAuditStampCannotAuthorizeBrokenWorldTrailer()
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        string presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
+        FakeRepoFixture.WriteFile(presets, DualPresetExportConfig);
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
+        string marker = Path.Combine(staging, "World", "WorldManifest.res");
+        byte[] data = File.ReadAllBytes(marker);
+        data[^1] ^= 1;
+        File.WriteAllBytes(marker, data);
+
+        var readiness = ExternalAssetPackInspector.InspectStagingReadiness();
+        var error = Record.Exception(() =>
+        {
+            using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+        });
+        Assert.False(readiness.IsReady && error is null, "Readiness and embed accepted a broken World trailer");
+        Assert.False(readiness.IsReady);
+        Assert.True(readiness.StagingInfo.StagingHit);
+        Assert.True(readiness.ClosureAuditReady);
+        Assert.Equal("world", Assert.Single(readiness.MissingOrStaleSubdomains));
+        Assert.Contains("make assets-stage", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+        Assert.Equal(DualPresetExportConfig, File.ReadAllText(presets));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MatchingAuditStampCannotAuthorizeRemap(bool embed)
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        var presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
+        FakeRepoFixture.WriteFile(presets, DualPresetExportConfig);
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
+        const string relative = "Audio/unreferenced/deep/song.res.ReMaP";
+        FakeRepoFixture.WriteFile(Path.Combine(staging, relative), "[remap]");
+        if (embed)
+        {
+            var error = Record.Exception(() =>
+            {
+                using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+            });
+            Assert.True(error is InvalidOperationException, "Embed copied remap from audited cache");
+            Assert.Contains(relative, error!.Message);
+            Assert.Contains("make assets-stage", error.Message);
+            Assert.DoesNotContain(staging, error.Message);
+            Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
+            Assert.Equal(DualPresetExportConfig, File.ReadAllText(presets));
+        }
+        else
+        {
+            var readiness = ExternalAssetPackInspector.InspectStagingReadiness();
+            Assert.False(readiness.IsReady, "Readiness accepted remap with matching audit stamp");
+            Assert.Contains(relative, readiness.Reason);
+            Assert.DoesNotContain(staging, readiness.Reason);
+        }
+    }
+
     [Fact]
     public void Enter_HappyPath_Stages12DomainWhitelistStripsMetadataPatchesTargetPresetOnlyAndRestoresAtomically()
     {
@@ -102,7 +390,8 @@ public sealed class EmbeddedAssetsGuardTests
         InitGitRepoAndCommit(fixture.RepoDir);
         var originalBytes = File.ReadAllBytes(exportPresetsPath);
 
-        var (rawDir, cacheDir, stagingDir) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, stagingDir) = CreateFullyStagedFixture(staging.Root);
 
         // Plant metadata and stray files in stagingDir root and inside a domain subdir.
         FakeRepoFixture.WriteFile(Path.Combine(stagingDir, ".gdignore"), string.Empty);
@@ -124,12 +413,12 @@ public sealed class EmbeddedAssetsGuardTests
             Assert.True(Directory.Exists(assetsDir));
 
             // All 12 whitelisted domains are staged.
-            Assert.True(File.Exists(Path.Combine(assetsDir, "Dialogue", "Dialogue", "Font.tres")));
-            Assert.True(File.Exists(Path.Combine(assetsDir, "World", "WorldManifest.tres")));
-            Assert.True(File.Exists(Path.Combine(assetsDir, "Audio", "PalAudioManifest.tres")));
-            Assert.True(File.Exists(Path.Combine(assetsDir, "Cutscenes", "PalCutsceneManifest.tres")));
+            Assert.True(File.Exists(Path.Combine(assetsDir, "Dialogue", "Dialogue", "Font.res")));
+            Assert.True(File.Exists(Path.Combine(assetsDir, "World", "WorldManifest.res")));
+            Assert.True(File.Exists(Path.Combine(assetsDir, "Audio", "PalAudioManifest.res")));
+            Assert.True(File.Exists(Path.Combine(assetsDir, "Cutscenes", "PalCutsceneManifest.res")));
             Assert.True(File.Exists(Path.Combine(assetsDir, "CutsceneVideos", "1.ogv")));
-            Assert.True(File.Exists(Path.Combine(assetsDir, "CampaignData", "PalCampaignData.tres")));
+            Assert.True(File.Exists(Path.Combine(assetsDir, "CampaignData", "PalCampaignData.res")));
             Assert.True(File.Exists(Path.Combine(assetsDir, "UiSprite", "Sprites", "9.res")));
             Assert.True(File.Exists(Path.Combine(assetsDir, "EffectSprite", "Sprites", "10.res")));
             Assert.True(Directory.Exists(Path.Combine(assetsDir, "FireEffects", "Sprites")));
@@ -177,7 +466,8 @@ public sealed class EmbeddedAssetsGuardTests
         InitGitRepoAndCommit(fixture.RepoDir);
         var originalBytes = File.ReadAllBytes(exportPresetsPath);
 
-        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(staging.Root);
         using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", rawDir), ("PAL_CACHE_DIR", cacheDir));
 
         var assetsDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets");
@@ -211,10 +501,10 @@ public sealed class EmbeddedAssetsGuardTests
         }
     }
 
-    private static (string RawDir, string CacheDir, string StagingDir) CreateFullyStagedFixture(FakeRepoFixture fixture)
+    private static (string RawDir, string CacheDir, string StagingDir) CreateFullyStagedFixture(string root)
     {
-        var rawDir = Path.Combine(fixture.RootDir, "secret-raw-guard");
-        var cacheDir = Path.Combine(fixture.RootDir, "secret-cache-guard");
+        var rawDir = Path.Combine(root, "secret-raw-guard");
+        var cacheDir = Path.Combine(root, "secret-cache-guard");
         Directory.CreateDirectory(rawDir);
         foreach (var archive in ExternalAssetPackInspector.CoreRawArchives)
         {
@@ -228,7 +518,7 @@ public sealed class EmbeddedAssetsGuardTests
         var rawHash = ExternalAssetPackInspector.GetRawDataHash(rawDir);
         var prepareSignature = $"raw:sha256-{rawHash}";
 
-        var stagingDir = Path.Combine(cacheDir, "staging", rawHash);
+        var stagingDir = ExternalAssetPackInspector.GetStagingDirectory(cacheDir, rawHash);
         var stampsDir = Path.Combine(stagingDir, ".stamps");
         Directory.CreateDirectory(stampsDir);
 
@@ -253,12 +543,12 @@ public sealed class EmbeddedAssetsGuardTests
                 if (Path.HasExtension(markerPath))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
-                    File.WriteAllText(markerPath, "[gd_resource]\n", Utf8NoBom);
+                    File.WriteAllBytes(markerPath, Pal.Extract.Tests.GodotBinaryFixture.CompressedResource());
                 }
                 else
                 {
                     Directory.CreateDirectory(markerPath);
-                    File.WriteAllText(Path.Combine(markerPath, "0.res"), "[gd_resource]\n", Utf8NoBom);
+                    File.WriteAllBytes(Path.Combine(markerPath, "0.res"), Pal.Extract.Tests.GodotBinaryFixture.CompressedResource());
                 }
             }
             else

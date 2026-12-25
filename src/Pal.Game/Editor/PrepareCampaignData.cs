@@ -16,7 +16,7 @@ public partial class PrepareCampaignData : Node
 {
     private const int MaximumInputBytes = 32 * 1024 * 1024;
     private const string InputFile = "campaign-data.json";
-    private const string OutputFile = "PalCampaignData.tres";
+    private const string OutputFile = "PalCampaignData.res";
 
     public override void _Ready()
     {
@@ -85,9 +85,9 @@ public partial class PrepareCampaignData : Node
             Recheck(input, output, source, lease, hash, null);
 
             string destination = Path.Combine(output, OutputFile);
-            temporary = Path.Combine(output, ".campaign-data-" + Guid.NewGuid().ToString("N") + ".tmp.tres");
+            temporary = Path.Combine(output, ".campaign-data-" + Guid.NewGuid().ToString("N") + ".tmp.res");
             string temporaryUri = outputUri + "/" + Path.GetFileName(temporary);
-            Require(ResourceSaver.Save(native, temporaryUri) == Error.Ok, "could not save native campaign data");
+            Require(ResourceSaver.Save(native, temporaryUri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save native campaign data");
             Recheck(input, output, source, lease, hash, temporary);
 
             PalCampaignData readback = ResourceLoader.Load<PalCampaignData>(temporaryUri, "", ResourceLoader.CacheMode.IgnoreDeep)

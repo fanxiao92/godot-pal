@@ -38,22 +38,8 @@ public partial class PackExternalAssets : Node
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    private static readonly HashSet<string> AllowedAssetsDomains = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "World",
-        "Dialogue",
-        "Cutscenes",
-        "CutsceneVideos",
-        "FireEffects",
-        "EffectSprite",
-        "UiSprite",
-        "FighterSprites",
-        "EnemySprites",
-        "ItemBitmaps",
-        "CampaignData",
-    };
-
-    private const string AudioDomainName = "Audio";
+    private static readonly IReadOnlySet<string> AllowedAssetsDomains = ExternalAssetPackPolicy.AssetsDomains;
+    private const string AudioDomainName = ExternalAssetPackPolicy.AudioDomainName;
 
     public override void _Ready()
     {
@@ -124,9 +110,13 @@ public partial class PackExternalAssets : Node
         string sourceRoot = Normalize(options.SourceDir);
         string outRoot = Normalize(options.OutDir);
 
-        Require(Directory.Exists(sourceRoot), $"source directory does not exist: {sourceRoot}");
+        RequirePlainSourceDirectory(sourceRoot);
         Require(!File.Exists(outRoot), $"output path is an existing file: {outRoot}");
-        Directory.CreateDirectory(outRoot);
+        // --only controls output, not whether a contaminated preparation is acceptable.
+        string? remap = ExternalAssetPackPolicy.FindPreparedRemap(sourceRoot, directory =>
+            new DirectoryInfo(directory).EnumerateFileSystemInfos().Select(entry => (entry.FullName, entry.Name, entry.Attributes)));
+        if (remap is not null)
+            throw new InvalidDataException(ExternalAssetPackPolicy.RemapViolation(RelativeForward(sourceRoot, remap)));
 
         bool packAssets = options.Only is PackDomainFilter.Assets or PackDomainFilter.All;
         bool packAudio = options.Only is PackDomainFilter.Audio or PackDomainFilter.All;
@@ -134,6 +124,7 @@ public partial class PackExternalAssets : Node
         var assetsEntries = new List<PackFileEntry>();
         var audioEntries = new List<PackFileEntry>();
         CollectSourceEntries(sourceRoot, packAssets, packAudio, assetsEntries, audioEntries);
+        Directory.CreateDirectory(outRoot);
 
         int packCount = 0;
 
@@ -178,6 +169,23 @@ public partial class PackExternalAssets : Node
             audioEntries.Count);
     }
 
+    private static void RequirePlainSourceDirectory(string sourceRoot)
+    {
+        string current = Path.GetPathRoot(sourceRoot)!;
+        foreach (string segment in sourceRoot[current.Length..].Split(Path.DirectorySeparatorChar))
+        {
+            current = Path.Combine(current, segment);
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(current); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidDataException("Source directory is missing or inaccessible.");
+            }
+            Require((attributes & FileAttributes.ReparsePoint) == 0, "Source directory links are not supported.");
+            Require((attributes & FileAttributes.Directory) != 0, "Expected a source directory.");
+        }
+    }
+
     private sealed record PackFileEntry(string VirtualUri, string DiskPath);
 
     private sealed record DomainPackRequest(
@@ -217,10 +225,27 @@ public partial class PackExternalAssets : Node
         List<PackFileEntry> assetsEntries,
         List<PackFileEntry> audioEntries)
     {
+        try
+        {
+            CollectDomainFiles(sourceRoot, includeAssets, includeAudio, assetsEntries, audioEntries);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("Cannot collect prepared assets for packing.");
+        }
+    }
+
+    private static void CollectDomainFiles(
+        string sourceRoot,
+        bool includeAssets,
+        bool includeAudio,
+        List<PackFileEntry> assetsEntries,
+        List<PackFileEntry> audioEntries)
+    {
         // Validate top-level files first: only staging metadata files are allowed at root.
         foreach (string rootFile in Directory.EnumerateFiles(sourceRoot).Order(StringComparer.Ordinal))
         {
-            string fileName = Path.GetFileName(rootFile);
+            string fileName = ExternalAssetPackPolicy.RequirePreparedEntryName(Path.GetFileName(rootFile));
             if (fileName.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Forbidden Godot .import residue found in staging source: '{fileName}'.");
             if (IsAllowedRootMetadataFile(fileName))
@@ -231,7 +256,7 @@ public partial class PackExternalAssets : Node
         var pending = new Stack<string>();
         foreach (string topDir in Directory.EnumerateDirectories(sourceRoot).Order(StringComparer.Ordinal))
         {
-            string dirName = Path.GetFileName(topDir);
+            string dirName = ExternalAssetPackPolicy.RequirePreparedEntryName(Path.GetFileName(topDir));
             if (string.Equals(dirName, ".godot", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Forbidden '.godot' import cache directory found in staging source.");
             if (IsSkippedRootMetadataDirectory(dirName))
@@ -257,9 +282,10 @@ public partial class PackExternalAssets : Node
         while (pending.Count > 0)
         {
             string currentDir = pending.Pop();
+            if ((File.GetAttributes(currentDir) & FileAttributes.ReparsePoint) != 0) continue;
             foreach (string subDir in Directory.EnumerateDirectories(currentDir).Order(StringComparer.Ordinal))
             {
-                string dirName = Path.GetFileName(subDir);
+                string dirName = ExternalAssetPackPolicy.RequirePreparedEntryName(Path.GetFileName(subDir));
                 if (string.Equals(dirName, ".godot", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException($"Forbidden '.godot' directory found in staging source: '{RelativeForward(sourceRoot, subDir)}'.");
                 pending.Push(subDir);
@@ -267,10 +293,13 @@ public partial class PackExternalAssets : Node
 
             foreach (string file in Directory.EnumerateFiles(currentDir).Order(StringComparer.Ordinal))
             {
-                string fileName = Path.GetFileName(file);
+                string fileName = ExternalAssetPackPolicy.RequirePreparedEntryName(Path.GetFileName(file));
                 string relPath = RelativeForward(sourceRoot, file);
+                if (ExternalAssetPackPolicy.IsResourceRemap(relPath))
+                    throw new InvalidDataException(ExternalAssetPackPolicy.RemapViolation(relPath));
                 if (fileName.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Forbidden Godot .import residue found in staging source: '{relPath}'.");
+                    throw new InvalidDataException($"Forbidden Godot .import residue found in staging source: '{ExternalAssetPackPolicy.DiagnosticResourcePath(relPath)}'.");
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
                 if (string.Equals(fileName, ".gdignore", StringComparison.OrdinalIgnoreCase))
                     continue;
 
@@ -359,7 +388,7 @@ public partial class PackExternalAssets : Node
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
     private static string RelativeForward(string root, string path) =>
-        Path.GetRelativePath(root, path).Replace('\\', '/');
+        Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
 
     private static void Require([DoesNotReturnIf(false)] bool condition, string message)
     {

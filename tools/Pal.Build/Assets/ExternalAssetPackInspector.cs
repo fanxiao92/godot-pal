@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Pal.Build.Core;
+using Pal.Core;
+using Pal.Extract;
 
 namespace Pal.Build.Assets;
 
@@ -212,14 +214,14 @@ public static partial class ExternalAssetPackInspector
 
         return
         [
-            new T3SubdomainSpec("dialogue", "Dialogue", "Dialogue/Dialogue/Font.tres",
-                ComputeHash("dialogue", ["m_chs.slf", "m_eng.slf", "rgm.mkf", "data.mkf"], "extract-dialogue-all-portraits-mobile-ui-v2")),
-            new T3SubdomainSpec("world", "World", "World/WorldManifest.tres",
-                ComputeHash("world", ["sss.mkf", "data.mkf", "map.mkf", "gop.mkf", "mgo.mkf", "pat.mkf"], "scenes=all;palette=0;lighting=day;no-preview;map=u32")),
-            new T3SubdomainSpec("audio", "Audio", "Audio/PalAudioManifest.tres",
-                ComputeHash("audio", ["mus.mkf", "sounds.mkf"], "bgm=all;sfx=qoa;fmt=2")),
-            new T3SubdomainSpec("cutscenes", "Cutscenes", "Cutscenes/PalCutsceneManifest.tres",
-                ComputeHash("cutscenes", ["rng.mkf", "fbp.mkf", "mgo.mkf"], "rng=all;fbp=all;mgo=default")),
+            new T3SubdomainSpec("dialogue", "Dialogue", "Dialogue/Dialogue/Font.res",
+                ComputeHash("dialogue", ["m_chs.slf", "m_eng.slf", "rgm.mkf", "data.mkf"], "extract-dialogue-all-portraits-mobile-ui-v2;resource=rscc-v1")),
+            new T3SubdomainSpec("world", "World", "World/WorldManifest.res",
+                ComputeHash("world", ["sss.mkf", "data.mkf", "map.mkf", "gop.mkf", "mgo.mkf", "pat.mkf"], "scenes=all;palette=0;lighting=day;no-preview;map=u32;resource=rscc-v1")),
+            new T3SubdomainSpec("audio", "Audio", "Audio/PalAudioManifest.res",
+                ComputeHash("audio", ["mus.mkf", "sounds.mkf"], "bgm=all;sfx=qoa;fmt=2;resource=rscc-v1")),
+            new T3SubdomainSpec("cutscenes", "Cutscenes", "Cutscenes/PalCutsceneManifest.res",
+                ComputeHash("cutscenes", ["rng.mkf", "fbp.mkf", "mgo.mkf"], "rng=all;fbp=all;mgo=default;resource=rscc-v1")),
             new T3SubdomainSpec("cutscene-videos", "CutsceneVideos", string.Empty,
                 ComputeHash("cutscene-videos", [], $"avi-1..6:yuv420p;{aviFingerprint}")),
             new T3SubdomainSpec("fire-effects", "FireEffects", "FireEffects/Sprites",
@@ -234,8 +236,8 @@ public static partial class ExternalAssetPackInspector
                 ComputeHash("enemy-sprites", ["abc.mkf", "pat.mkf"], "mode=abc")),
             new T3SubdomainSpec("item-bitmaps", "ItemBitmaps", "ItemBitmaps/Sprites",
                 ComputeHash("item-bitmaps", ["ball.mkf", "pat.mkf"], "archive=ball")),
-            new T3SubdomainSpec("campaign-data", "CampaignData", "CampaignData/PalCampaignData.tres",
-                ComputeHash("campaign-data", ["sss.mkf", "data.mkf", "m_chs.slf", "m_eng.slf", "word.dat"], "export-campaign-data")),
+            new T3SubdomainSpec("campaign-data", "CampaignData", "CampaignData/PalCampaignData.res",
+                ComputeHash("campaign-data", ["sss.mkf", "data.mkf", "m_chs.slf", "m_eng.slf", "word.dat"], "export-campaign-data;resource=rscc-v1")),
         ];
     }
 
@@ -246,6 +248,11 @@ public static partial class ExternalAssetPackInspector
             .Select(s => $"{s.Name}={s.Hash}");
         return ComputeStringSha256Short(string.Join('\n', lines));
     }
+
+    // A text-format worktree can replace whole subdomains after our audit. Never share
+    // its staging directory, even for identical raw data and prepare signatures.
+    public static string GetStagingDirectory(string cacheRoot, string rawHash) =>
+        Path.GetFullPath(Path.Combine(cacheRoot, "staging", rawHash + "-rscc-v1"));
 
     public static T3StagingInfo GetStagingInfo(bool requireRawData)
     {
@@ -277,7 +284,7 @@ public static partial class ExternalAssetPackInspector
         }
 
         var rawHash = GetRawDataHash(rawDir);
-        var stagingDir = Path.GetFullPath(Path.Combine(cacheRoot, "staging", rawHash));
+        var stagingDir = GetStagingDirectory(cacheRoot, rawHash);
         var goldensDir = Path.GetFullPath(Path.Combine(cacheRoot, "goldens", rawHash));
         var stagingManifest = Path.Combine(stagingDir, "cache-manifest.json");
         var goldenManifest = Path.Combine(goldensDir, "golden-manifest.json");
@@ -289,15 +296,79 @@ public static partial class ExternalAssetPackInspector
             CacheRoot: cacheRoot,
             StagingDir: stagingDir,
             GoldensDir: goldensDir,
-            StagingHit: File.Exists(stagingManifest),
+            StagingHit: IsPlainCachePath(stagingManifest),
             GoldensHit: File.Exists(goldenManifest),
             GoldenManifest: goldenManifest);
+    }
+
+    private enum CacheLeaf { File, Directory, ReplaceableMarker }
+
+    internal static bool IsPlainCachePath(string path, bool directory = false, bool allowMissing = false) =>
+        IsPlainCachePath(path, directory ? CacheLeaf.Directory : CacheLeaf.File, allowMissing);
+
+    // Check ancestors before querying even the attributes of a descendant. Only the
+    // writer may accept a missing suffix; a link is never an ordinary cache miss there.
+    private static bool IsPlainCachePath(string path, CacheLeaf leaf, bool allowMissing)
+    {
+        try
+        {
+            string full = Path.GetFullPath(path);
+            string current = Path.GetPathRoot(full)!;
+            foreach (string segment in full[current.Length..].Split(Path.DirectorySeparatorChar))
+            {
+                current = Path.Combine(current, segment);
+                var attributes = File.GetAttributes(current);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) return false;
+                // Publication replaces the whole domain, never the marker in isolation.
+                if (current == full && leaf == CacheLeaf.ReplaceableMarker) return true;
+                bool expectDirectory = current != full || leaf == CacheLeaf.Directory;
+                if (((attributes & FileAttributes.Directory) != 0) != expectDirectory) return false;
+            }
+            return true;
+        }
+        catch (FileNotFoundException) { return allowMissing; }
+        catch (DirectoryNotFoundException) { return allowMissing; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    public static void ValidateStagingPathsForWrite(string stagingDir, IEnumerable<T3SubdomainSpec> plan)
+    {
+        void Check(string relative, CacheLeaf leaf = CacheLeaf.File)
+        {
+            if (!IsPlainCachePath(Path.Combine(stagingDir, relative), leaf, allowMissing: true))
+                throw new InvalidOperationException("Unsafe staging path. Check cache directories and links (private paths omitted).");
+        }
+
+        Check("cache-manifest.json");
+        Check(".gdignore");
+        Check(ClosureAuditStampRelPath);
+        foreach (var sub in plan)
+        {
+            Check($".stamps/{sub.Name}.json");
+            Check(sub.Subdir, CacheLeaf.Directory);
+            if (!string.IsNullOrWhiteSpace(sub.MarkerRelPath)) Check(sub.MarkerRelPath, CacheLeaf.ReplaceableMarker);
+        }
+    }
+
+    // Probe actual names only below the caller's staging root, after excluding links.
+    private static bool HasExactMarkerPath(string stagingDir, string relative, bool directory)
+    {
+        if (!IsPlainCachePath(Path.Combine(stagingDir, relative), directory)) return false;
+        string parent = stagingDir;
+        foreach (string segment in relative.Split('/'))
+        {
+            if (!Directory.EnumerateFileSystemEntries(parent, segment)
+                .Any(entry => string.Equals(Path.GetFileName(entry), segment, StringComparison.Ordinal)))
+                return false;
+            parent = Path.Combine(parent, segment);
+        }
+        return true;
     }
 
     public static bool IsSubdomainStaged(string stagingDir, T3SubdomainSpec subdomain)
     {
         var stampPath = Path.Combine(stagingDir, ".stamps", $"{subdomain.Name}.json");
-        if (!File.Exists(stampPath))
+        if (!IsPlainCachePath(stampPath))
         {
             return false;
         }
@@ -310,22 +381,21 @@ public static partial class ExternalAssetPackInspector
             {
                 return false;
             }
+
+            if (string.IsNullOrWhiteSpace(subdomain.MarkerRelPath)) return true;
+            bool directory = !subdomain.MarkerRelPath.EndsWith(".res", StringComparison.Ordinal);
+            if (!HasExactMarkerPath(stagingDir, subdomain.MarkerRelPath, directory)) return false;
+            if (directory) return true;
+
+            // Readiness is a cheap probe; full frame validation belongs to the closure audit.
+            using var marker = File.OpenRead(Path.Combine(stagingDir, subdomain.MarkerRelPath));
+            GodotBinaryResourceReader.ValidateRsccEnvelope(marker, (ulong)marker.Length);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
             return false;
         }
-
-        if (!string.IsNullOrWhiteSpace(subdomain.MarkerRelPath))
-        {
-            var markerFull = Path.Combine(stagingDir, subdomain.MarkerRelPath);
-            if (!File.Exists(markerFull) && !Directory.Exists(markerFull))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     public static StagingReadinessResult InspectStagingReadiness(bool requireRawData = true)
@@ -349,7 +419,7 @@ public static partial class ExternalAssetPackInspector
         var stagingDir = info.StagingDir;
 
         var manifestPath = Path.Combine(stagingDir, "cache-manifest.json");
-        if (!Directory.Exists(stagingDir) || !File.Exists(manifestPath))
+        if (!info.StagingHit)
         {
             return new StagingReadinessResult(
                 IsReady: false,
@@ -367,6 +437,16 @@ public static partial class ExternalAssetPackInspector
                 MissingOrStaleSubdomains: subdomainPlan.Select(s => s.Name).ToArray(),
                 ClosureAuditReady: false,
                 Reason: $"Staged cache-manifest.json is stale or uses an incompatible asset root (expected '{CanonicalAssetRootUri}').");
+        }
+
+        if (CampaignClosureAuditor.FindPreparedRemap(stagingDir) is { } remap)
+        {
+            return new StagingReadinessResult(
+                IsReady: false,
+                StagingInfo: info,
+                MissingOrStaleSubdomains: [],
+                ClosureAuditReady: false,
+                Reason: $"Forbidden resource remap '{ExternalAssetPackPolicy.DiagnosticResourcePath(remap)}' in staged assets.");
         }
 
         var missingOrStale = subdomainPlan
@@ -458,7 +538,7 @@ public static partial class ExternalAssetPackInspector
         string expectedPrepareSignature,
         string expectedPlanHash)
     {
-        if (!File.Exists(auditStampPath))
+        if (!IsPlainCachePath(auditStampPath))
         {
             return false;
         }
@@ -593,6 +673,9 @@ public static partial class ExternalAssetPackInspector
                 $"External asset pack '{packName}' has an unreasonable directory entry count ({fileCount} > {maxFileCount}). Re-run `make assets-pack`.");
         }
 
+        bool basePack = ExternalAssetPackPolicy.IsBasePackFileName(packName);
+        var markers = new Dictionary<string, GdpcEntry?>(StringComparer.Ordinal);
+        ExternalPackManifestInfo? manifest = null;
         for (uint i = 0; i < fileCount; i++)
         {
             if ((fileLen - fs.Position) < 4)
@@ -622,8 +705,9 @@ public static partial class ExternalAssetPackInspector
                     $"External asset pack '{packName}' is truncated while reading path in directory entry {i}.");
             }
 
-            var rawPath = Encoding.UTF8.GetString(pathBytes).TrimEnd('\0');
-            var normPath = rawPath.StartsWith("res://", StringComparison.Ordinal) ? rawPath : "res://" + rawPath;
+            var storedPath = Encoding.UTF8.GetString(pathBytes).TrimEnd('\0');
+            var rawPath = storedPath.Replace('\\', '/');
+            var normPath = rawPath.StartsWith("res://", StringComparison.Ordinal) ? rawPath : "res://" + rawPath.TrimStart('/');
             var entryOffsetU64 = br.ReadUInt64();
             var entrySizeU64 = br.ReadUInt64();
             var md5Bytes = br.ReadBytes(16);
@@ -635,7 +719,22 @@ public static partial class ExternalAssetPackInspector
 
             var entryFlags = br.ReadUInt32();
 
-            if (string.Equals(normPath, manifestUri, StringComparison.OrdinalIgnoreCase))
+            bool nonCanonical = storedPath.StartsWith('/') || storedPath.Contains('\\');
+            if (ExternalAssetPackPolicy.BasePackEntryViolation(packName, normPath, nonCanonical) is { } violation)
+                throw new InvalidOperationException(violation);
+
+            if (basePack && ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris.Contains(normPath, StringComparer.Ordinal))
+            {
+                // GDPC may omit res://. Never repair rooted paths or backslashes into a marker.
+                // A duplicate stays invalid even if a later entry would otherwise be usable.
+                if (nonCanonical || markers.ContainsKey(normPath))
+                    markers[normPath] = null;
+                else
+                    markers.Add(normPath, new GdpcEntry(normPath, entryOffsetU64, entrySizeU64, entryFlags));
+            }
+
+            if (manifest is null && !nonCanonical && string.Equals(normPath, manifestUri,
+                basePack ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
             {
                 if ((entryFlags & 1u) != 0)
                 {
@@ -658,6 +757,7 @@ public static partial class ExternalAssetPackInspector
                 }
 
                 var manifestLen = (int)entrySizeU64;
+                long nextEntry = fs.Position;
                 fs.Seek(absOffset, SeekOrigin.Begin);
                 var manifestBytes = br.ReadBytes(manifestLen);
                 if (manifestBytes.Length != manifestLen)
@@ -672,11 +772,52 @@ public static partial class ExternalAssetPackInspector
                 var prepSigMatch = PrepareSignatureRegex().Match(manifestText);
                 var prepSig = prepSigMatch.Success ? prepSigMatch.Groups[1].Value : string.Empty;
 
-                return new ExternalPackManifestInfo(true, packKind, prepSig, (int)fileCount);
+                manifest = new ExternalPackManifestInfo(true, packKind, prepSig, (int)fileCount);
+                if (!basePack) return manifest;
+                // The packer writes the manifest first. Check every remaining base-pack name.
+                fs.Position = nextEntry;
             }
         }
 
-        return new ExternalPackManifestInfo(false, string.Empty, string.Empty, (int)fileCount);
+        if (manifest is null) return new ExternalPackManifestInfo(false, string.Empty, string.Empty, (int)fileCount);
+
+        // Keep the caller's top-level manifest diagnostics. A raw signature alone cannot
+        // distinguish a pack rebuilt with ONLY from one still using text resources.
+        bool audio = packName.Equals(ExternalAudioPackFileName, StringComparison.OrdinalIgnoreCase);
+        string kind = audio ? ExternalAssetPackPolicy.AudioPackKind : ExternalAssetPackPolicy.AssetsPackKind;
+        if (manifest.PackKind.Equals(kind, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(manifest.PrepareSignature))
+        {
+            const string audioPrefix = CanonicalAssetRootUri + "/" + ExternalAssetPackPolicy.AudioDomainName + "/";
+            foreach (string uri in ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris)
+            {
+                if (uri.StartsWith(audioPrefix, StringComparison.Ordinal) != audio) continue;
+                if (!markers.TryGetValue(uri, out var entry) || entry is null || !IsValidCoreMarker(fs, fileBaseU64, entry))
+                {
+                    string canonicalPack = audio ? ExternalAudioPackFileName : ExternalAssetsPackFileName;
+                    throw new InvalidOperationException(
+                        $"{canonicalPack}: missing or invalid RSCC core marker '{uri}'. Rebuild both base packs with `make assets-pack`.");
+                }
+            }
+        }
+        return manifest;
+    }
+
+    private static bool IsValidCoreMarker(Stream stream, ulong fileBase, GdpcEntry entry)
+    {
+        try
+        {
+            ulong length = (ulong)stream.Length;
+            if (entry.Flags != 0 || fileBase > length || entry.Offset > length - fileBase) return false;
+            ulong offset = fileBase + entry.Offset;
+            if (entry.Size > length - offset) return false;
+            stream.Position = (long)offset;
+            GodotBinaryResourceReader.ValidateRsccEnvelope(stream, entry.Size);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     public static (string PackDir, string[] Packs, string PrepareSignature) ValidatePackDirectory(
@@ -834,8 +975,8 @@ public static partial class ExternalAssetPackInspector
             CacheKey: $"pck:{validated.PrepareSignature}",
             GoldensDir: goldensDir,
             GoldensHit: File.Exists(goldenManifest),
-            AudioManifestUri: "res://Assets/Audio/PalAudioManifest.tres",
-            CutsceneManifestUri: "res://Assets/Cutscenes/PalCutsceneManifest.tres",
-            CampaignDataUri: "res://Assets/CampaignData/PalCampaignData.tres");
+            AudioManifestUri: "res://Assets/Audio/PalAudioManifest.res",
+            CutsceneManifestUri: "res://Assets/Cutscenes/PalCutsceneManifest.res",
+            CampaignDataUri: "res://Assets/CampaignData/PalCampaignData.res");
     }
 }

@@ -58,7 +58,9 @@ public static class ExternalAssetPackMounter
         if (DirAccess.DirExistsAbsolute(root) || Directory.Exists(ProjectSettings.GlobalizePath(root)))
             throw new InvalidDataException(
                 $"Unexpected content at '{root}' before mounting external packs. " +
-                "Remove loose assets and restart with a clean game shell.");
+                "Remove loose assets and restart with a clean game shell. " +
+                $"For outdated or incomplete embedded assets, run `{ExternalAssetPackPolicy.PrepareCommandHint}` " +
+                "and rebuild the embedded package.");
 
         return MountLocation(location);
     }
@@ -126,6 +128,24 @@ public static class ExternalAssetPackMounter
                     $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate both packs together.");
 
             string fullPath = Path.Combine(location.LocationPath, entry.PackFileName);
+            // Optional base overlays obey the same policy. Export and patch remaps remain legal.
+            if (ExternalAssetPackPolicy.IsBasePackFileName(entry.PackFileName))
+            {
+                try
+                {
+                    using var stream = File.OpenRead(fullPath);
+                    ExternalAssetPackPolicy.ValidateBasePackDirectory(stream, entry.PackFileName);
+                }
+                catch (InvalidDataException error)
+                {
+                    throw new InvalidDataException(NativeContentDependencies.WithRebuildHint(error.Message), error);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    throw new InvalidDataException(NativeContentDependencies.WithRebuildHint(
+                        $"Cannot read GDPC directory for '{entry.PackFileName}'."), error);
+                }
+            }
             if (!ProjectSettings.LoadResourcePack(fullPath, replaceFiles: true))
                 throw new InvalidDataException(ExternalAssetPackPolicy.FormatLoadPackFailure(location, entry, fullPath));
 

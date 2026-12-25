@@ -11,6 +11,8 @@ using Pal.Core.Audio;
 using Pal.Core.Events;
 using Pal.Extract;
 using Pal.Game.Battle;
+using Pal.Game.Dialogue;
+using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using Pal.Game.Rendering;
@@ -88,6 +90,30 @@ public class SyntheticCampaignFixtureTests
         AssertThat(Directory.Exists(secondDir)).IsFalse();
     }
 
+    [TestCase]
+    public void Failed_materialization_cleans_only_its_own_campaign_and_pack_staging_roots()
+    {
+        var spec = new SyntheticCampaignSpec();
+        string guid = Guid.NewGuid().ToString("N");
+        string failedGuid = Guid.NewGuid().ToString("N");
+        string root;
+        using (var fixture = new SyntheticCampaignFixture(spec, guid))
+        {
+            root = fixture.DiskRoot;
+            string parent = Path.GetDirectoryName(root)!;
+            // Leave other palettes to be written before the default palette lookup fails.
+            spec.PaletteIds.Remove(0);
+            AssertThrown(() => { using var failed = new SyntheticCampaignFixture(spec, failedGuid); })
+                .IsInstanceOf<KeyNotFoundException>();
+            AssertThat(Directory.Exists(Path.Combine(parent, failedGuid))).IsFalse();
+            AssertThrown(() => fixture.BuildPckPair(Path.Combine(root, "packs")))
+                .IsInstanceOf<KeyNotFoundException>();
+            AssertThat(Directory.EnumerateDirectories(parent, $"{guid}-pck-*").Any()).IsFalse();
+            AssertThat(Directory.Exists(root)).IsTrue();
+        }
+        AssertThat(Directory.Exists(root)).IsFalse();
+    }
+
     [TestCase(Timeout = 60000)]
     public async Task In_process_main_boots_all_11_required_domains_and_respects_overrides()
     {
@@ -106,9 +132,9 @@ public class SyntheticCampaignFixtureTests
 
         // Verify all 11 required domain files exist on disk / res:// before booting Main.
         AssertThat(ResourceLoader.Exists(fixture.WorldManifestUri)).IsTrue();
-        AssertThat(ResourceLoader.Exists($"{fixture.DialogueDirectoryUri}/Font.tres")).IsTrue();
-        AssertThat(ResourceLoader.Exists($"{fixture.DialogueDirectoryUri}/Language.zh-Hans.tres")).IsTrue();
-        AssertThat(ResourceLoader.Exists($"{fixture.DialogueDirectoryUri}/Language.en.tres")).IsTrue();
+        AssertThat(ResourceLoader.Exists($"{fixture.DialogueDirectoryUri}/Font.res")).IsTrue();
+        AssertThat(ResourceLoader.Exists($"{fixture.DialogueDirectoryUri}/Language.zh-Hans.res")).IsTrue();
+        AssertThat(ResourceLoader.Exists($"{fixture.DialogueDirectoryUri}/Language.en.res")).IsTrue();
         AssertThat(ResourceLoader.Exists(fixture.AudioManifestUri)).IsTrue();
         AssertThat(ResourceLoader.Exists(fixture.CutsceneManifestUri)).IsTrue();
         AssertThat(ResourceLoader.Exists(fixture.CampaignDataUri)).IsTrue();
@@ -146,14 +172,44 @@ public class SyntheticCampaignFixtureTests
         }
     }
 
+    [TestCase]
+    public void CollectSourceEntriesRedactsDisappearingSource()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string source = Path.Combine(fixture.DiskRoot, "private-source");
+        Directory.CreateDirectory(Path.Combine(source, "World"));
+        File.WriteAllText(Path.Combine(source, "World", "sample.res"), "synthetic");
+        AssertThat(CampaignClosureAuditor.FindPreparedRemap(source)).IsNull();
+
+        var collect = typeof(Pal.Game.Editor.PackExternalAssets).GetMethod("CollectSourceEntries",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        Type entries = collect.GetParameters().Last().ParameterType;
+        object?[] arguments = [source, true, true, Activator.CreateInstance(entries), Activator.CreateInstance(entries)];
+        collect.Invoke(null, arguments);
+        Directory.Move(source, source + "-moved");
+        Exception? failure = null;
+        try { collect.Invoke(null, arguments); }
+        catch (System.Reflection.TargetInvocationException error) { failure = error.InnerException; }
+        AssertThat(failure is InvalidDataException).OverrideFailureMessage("Late collection propagated a filesystem exception").IsTrue();
+        AssertThat(failure!.Message).IsEqual("Cannot collect prepared assets for packing.");
+        AssertThat(failure.InnerException).IsNull();
+        AssertThat(failure.ToString().Contains(source, StringComparison.Ordinal)).IsFalse();
+    }
+
     [TestCase(Timeout = 30000)]
     public async Task BuildPckPair_passes_ExternalAssetPackPolicy_and_default_launch_Main_Ready()
     {
         string outDir = Path.Combine(Path.GetTempPath(), "pal-m15-1-pck-" + Guid.NewGuid().ToString("N"));
         try
         {
-            using SyntheticCampaignFixture fixture = SyntheticCampaignFixture.Create().Build();
-            SyntheticPckPairResult packed = fixture.BuildPckPair(outDir, "synthetic:m15-1:selfcheck");
+            SyntheticPckPairResult packed;
+            using (var fixture = SyntheticCampaignFixture.Create().Build())
+                packed = fixture.BuildPckPair(outDir, "synthetic:m15-1:selfcheck");
+
+            var availability = CampaignClosureAuditor.CreatePacksAvailability(outDir);
+            AssertThat(availability.HasDialogueMessage(1)).IsTrue();
+            AssertThat(availability.HasStore(0)).IsTrue();
+            AssertThat(availability.HasStore(1)).IsTrue();
 
             AssertThat(File.Exists(packed.AssetsPackPath)).IsTrue();
             AssertThat(File.Exists(packed.AudioPackPath)).IsTrue();
@@ -191,9 +247,340 @@ public class SyntheticCampaignFixtureTests
     }
 
     [TestCase]
+    public void UncompressedDomainResourcesAreRejectedOnlyWhenConsumed()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string fire = fixture.FireSpritesDirectoryUri + "/Sprites/0.res";
+        string tiles = fixture.RootUri + "/World/Tiles/Tiles-1.res";
+        var audio = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        var cutscenes = NativeCutsceneManifest.Load(fixture.CutsceneManifestUri);
+        var failures = new List<string>();
+
+        void Check(string uri, Action consume)
+        {
+            var resource = ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            AssertThat(ResourceSaver.Save(resource, uri)).IsEqual(Error.Ok);
+            AssertThat(File.ReadAllBytes(ProjectSettings.GlobalizePath(uri)).AsSpan().StartsWith("RSRC"u8)).IsTrue();
+            AssertThat(ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep).GetType() == resource.GetType()).IsTrue();
+            try { consume(); failures.Add(uri + " accepted"); }
+            catch (InvalidDataException error)
+            {
+                if (!error.Message.Contains(uri + ":", StringComparison.Ordinal)
+                    || !error.Message.Contains("RSCC", StringComparison.Ordinal) || error.Message.Split("make assets-pack").Length != 2)
+                    failures.Add(uri + " wrong diagnostic: " + error.Message);
+            }
+        }
+
+        var campaign = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans", fireSpritesDirectory: fixture.FireSpritesDirectoryUri);
+        Check(fire, () => campaign.LoadBattleFireSprite(0));
+        AssertThat(campaign.LoadBattleFireSprite(999)).IsNull();
+        Check(audio.SfxTracksById[45].StreamUri, () => audio.LoadSfxStream(45));
+        Check(cutscenes.FbpImageUris[2], () => cutscenes.LoadFbpImage(2));
+        var world = NativeWorldManifest.Load(fixture.WorldManifestUri);
+        Check(tiles, () => { using var scope = Map.ActiveSceneScope.Load(world, 1, null); });
+        Check(fixture.CampaignDataUri, () => NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans"));
+        AssertThat(failures.Count).OverrideFailureMessage("RSCC violations: " + string.Join("; ", failures)).IsEqual(0);
+    }
+
+    [TestCase("text")]
+    [TestCase("plain")]
+    [TestCase("remap-plain")]
+    [TestCase("compressed")]
+    [TestCase("remap-compressed")]
+    public void CampaignChecksSerializedRoleBeforeLoading(string format)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string root = fixture.CampaignDataUri;
+        var data = ResourceLoader.Load<PalCampaignData>(root, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        var role = data.Roles[0];
+        string uri = fixture.RootUri + (format == "text" ? "/Role.tres" : "/Role.res");
+        if (format is "text" or "plain")
+            AssertThat(ResourceSaver.Save(role, uri)).IsEqual(Error.Ok);
+        else
+            SyntheticCampaignFixture.RewriteDomainResource(role, uri);
+        role.SetPathCache(uri);
+        SyntheticCampaignFixture.RewriteDomainResource(data, root);
+        AssertThat(NativeContentDependencies.Dependencies(root).Contains(uri)).IsTrue();
+        if (format.StartsWith("remap-", StringComparison.Ordinal))
+        {
+            string target = fixture.RootUri + "/Patch.res";
+            if (format == "remap-plain") AssertThat(ResourceSaver.Save(role, target)).IsEqual(Error.Ok);
+            else SyntheticCampaignFixture.RewriteDomainResource(role, target);
+            File.WriteAllText(ProjectSettings.GlobalizePath(uri) + ".remap", $"[remap]\n\npath=\"{target}\"\n");
+        }
+
+        if (format is "compressed" or "remap-compressed")
+        {
+            var loaded = NativeCampaignData.Load(root, "zh-Hans");
+            AssertThat(loaded.Data.Roles[0].RoleId).IsEqual(role.RoleId);
+            return;
+        }
+        CheckRejectedDependency(uri, () => NativeCampaignData.Load(root, "zh-Hans"));
+    }
+
+    [TestCase]
+    public void FireChecksSerializedFrameOnlyWhenRequested()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string root = fixture.FireSpritesDirectoryUri + "/Sprites/0.res";
+        var sprite = ResourceLoader.Load<PalSprite>(root, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        string uri = fixture.RootUri + "/Frame.tres";
+        AssertThat(ResourceSaver.Save(sprite.Frames[0], uri)).IsEqual(Error.Ok);
+        sprite.Frames[0].SetPathCache(uri);
+        SyntheticCampaignFixture.RewriteDomainResource(sprite, root);
+        AssertThat(NativeContentDependencies.Dependencies(root).Contains(uri)).IsTrue();
+        var campaign = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans", fireSpritesDirectory: fixture.FireSpritesDirectoryUri);
+        AssertThat(campaign.LoadBattleFireSprite(999)).IsNull();
+        CheckRejectedDependency(uri, () => campaign.LoadBattleFireSprite(0));
+    }
+
+    private static void CheckRejectedDependency(string uri, Action load)
+    {
+        string? failure = null;
+        try { load(); }
+        catch (InvalidDataException error) { failure = error.Message; }
+        AssertThat(failure is not null).OverrideFailureMessage("Accepted invalid serialized dependency").IsTrue();
+        AssertThat(failure!).Contains(uri);
+        AssertThat(failure!.Split("make assets-pack").Length).IsEqual(2);
+    }
+
+    [TestCase]
+    public void UnsupportedDependencyEncodingReportsOnlyOwner()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string owner = fixture.RootUri + "/Owner.tres";
+        File.WriteAllText(ProjectSettings.GlobalizePath(owner), """
+            [gd_resource type="Resource" format=3]
+
+            [ext_resource type="Resource" path="res://sentinel::private.res" id="1"]
+
+            [resource]
+            metadata/child = ExtResource("1")
+            """);
+        string? failure = null;
+        try { _ = NativeContentDependencies.Dependencies(owner).ToArray(); }
+        catch (InvalidDataException error) { failure = error.Message; }
+        AssertThat(failure == owner + ": unsupported dependency encoding")
+            .OverrideFailureMessage("Unsupported encoding diagnostic must contain only the owner and error type").IsTrue();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void FireMissingRemapTargetIsNotAnEmptyChunk(bool original)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var campaign = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans", fireSpritesDirectory: fixture.FireSpritesDirectoryUri);
+        string uri = fixture.FireSpritesDirectoryUri + "/Sprites/0.res";
+        string path = ProjectSettings.GlobalizePath(uri);
+        if (!original) File.Delete(path);
+        AssertThat(Godot.FileAccess.FileExists(uri)).IsEqual(original);
+        string target = fixture.RootUri + "/absent.res";
+        File.WriteAllText(path + ".remap", $"[remap]\n\npath=\"{target}\"\n");
+        AssertThat(Godot.FileAccess.FileExists(uri + ".remap")).IsTrue();
+        AssertThat(Godot.FileAccess.FileExists(target)).IsFalse();
+        AssertThat(campaign.LoadBattleFireSprite(999)).IsNull();
+        string? failure = null;
+        try { AssertThat(campaign.LoadBattleFireSprite(0)).IsNull(); }
+        catch (InvalidDataException error) { failure = error.Message; }
+        AssertThat(failure is not null).OverrideFailureMessage("FIRE missing remap target returned an empty chunk").IsTrue();
+        AssertThat(failure!).Contains(uri + ":");
+        AssertThat(failure!.Split("make assets-pack").Length).IsEqual(2);
+    }
+
+    [TestCase]
+    public void FireRemapOverridesOriginalAndRequiresAPath()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithFireEffects(3).Build();
+        var campaign = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans", fireSpritesDirectory: fixture.FireSpritesDirectoryUri);
+        string directory = fixture.FireSpritesDirectoryUri + "/Sprites/";
+        string uri = directory + "0.res";
+        string remap = ProjectSettings.GlobalizePath(uri) + ".remap";
+        File.WriteAllText(remap, "[remap]\n\nother=1\n");
+        string? failure = null;
+        try { campaign.LoadFireEffectSprite(0); }
+        catch (InvalidDataException error) { failure = error.Message; }
+        AssertThat(failure is not null).IsTrue();
+        AssertThat(failure!).Contains(uri + ":");
+        AssertThat(failure!.Split("make assets-pack").Length).IsEqual(2);
+        File.WriteAllText(remap, $"[remap]\n\npath=\"{directory}3.res\"\n");
+        AssertThat(campaign.LoadFireEffectSprite(0)!.SpriteId).IsEqual(3);
+        File.WriteAllText(ProjectSettings.GlobalizePath(directory + "999.res.remap"), $"[remap]\n\npath=\"{directory}3.res\"\n");
+        AssertThat(campaign.LoadBattleFireSprite(999)!.SpriteId).IsEqual(3);
+    }
+
+    [TestCase]
+    public void SpriteDirectoryOmitsUnsafeChildButKeepsSafeUri()
+    {
+        var probe = typeof(Main).GetMethod("SpriteDirectoryFailure", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .CreateDelegate<Func<string, bool, string?>>();
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string directory = fixture.RootUri + "/Probe";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(directory));
+        string unsafePath = ProjectSettings.GlobalizePath(directory + "/sentinel make assets-pack.res");
+        File.WriteAllText(unsafePath, "RSCC");
+        string? failure = probe(directory, true);
+        AssertThat(failure is not null && !failure.Contains("sentinel", StringComparison.Ordinal)).OverrideFailureMessage("Sprite startup exposed unsafe name").IsTrue();
+        AssertThat(failure!).Contains(directory + "/*.res");
+        AssertThat(failure!).Contains("RSCC");
+        AssertThat(failure!).Contains("<omitted>");
+        string uri = directory + "/0.res";
+        string safePath = ProjectSettings.GlobalizePath(uri);
+        File.Copy(ProjectSettings.GlobalizePath(fixture.FireSpritesDirectoryUri + "/Sprites/0.res"), safePath);
+        AssertThat(probe(directory, true)).IsNull();
+        File.Delete(unsafePath);
+        File.WriteAllText(safePath, "RSCC");
+        AssertThat(probe(directory, true)!).Contains(uri);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SpriteDirectoryChecksRsccEnvelopeWithoutLoadingFrames(bool overlay)
+    {
+        // Invoke only the startup directory probe: synthetic table bytes must never be deserialized.
+        var probe = typeof(Main).GetMethod("SpriteDirectoryFailure", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .CreateDelegate<Func<string, bool, string?>>();
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string directory = fixture.RootUri + "/Probe";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(directory));
+        string uri = directory + "/0.res";
+        string original = ProjectSettings.GlobalizePath(uri);
+        byte[] valid = File.ReadAllBytes(ProjectSettings.GlobalizePath(fixture.FireSpritesDirectoryUri + "/Sprites/0.res"));
+        File.WriteAllBytes(original, valid);
+        string target = overlay ? fixture.RootUri + "/export.res" : uri;
+        if (overlay) File.WriteAllText(original + ".remap", $"[remap]\n\npath=\"{target}\"\n");
+        string path = ProjectSettings.GlobalizePath(target);
+        File.WriteAllBytes(path, valid);
+        AssertThat(probe(directory, true)).IsNull();
+
+        static byte[] Envelope(uint mode = 2, uint block = 4, uint length = 4, uint first = 1, uint last = 0)
+        {
+            byte[] bytes = new byte[29];
+            "RSCC"u8.CopyTo(bytes);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), mode);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8), block);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12), length);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(16), first);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20), last);
+            "RSCC"u8.CopyTo(bytes.AsSpan(25));
+            return bytes;
+        }
+
+        // The exact multiple has an extra empty slot. This proves metadata only, not a valid frame.
+        File.WriteAllBytes(path, Envelope(mode: 1));
+        AssertThat(probe(directory, true)).IsNull();
+        byte[] badTrailer = Envelope();
+        badTrailer[^1] = 0;
+        var accepted = new List<string>();
+        void Reject(string label, byte[] bytes)
+        {
+            File.WriteAllBytes(path, bytes);
+            string? diagnostic = probe(directory, true);
+            if (diagnostic is null) accepted.Add(label);
+            else AssertThat(diagnostic).Contains(uri);
+        }
+        Reject("magic", "RSCC"u8.ToArray());
+        Reject("mode", Envelope(mode: 0));
+        Reject("block", Envelope(block: 0));
+        Reject("large-block", Envelope(block: uint.MaxValue, first: 5));
+        Reject("empty", Envelope(length: 0, first: 5));
+        Reject("length", Envelope(block: 64 * 1024 * 1024, length: 128 * 1024 * 1024 + 1));
+        Reject("count", Envelope(block: 1, length: 128 * 1024 * 1024));
+        Reject("table", Envelope(length: 16));
+        Reject("zero", Envelope(first: 0, last: 1));
+        Reject("partial", Envelope(length: 5));
+        Reject("sum", Envelope(first: uint.MaxValue, last: 2));
+        Reject("trailer", badTrailer);
+        File.WriteAllBytes(ProjectSettings.GlobalizePath(directory + "/1.res"), valid);
+        AssertThat(probe(directory, true)).IsNull();
+        AssertThat(accepted.Count).OverrideFailureMessage("Accepted RSCC defects: " + string.Join(",", accepted)).IsEqual(0);
+    }
+
+    [TestCase]
+    public void FireTypeMismatchIsNotAnEmptyChunk()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var campaign = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans", fireSpritesDirectory: fixture.FireSpritesDirectoryUri);
+        string uri = fixture.FireSpritesDirectoryUri + "/Sprites/0.res";
+        string path = ProjectSettings.GlobalizePath(uri);
+        byte[] original = File.ReadAllBytes(path);
+        File.Copy(ProjectSettings.GlobalizePath(fixture.DialogueDirectoryUri + "/Prompt-00.res"), path, overwrite: true);
+        AssertThat(File.ReadAllBytes(path).AsSpan().StartsWith("RSCC"u8)).IsTrue();
+        AssertThat(ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) is PalDialogueIndexedImage).IsTrue();
+        foreach (Func<int, PalSprite?> load in new Func<int, PalSprite?>[] { campaign.LoadFireEffectSprite, campaign.LoadBattleFireSprite })
+        {
+            AssertThat(load(999)).IsNull();
+            string? failure = null;
+            try { AssertThat(load(0)).IsNull(); }
+            catch (InvalidCastException) { /* A raw cast error is not the domain diagnostic either. */ }
+            catch (InvalidDataException error) { failure = error.Message; }
+            AssertThat(failure is not null).OverrideFailureMessage("FIRE type mismatch lacked InvalidDataException").IsTrue();
+            AssertThat(failure!).Contains(uri);
+            AssertThat(failure!).Contains("PalSprite");
+            AssertThat(failure!.Split("make assets-pack").Length).IsEqual(2);
+        }
+        File.WriteAllBytes(path, original);
+        var sprite = campaign.LoadBattleFireSprite(0);
+        AssertThat(sprite is not null).IsTrue();
+        AssertThat(ReferenceEquals(sprite, campaign.LoadFireEffectSprite(0))).IsTrue();
+    }
+
+    [TestCase]
+    public void MissingRegisteredResourcesNameExactUriAndOneRebuildCommand()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var audio = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        var cutscenes = NativeCutsceneManifest.Load(fixture.CutsceneManifestUri);
+        AssertThat(audio.LoadSfxStream(999)).IsNull();
+        AssertThat(cutscenes.LoadRngMovie(999)).IsNull();
+        AssertThat(cutscenes.LoadFbpImage(999)).IsNull();
+        AssertThat(cutscenes.LoadMgoSprite(999)).IsNull();
+        RemoveAndCheck(audio.SfxTracksById[45].StreamUri, () => audio.LoadSfxStream(45));
+        RemoveAndCheck(cutscenes.RngMovieUris[6], () => cutscenes.LoadRngMovie(6));
+        RemoveAndCheck(cutscenes.FbpImageUris[2], () => cutscenes.LoadFbpImage(2));
+        RemoveAndCheck(cutscenes.MgoSpriteUris[73], () => cutscenes.LoadMgoSprite(73));
+        RemoveAndCheck(fixture.AudioManifestUri, () => NativeAudioManifest.Load(fixture.AudioManifestUri));
+        RemoveAndCheck(fixture.CutsceneManifestUri, () => NativeCutsceneManifest.Load(fixture.CutsceneManifestUri));
+        RemoveAndCheck(fixture.CampaignDataUri, () => NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans"));
+    }
+
+    [TestCase]
+    public void TriggerDialogueReportsMissingPromptAtTheConfiguredRoot()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration("zh-Hans", $"user://trigger-{fixture.Guid}"));
+        var archive = ResourceLoader.Load<PalEventArchive>(fixture.RootUri + "/World/EventArchive.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        File.WriteAllText(Path.Combine(fixture.DiskRoot, "index.json"), archive.IndexText);
+        File.WriteAllText(Path.Combine(fixture.DiskRoot, "world.json"), archive.EventFiles["world"]);
+        var trigger = new PalTriggerDialogue();
+        try
+        {
+            RemoveAndCheck(fixture.DialogueDirectoryUri + "/Prompt-02.res", () => trigger.Initialize(
+                host.Main.Display!, fixture.RootUri + "/index.json", fixture.DialogueDirectoryUri,
+                SyntheticPalette.CreateColors(), host.Main.ActiveScene!.SceneData));
+        }
+        finally { trigger.Free(); }
+    }
+
+    private static void RemoveAndCheck(string uri, Action load)
+    {
+        File.Delete(ProjectSettings.GlobalizePath(uri));
+        string? failure = null;
+        try { load(); }
+        catch (InvalidDataException error) { failure = error.Message; }
+        AssertThat(failure!).Contains(uri);
+        AssertThat(failure!.Split("make assets-pack").Length).IsEqual(2);
+    }
+
+    [TestCase]
     public void Synthetic_fixture_passes_Layer_A_CampaignClosureAuditor_with_zero_exemptions()
     {
         using SyntheticCampaignFixture fixture = SyntheticCampaignFixture.Create().Build();
+
+        foreach (string file in Directory.EnumerateFiles(fixture.DiskRoot, "*", SearchOption.AllDirectories))
+        {
+            AssertThat(Path.GetExtension(file)).IsEqual(".res");
+            AssertThat(File.ReadAllBytes(file).AsSpan().StartsWith("RSCC"u8)).IsTrue();
+        }
 
         // Build matching binary chunks representing the exact synthetic campaign (1 scene, 2 event objects,
         // 6 roles, Store 0 & 1, Enemy 1, EnemyTeam 1, Item 101, BattleField 0, and scripts referencing

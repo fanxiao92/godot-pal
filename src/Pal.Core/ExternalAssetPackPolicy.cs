@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 
 namespace Pal.Core;
 
@@ -50,6 +52,13 @@ public static class ExternalAssetPackPolicy
     public const string ManifestDirectoryUri = CanonicalAssetRootUri + "/Packs";
     public const string WorktreeLocalRelativeDir = ".artifacts/asset-packs";
     public const string PrepareCommandHint = "make assets-pack";
+    public const string RebuildHint = " Re-run `" + PrepareCommandHint + "`.";
+    public const string AudioDomainName = "Audio";
+    public static readonly IReadOnlySet<string> AssetsDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "World", "Dialogue", "Cutscenes", "CutsceneVideos", "FireEffects", "EffectSprite",
+        "UiSprite", "FighterSprites", "EnemySprites", "ItemBitmaps", "CampaignData",
+    };
     public const string AndroidPackageName = "io.github.fanxiao92.godotpal";
     public const string AndroidExternalPacksSubdirectory = "packs";
     public const string AndroidDefaultExternalStorageRoot = "/storage/emulated/0";
@@ -58,10 +67,10 @@ public static class ExternalAssetPackPolicy
     /// for a build to be recognized as natively embedding core campaign assets.</summary>
     public static readonly IReadOnlyList<string> EmbeddedCoreAssetMarkerUris =
     [
-        CanonicalAssetRootUri + "/World/WorldManifest.tres",
-        CanonicalAssetRootUri + "/CampaignData/PalCampaignData.tres",
-        CanonicalAssetRootUri + "/Audio/PalAudioManifest.tres",
-        CanonicalAssetRootUri + "/Cutscenes/PalCutsceneManifest.tres",
+        CanonicalAssetRootUri + "/World/WorldManifest.res",
+        CanonicalAssetRootUri + "/CampaignData/PalCampaignData.res",
+        CanonicalAssetRootUri + "/Audio/PalAudioManifest.res",
+        CanonicalAssetRootUri + "/Cutscenes/PalCutsceneManifest.res",
     ];
 
     /// <summary>Builds the canonical Android app-private external storage <c>packs</c> directory
@@ -189,6 +198,107 @@ public static class ExternalAssetPackPolicy
             ? trimmed[..^PackExtension.Length]
             : trimmed;
         return $"{ManifestDirectoryUri}/{stem}.manifest.tres";
+    }
+
+    public static bool IsBasePackFileName(string packFileName) =>
+        string.Equals(packFileName, AssetsPackFileName, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(packFileName, AudioPackFileName, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsResourceRemap(string path) => path.EndsWith(".remap", StringComparison.OrdinalIgnoreCase);
+
+    // Only inspect a single physical name: a literal Unix backslash must never become a URI separator.
+    public static bool IsPreparedEntryName(string name) => !name.Contains('\\') && !name.Contains('/');
+
+    public static string RequirePreparedEntryName(string name) => IsPreparedEntryName(name)
+        ? name : throw new InvalidDataException($"Invalid prepared entry name.{RebuildHint}");
+
+    // Disk enumeration belongs to the host; apply the same traversal policy in audit and packing.
+    public static string? FindPreparedRemap(string root,
+        Func<string, IEnumerable<(string Path, string Name, FileAttributes Attributes)>> enumerate)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        try
+        {
+            while (pending.TryPop(out string? directory))
+            {
+                foreach (var (path, name, attributes) in enumerate(directory))
+                {
+                    RequirePreparedEntryName(name);
+                    if ((attributes & FileAttributes.Directory) != 0)
+                    {
+                        if ((attributes & FileAttributes.ReparsePoint) == 0) pending.Push(path);
+                    }
+                    else if (IsResourceRemap(path)) return path;
+                }
+            }
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Both opening and advancing a host iterator can expose private paths.
+            throw new InvalidDataException("Cannot inspect prepared assets for resource remaps.");
+        }
+    }
+
+    public static string DiagnosticResourcePath(string path) => DiagnosticResourcePath(path, wasRooted: false);
+
+    // GDPC normalization can hide leading slashes or backslashes. Do not display repaired names.
+    internal static string DiagnosticResourcePath(string path, bool wasRooted)
+    {
+        const string omitted = "<omitted>";
+        const int maxDisplayLength = 256;
+        if (wasRooted || path.Length > maxDisplayLength) return omitted;
+        string relative = path.StartsWith(CanonicalAssetRootUri + "/", StringComparison.Ordinal)
+            ? path[(CanonicalAssetRootUri.Length + 1)..] : path;
+        if (relative.Contains(':') || relative.Contains('\\') || relative.Contains(PrepareCommandHint, StringComparison.Ordinal)
+            || relative.Contains("make assets-stage", StringComparison.Ordinal))
+            return omitted;
+        foreach (string segment in relative.Split('/'))
+        {
+            if (segment is "" or "." or ".." || segment.Trim() != segment) return omitted;
+            foreach (Rune rune in segment.EnumerateRunes())
+            {
+                if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+                    or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) return omitted;
+            }
+        }
+        return path;
+    }
+
+    public static string RemapViolation(string logicalPath) => RemapViolation(logicalPath, wasRooted: false);
+
+    private static string RemapViolation(string path, bool wasRooted) =>
+        $"Forbidden resource remap '{DiagnosticResourcePath(path, wasRooted)}' in prepared assets or base packs.{RebuildHint}";
+
+    public static string? BasePackEntryViolation(string packFileName, string path) =>
+        BasePackEntryViolation(packFileName, path, wasRooted: false);
+
+    public static string? BasePackEntryViolation(string packFileName, string path, bool wasRooted)
+    {
+        if (!IsBasePackFileName(packFileName)) return null;
+        if (IsResourceRemap(path)) return $"{packFileName}: {RemapViolation(path, wasRooted)}";
+
+        const string prefix = CanonicalAssetRootUri + "/";
+        if (!path.StartsWith(prefix, StringComparison.Ordinal)) return null;
+        int end = path.IndexOf('/', prefix.Length);
+        if (end < 0) return null;
+        string domain = path[prefix.Length..end];
+        bool foreign = packFileName.Equals(AudioPackFileName, StringComparison.OrdinalIgnoreCase)
+            ? AssetsDomains.Contains(domain)
+            : domain.Equals(AudioDomainName, StringComparison.OrdinalIgnoreCase);
+        return foreign ? $"{packFileName}: resource '{DiagnosticResourcePath(path, wasRooted)}' belongs to the other base pack.{RebuildHint}" : null;
+    }
+
+    // Inspect the individual pack before Godot merges it into res://, never the merged filesystem.
+    public static void ValidateBasePackDirectory(Stream stream, string packFileName)
+    {
+        if (!IsBasePackFileName(packFileName)) return;
+        GdpcDirectoryReader.Read(stream, (path, _, _, _, nonCanonical) =>
+        {
+            if (BasePackEntryViolation(packFileName, path, nonCanonical) is { } violation)
+                throw new InvalidDataException(violation);
+        });
     }
 
     /// <summary>Returns true when <paramref name="packFileName"/> matches <c>pal-patch-*.pck</c>
@@ -423,5 +533,99 @@ public static class ExternalAssetPackPolicy
             ? $"Place {AssetsPackFileName} and {AudioPackFileName} next to the executable"
             : $"Place {AssetsPackFileName} and {AudioPackFileName} in '{targetPath}'";
         return $"{placement}, or specify {EnvDirVariable} / {CliDirFlag} <dir>. Generate them locally with `{PrepareCommandHint}`.";
+    }
+}
+
+/// <summary>Visits only GDPC directory metadata. Offline audits retain entries; mounting does not.</summary>
+internal static class GdpcDirectoryReader
+{
+    private const int GdpcReservedHeaderBytes = 16 * 4;
+    private const int GdpcMinHeaderBytes = 4 + 4 * 5 + 8 + GdpcReservedHeaderBytes;
+    private const int GdpcEntryMetadataBytes = 8 + 8 + 16 + 4;
+    private const uint GdpcPackFlagEncryptedDir = 1u;
+
+    internal static (uint FormatVersion, uint Major, uint Minor, uint Patch, uint PackFlags, ulong FileBase) Read(
+        Stream stream, Action<string, ulong, ulong, uint, bool> visit)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (!stream.CanSeek)
+            throw new InvalidDataException("GDPC stream must be seekable.");
+
+        stream.Seek(0, SeekOrigin.Begin);
+        using var br = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+
+        if (stream.Length < GdpcMinHeaderBytes)
+            throw new InvalidDataException($"GDPC stream is too short ({stream.Length} bytes).");
+
+        if (!ReadExact(br, 4, "GDPC magic").AsSpan().SequenceEqual("GDPC"u8))
+            throw new InvalidDataException("Invalid GDPC magic header: expected 'GDPC'.");
+
+        uint formatVersion = br.ReadUInt32();
+        if (formatVersion is not (2u or 3u or 4u))
+            throw new InvalidDataException($"Unsupported GDPC format version: {formatVersion} (expected 2, 3, or 4).");
+
+        uint major = br.ReadUInt32();
+        uint minor = br.ReadUInt32();
+        uint patch = br.ReadUInt32();
+        uint packFlags = br.ReadUInt32();
+        if ((packFlags & GdpcPackFlagEncryptedDir) != 0u)
+            throw new InvalidDataException("GDPC pack directory is encrypted and cannot be audited.");
+
+        ulong fileBase = br.ReadUInt64();
+        if (fileBase > (ulong)stream.Length)
+            throw new InvalidDataException($"GDPC file_base {fileBase} exceeds stream length {stream.Length}.");
+        long dirOffset = -1;
+        if (formatVersion >= 3u)
+        {
+            ulong rawDirOffset = br.ReadUInt64();
+            if (rawDirOffset > (ulong)stream.Length)
+                throw new InvalidDataException($"GDPC directory offset {rawDirOffset} exceeds stream length {stream.Length}.");
+            dirOffset = checked((long)rawDirOffset);
+        }
+
+        _ = ReadExact(br, GdpcReservedHeaderBytes, "GDPC reserved header");
+        if (formatVersion >= 3u)
+            stream.Seek(dirOffset, SeekOrigin.Begin);
+
+        if (stream.Length - stream.Position < 4)
+            throw new InvalidDataException("GDPC stream ended before file count.");
+
+        uint fileCount = br.ReadUInt32();
+        if (fileCount > 1_000_000u)
+            throw new InvalidDataException($"GDPC file count {fileCount} exceeds sanity limit.");
+
+        for (uint i = 0; i < fileCount; i++)
+        {
+            if (stream.Length - stream.Position < 4)
+                throw new InvalidDataException($"GDPC stream truncated at entry {i} path length.");
+
+            uint pathLen = br.ReadUInt32();
+            if (pathLen == 0u || pathLen > 65536u || stream.Length - stream.Position < pathLen + GdpcEntryMetadataBytes)
+                throw new InvalidDataException($"GDPC entry {i} has invalid path length {pathLen}.");
+
+            byte[] pathBytes = ReadExact(br, checked((int)pathLen), $"GDPC entry {i} path");
+            // Keep the normalized URI for forbidden-name checks, not as proof of an exact key.
+            string storedPath = Encoding.UTF8.GetString(pathBytes).TrimEnd('\0');
+            bool nonCanonical = storedPath.StartsWith('/') || storedPath.Contains('\\');
+            string rawPath = storedPath.Replace('\\', '/');
+            string normalizedPath = rawPath.StartsWith("res://", StringComparison.Ordinal)
+                ? rawPath
+                : "res://" + rawPath.TrimStart('/');
+
+            ulong offset = br.ReadUInt64();
+            ulong size = br.ReadUInt64();
+            _ = ReadExact(br, 16, $"GDPC entry {i} md5");
+            uint flags = br.ReadUInt32();
+            visit(normalizedPath, offset, size, flags, nonCanonical);
+        }
+        return (formatVersion, major, minor, patch, packFlags, fileBase);
+    }
+
+    private static byte[] ReadExact(BinaryReader br, int count, string label)
+    {
+        byte[] bytes = br.ReadBytes(count);
+        if (bytes.Length != count)
+            throw new InvalidDataException($"Unexpected end of stream while reading {label} (expected {count} bytes, got {bytes.Length}).");
+        return bytes;
     }
 }

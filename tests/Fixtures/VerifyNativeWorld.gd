@@ -7,9 +7,9 @@ func _initialize() -> void:
         fail("expected --native-root")
         return
     var root := args[1]
-    var manifest = load(root + "/WorldManifest.tres")
+    var manifest = load(root + "/WorldManifest.res")
     if manifest == null:
-        fail("WorldManifest.tres missing")
+        fail("WorldManifest.res missing")
         return
     if manifest.get("FormatVersion") != 1 or manifest.get("TotalSceneCount") != 3:
         fail("manifest version or scene count mismatch")
@@ -60,7 +60,7 @@ func _initialize() -> void:
     var scene2 = load(scenes[1].get("SceneResourceUri"))
     var scene3 = load(scenes[2].get("SceneResourceUri"))
     if scene1 == null or scene2 == null or scene3 == null:
-        fail("Scene-{id}.tres missing")
+        fail("Scene-{id}.res missing")
         return
     if scene1.get("SceneId") != 1 or scene1.get("MapId") != 1 or scene1.get("WScriptOnEnter") != 1 or scene1.get("WScriptOnTeleport") != 2:
         fail("Scene 1 metadata mismatch")
@@ -108,19 +108,19 @@ func _initialize() -> void:
         fail("Night palette resource mismatch")
         return
 
-    # Verify GlobalEventObjects.tres
+    # Verify GlobalEventObjects.res
     var globals = load(manifest.get("GlobalEventObjectsUri"))
     if globals == null or globals.get("Objects").size() != 4:
-        fail("GlobalEventObjects.tres mismatch")
+        fail("GlobalEventObjects.res mismatch")
         return
     if globals.get("Objects")[0].get("OwnerId") != 1 or globals.get("Objects")[0].get("X") != 160 or globals.get("Objects")[3].get("VanishTime") != -3:
         fail("GlobalEventObjects record fields mismatch")
         return
 
-    # Verify EventArchive.tres
+    # Verify EventArchive.res
     var archive = load(manifest.get("EventArchiveUri"))
     if archive == null or archive.get("FormatVersion") != 1:
-        fail("EventArchive.tres missing")
+        fail("EventArchive.res missing")
         return
     if archive.get("ObjectScripts").size() != 3 or archive.get("ObjectRecords").size() != 6:
         fail("EventArchive object scripts/records count mismatch")

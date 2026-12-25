@@ -9,7 +9,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
 
-/// <summary>Checked runtime loader for native PalAudioManifest.tres and binary AudioStreamWav (.res) tracks.
+/// <summary>Checked runtime loader for native PalAudioManifest.res and binary AudioStreamWav (.res) tracks.
 /// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep)
 /// and bounds cached BGM/SFX streams with LRU eviction so evicted tracks reload cleanly on demand.</summary>
 public sealed class NativeAudioManifest
@@ -80,8 +80,8 @@ public sealed class NativeAudioManifest
         int maxCachedSfxTracks = DefaultMaxCachedSfxTracks,
         long maxCachedSfxBytes = DefaultMaxCachedSfxBytes)
     {
-        NativeContentDependencies.ValidateUri(manifestUri);
-        Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native audio manifest missing; prepare audio resources explicitly");
+        NativeContentDependencies.ValidateDomainUri(manifestUri);
+        NativeContentDependencies.RequireResource(manifestUri, "native audio manifest missing; prepare audio resources explicitly");
         var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalAudioManifest;
         Require(manifest is not null, manifestUri + ": expected PalAudioManifest");
         Require(manifest.FormatVersion == 2, manifestUri + ": FormatVersion must be 2");
@@ -157,7 +157,7 @@ public sealed class NativeAudioManifest
 
     private static PalRixTrack LoadAndVerifyRixTrack(PalAudioTrackRecord record)
     {
-        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native BGM PalRixTrack resource");
+        NativeContentDependencies.RequireResource(record.StreamUri, "missing native BGM PalRixTrack resource");
         var track = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalRixTrack;
         Require(track is not null, $"{record.StreamUri}: expected PalRixTrack");
         Require(track.TrackId == record.TrackId, $"{record.StreamUri}: TrackId mismatch ({track.TrackId} != {record.TrackId})");
@@ -169,7 +169,7 @@ public sealed class NativeAudioManifest
 
     private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, TrackKind trackKind)
     {
-        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native {TrackLabel(trackKind)} AudioStreamWav resource");
+        NativeContentDependencies.RequireResource(record.StreamUri, $"missing native {TrackLabel(trackKind)} AudioStreamWav resource");
         var stream = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as AudioStreamWav;
         Require(stream is not null, $"{record.StreamUri}: expected AudioStreamWav");
         Require(!stream.Stereo, $"{record.StreamUri}: AudioStreamWav must be mono");
@@ -215,7 +215,7 @@ public sealed class NativeAudioManifest
             Require(!byId.ContainsKey(record.TrackId), $"{manifestUri}: duplicate {kind} TrackId {record.TrackId}");
             Require(!string.IsNullOrWhiteSpace(record.StreamUri) && record.StreamUri.EndsWith(".res", StringComparison.Ordinal),
                 $"{manifestUri}: {kind} track {record.TrackId} StreamUri must be a native .res resource");
-            NativeContentDependencies.ValidateUri(record.StreamUri);
+            NativeContentDependencies.ValidateDomainUri(record.StreamUri);
             Require(record.SampleRate > 0, $"{manifestUri}: {kind} track {record.TrackId} SampleRate must be positive");
             Require(record.SampleCount >= 0, $"{manifestUri}: {kind} track {record.TrackId} SampleCount must be non-negative");
             if (trackKind == TrackKind.Sfx)
