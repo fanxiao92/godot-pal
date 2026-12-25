@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Godot;
@@ -45,6 +47,12 @@ public sealed class SyntheticCampaignFixture : IDisposable
     public const string DefaultPrepareSignature = "synthetic:m15-1:v1";
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly ConcurrentDictionary<string, byte[]> PrototypeBytes = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (string ProtoRootUri, string Text)> PrototypeMapTemplates = new(StringComparer.Ordinal);
+    private static readonly string[] EnsureMissingDomainsFontTexts = ["开始新游戏", "读取进度", "存储进度", "系统", "状态", "道具", "法术", "装备", "是", "否"];
+    private static readonly byte[] EnsureMissingDomainsFbpIndices = Enumerable.Repeat((byte)1, PalFbpImage.ExpectedByteLength).ToArray();
+    private static readonly string EnsureMissingDomainsFbpKey =
+        $"fbp:0:{DefaultSourceIdentity}:{Convert.ToHexString(SHA256.HashData(EnsureMissingDomainsFbpIndices))}";
     private readonly SyntheticCampaignSpec spec;
 
     internal SyntheticCampaignFixture(SyntheticCampaignSpec spec, string guid)
@@ -54,7 +62,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         RootUri = $"res://{RuntimeCampaignRelativeRoot}/{guid}";
         DiskRoot = ProjectSettings.GlobalizePath(RootUri);
         SourceIdentity = spec.SourceIdentity;
-        MaterializeTo(RootUri, DiskRoot, spec);
+        MaterializeTo(RootUri, DiskRoot, spec, spec.EventObjects.ToArray());
     }
 
     public string Guid { get; }
@@ -90,24 +98,35 @@ public sealed class SyntheticCampaignFixture : IDisposable
 
         // 2. Dialogue
         if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Font.tres"))
-            Save(root, SyntheticFont.Create(["开始新游戏", "读取进度", "存储进度", "系统", "状态", "道具", "法术", "装备", "是", "否"], DefaultSourceIdentity), "Dialogue/Dialogue/Font.tres");
+        {
+            SavePrototypeBytes(root, "Dialogue/Dialogue/Font.tres",
+                ComputeFontCacheKey(EnsureMissingDomainsFontTexts, DefaultSourceIdentity),
+                () => SyntheticFont.Create(EnsureMissingDomainsFontTexts, DefaultSourceIdentity));
+        }
         foreach (string lang in new[] { "zh-Hans", "en" })
         {
             if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Language.{lang}.tres"))
             {
-                Save(root, new PalDialogueLanguage
-                {
-                    FormatVersion = 1,
-                    Language = lang,
-                    SourceIdentity = DefaultSourceIdentity,
-                }, $"Dialogue/Dialogue/Language.{lang}.tres");
+                string currentLang = lang;
+                SavePrototypeBytes(root, $"Dialogue/Dialogue/Language.{currentLang}.tres",
+                    $"ensure-lang:{currentLang}:{DefaultSourceIdentity}",
+                    () => new PalDialogueLanguage
+                    {
+                        FormatVersion = 1,
+                        Language = currentLang,
+                        SourceIdentity = DefaultSourceIdentity,
+                    });
             }
         }
         for (int promptFrame = 0; promptFrame < 3; promptFrame++)
         {
-            string rel = $"Dialogue/Dialogue/Prompt-{promptFrame:D2}.tres";
+            int frame = promptFrame;
+            string rel = $"Dialogue/Dialogue/Prompt-{frame:D2}.tres";
             if (!Godot.FileAccess.FileExists($"{root}/{rel}"))
-                Save(root, SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + promptFrame), DefaultSourceIdentity), rel);
+            {
+                SavePrototypeBytes(root, rel, $"prompt:{frame}:{DefaultSourceIdentity}",
+                    () => SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + frame), DefaultSourceIdentity));
+            }
         }
 
         // 3. Audio
@@ -115,7 +134,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
         {
             string bgmRel = "Audio/Bgm/bgm_0001.res";
             string bgmUri = $"{root}/{bgmRel}";
-            Save(root, SyntheticAudio.CreateRixTrack(1, SyntheticAudio.DefaultRixSampleRate, DefaultSourceIdentity), bgmRel);
+            SavePrototypeBytes(root, bgmRel, $"bgm:1:{DefaultSourceIdentity}",
+                () => SyntheticAudio.CreateRixTrack(1, SyntheticAudio.DefaultRixSampleRate, DefaultSourceIdentity));
             var audioManifest = new PalAudioManifest
             {
                 FormatVersion = 2,
@@ -148,16 +168,16 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 BundleSha256 = DefaultSourceIdentity,
             };
             string fbpRel = "Cutscenes/Fbp/fbp_0000.res";
-            Save(root, new PalFbpImage
+            SavePrototypeBytes(root, fbpRel, EnsureMissingDomainsFbpKey, () => new PalFbpImage
             {
                 FbpId = 0,
                 Width = PalFbpImage.ExpectedWidth,
                 Height = PalFbpImage.ExpectedHeight,
-                Indices = Enumerable.Repeat((byte)1, PalFbpImage.ExpectedByteLength).ToArray(),
+                Indices = EnsureMissingDomainsFbpIndices.ToArray(),
                 SourceArchive = "fbp.mkf",
                 SourceSha256 = DefaultSourceIdentity,
                 IndicesSha256 = DefaultSourceIdentity,
-            }, fbpRel);
+            });
             cutsceneManifest.FbpImageUris[0] = $"{root}/{fbpRel}";
             Save(root, cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
         }
@@ -165,47 +185,61 @@ public sealed class SyntheticCampaignFixture : IDisposable
         // 5. CampaignData
         if (!Godot.FileAccess.FileExists($"{root}/CampaignData/PalCampaignData.tres"))
         {
-            var defaultSpec = new SyntheticCampaignSpec();
-            var campaign = new PalCampaignData
+            SavePrototypeBytes(root, "CampaignData/PalCampaignData.tres", $"ensure-campaign:{DefaultSourceIdentity}", () =>
             {
-                FormatVersion = 1,
-                Profile = "faithful",
-                ObjectVariant = "win95",
-                SourceSha256 = DefaultSourceIdentity,
-                LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
-                EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
-                EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
-            };
-            foreach (PalCampaignRole role in defaultSpec.Roles) campaign.Roles.Add(CloneRole(role));
-            foreach (PalCampaignEnemy enemy in defaultSpec.Enemies) campaign.Enemies.Add(CloneEnemy(enemy));
-            foreach (PalCampaignEnemyTeam team in defaultSpec.EnemyTeams) campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = team.TeamId, Enemies = team.Enemies.ToArray() });
-            foreach (PalCampaignObject obj in defaultSpec.Objects) campaign.Objects.Add(new PalCampaignObject { ObjectId = obj.ObjectId, View = obj.View, RawWords = obj.RawWords.ToArray() });
-            Save(root, campaign, "CampaignData/PalCampaignData.tres");
+                var defaultSpec = new SyntheticCampaignSpec();
+                var campaign = new PalCampaignData
+                {
+                    FormatVersion = 1,
+                    Profile = "faithful",
+                    ObjectVariant = "win95",
+                    SourceSha256 = DefaultSourceIdentity,
+                    LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
+                    EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
+                    EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
+                };
+                foreach (PalCampaignRole role in defaultSpec.Roles) campaign.Roles.Add(CloneRole(role));
+                foreach (PalCampaignEnemy enemy in defaultSpec.Enemies) campaign.Enemies.Add(CloneEnemy(enemy));
+                foreach (PalCampaignEnemyTeam team in defaultSpec.EnemyTeams) campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = team.TeamId, Enemies = team.Enemies.ToArray() });
+                foreach (PalCampaignObject obj in defaultSpec.Objects) campaign.Objects.Add(new PalCampaignObject { ObjectId = obj.ObjectId, View = obj.View, RawWords = obj.RawWords.ToArray() });
+                return campaign;
+            });
         }
 
         // 6. UiSprite
         if (!Godot.FileAccess.FileExists($"{root}/UiSprite/Sprites/9.res") && !Godot.FileAccess.FileExists($"{root}/UiSprite/Sprites/9.tres"))
-            Save(root, SyntheticUiSprite.Create(), "UiSprite/Sprites/9.res");
+            SavePrototypeBytes(root, "UiSprite/Sprites/9.res", "ui:9", () => SyntheticUiSprite.Create());
 
         // 7. EffectSprite
         if (!Godot.FileAccess.FileExists($"{root}/EffectSprite/Sprites/10.res") && !Godot.FileAccess.FileExists($"{root}/EffectSprite/Sprites/10.tres"))
-            Save(root, SyntheticIndexedFrame.CreateSprite(10, frameCount: 4, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
+            SavePrototypeBytes(root, "EffectSprite/Sprites/10.res", "eff:10:4",
+                () => SyntheticIndexedFrame.CreateSprite(10, frameCount: 4, width: 24, height: 24, baseColorIndex: 30));
 
         // 8..11. Sprite/Bitmap directories
         if (!HasAnySpriteFile(Path.Combine(diskRoot, "FireEffects", "Sprites")))
-            Save(root, SyntheticIndexedFrame.CreateSprite(0, frameCount: 4, width: 24, height: 24, baseColorIndex: 40), "FireEffects/Sprites/0.res");
+            SavePrototypeBytes(root, "FireEffects/Sprites/0.res", "fire:0",
+                () => SyntheticIndexedFrame.CreateSprite(0, frameCount: 4, width: 24, height: 24, baseColorIndex: 40));
         if (!HasAnySpriteFile(Path.Combine(diskRoot, "FighterSprites", "Sprites")))
         {
             for (int fid = 0; fid <= 4; fid++)
-                Save(root, SyntheticIndexedFrame.CreateSprite(fid, frameCount: 11, width: 24, height: 32, baseColorIndex: 50), $"FighterSprites/Sprites/{fid}.res");
+            {
+                int id = fid;
+                SavePrototypeBytes(root, $"FighterSprites/Sprites/{id}.res", $"fighter:{id}",
+                    () => SyntheticIndexedFrame.CreateSprite(id, frameCount: 11, width: 24, height: 32, baseColorIndex: 50));
+            }
         }
         if (!HasAnySpriteFile(Path.Combine(diskRoot, "EnemySprites", "Sprites")))
         {
             for (int eid = 1; eid <= 2; eid++)
-                Save(root, SyntheticIndexedFrame.CreateSprite(eid, frameCount: 4, width: 32, height: 32, baseColorIndex: 60), $"EnemySprites/Sprites/{eid}.res");
+            {
+                int id = eid;
+                SavePrototypeBytes(root, $"EnemySprites/Sprites/{id}.res", $"enemy:{id}",
+                    () => SyntheticIndexedFrame.CreateSprite(id, frameCount: 4, width: 32, height: 32, baseColorIndex: 60));
+            }
         }
         if (!HasAnySpriteFile(Path.Combine(diskRoot, "ItemBitmaps", "Sprites")))
-            Save(root, SyntheticIndexedFrame.CreateSprite(1, frameCount: 1, width: 24, height: 24, baseColorIndex: 70), "ItemBitmaps/Sprites/1.res");
+            SavePrototypeBytes(root, "ItemBitmaps/Sprites/1.res", "item:1",
+                () => SyntheticIndexedFrame.CreateSprite(1, frameCount: 1, width: 24, height: 24, baseColorIndex: 70));
     }
 
     private static bool HasAnySpriteFile(string diskDir)
@@ -238,14 +272,18 @@ public sealed class SyntheticCampaignFixture : IDisposable
     /// <summary>Packs all 11 synthetic domains into a formal dual <c>.pck</c> pair
     /// (<c>pal-assets.pck</c> + <c>pal-audio.pck</c>) with native <see cref="PalAssetPackManifest"/>
     /// by directly reusing production <see cref="PackExternalAssets.Pack"/>.</summary>
-    public SyntheticPckPairResult BuildPckPair(string outDir, string? prepareSignature = null)
+    public SyntheticPckPairResult BuildPckPair(string outDir, string? prepareSignature = null) =>
+        PackSpec(spec, Guid, outDir, prepareSignature);
+
+    internal static SyntheticPckPairResult PackSpec(
+        SyntheticCampaignSpec spec, string guid, string outDir, string? prepareSignature)
     {
         if (string.IsNullOrWhiteSpace(outDir))
             throw new ArgumentException("Output directory must not be empty.", nameof(outDir));
 
         string signature = string.IsNullOrWhiteSpace(prepareSignature) ? DefaultPrepareSignature : prepareSignature;
         string fullOutDir = Path.GetFullPath(outDir);
-        string stagingGuid = $"{Guid}-pck-{System.Guid.NewGuid():N}";
+        string stagingGuid = $"{guid}-pck-{System.Guid.NewGuid():N}";
         string stagingRootUri = $"res://{RuntimeCampaignRelativeRoot}/{stagingGuid}";
         string stagingDiskRoot = ProjectSettings.GlobalizePath(stagingRootUri);
 
@@ -253,7 +291,9 @@ public sealed class SyntheticCampaignFixture : IDisposable
         {
             // Materialize into a temporary staging dir, then rewrite all text .tres URIs from the
             // staging res:// path to PackVirtualRoot so mounted .pck resources resolve cleanly.
-            MaterializeTo(stagingRootUri, stagingDiskRoot, spec);
+            // ResourceSaver may assign subresource IDs. Each pack owns its event records.
+            var events = spec.EventObjects.Select(obj => (PalGlobalEventObject)obj.Duplicate()).ToArray();
+            MaterializeTo(stagingRootUri, stagingDiskRoot, spec, events);
             RewriteTresRootUri(stagingDiskRoot, stagingRootUri, PackVirtualRoot);
 
             PackExternalAssetsResult packResult = PackExternalAssets.Pack(new PackExternalAssets.PackOptions(
@@ -291,7 +331,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
         }
     }
 
-    private static void MaterializeTo(string rootUri, string diskRoot, SyntheticCampaignSpec spec)
+    private static void MaterializeTo(
+        string rootUri, string diskRoot, SyntheticCampaignSpec spec, PalGlobalEventObject[] events)
     {
         Directory.CreateDirectory(diskRoot);
 
@@ -302,9 +343,12 @@ public sealed class SyntheticCampaignFixture : IDisposable
         var palettesById = new Dictionary<int, PalPalette>();
         foreach (int paletteId in spec.PaletteIds)
         {
-            var day = Save(rootUri, SyntheticPalette.CreateResource(paletteId, "day"), $"World/Palettes/Palette-{paletteId}.tres");
-            Save(rootUri, SyntheticPalette.CreateResource(paletteId, "night"), $"World/Palettes/Palette-{paletteId}-night.tres");
-            palettesById[paletteId] = day;
+            int pid = paletteId;
+            var day = SavePrototypeRef(rootUri, $"World/Palettes/Palette-{pid}.tres", $"pal:{pid}:day",
+                () => SyntheticPalette.CreateResource(pid, "day"));
+            SavePrototypeBytes(rootUri, $"World/Palettes/Palette-{pid}-night.tres", $"pal:{pid}:night",
+                () => SyntheticPalette.CreateResource(pid, "night"));
+            palettesById[pid] = day;
         }
         PalPalette defaultPalette = palettesById[0];
 
@@ -316,7 +360,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         }
 
         var allWorldSpriteIds = new SortedSet<int>(spec.WorldSpriteIds);
-        foreach (PalGlobalEventObject obj in spec.EventObjects)
+        foreach (PalGlobalEventObject obj in events)
         {
             if (obj.SpriteId > 0) allWorldSpriteIds.Add(obj.SpriteId);
         }
@@ -331,16 +375,18 @@ public sealed class SyntheticCampaignFixture : IDisposable
         var spriteUris = new Godot.Collections.Dictionary<int, string>();
         foreach (int sid in allWorldSpriteIds)
         {
-            string rel = $"World/Sprites/Sprite-{sid}.tres";
-            spritesById[sid] = Save(rootUri, SyntheticIndexedFrame.CreateSprite(sid, frameCount: 16, width: 16, height: 24, createRgbaTexture: true), rel);
-            spriteUris[sid] = $"{rootUri}/{rel}";
+            int id = sid;
+            string rel = $"World/Sprites/Sprite-{id}.tres";
+            spritesById[id] = SavePrototypeRef(rootUri, rel, $"wspr:{id}",
+                () => SyntheticIndexedFrame.CreateSprite(id, frameCount: 16, width: 16, height: 24, createRgbaTexture: true));
+            spriteUris[id] = $"{rootUri}/{rel}";
         }
 
         Save(rootUri, new PalGlobalEventObjects
         {
             FormatVersion = 1,
             SourceIdentity = spec.SourceIdentity,
-            Objects = spec.EventObjects.ToArray(),
+            Objects = events,
         }, "World/GlobalEventObjects.tres");
 
         var parsedCmds = JsonNode.Parse(spec.CommandsJson)!.AsArray();
@@ -478,7 +524,9 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 }
             }
         }
-        Save(rootUri, SyntheticFont.Create(extraFontTexts, spec.SourceIdentity), "Dialogue/Dialogue/Font.tres");
+        SavePrototypeBytes(rootUri, "Dialogue/Dialogue/Font.tres",
+            ComputeFontCacheKey(extraFontTexts, spec.SourceIdentity),
+            () => SyntheticFont.Create(extraFontTexts, spec.SourceIdentity));
 
         foreach (string lang in new[] { "zh-Hans", "en" })
         {
@@ -502,13 +550,17 @@ public sealed class SyntheticCampaignFixture : IDisposable
         }
         for (int promptFrame = 0; promptFrame < 3; promptFrame++)
         {
-            Save(rootUri, SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + promptFrame), spec.SourceIdentity),
-                $"Dialogue/Dialogue/Prompt-{promptFrame:D2}.tres");
+            int frame = promptFrame;
+            SavePrototypeBytes(rootUri, $"Dialogue/Dialogue/Prompt-{frame:D2}.tres",
+                $"prompt:{frame}:{spec.SourceIdentity}",
+                () => SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + frame), spec.SourceIdentity));
         }
         foreach (int portraitId in spec.PortraitIds)
         {
-            Save(rootUri, SyntheticIndexedFrame.CreateDialogueImage(48, 48, (byte)((portraitId % 200) + 20), spec.SourceIdentity),
-                $"Dialogue/Dialogue/Portrait-{portraitId:D3}.tres");
+            int pid = portraitId;
+            SavePrototypeBytes(rootUri, $"Dialogue/Dialogue/Portrait-{pid:D3}.tres",
+                $"portrait:{pid}:{spec.SourceIdentity}",
+                () => SyntheticIndexedFrame.CreateDialogueImage(48, 48, (byte)((pid % 200) + 20), spec.SourceIdentity));
         }
 
         // ------------------------------------------------------------------
@@ -521,12 +573,14 @@ public sealed class SyntheticCampaignFixture : IDisposable
         };
         foreach (int bgmId in spec.BgmTrackIds)
         {
-            string rel = $"Audio/Bgm/bgm_{bgmId:D4}.res";
+            int id = bgmId;
+            string rel = $"Audio/Bgm/bgm_{id:D4}.res";
             string uri = $"{rootUri}/{rel}";
-            Save(rootUri, SyntheticAudio.CreateRixTrack(bgmId, SyntheticAudio.DefaultRixSampleRate, spec.SourceIdentity), rel);
+            SavePrototypeBytes(rootUri, rel, $"bgm:{id}:{spec.SourceIdentity}",
+                () => SyntheticAudio.CreateRixTrack(id, SyntheticAudio.DefaultRixSampleRate, spec.SourceIdentity));
             audioManifest.BgmTracks.Add(new PalAudioTrackRecord
             {
-                TrackId = bgmId,
+                TrackId = id,
                 StreamUri = uri,
                 SampleRate = SyntheticAudio.DefaultRixSampleRate,
                 SampleCount = 0,
@@ -538,13 +592,14 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 WavSha256 = spec.SourceIdentity,
                 Format = "rix",
             });
-            audioManifest.BgmStreamUris[bgmId] = uri;
+            audioManifest.BgmStreamUris[id] = uri;
         }
         foreach (int sfxId in spec.SfxTrackIds)
         {
             string rel = $"Audio/Sfx/sfx_{sfxId:D4}.res";
             string uri = $"{rootUri}/{rel}";
-            Save(rootUri, SyntheticAudio.CreateSfxWav(SyntheticAudio.DefaultSfxSampleRate, SyntheticAudio.DefaultSfxSampleCount), rel);
+            SavePrototypeBytes(rootUri, rel, "sfx:default",
+                () => SyntheticAudio.CreateSfxWav(SyntheticAudio.DefaultSfxSampleRate, SyntheticAudio.DefaultSfxSampleCount));
             audioManifest.SfxTracks.Add(new PalAudioTrackRecord
             {
                 TrackId = sfxId,
@@ -573,25 +628,29 @@ public sealed class SyntheticCampaignFixture : IDisposable
         };
         foreach ((int fbpId, byte[] indices) in spec.FbpImages.OrderBy(kv => kv.Key))
         {
-            string rel = $"Cutscenes/Fbp/fbp_{fbpId:D4}.res";
-            Save(rootUri, new PalFbpImage
+            int id = fbpId;
+            byte[] data = indices;
+            string rel = $"Cutscenes/Fbp/fbp_{id:D4}.res";
+            string fbpKey = $"fbp:{id}:{spec.SourceIdentity}:{Convert.ToHexString(SHA256.HashData(data))}";
+            SavePrototypeBytes(rootUri, rel, fbpKey, () => new PalFbpImage
             {
-                FbpId = fbpId,
+                FbpId = id,
                 Width = PalFbpImage.ExpectedWidth,
                 Height = PalFbpImage.ExpectedHeight,
-                Indices = indices.ToArray(),
+                Indices = data.ToArray(),
                 SourceArchive = "fbp.mkf",
                 SourceSha256 = spec.SourceIdentity,
                 IndicesSha256 = spec.SourceIdentity,
-            }, rel);
-            cutsceneManifest.FbpImageUris[fbpId] = $"{rootUri}/{rel}";
+            });
+            cutsceneManifest.FbpImageUris[id] = $"{rootUri}/{rel}";
         }
         foreach (int rngId in spec.RngMovieIds)
         {
-            string rel = $"Cutscenes/Rng/rng_{rngId:D4}.res";
-            Save(rootUri, new PalRngMovie
+            int id = rngId;
+            string rel = $"Cutscenes/Rng/rng_{id:D4}.res";
+            SavePrototypeBytes(rootUri, rel, $"rng:{id}:{spec.SourceIdentity}", () => new PalRngMovie
             {
-                MovieId = rngId,
+                MovieId = id,
                 Width = PalFbpImage.ExpectedWidth,
                 Height = PalFbpImage.ExpectedHeight,
                 FrameCount = 1,
@@ -600,16 +659,18 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 SourceArchive = "rng.mkf",
                 SourceSha256 = spec.SourceIdentity,
                 BinarySha256 = spec.SourceIdentity,
-            }, rel);
-            cutsceneManifest.RngMovieUris[rngId] = $"{rootUri}/{rel}";
-            cutsceneManifest.RngFrameCounts[rngId] = 1;
+            });
+            cutsceneManifest.RngMovieUris[id] = $"{rootUri}/{rel}";
+            cutsceneManifest.RngFrameCounts[id] = 1;
         }
         foreach (int mgoId in spec.MgoSpriteIds)
         {
-            string rel = $"Cutscenes/Sprites/mgo_{mgoId:D4}.res";
-            Save(rootUri, SyntheticIndexedFrame.CreateCutsceneSprite(mgoId, frameCount: 1, width: 16, height: 16, sourceIdentity: spec.SourceIdentity), rel);
-            cutsceneManifest.MgoSpriteUris[mgoId] = $"{rootUri}/{rel}";
-            cutsceneManifest.MgoFrameCounts[mgoId] = 1;
+            int id = mgoId;
+            string rel = $"Cutscenes/Sprites/mgo_{id:D4}.res";
+            SavePrototypeBytes(rootUri, rel, $"mgo:{id}:{spec.SourceIdentity}",
+                () => SyntheticIndexedFrame.CreateCutsceneSprite(id, frameCount: 1, width: 16, height: 16, sourceIdentity: spec.SourceIdentity));
+            cutsceneManifest.MgoSpriteUris[id] = $"{rootUri}/{rel}";
+            cutsceneManifest.MgoFrameCounts[id] = 1;
         }
         Save(rootUri, cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
 
@@ -656,35 +717,74 @@ public sealed class SyntheticCampaignFixture : IDisposable
         // 6..11. Native sprite/bitmap domains
         // ------------------------------------------------------------------
         // 6. UiSprite (DATA.MKF #9 — 71 frames)
-        Save(rootUri, SyntheticUiSprite.Create(), "UiSprite/Sprites/9.res");
+        SavePrototypeBytes(rootUri, "UiSprite/Sprites/9.res", "ui:9", () => SyntheticUiSprite.Create());
 
         // 7. EffectSprite (DATA.MKF #10)
         int effectFrames = spec.PreMagicIndices.Length == 0 ? 4 : 25 + 10 * spec.PreMagicIndices.Max();
-        Save(rootUri, SyntheticIndexedFrame.CreateSprite(10, effectFrames, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
+        SavePrototypeBytes(rootUri, "EffectSprite/Sprites/10.res", $"eff:10:{effectFrames}",
+            () => SyntheticIndexedFrame.CreateSprite(10, effectFrames, width: 24, height: 24, baseColorIndex: 30));
 
         // 8. FireEffects (FIRE.MKF)
         foreach (int fireId in spec.FireEffectIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(fireId, frameCount: 4, width: 24, height: 24, baseColorIndex: 40), $"FireEffects/Sprites/{fireId}.res");
+        {
+            int id = fireId;
+            SavePrototypeBytes(rootUri, $"FireEffects/Sprites/{id}.res", $"fire:{id}",
+                () => SyntheticIndexedFrame.CreateSprite(id, frameCount: 4, width: 24, height: 24, baseColorIndex: 40));
+        }
 
         // 9. FighterSprites (F.MKF)
         foreach (int fighterId in spec.FighterSpriteIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(fighterId, frameCount: 11, width: 24, height: 32, baseColorIndex: 50), $"FighterSprites/Sprites/{fighterId}.res");
+        {
+            int id = fighterId;
+            SavePrototypeBytes(rootUri, $"FighterSprites/Sprites/{id}.res", $"fighter:{id}",
+                () => SyntheticIndexedFrame.CreateSprite(id, frameCount: 11, width: 24, height: 32, baseColorIndex: 50));
+        }
 
         // 10. EnemySprites (ABC.MKF)
         foreach (int enemySpriteId in spec.EnemySpriteIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(enemySpriteId, frameCount: 4, width: 32, height: 32, baseColorIndex: 60), $"EnemySprites/Sprites/{enemySpriteId}.res");
+        {
+            int id = enemySpriteId;
+            SavePrototypeBytes(rootUri, $"EnemySprites/Sprites/{id}.res", $"enemy:{id}",
+                () => SyntheticIndexedFrame.CreateSprite(id, frameCount: 4, width: 32, height: 32, baseColorIndex: 60));
+        }
 
         // 11. ItemBitmaps (BALL.MKF)
         foreach (int itemBitmapId in spec.ItemBitmapIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(itemBitmapId, frameCount: 1, width: 24, height: 24, baseColorIndex: 70), $"ItemBitmaps/Sprites/{itemBitmapId}.res");
+        {
+            int id = itemBitmapId;
+            SavePrototypeBytes(rootUri, $"ItemBitmaps/Sprites/{id}.res", $"item:{id}",
+                () => SyntheticIndexedFrame.CreateSprite(id, frameCount: 1, width: 24, height: 24, baseColorIndex: 70));
+        }
     }
 
     private static PalMap SaveMap(string rootUri, int mapId, HashSet<int>? blockedCells)
     {
-        var tiles = new PalTiles { MapId = mapId };
-        for (int f = 0; f < 2; f++)
-            tiles.Frames.Add(SyntheticIndexedFrame.Create(f, 32, 15, (byte)(2 + f), alpha: 255, createRgbaTexture: true));
-        Save(rootUri, tiles, $"World/Tiles/Tiles-{mapId}.tres");
+        string tilesRel = $"World/Tiles/Tiles-{mapId}.tres";
+        string tilesKey = $"tiles:{mapId}";
+        PalTiles CreateTiles()
+        {
+            var created = new PalTiles { MapId = mapId };
+            for (int f = 0; f < 2; f++)
+                created.Frames.Add(SyntheticIndexedFrame.Create(f, 32, 15, (byte)(2 + f), alpha: 255, createRgbaTexture: true));
+            return created;
+        }
+
+        string rel = $"World/Maps/Map-{mapId}.tres";
+        bool unblocked = blockedCells is null || blockedCells.Count == 0;
+        string mapKey = $"map:{mapId}";
+        if (unblocked && PrototypeMapTemplates.TryGetValue(mapKey, out var cachedMap))
+        {
+            SavePrototypeBytes(rootUri, tilesRel, tilesKey, CreateTiles);
+            string uri = $"{rootUri}/{rel}";
+            string full = ProjectSettings.GlobalizePath(uri);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllText(full, cachedMap.Text.Replace(cachedMap.ProtoRootUri, rootUri, StringComparison.Ordinal), Utf8NoBom);
+            var stub = new PalMap();
+            stub.SetPathCache(uri);
+            return stub;
+        }
+
+        var tiles = SavePrototypeRef(rootUri, tilesRel, tilesKey, CreateTiles);
 
         const int cells = 16384;
         var topFrames = new int[cells];
@@ -718,7 +818,90 @@ public sealed class SyntheticCampaignFixture : IDisposable
             TopHeights = new int[cells],
             Blocked = blocked,
         };
-        return Save(rootUri, map, $"World/Maps/Map-{mapId}.tres");
+        PalMap saved = Save(rootUri, map, rel);
+        if (unblocked)
+        {
+            string full = ProjectSettings.GlobalizePath($"{rootUri}/{rel}");
+            string text = File.ReadAllText(full, Utf8NoBom);
+            if (text.Contains("uid://", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Map prototype unexpectedly contained a UID: {rel}");
+            string expectedTilesRef = $"path=\"{rootUri}/{tilesRel}\"";
+            int first = text.IndexOf(rootUri, StringComparison.Ordinal);
+            if (first < 0
+                || text.IndexOf(rootUri, first + rootUri.Length, StringComparison.Ordinal) >= 0
+                || !text.Contains(expectedTilesRef, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Map prototype expected exactly one tiles rootUri reference: {rel}");
+            PrototypeMapTemplates.TryAdd(mapKey, (rootUri, text));
+        }
+        return saved;
+    }
+
+    private static string ComputeFontCacheKey(IEnumerable<string> extraTexts, string sourceIdentity)
+    {
+        var chars = new SortedSet<char>();
+        foreach (string text in extraTexts)
+        {
+            if (string.IsNullOrEmpty(text)) continue;
+            foreach (char ch in text)
+            {
+                if (ch >= 0x20) chars.Add(ch);
+            }
+        }
+        string extra = chars.Count == 0 ? string.Empty : new string(chars.ToArray());
+        return $"font:{sourceIdentity}:{Convert.ToHexString(SHA256.HashData(Utf8NoBom.GetBytes(extra)))}";
+    }
+
+    private static void SavePrototypeBytes(string rootUri, string rel, string cacheKey, Func<Resource> factory)
+    {
+        string uri = $"{rootUri}/{rel}";
+        string full = ProjectSettings.GlobalizePath(uri);
+        if (PrototypeBytes.TryGetValue(cacheKey, out byte[]? cached))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllBytes(full, cached);
+            return;
+        }
+        Save(rootUri, factory(), rel);
+        byte[] bytes = File.ReadAllBytes(full);
+        ValidateSelfContainedPrototype(rel, rootUri, bytes);
+        PrototypeBytes.TryAdd(cacheKey, bytes);
+    }
+
+    private static T SavePrototypeRef<T>(string rootUri, string rel, string cacheKey, Func<T> factory)
+        where T : Resource, new()
+    {
+        string uri = $"{rootUri}/{rel}";
+        string full = ProjectSettings.GlobalizePath(uri);
+        if (PrototypeBytes.TryGetValue(cacheKey, out byte[]? cached))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            File.WriteAllBytes(full, cached);
+            var stub = new T();
+            stub.SetPathCache(uri);
+            return stub;
+        }
+        T saved = Save(rootUri, factory(), rel);
+        byte[] bytes = File.ReadAllBytes(full);
+        ValidateSelfContainedPrototype(rel, rootUri, bytes);
+        PrototypeBytes.TryAdd(cacheKey, bytes);
+        return saved;
+    }
+
+    private static void ValidateSelfContainedPrototype(string rel, string rootUri, byte[] bytes)
+    {
+        if (rel.EndsWith(".tres", StringComparison.OrdinalIgnoreCase))
+        {
+            string text = Utf8NoBom.GetString(bytes);
+            if (text.Contains("uid://", StringComparison.Ordinal))
+                throw new InvalidOperationException($"Self-contained prototype unexpectedly contained a UID: {rel}");
+            if (text.Contains(rootUri, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Self-contained prototype unexpectedly referenced rootUri: {rel}");
+            return;
+        }
+        if (bytes.AsSpan().IndexOf(Utf8NoBom.GetBytes(rootUri)) >= 0)
+            throw new InvalidOperationException($"Binary prototype unexpectedly referenced rootUri: {rel}");
+        if (bytes.AsSpan().IndexOf("uid://"u8) >= 0)
+            throw new InvalidOperationException($"Binary prototype unexpectedly contained a UID string: {rel}");
     }
 
     private static T Save<T>(string rootUri, T resource, string rel) where T : Resource
@@ -1245,6 +1428,12 @@ public sealed class SyntheticCampaignBuilder
         foreach (int id in ids) spec.ItemBitmapIds.Add(id);
         return this;
     }
+
+    internal string SourceIdentity => spec.SourceIdentity;
+
+    /// <summary>Packs directly from the spec without creating a separate loose campaign.</summary>
+    public SyntheticPckPairResult BuildPckPair(string outDir, string? prepareSignature = null) =>
+        SyntheticCampaignFixture.PackSpec(spec, Guid.NewGuid().ToString("N"), outDir, prepareSignature);
 
     public SyntheticCampaignFixture Build() =>
         new(spec, System.Guid.NewGuid().ToString("N"));

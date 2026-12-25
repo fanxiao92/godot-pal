@@ -73,19 +73,110 @@ public class SyntheticCampaignFixtureTests
     {
         string firstDir;
         string secondDir;
-        using (SyntheticCampaignFixture first = SyntheticCampaignFixture.Create().Build())
+        string firstRootUri;
         using (SyntheticCampaignFixture second = SyntheticCampaignFixture.Create().Build())
         {
-            firstDir = first.DiskRoot;
             secondDir = second.DiskRoot;
-            AssertThat(first.Guid).IsNotEqual(second.Guid);
-            AssertThat(first.RootUri.StartsWith("res://Tests/RuntimeCampaign/", StringComparison.Ordinal)).IsTrue();
-            AssertThat(Directory.Exists(firstDir)).IsTrue();
-            AssertThat(Directory.Exists(secondDir)).IsTrue();
+            using (SyntheticCampaignFixture first = SyntheticCampaignFixture.Create().Build())
+            {
+                firstDir = first.DiskRoot;
+                firstRootUri = first.RootUri;
+                AssertThat(first.Guid).IsNotEqual(second.Guid);
+                AssertThat(first.RootUri.StartsWith("res://Tests/RuntimeCampaign/", StringComparison.Ordinal)).IsTrue();
+                AssertThat(Directory.Exists(firstDir)).IsTrue();
+                AssertThat(Directory.Exists(secondDir)).IsTrue();
+
+                // Prototype byte copy must keep per-fixture GUID paths, zero ResourceCache leakage,
+                // and independent deserialized Godot object instances across concurrent fixtures.
+                string[] checkRels =
+                [
+                    "World/WorldManifest.tres",
+                    "World/Scenes/Scene-1.tres",
+                    "World/Maps/Map-1.tres",
+                    "World/Tiles/Tiles-1.tres",
+                    "World/Sprites/Sprite-10.tres",
+                    "World/Palettes/Palette-0.tres",
+                    "Dialogue/Dialogue/Font.tres",
+                    "Audio/Bgm/bgm_0001.res",
+                    "Audio/Sfx/sfx_0000.res",
+                    "Cutscenes/Fbp/fbp_0000.res",
+                    "UiSprite/Sprites/9.res",
+                    "FighterSprites/Sprites/0.res",
+                ];
+                foreach (string rel in checkRels)
+                {
+                    AssertThat(ResourceLoader.HasCached($"{first.RootUri}/{rel}")).IsFalse();
+                    AssertThat(ResourceLoader.HasCached($"{second.RootUri}/{rel}")).IsFalse();
+                }
+
+                PalRixTrack bgm1 = ResourceLoader.Load<PalRixTrack>($"{first.RootUri}/Audio/Bgm/bgm_0001.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+                PalRixTrack bgm2 = ResourceLoader.Load<PalRixTrack>($"{second.RootUri}/Audio/Bgm/bgm_0001.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+                AssertThat(bgm1.GetInstanceId()).IsNotEqual(bgm2.GetInstanceId());
+                AssertThat(bgm1.RixBytes.SequenceEqual(bgm2.RixBytes)).IsTrue();
+
+                PalFbpImage fbp1 = ResourceLoader.Load<PalFbpImage>($"{first.RootUri}/Cutscenes/Fbp/fbp_0000.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+                PalFbpImage fbp2 = ResourceLoader.Load<PalFbpImage>($"{second.RootUri}/Cutscenes/Fbp/fbp_0000.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+                AssertThat(fbp1.GetInstanceId()).IsNotEqual(fbp2.GetInstanceId());
+                AssertThat(fbp1.Indices.SequenceEqual(fbp2.Indices)).IsTrue();
+            }
+
+            // First fixture is now deleted from disk: second must still resolve all external links locally.
+            AssertThat(Directory.Exists(firstDir)).IsFalse();
+            string sceneText = File.ReadAllText(Path.Combine(secondDir, "World", "Scenes", "Scene-1.tres"));
+            string mapText = File.ReadAllText(Path.Combine(secondDir, "World", "Maps", "Map-1.tres"));
+            AssertThat(sceneText.Contains(second.RootUri, StringComparison.Ordinal)).IsTrue();
+            AssertThat(sceneText.Contains(firstRootUri, StringComparison.Ordinal)).IsFalse();
+            AssertThat(sceneText.Contains("uid://", StringComparison.Ordinal)).IsFalse();
+            AssertThat(mapText.Contains(second.RootUri, StringComparison.Ordinal)).IsTrue();
+            AssertThat(mapText.Contains(firstRootUri, StringComparison.Ordinal)).IsFalse();
+            AssertThat(mapText.Contains("uid://", StringComparison.Ordinal)).IsFalse();
+
+            PalSceneData scene2 = ResourceLoader.Load<PalSceneData>($"{second.RootUri}/World/Scenes/Scene-1.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            AssertThat(scene2.Palette!.Rgb.Length).IsEqual(SyntheticPalette.RgbByteLength);
+            AssertThat(scene2.Map!.Blocked.Length).IsEqual(16384);
+            AssertThat(scene2.Map.Blocked.All(b => b == 0)).IsTrue();
+            AssertThat(scene2.Map.Tiles!.Frames.Count).IsEqual(2);
+            AssertThat(scene2.Sprites.Count).IsEqual(2);
+            AssertThat(scene2.Sprites[0].Frames.Count).IsEqual(16);
+            AssertThat(scene2.Sprites[1].Frames.Count).IsEqual(16);
+
+            PalDialogueFont font2 = ResourceLoader.Load<PalDialogueFont>($"{second.RootUri}/Dialogue/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            AssertThat(font2.HasGlyph('A') && font2.HasGlyph('音')).IsTrue();
+
+            PalSprite ui2 = ResourceLoader.Load<PalSprite>($"{second.RootUri}/UiSprite/Sprites/9.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            AssertThat(ui2.Frames.Count).IsEqual(SyntheticUiSprite.CanonicalFrameCount);
         }
 
         AssertThat(Directory.Exists(firstDir)).IsFalse();
         AssertThat(Directory.Exists(secondDir)).IsFalse();
+
+        // Distinct spec overrides must bypass or segregate prototype cache keys without cross-talk.
+        const string customIdentity = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        byte[] customFbp = Enumerable.Repeat((byte)77, PalFbpImage.ExpectedByteLength).ToArray();
+        using (SyntheticCampaignFixture custom = SyntheticCampaignFixture.Create()
+            .WithSourceIdentity(customIdentity)
+            .WithBlockedCell(1, 5, true)
+            .WithWords("zh-Hans", words => words[999] = "龥")
+            .WithBattlefieldFbps(new Dictionary<int, byte[]> { [0] = customFbp })
+            .WithPreMagicIndices(2)
+            .Build())
+        {
+            PalMap map = ResourceLoader.Load<PalMap>($"{custom.RootUri}/World/Maps/Map-1.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            AssertThat(map.Blocked[5]).IsEqual((byte)1);
+            AssertThat(map.Blocked[6]).IsEqual((byte)0);
+            AssertThat(map.Tiles!.Frames.Count).IsEqual(2);
+
+            PalDialogueFont font = ResourceLoader.Load<PalDialogueFont>($"{custom.RootUri}/Dialogue/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            AssertThat(font.SourceIdentity).IsEqual(customIdentity);
+            AssertThat(font.HasGlyph('龥')).IsTrue();
+
+            PalFbpImage fbp = ResourceLoader.Load<PalFbpImage>($"{custom.RootUri}/Cutscenes/Fbp/fbp_0000.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            AssertThat(fbp.SourceSha256).IsEqual(customIdentity);
+            AssertThat(fbp.Indices[0]).IsEqual((byte)77);
+
+            PalSprite effect = ResourceLoader.Load<PalSprite>($"{custom.RootUri}/EffectSprite/Sprites/10.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            AssertThat(effect.Frames.Count).IsEqual(45);
+        }
     }
 
     [TestCase(Timeout = 60000)]
@@ -153,8 +244,15 @@ public class SyntheticCampaignFixtureTests
         try
         {
             using SyntheticCampaignFixture fixture = SyntheticCampaignFixture.Create().Build();
+            string manifest = ProjectSettings.GlobalizePath(fixture.WorldManifestUri);
+            string looseWorld = File.ReadAllText(manifest);
+            string root = Path.GetDirectoryName(fixture.DiskRoot)!;
+            var before = Directory.GetDirectories(root).ToHashSet();
             SyntheticPckPairResult packed = fixture.BuildPckPair(outDir, "synthetic:m15-1:selfcheck");
 
+            AssertThat(before.SetEquals(Directory.GetDirectories(root))).IsTrue();
+            AssertThat(looseWorld).Contains(fixture.RootUri);
+            AssertThat(File.ReadAllText(manifest)).IsEqual(looseWorld);
             AssertThat(File.Exists(packed.AssetsPackPath)).IsTrue();
             AssertThat(File.Exists(packed.AudioPackPath)).IsTrue();
             AssertThat(packed.PackResult.PackCount).IsEqual(2);
@@ -188,6 +286,42 @@ public class SyntheticCampaignFixtureTests
             if (Directory.Exists(outDir))
                 Directory.Delete(outDir, recursive: true);
         }
+    }
+
+    [TestCase]
+    public void Builder_BuildPckPair_materializes_only_staging_and_removes_it_on_pack_failure()
+    {
+        string root = ProjectSettings.GlobalizePath($"res://{SyntheticCampaignFixture.RuntimeCampaignRelativeRoot}");
+        Directory.CreateDirectory(root);
+        string blocker = Path.Combine(root, $"blocked-output-{Guid.NewGuid():N}");
+        var before = Directory.GetDirectories(root).ToHashSet();
+        string[] during = [];
+        string stagedWorld = string.Empty;
+
+        // The filter runs before PackSpec's finally, while any extra loose fixture is still live.
+        bool CaptureRoots()
+        {
+            during = Directory.GetDirectories(root).Except(before).ToArray();
+            if (during.Length == 1)
+                stagedWorld = File.ReadAllText(Path.Combine(during[0], "World", "WorldManifest.tres"));
+            return true;
+        }
+
+        try
+        {
+            File.WriteAllText(blocker, string.Empty);
+            SyntheticCampaignFixture.Create().BuildPckPair(blocker);
+            throw new InvalidOperationException("Packing into a file must fail.");
+        }
+        catch (InvalidDataException error) when (CaptureRoots())
+        {
+            AssertThat(error.Message).Contains("output path is an existing file");
+            AssertThat(during.Length).IsEqual(1);
+            AssertThat(stagedWorld).Contains(SyntheticCampaignFixture.PackVirtualRoot + "/World/");
+            AssertThat(stagedWorld.Contains(SyntheticCampaignFixture.RuntimeCampaignRelativeRoot, StringComparison.Ordinal)).IsFalse();
+            AssertThat(before.SetEquals(Directory.GetDirectories(root))).IsTrue();
+        }
+        finally { File.Delete(blocker); }
     }
 
     [TestCase]
