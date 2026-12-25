@@ -165,3 +165,5 @@ make ui-qa PANEL=shop ARGS="--strict"                         # 已登记基准�
 - **三处一致**：验证通过需同时核对进程退出码、`run-summary.json` 与 TRX 的 `outcome`/`failed`/`RunInfo`。
 - **异常立即止损**：遇崩溃、超时、中止或缺失结果应保留现场并定位根因，门内不自动重试、不设静默放宽或 quarantine。
 - **不可互代**：Unit、headless `ci-game`、GPU 像素比对、目标设备操作与人工桌面观感各自证明不同维度。战斗表现模式（`GameplayEligible=false`）不等于真实剧情通关。
+
+<!-- ci-drill: [broken](non-existent-drill-target.md) -->
