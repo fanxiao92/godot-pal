@@ -136,6 +136,12 @@ public static class UnitBoundaryChecker
         @"(?s)//[^\r\n]*|/\*.*?\*/|\$*(?<quotes>""{3,}).*?\k<quotes>|\$?@""(?:""""|[^""])*""|\$?""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'",
         RegexOptions.Compiled);
     private static readonly Regex NonNewlineRegex = new(@"[^\r\n]", RegexOptions.Compiled);
+    private static readonly Regex FileAttributesAliasRegex = new(
+        @"\busing\s+(?:FileAttributes|System)\s*=",
+        RegexOptions.Compiled);
+    private static readonly Regex AllowedEnumMemberRegex = new(
+        @"(?<![.\w]|::)(?<!(?:\.|::)\s+)(?:(?:global\s*::\s*)?System\s*\.\s*IO\s*\.\s*)?FileAttributes\s*\.\s*Directory\b(?!\s*\.)",
+        RegexOptions.Compiled);
     private static readonly Regex ForbiddenTokenRegex = new(
         @"\b(?:CliProcess|DirectoryLinkFixture|MkfFixture|CaseSensitiveFileSystemFact(?:Attribute)?|File|Directory|FileInfo|DirectoryInfo|FileStream|FileSystemWatcher|StreamReader|StreamWriter|Process|ProcessStartInfo|Godot|GdUnit4|DllImport|LibraryImport)\b|\bPath\s*\.\s*GetTemp(?:Path|FileName)\s*\(",
         RegexOptions.Compiled);
@@ -746,6 +752,10 @@ public static class UnitBoundaryChecker
 
             return NonNewlineRegex.Replace(match.Value, " ");
         });
+        if (!FileAttributesAliasRegex.IsMatch(code))
+        {
+            code = AllowedEnumMemberRegex.Replace(code, match => NonNewlineRegex.Replace(match.Value, " "));
+        }
 
         var match = ForbiddenTokenRegex.Match(code);
         if (match.Success)

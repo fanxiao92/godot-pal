@@ -135,7 +135,7 @@ public sealed class AffectedSelectionTests
             // Pal.Build references Extract, so Build.Tests (core-unit) and BattleSolver.IntegrationTests also consume it.
             ("tools/Pal.Extract/Program.cs", ["core-unit", "extract-integration", "extract-unit", "game:*", "prepare", "solver-integration"]),
             ("tests/Fixtures/BattleContextTestFixture.cs", ["core-unit", "prepare", "game:*"]),
-            ("tests/Fixtures/OwnedFixtureDirectory.cs", ["core-unit", "prepare"]),
+            ("tests/Fixtures/OwnedFixtureDirectory.cs", ["core-unit", "extract-integration", "prepare"]),
             ("src/Pal.Game/Scripts/Profiles/PalExplorationProfile.cs", ["game:*", "prepare"]),
             ("tests/Pal.Game.Tests/Tests/WorldMenuAndConfirmTests.cs", ["game:MultiScene"]),
             ("tests/Pal.Game.Tests/Tests/PalMapSceneTests.cs", ["game:Smoke", "game:Map"]),
