@@ -381,7 +381,7 @@ public static class TestOrchestrator
         bool includeCoreAnalyzers = true)
     {
         var scope = projectScope?.Trim().ToLowerInvariant() ?? string.Empty;
-        var selected = new List<(string Name, string RelPath, string Package)>();
+        var selected = new List<(string Name, string RelPath, string? Package)>();
 
         switch (scope)
         {
@@ -403,14 +403,14 @@ public static class TestOrchestrator
                 selected.Add(("Pal.BattleSolver.UnitTests", "tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", "Pal.BattleSolver"));
                 break;
             case "build":
-                selected.Add(("Pal.Build.Tests", "tests/Pal.Build.Tests/Pal.Build.Tests.csproj", "Pal.Build"));
+                selected.Add(("Pal.Build.Tests", "tests/Pal.Build.Tests/Pal.Build.Tests.csproj", null));
                 break;
             case "":
                 selected.Add(("Pal.Core.UnitTests", "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "Pal.Core"));
                 selected.Add(("Pal.Analyzers.Tests", "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", "Pal.Analyzers"));
                 selected.Add(("Pal.Extract.UnitTests", "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", "Pal.Extract"));
                 selected.Add(("Pal.BattleSolver.UnitTests", "tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", "Pal.BattleSolver"));
-                selected.Add(("Pal.Build.Tests", "tests/Pal.Build.Tests/Pal.Build.Tests.csproj", "Pal.Build"));
+                selected.Add(("Pal.Build.Tests", "tests/Pal.Build.Tests/Pal.Build.Tests.csproj", null));
                 break;
             default:
                 throw new InvalidOperationException(
@@ -421,6 +421,7 @@ public static class TestOrchestrator
             context.TestScope = new(scope.Length == 0 ? "all" : scope, VerificationOptions.FilterDigest(filter));
         foreach (var item in selected)
         {
+            // Pal.Build.Tests does not reference coverlet.collector; requesting XPlat Code Coverage emits spurious VSTest warnings.
             await RunDotnetTestStepAsync(
                 context,
                 new DotnetTestStepOptions(
@@ -428,7 +429,7 @@ public static class TestOrchestrator
                     ProjectRelPath: item.RelPath,
                     RunSettingsRelPath: "tests/unit.runsettings",
                     Filter: filter,
-                    CollectCoverage: coverage,
+                    CollectCoverage: coverage && item.Package != null,
                     CoveragePackage: item.Package,
                     EmitJunit: emitJunit),
                 cancellationToken).ConfigureAwait(false);

@@ -186,7 +186,8 @@ public sealed class TestOrchestrationTests
         Assert.Equal(sha, run.GetProperty("testedCommit").GetString());
         Assert.Equal($"{group} {command}", run.GetProperty("plan").GetProperty("scope").GetString());
         Assert.Empty(run.GetProperty("unverified").EnumerateArray());
-        Assert.Equal(command == "dotnet" ? 5 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
+        Assert.Equal(command == "dotnet" ? 4 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
+        Assert.DoesNotContain(calls, c => c.Contains("Pal.Build.Tests") && c.Contains("--collect:XPlat Code Coverage"));
         Assert.Equal(command is "check-arch" or "dotnet" ? 1 : 0, calls.Count(c => c.StartsWith("dotnet build") && c.Contains("GodotPal.sln")));
         Assert.Equal(command is "game" or "prepare", calls.Any(c => c.Contains("Lint.targets")));
         if (command is "game" or "prepare")
