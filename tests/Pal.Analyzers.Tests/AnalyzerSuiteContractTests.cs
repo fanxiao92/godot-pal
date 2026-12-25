@@ -59,6 +59,10 @@ public sealed class AnalyzerSuiteContractTests
 
         var pal0002 = Assert.Single(allDescriptors, d => d.Id == "PAL0002");
         Assert.Contains(WellKnownDiagnosticTags.CompilationEnd, pal0002.CustomTags);
+
+        var pal0017 = Assert.Single(allDescriptors, d => d.Id == "PAL0017");
+        Assert.Contains(WellKnownDiagnosticTags.NotConfigurable, pal0017.CustomTags);
+        Assert.Contains(WellKnownDiagnosticTags.Compiler, pal0017.CustomTags);
     }
 
     [Fact]

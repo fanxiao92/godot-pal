@@ -646,6 +646,9 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("tools/Pal.Extract/Pal.Extract.csproj", "<NoWarn>$(NoWarn);RS0031</NoWarn>")]
     [InlineData("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "<NoWarn>$(NoWarn);PAL0017</NoWarn>")]
     [InlineData("src/Pal.Game/Pal.Game.csproj", "<NoWarn>NU1605, PAL0001</NoWarn>")]
+    [InlineData("src/Pal.Core/Pal.Core.csproj", "<NoWarn>NU1605 RS0030</NoWarn>")]
+    [InlineData("src/Pal.Core/Pal.Core.csproj", "<NoWarn>NU1605\nPAL0017</NoWarn>")]
+    [InlineData("tools/Pal.Extract/Pal.Extract.csproj", "<NoWarn>NU1605\tRS0031</NoWarn>")]
     [InlineData("src/Pal.Core/Pal.Core.csproj", "<NoWarn>$(CustomNoWarn)</NoWarn>")]
     public void AnalyzerSuppressionInProject_Fails(string projectPath, string propertyXml)
     {
@@ -668,6 +671,8 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("src/Pal.Core/Pal.Core.csproj", "</Project>", "  <Import Project=\"extra.props\" />\n</Project>")]
     [InlineData("src/Pal.Core/Pal.Core.csproj", "</Project>", "  <Choose><When Condition=\"true\"><PropertyGroup><Deterministic>true</Deterministic></PropertyGroup></When></Choose>\n</Project>")]
     [InlineData("src/Pal.Core/Pal.Core.csproj", "<PropertyGroup>", "<PropertyGroup Condition=\"'$(Configuration)' == 'Debug'\">")]
+    [InlineData("src/Pal.Core/Pal.Core.csproj", "</ItemGroup>", "  <GlobalAnalyzerConfigFiles Include=\"override.globalconfig\" />\n  </ItemGroup>")]
+    [InlineData("src/Pal.Core/Pal.Core.csproj", "</ItemGroup>", "  <EditorConfigFiles Include=\"override.editorconfig\" />\n  </ItemGroup>")]
     public void BuildSideEffectOrConditionBypass_Fails(string projectPath, string target, string replacement)
     {
         ReplaceInFile(projectPath, target, replacement);
@@ -681,6 +686,7 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("Directory.Packages.props")]
     [InlineData("src/Directory.Build.props")]
     [InlineData("src/Pal.Core/Directory.Build.targets")]
+    [InlineData("tests/sub/Directory.Build.props")]
     public void ImplicitMsBuildImportFile_Fails(string relativeFile)
     {
         Write(relativeFile, "<Project />\n");
@@ -737,6 +743,31 @@ public sealed class ProjectGuardrailTests : IDisposable
         Write("src/Pal.Core/bin/.editorconfig", "root = true\n[*.cs]\ndotnet_diagnostic.PAL0017.severity = none\n");
 
         ProjectGuardrailChecker.Verify(_root);
+    }
+
+    [Fact]
+    public void UnmanagedOrGitIgnoredRootDirectories_LikeNestedWorktrees_AreAllowed()
+    {
+        Write(".worktrees/wt1/.editorconfig", "root = true\n[*.cs]\ndotnet_diagnostic.RS0030.severity = none\n");
+        Write(".worktrees/wt1/Directory.Build.props", "<Project />\n");
+        Write(".worktrees/wt1/override.globalconfig", "is_global = true\ndotnet_diagnostic.RS0030.severity = none\n");
+        Write("local-worktree/Directory.Packages.props", "<Project />\n");
+        Write("src/Pal.Game/Assets/T3Real/Directory.Build.props", "<Project />\n");
+
+        ProjectGuardrailChecker.Verify(_root);
+    }
+
+    [Theory]
+    [InlineData(".globalconfig")]
+    [InlineData("override.globalconfig")]
+    [InlineData("src/override.globalconfig")]
+    [InlineData("tools/Pal.Extract/extra.globalconfig")]
+    [InlineData("tests/Pal.Core.UnitTests/disable.globalconfig")]
+    public void GlobalConfigFileInRootOrGovernedSubdirectories_Fails(string relativePath)
+    {
+        Write(relativePath, "is_global = true\ndotnet_diagnostic.RS0030.severity = none\n");
+
+        AssertFailsWithCode("globalconfig");
     }
 
     [Fact]

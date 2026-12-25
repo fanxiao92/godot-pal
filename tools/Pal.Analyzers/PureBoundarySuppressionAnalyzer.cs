@@ -9,7 +9,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Pal.Analyzers;
 
 /// <summary>Compile-time pure .NET boundary guardrail (PAL0017, ADR-0019):
-/// forbids suppressing RS0030 via #pragma warning disable or SuppressMessageAttribute
+/// forbids suppressing RS0030 or PAL0017 via #pragma warning disable or SuppressMessageAttribute
 /// in pure .NET assemblies.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
@@ -18,6 +18,7 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
 
     private const string BannedApiRuleId = "RS0030";
     private const string SuppressMessageMetadataName = "System.Diagnostics.CodeAnalysis.SuppressMessageAttribute";
+    private const string UnconditionalSuppressMessageMetadataName = "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute";
 
     private static readonly ImmutableHashSet<string> PureDotNetAssemblies = ImmutableHashSet.Create(
         StringComparer.Ordinal,
@@ -29,11 +30,12 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
 
     public static readonly DiagnosticDescriptor PureBoundarySuppressionForbiddenRule = new(
         id: PureBoundarySuppressionForbiddenId,
-        title: "Do not suppress RS0030 in pure .NET assemblies",
-        messageFormat: "违规事实：纯 .NET 程序集 {0} 中禁止通过 {1} 抑制 RS0030（禁用 API 规则）。架构理由：纯 .NET 核心与纯单测边界必须由编译期语义护栏（RS0030）完整兜底，任何局部或全局抑制都会绕过纯内存与确定性时间隔离（ADR-0019）。自修复指引：请移除该抑制并改用纯内存/确定性接口，或将宿主 I/O、进程及原生互操作代码移入 CLI、Game 或 Integration 工程。",
+        title: "Do not suppress RS0030 or PAL0017 in pure .NET assemblies",
+        messageFormat: "违规事实：纯 .NET 程序集 {0} 中禁止通过 {1} 抑制 RS0030/PAL0017（纯 .NET 边界护栏）。架构理由：纯 .NET 核心与纯单测边界必须由编译期语义护栏（RS0030 + PAL0017）完整兜底，任何局部或全局抑制都会绕过纯内存与确定性时间隔离（ADR-0019）。自修复指引：请移除该抑制并改用纯内存/确定性接口，或将宿主 I/O、进程及原生互操作代码移入 CLI、Game 或 Integration 工程。",
         category: "Architecture",
         defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
+        isEnabledByDefault: true,
+        customTags: new[] { WellKnownDiagnosticTags.NotConfigurable, WellKnownDiagnosticTags.Compiler });
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(PureBoundarySuppressionForbiddenRule);
@@ -50,12 +52,13 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
                 return;
 
             INamedTypeSymbol? suppressMessageAttr = startContext.Compilation.GetTypeByMetadataName(SuppressMessageMetadataName);
+            INamedTypeSymbol? unconditionalSuppressMessageAttr = startContext.Compilation.GetTypeByMetadataName(UnconditionalSuppressMessageMetadataName);
 
             startContext.RegisterSyntaxTreeAction(treeContext =>
                 AnalyzePragmaDirectives(treeContext, assemblyName));
 
             startContext.RegisterSyntaxNodeAction(
-                nodeContext => AnalyzeAttribute(nodeContext, suppressMessageAttr, assemblyName),
+                nodeContext => AnalyzeAttribute(nodeContext, suppressMessageAttr, unconditionalSuppressMessageAttr, assemblyName),
                 SyntaxKind.Attribute);
         });
     }
@@ -88,13 +91,14 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
 
             foreach (ExpressionSyntax errorCode in pragma.ErrorCodes)
             {
-                if (string.Equals(errorCode.ToString().Trim(), BannedApiRuleId, StringComparison.OrdinalIgnoreCase))
+                string codeText = errorCode.ToString().Trim();
+                if (IsForbiddenRuleId(codeText))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         PureBoundarySuppressionForbiddenRule,
                         errorCode.GetLocation(),
                         assemblyName,
-                        "#pragma warning disable RS0030"));
+                        $"#pragma warning disable {codeText.ToUpperInvariant()}"));
                 }
             }
         }
@@ -103,13 +107,14 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeAttribute(
         SyntaxNodeAnalysisContext context,
         INamedTypeSymbol? suppressMessageAttr,
+        INamedTypeSymbol? unconditionalSuppressMessageAttr,
         string assemblyName)
     {
         var attribute = (AttributeSyntax)context.Node;
         if (attribute.ArgumentList is null || attribute.ArgumentList.Arguments.Count < 2)
             return;
 
-        if (!IsSuppressMessageAttribute(attribute, context.SemanticModel, suppressMessageAttr, context.CancellationToken))
+        if (!IsSuppressMessageAttribute(attribute, context.SemanticModel, suppressMessageAttr, unconditionalSuppressMessageAttr, context.CancellationToken))
             return;
 
         AttributeArgumentSyntax? checkIdArg = FindCheckIdArgument(attribute.ArgumentList);
@@ -117,7 +122,7 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
             return;
 
         Optional<object?> constant = context.SemanticModel.GetConstantValue(checkIdArg.Expression, context.CancellationToken);
-        if (!constant.HasValue || constant.Value is not string checkId || !MatchesBannedApiRuleId(checkId))
+        if (!constant.HasValue || constant.Value is not string checkId || !MatchesForbiddenRuleId(checkId))
             return;
 
         context.ReportDiagnostic(Diagnostic.Create(
@@ -131,6 +136,7 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
         AttributeSyntax attribute,
         SemanticModel semanticModel,
         INamedTypeSymbol? suppressMessageAttr,
+        INamedTypeSymbol? unconditionalSuppressMessageAttr,
         CancellationToken cancellationToken)
     {
         SymbolInfo symbolInfo = semanticModel.GetSymbolInfo(attribute, cancellationToken);
@@ -140,10 +146,15 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
         if (attrType is null)
             return false;
 
-        if (suppressMessageAttr is not null)
-            return SymbolEqualityComparer.Default.Equals(attrType, suppressMessageAttr);
+        if (suppressMessageAttr is not null && SymbolEqualityComparer.Default.Equals(attrType, suppressMessageAttr))
+            return true;
 
-        return string.Equals(attrType.ToDisplayString(), SuppressMessageMetadataName, StringComparison.Ordinal);
+        if (unconditionalSuppressMessageAttr is not null && SymbolEqualityComparer.Default.Equals(attrType, unconditionalSuppressMessageAttr))
+            return true;
+
+        string displayName = attrType.ToDisplayString();
+        return string.Equals(displayName, SuppressMessageMetadataName, StringComparison.Ordinal) ||
+            string.Equals(displayName, UnconditionalSuppressMessageMetadataName, StringComparison.Ordinal);
     }
 
     private static AttributeArgumentSyntax? FindCheckIdArgument(AttributeArgumentListSyntax argumentList)
@@ -174,17 +185,21 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
         return secondPositional;
     }
 
-    private static bool MatchesBannedApiRuleId(string checkId)
+    private static bool MatchesForbiddenRuleId(string checkId)
     {
         if (string.IsNullOrWhiteSpace(checkId))
             return false;
 
         foreach (string part in checkId.Split(':'))
         {
-            if (string.Equals(part.Trim(), BannedApiRuleId, StringComparison.OrdinalIgnoreCase))
+            if (IsForbiddenRuleId(part.Trim()))
                 return true;
         }
 
         return false;
     }
+
+    private static bool IsForbiddenRuleId(string ruleId) =>
+        string.Equals(ruleId, BannedApiRuleId, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(ruleId, PureBoundarySuppressionForbiddenId, StringComparison.OrdinalIgnoreCase);
 }

@@ -194,6 +194,103 @@ public sealed class PureBoundarySuppressionAnalyzerTests
     }
 
     [Fact]
+    public async Task Pragma_warning_disable_PAL0017_cannot_self_suppress_and_reports_unsuppressed_PAL0017()
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync<PureBoundarySuppressionAnalyzer>(
+            "Pal.Core",
+            """
+            namespace Sample;
+            public sealed class C
+            {
+            #pragma warning disable PAL0017
+            #pragma warning disable RS0030
+                public void Run() { }
+            #pragma warning restore RS0030
+            #pragma warning restore PAL0017
+            }
+            """);
+
+        var pal0017 = diags.Where(d => d.Id == PureBoundarySuppressionAnalyzer.PureBoundarySuppressionForbiddenId).ToArray();
+        Assert.Equal(2, pal0017.Length);
+        Assert.All(pal0017, d => Assert.False(d.IsSuppressed));
+    }
+
+    [Theory]
+    [InlineData("#pragma warning disable pal0017")]
+    [InlineData("#pragma warning disable CS0168, PAL0017")]
+    public async Task Pragma_disable_PAL0017_variants_trigger_unsuppressed_PAL0017(string pragmaLine)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync<PureBoundarySuppressionAnalyzer>(
+            "Pal.Core",
+            $$"""
+            namespace Sample;
+            public sealed class C
+            {
+            {{pragmaLine}}
+                public void Run() { }
+            #pragma warning restore
+            }
+            """);
+
+        var diag = Assert.Single(diags, d => d.Id == PureBoundarySuppressionAnalyzer.PureBoundarySuppressionForbiddenId);
+        Assert.False(diag.IsSuppressed);
+    }
+
+    [Fact]
+    public async Task SuppressMessage_PAL0017_on_assembly_type_and_member_cannot_self_suppress()
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync<PureBoundarySuppressionAnalyzer>(
+            "Pal.Core",
+            """
+            using System.Diagnostics.CodeAnalysis;
+
+            [assembly: SuppressMessage("Architecture", "PAL0017", Justification = "attempt bypass")]
+
+            namespace Sample;
+
+            [SuppressMessage("Architecture", "PAL0017:Do not suppress RS0030")]
+            public sealed class C
+            {
+                [SuppressMessage("Architecture", "pal0017")]
+                public void Run()
+                {
+            #pragma warning disable RS0030
+                    _ = 1;
+            #pragma warning restore RS0030
+                }
+            }
+            """);
+
+        var pal0017 = diags.Where(d => d.Id == PureBoundarySuppressionAnalyzer.PureBoundarySuppressionForbiddenId).ToArray();
+        Assert.Equal(4, pal0017.Length);
+        Assert.All(pal0017, d => Assert.False(d.IsSuppressed));
+    }
+
+    [Fact]
+    public async Task UnconditionalSuppressMessage_for_RS0030_and_PAL0017_cannot_suppress_and_triggers_PAL0017()
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync<PureBoundarySuppressionAnalyzer>(
+            "Pal.Core",
+            """
+            using System.Diagnostics.CodeAnalysis;
+
+            [assembly: UnconditionalSuppressMessage("Architecture", "PAL0017", Justification = "attempt bypass")]
+
+            namespace Sample;
+
+            public sealed class C
+            {
+                [UnconditionalSuppressMessage("BannedApi", "RS0030", Justification = "attempt bypass")]
+                public void Run() { }
+            }
+            """);
+
+        var pal0017 = diags.Where(d => d.Id == PureBoundarySuppressionAnalyzer.PureBoundarySuppressionForbiddenId).ToArray();
+        Assert.Equal(2, pal0017.Length);
+        Assert.All(pal0017, d => Assert.False(d.IsSuppressed));
+    }
+
+    [Fact]
     public async Task Generated_code_pragmas_do_not_trigger_PAL0017()
     {
         var diags = await AnalyzerTestHarness.AnalyzeAsync<PureBoundarySuppressionAnalyzer>(

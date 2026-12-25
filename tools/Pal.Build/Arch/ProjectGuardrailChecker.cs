@@ -93,6 +93,8 @@ public static class ProjectGuardrailChecker
         "Choose",
         "When",
         "Otherwise",
+        "GlobalAnalyzerConfigFiles",
+        "EditorConfigFiles",
     };
 
     private static readonly HashSet<string> ForbiddenImplicitImportFiles = new(StringComparer.OrdinalIgnoreCase)
@@ -108,6 +110,13 @@ public static class ProjectGuardrailChecker
         "tests/Pal.Extract.Tests/Fixtures",
     ];
 
+    private static readonly string[] GovernedRootSubdirectories =
+    [
+        "src",
+        "tools",
+        "tests",
+    ];
+
     private static readonly HashSet<string> PrunedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git",
@@ -116,6 +125,10 @@ public static class ProjectGuardrailChecker
         ".godot",
         ".packages",
         ".artifacts",
+        "Assets",
+        "T3Real",
+        "node_modules",
+        "TestResults",
     };
 
     private enum ProjectTier
@@ -396,7 +409,7 @@ public static class ProjectGuardrailChecker
 
         foreach (XmlElement node in noWarnNodes)
         {
-            var tokens = node.InnerText.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var tokens = node.InnerText.Split([';', ',', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             foreach (var token in tokens)
             {
                 if (IsForbiddenNoWarnToken(token))
@@ -437,7 +450,7 @@ public static class ProjectGuardrailChecker
 
         ValidateRootEditorConfig(rootEditorConfig);
 
-        foreach (var file in EnumerateRepositoryFilesPruned(root))
+        foreach (var file in EnumerateGovernedRepositoryFiles(root, pathComparer))
         {
             var fileName = Path.GetFileName(file);
             if (ForbiddenImplicitImportFiles.Contains(fileName))
@@ -446,6 +459,14 @@ public static class ProjectGuardrailChecker
                 throw new ProjectGuardrailException(
                     "implicit-import",
                     $"Implicit MSBuild import file is forbidden: {rel}");
+            }
+
+            if (fileName.EndsWith(".globalconfig", StringComparison.OrdinalIgnoreCase))
+            {
+                var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+                throw new ProjectGuardrailException(
+                    "globalconfig",
+                    $"Global analyzer config file is forbidden (use root .editorconfig only): {rel}");
             }
 
             if (string.Equals(fileName, ".editorconfig", StringComparison.OrdinalIgnoreCase) &&
@@ -607,34 +628,85 @@ public static class ProjectGuardrailChecker
            string.Equals(id, "RS0031", StringComparison.OrdinalIgnoreCase) ||
            id.StartsWith("PAL", StringComparison.OrdinalIgnoreCase);
 
-    private static IEnumerable<string> EnumerateRepositoryFilesPruned(string root)
+    private static IEnumerable<string> EnumerateGovernedRepositoryFiles(string root, StringComparer pathComparer)
     {
+        var governedRootDirs = new HashSet<string>(pathComparer);
+        foreach (var subdir in GovernedRootSubdirectories)
+        {
+            governedRootDirs.Add(Path.GetFullPath(Path.Combine(root, subdir)));
+        }
+
+        foreach (var spec in GovernedProjects)
+        {
+            var normalized = spec.RelativePath.Replace('\\', '/');
+            var slashIdx = normalized.IndexOf('/');
+            if (slashIdx > 0)
+            {
+                governedRootDirs.Add(Path.GetFullPath(Path.Combine(root, normalized[..slashIdx])));
+            }
+        }
+
+        // 1. Repository root top-level files only (do not descend into unmanaged/ignored root dirs like .worktrees/).
+        foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos())
+        {
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            if (entry is FileInfo)
+            {
+                yield return entry.FullName;
+            }
+        }
+
+        // 2. Governed root subdirectories (src, tools, tests, plus any governed project root ancestor), skipping reparse points & pruned dirs.
         var stack = new Stack<string>();
-        stack.Push(root);
+        foreach (var rootDir in governedRootDirs)
+        {
+            if (!Directory.Exists(rootDir))
+            {
+                continue;
+            }
+
+            var info = new DirectoryInfo(rootDir);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || PrunedDirectoryNames.Contains(info.Name))
+            {
+                continue;
+            }
+
+            stack.Push(info.FullName);
+        }
 
         while (stack.Count > 0)
         {
             var currentDir = stack.Pop();
-            foreach (var file in Directory.EnumerateFiles(currentDir))
+            foreach (var entry in new DirectoryInfo(currentDir).EnumerateFileSystemInfos())
             {
-                yield return file;
-            }
-
-            foreach (var subDir in Directory.EnumerateDirectories(currentDir))
-            {
-                var name = Path.GetFileName(subDir);
-                if (PrunedDirectoryNames.Contains(name))
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     continue;
                 }
 
-                var relSubDir = Path.GetRelativePath(root, subDir).Replace('\\', '/');
-                if (string.Equals(relSubDir, "reference/sdlpal", StringComparison.OrdinalIgnoreCase))
+                if (entry is DirectoryInfo)
                 {
-                    continue;
-                }
+                    if (PrunedDirectoryNames.Contains(entry.Name))
+                    {
+                        continue;
+                    }
 
-                stack.Push(subDir);
+                    var relSubDir = Path.GetRelativePath(root, entry.FullName).Replace('\\', '/');
+                    if (string.Equals(relSubDir, "reference/sdlpal", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    stack.Push(entry.FullName);
+                }
+                else
+                {
+                    yield return entry.FullName;
+                }
             }
         }
     }
