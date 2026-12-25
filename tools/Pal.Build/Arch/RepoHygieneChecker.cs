@@ -243,7 +243,7 @@ public static class RepoHygieneChecker
         var headingSlugCache = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         // 0. Git-boundary repository root entries allowlist (requires a valid Git repository).
-        var isValidGitRepo = await CheckGitRootEntriesAsync(root, failures, cancellationToken).ConfigureAwait(false);
+        var (isValidGitRepo, trackedFiles) = await CheckGitRootEntriesAsync(root, failures, cancellationToken).ConfigureAwait(false);
 
         // 1. No stray .uid files inside .gdignore-isolated directories under Godot projects.
         CheckGdignoreStrayUids(root, failures);
@@ -266,7 +266,7 @@ public static class RepoHygieneChecker
         CheckGodotCsUidPairing(root, failures);
 
         // 7 & 8 & 11. Tracked-asset isolation, private paths, reference/sdlpal read-only, UTF-8 no BOM.
-        await CheckGitTrackedAndReferenceIsolationAsync(root, isValidGitRepo, failures, cancellationToken).ConfigureAwait(false);
+        await CheckGitTrackedAndReferenceIsolationAsync(root, isValidGitRepo, trackedFiles, failures, cancellationToken).ConfigureAwait(false);
 
         // 9 & 10. Project purity, standalone observer mount, [TestSuite] category, export_presets.cfg, *.runsettings.
         CheckProjectAndConfigInvariants(root, failures);
@@ -297,7 +297,7 @@ public static class RepoHygieneChecker
             throw new InvalidOperationException(string.Join(Environment.NewLine, failures));
         }
 
-        writer.WriteLine($"PASS repo-hygiene: checked {docFiles.Count} markdown files, {psFiles.Count} script files, Godot .cs.uid pairs, and all .gdignore/asset/privacy/config guards.");
+        writer.WriteLine($"PASS repo-hygiene: checked root entries, {docFiles.Count} markdown files, {psFiles.Count} script files, Godot .cs.uid pairs, and all .gdignore/asset/privacy/config guards.");
     }
 
     private static async Task<(CapturedProcessResult? Result, string? Error)> TryRunGitAsync(
@@ -316,7 +316,29 @@ public static class RepoHygieneChecker
         }
     }
 
-    private static async Task<bool> CheckGitRootEntriesAsync(
+    private static async Task<CapturedProcessResult?> TryRunRequiredGitAsync(
+        string root,
+        IReadOnlyList<string> args,
+        string failureTag,
+        string queryDescription,
+        List<string> failures,
+        CancellationToken cancellationToken)
+    {
+        var (result, error) = await TryRunGitAsync(root, args, cancellationToken).ConfigureAwait(false);
+        if (result is null || result.ExitCode != 0)
+        {
+            var detail = result is null
+                ? error
+                : (string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut.Trim() : result.StdErr.Trim());
+            var exitDesc = result is null ? "start-error" : $"exit {result.ExitCode}";
+            failures.Add($"[{failureTag}] Git query failed ({queryDescription} {exitDesc}): {detail}");
+            return null;
+        }
+
+        return result;
+    }
+
+    private static async Task<(bool IsValidGitRepo, IReadOnlyList<string> TrackedFiles)> CheckGitRootEntriesAsync(
         string root,
         List<string> failures,
         CancellationToken cancellationToken)
@@ -325,59 +347,60 @@ public static class RepoHygieneChecker
         if (!Directory.Exists(gitMarker) && !File.Exists(gitMarker))
         {
             failures.Add("[hygiene:root-entries] Target directory is not a Git repository root (missing .git directory or worktree pointer file).");
-            return false;
+            return (false, Array.Empty<string>());
         }
 
-        var (revParse, revParseErr) = await TryRunGitAsync(
+        var revParse = await TryRunRequiredGitAsync(
             root,
             ["-C", root, "rev-parse", "--is-inside-work-tree"],
+            "hygiene:root-entries",
+            "git rev-parse --is-inside-work-tree",
+            failures,
             cancellationToken).ConfigureAwait(false);
         if (revParse is null)
         {
-            failures.Add($"[hygiene:root-entries] Git query failed (rev-parse --is-inside-work-tree): {revParseErr}");
-            return false;
+            return (false, Array.Empty<string>());
         }
 
-        if (revParse.ExitCode != 0 || !string.Equals(revParse.StdOut.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(revParse.StdOut.Trim(), "true", StringComparison.OrdinalIgnoreCase))
         {
             var detail = string.IsNullOrWhiteSpace(revParse.StdErr) ? revParse.StdOut.Trim() : revParse.StdErr.Trim();
-            failures.Add($"[hygiene:root-entries] Target directory is not a valid Git work tree (git rev-parse --is-inside-work-tree exit {revParse.ExitCode}): {detail}");
-            return false;
+            failures.Add($"[hygiene:root-entries] Target directory is not a valid Git work tree (git rev-parse --is-inside-work-tree returned '{detail}').");
+            return (false, Array.Empty<string>());
         }
 
-        var (trackedRes, trackedErr) = await TryRunGitAsync(
+        var trackedRes = await TryRunRequiredGitAsync(
             root,
             ["-C", root, "ls-files", "-z"],
+            "hygiene:root-entries",
+            "git ls-files -z",
+            failures,
             cancellationToken).ConfigureAwait(false);
-        if (trackedRes is null || trackedRes.ExitCode != 0)
+        if (trackedRes is null)
         {
-            var detail = trackedRes is null
-                ? trackedErr
-                : (string.IsNullOrWhiteSpace(trackedRes.StdErr) ? trackedRes.StdOut.Trim() : trackedRes.StdErr.Trim());
-            var exitDesc = trackedRes is null ? "start-error" : $"exit {trackedRes.ExitCode}";
-            failures.Add($"[hygiene:root-entries] Git query failed (git ls-files -z {exitDesc}): {detail}");
-            return false;
+            return (false, Array.Empty<string>());
         }
 
-        var (untrackedRes, untrackedErr) = await TryRunGitAsync(
+        var untrackedRes = await TryRunRequiredGitAsync(
             root,
             ["-C", root, "ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z"],
+            "hygiene:root-entries",
+            "git ls-files --others --exclude-standard",
+            failures,
             cancellationToken).ConfigureAwait(false);
-        if (untrackedRes is null || untrackedRes.ExitCode != 0)
+        if (untrackedRes is null)
         {
-            var detail = untrackedRes is null
-                ? untrackedErr
-                : (string.IsNullOrWhiteSpace(untrackedRes.StdErr) ? untrackedRes.StdOut.Trim() : untrackedRes.StdErr.Trim());
-            var exitDesc = untrackedRes is null ? "start-error" : $"exit {untrackedRes.ExitCode}";
-            failures.Add($"[hygiene:root-entries] Git query failed (git ls-files --others --exclude-standard {exitDesc}): {detail}");
-            return false;
+            return (false, Array.Empty<string>());
         }
+
+        var trackedFiles = ParseNullDelimitedGitEntries(trackedRes.StdOut);
+        var untrackedEntries = ParseNullDelimitedGitEntries(untrackedRes.StdOut);
 
         var observedRootFiles = new HashSet<string>(StringComparer.Ordinal);
         var observedRootDirs = new HashSet<string>(StringComparer.Ordinal);
 
-        CollectTopLevelGitEntries(trackedRes.StdOut, observedRootFiles, observedRootDirs);
-        CollectTopLevelGitEntries(untrackedRes.StdOut, observedRootFiles, observedRootDirs);
+        CollectTopLevelGitEntries(trackedFiles, observedRootFiles, observedRootDirs);
+        CollectTopLevelGitEntries(untrackedEntries, observedRootFiles, observedRootDirs);
 
         foreach (var dirName in observedRootDirs.OrderBy(x => x, StringComparer.Ordinal))
         {
@@ -397,28 +420,36 @@ public static class RepoHygieneChecker
             }
         }
 
-        return true;
+        return (true, trackedFiles);
     }
 
-    private static void CollectTopLevelGitEntries(
-        string nullDelimitedOutput,
-        HashSet<string> rootFiles,
-        HashSet<string> rootDirs)
+    private static List<string> ParseNullDelimitedGitEntries(string nullDelimitedOutput)
     {
+        var entries = new List<string>();
         var lastNull = nullDelimitedOutput.LastIndexOf('\0');
         if (lastNull < 0)
         {
-            return;
+            return entries;
         }
 
         foreach (var rawEntry in nullDelimitedOutput[..lastNull].Split('\0'))
         {
-            if (string.IsNullOrEmpty(rawEntry))
+            if (!string.IsNullOrEmpty(rawEntry))
             {
-                continue;
+                entries.Add(rawEntry.Replace('\\', '/'));
             }
+        }
 
-            var normalized = rawEntry.Replace('\\', '/');
+        return entries;
+    }
+
+    private static void CollectTopLevelGitEntries(
+        IEnumerable<string> normalizedEntries,
+        HashSet<string> rootFiles,
+        HashSet<string> rootDirs)
+    {
+        foreach (var normalized in normalizedEntries)
+        {
             var slashIdx = normalized.IndexOf('/');
             if (slashIdx >= 0)
             {
@@ -916,6 +947,7 @@ public static class RepoHygieneChecker
     private static async Task CheckGitTrackedAndReferenceIsolationAsync(
         string root,
         bool isValidGitRepo,
+        IReadOnlyList<string> trackedFiles,
         List<string> failures,
         CancellationToken cancellationToken)
     {
@@ -937,51 +969,44 @@ public static class RepoHygieneChecker
         if (isValidGitRepo)
         {
             await VerifyLfsAsync(root, cancellationToken).ConfigureAwait(false);
-            var lsFiles = await ProcessRunner.RunCaptureAsync("git", ["-C", root, "ls-files"], root, cancellationToken).ConfigureAwait(false);
-            if (lsFiles.ExitCode == 0)
+            foreach (var trk in trackedFiles)
             {
-                var trackedFiles = lsFiles.StdOut
-                    .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-
-                foreach (var trk in trackedFiles)
+                if (ForbiddenTrackedAsset1.IsMatch(trk) ||
+                    ForbiddenTrackedAsset2.IsMatch(trk) ||
+                    ForbiddenTrackedAsset3.IsMatch(trk) ||
+                    ForbiddenTrackedAsset4.IsMatch(trk) ||
+                    ForbiddenTrackedAsset5.IsMatch(trk) ||
+                    ForbiddenTrackedAsset6.IsMatch(trk))
                 {
-                    if (ForbiddenTrackedAsset1.IsMatch(trk) ||
-                        ForbiddenTrackedAsset2.IsMatch(trk) ||
-                        ForbiddenTrackedAsset3.IsMatch(trk) ||
-                        ForbiddenTrackedAsset4.IsMatch(trk) ||
-                        ForbiddenTrackedAsset5.IsMatch(trk) ||
-                        ForbiddenTrackedAsset6.IsMatch(trk))
-                    {
-                        failures.Add($"[hygiene:forbidden-tracked-asset] Forbidden copyright/derived/screenshot asset tracked in Git: {trk}");
-                    }
+                    failures.Add($"[hygiene:forbidden-tracked-asset] Forbidden copyright/derived/screenshot asset tracked in Git: {trk}");
+                }
 
-                    var fullTrk = Path.Combine(root, trk.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(fullTrk))
-                    {
-                        continue;
-                    }
+                var fullTrk = Path.Combine(root, trk.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(fullTrk))
+                {
+                    continue;
+                }
 
-                    if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
-                        !trk.EndsWith(".md", StringComparison.OrdinalIgnoreCase) &&
-                        !trk.StartsWith("tests/", StringComparison.OrdinalIgnoreCase) &&
-                        TrackedSourcePrivateScanExt.IsMatch(trk))
+                if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
+                    !trk.EndsWith(".md", StringComparison.OrdinalIgnoreCase) &&
+                    !trk.StartsWith("tests/", StringComparison.OrdinalIgnoreCase) &&
+                    TrackedSourcePrivateScanExt.IsMatch(trk))
+                {
+                    var pm = PrivatePathRegex.Match(File.ReadAllText(fullTrk, Encoding.UTF8));
+                    if (pm.Success)
                     {
-                        var pm = PrivatePathRegex.Match(File.ReadAllText(fullTrk, Encoding.UTF8));
-                        if (pm.Success)
-                        {
-                            failures.Add($"[hygiene:private-path] {trk} contains machine-specific user path '{pm.Value}'");
-                        }
+                        failures.Add($"[hygiene:private-path] {trk} contains machine-specific user path '{pm.Value}'");
                     }
+                }
 
-                    // 11. Zero UTF-8 BOM on tracked source/script/config/doc files outside reference/sdlpal/.
-                    if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
-                        BomCheckExt.IsMatch(trk))
+                // 11. Zero UTF-8 BOM on tracked source/script/config/doc files outside reference/sdlpal/.
+                if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
+                    BomCheckExt.IsMatch(trk))
+                {
+                    var bytes = File.ReadAllBytes(fullTrk);
+                    if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
                     {
-                        var bytes = File.ReadAllBytes(fullTrk);
-                        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-                        {
-                            failures.Add($"[hygiene:utf8-no-bom] UTF-8 BOM is forbidden on tracked text file: {trk}");
-                        }
+                        failures.Add($"[hygiene:utf8-no-bom] UTF-8 BOM is forbidden on tracked text file: {trk}");
                     }
                 }
             }

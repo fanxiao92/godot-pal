@@ -171,17 +171,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            if (Directory.Exists(_rootDir))
-            {
-                Directory.Delete(_rootDir, recursive: true);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best effort cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(_rootDir);
     }
 }
 

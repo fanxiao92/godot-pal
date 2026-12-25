@@ -38,17 +38,7 @@ public sealed class PalLockManagerTests : IDisposable
             Environment.SetEnvironmentVariable(k, v);
         }
 
-        try
-        {
-            if (Directory.Exists(_tempRoot))
-            {
-                Directory.Delete(_tempRoot, recursive: true);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best effort temp cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(_tempRoot);
     }
 
     [Fact]

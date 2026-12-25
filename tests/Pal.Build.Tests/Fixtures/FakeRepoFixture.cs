@@ -212,16 +212,6 @@ public sealed class FakeRepoFixture : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            if (Directory.Exists(RootDir))
-            {
-                Directory.Delete(RootDir, recursive: true);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best effort temp cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(RootDir);
     }
 }

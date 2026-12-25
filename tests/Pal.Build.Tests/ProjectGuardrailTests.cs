@@ -19,17 +19,7 @@ public sealed class ProjectGuardrailTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            if (Directory.Exists(_root))
-            {
-                Directory.Delete(_root, recursive: true);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Best effort temp cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(_root);
     }
 
     private void Write(string relativePath, string content)
@@ -752,7 +742,9 @@ public sealed class ProjectGuardrailTests : IDisposable
         Write(".worktrees/wt1/Directory.Build.props", "<Project />\n");
         Write(".worktrees/wt1/override.globalconfig", "is_global = true\ndotnet_diagnostic.RS0030.severity = none\n");
         Write("local-worktree/Directory.Packages.props", "<Project />\n");
-        Write("src/Pal.Game/Assets/T3Real/Directory.Build.props", "<Project />\n");
+        Write("src/Pal.Game/Assets/Directory.Build.props", "<Project />\n");
+        Write("src/Pal.Game/node_modules/Directory.Build.props", "<Project />\n");
+        Write("tests/Pal.Build.Tests/TestResults/Directory.Build.props", "<Project />\n");
 
         ProjectGuardrailChecker.Verify(_root);
     }

@@ -16,37 +16,7 @@ public sealed class RepoHygieneTests : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            DeleteDirectoryForce(_root);
-        }
-        catch (IOException)
-        {
-            // Best effort cleanup.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Best effort cleanup.
-        }
-    }
-
-    private static void DeleteDirectoryForce(string path)
-    {
-        if (!Directory.Exists(path))
-        {
-            return;
-        }
-
-        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-        {
-            var attrs = File.GetAttributes(file);
-            if ((attrs & FileAttributes.ReadOnly) != 0)
-            {
-                File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
-            }
-        }
-
-        Directory.Delete(path, recursive: true);
+        TestCleanupHelper.TryDeleteDirectory(_root, clearReadOnly: true);
     }
 
     private void Put(string relativePath, string content)
@@ -57,7 +27,7 @@ public sealed class RepoHygieneTests : IDisposable
 
     private void ResetFixture(bool initGit = true)
     {
-        DeleteDirectoryForce(_root);
+        TestCleanupHelper.DeleteDirectoryForce(_root, clearReadOnly: true);
 
         Directory.CreateDirectory(_root);
         Put("README.md", "# Root\n\nSee [Docs](docs/README.md) and [Arch](ARCHITECTURE.md#overview).\n");

@@ -32,7 +32,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
             Description = "Scan all non-reference markdown files and enforce orphan document reachability.",
         };
 
-        var checkHygieneCommand = new Command("check-hygiene", "Verify repository hygiene guards (links, anchors, .uid pairing, privacy, assets, configs).");
+        var checkHygieneCommand = new Command("check-hygiene", "Verify repository hygiene guards (root entries, links, anchors, .uid pairing, privacy, assets, configs).");
         checkHygieneCommand.Options.Add(allDocsOption);
         checkHygieneCommand.SetAction((parseResult, ct) =>
         {

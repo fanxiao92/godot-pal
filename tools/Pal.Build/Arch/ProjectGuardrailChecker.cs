@@ -58,27 +58,49 @@ public static class ProjectGuardrailChecker
         "Microsoft.Extensions.Logging.Abstractions",
     };
 
-    private static readonly string[] ForbiddenCliPackagePrefixes =
+    private readonly record struct PackagePrefixRule(string Prefix, bool AllowBarePrefix = false)
+    {
+        public bool Matches(string packageId)
+            => string.Equals(packageId, Prefix, StringComparison.OrdinalIgnoreCase) ||
+               packageId.StartsWith(Prefix + ".", StringComparison.OrdinalIgnoreCase) ||
+               (AllowBarePrefix && packageId.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private readonly record struct EditorConfigEntry(string? Section, string Key, string Value);
+
+    private readonly record struct ProjectReferenceInfo(
+        string Include,
+        string? ResolvedFullPath,
+        bool HasAnalyzerOutputType,
+        bool PointsToAnalyzerProject,
+        bool HasReferenceOutputAssemblyFalse)
+    {
+        public bool IsAnalyzerReference => HasAnalyzerOutputType || PointsToAnalyzerProject;
+
+        public bool IsValidAnalyzerMount => PointsToAnalyzerProject && HasAnalyzerOutputType && HasReferenceOutputAssemblyFalse;
+    }
+
+    private static readonly PackagePrefixRule[] ForbiddenCliPackageRules =
     [
-        "Godot",
-        "gdUnit4",
-        "Microsoft.NET.Test.Sdk",
-        "xunit",
-        "NUnit",
-        "MSTest",
-        "coverlet",
-        "TUnit",
+        new("Godot", AllowBarePrefix: true),
+        new("gdUnit4"),
+        new("Microsoft.NET.Test.Sdk"),
+        new("xunit"),
+        new("NUnit", AllowBarePrefix: true),
+        new("MSTest"),
+        new("coverlet"),
+        new("TUnit"),
     ];
 
-    private static readonly string[] ForbiddenGameProductionPackagePrefixes =
+    private static readonly PackagePrefixRule[] ForbiddenGameProductionPackageRules =
     [
-        "gdUnit4",
-        "Microsoft.NET.Test.Sdk",
-        "xunit",
-        "NUnit",
-        "MSTest",
-        "coverlet",
-        "TUnit",
+        new("gdUnit4"),
+        new("Microsoft.NET.Test.Sdk"),
+        new("xunit"),
+        new("NUnit", AllowBarePrefix: true),
+        new("MSTest"),
+        new("coverlet"),
+        new("TUnit"),
     ];
 
     private static readonly HashSet<string> ForbiddenBuildElements = new(StringComparer.Ordinal)
@@ -309,7 +331,7 @@ public static class ProjectGuardrailChecker
             {
                 var isAllowedConditionalRuntimeRef = spec.AllowsConditionalRuntimeRefs &&
                     string.Equals(node.Name, "ProjectReference", StringComparison.Ordinal) &&
-                    !IsAnalyzerProjectReference(node, projectDir, analyzerProjectFull, pathComparer);
+                    !ClassifyProjectReference(node, projectDir, analyzerProjectFull, pathComparer).IsAnalyzerReference;
 
                 if (!isAllowedConditionalRuntimeRef)
                 {
@@ -355,28 +377,20 @@ public static class ProjectGuardrailChecker
         return true;
     }
 
-    private static bool IsAnalyzerProjectReference(
+    private static ProjectReferenceInfo ClassifyProjectReference(
         XmlElement node,
         string projectDir,
         string analyzerProjectFull,
         StringComparer pathComparer)
     {
-        if (string.Equals(node.GetAttribute("OutputItemType"), "Analyzer", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
         var include = node.GetAttribute("Include");
-        if (!string.IsNullOrEmpty(include) && !HasWildcardOrProperty(include))
-        {
-            var resolved = Path.GetFullPath(Path.Combine(projectDir, include));
-            if (pathComparer.Equals(resolved, analyzerProjectFull))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        string? resolved = !string.IsNullOrEmpty(include) && !HasWildcardOrProperty(include)
+            ? Path.GetFullPath(Path.Combine(projectDir, include))
+            : null;
+        var hasAnalyzerOutputType = string.Equals(node.GetAttribute("OutputItemType"), "Analyzer", StringComparison.Ordinal);
+        var pointsToAnalyzerProject = resolved is not null && pathComparer.Equals(resolved, analyzerProjectFull);
+        var hasRefOutFalse = string.Equals(node.GetAttribute("ReferenceOutputAssembly"), "false", StringComparison.Ordinal);
+        return new ProjectReferenceInfo(include, resolved, hasAnalyzerOutputType, pointsToAnalyzerProject, hasRefOutFalse);
     }
 
     private static void ValidateAnalyzerSuppression(GovernedProjectSpec spec, XmlDocument xml)
@@ -448,7 +462,7 @@ public static class ProjectGuardrailChecker
             throw new ProjectGuardrailException("editorconfig", "Missing root .editorconfig");
         }
 
-        ValidateRootEditorConfig(rootEditorConfig);
+        ValidateEditorConfig("Root .editorconfig", rootEditorConfig, isRoot: true);
 
         foreach (var file in EnumerateGovernedRepositoryFiles(root, pathComparer))
         {
@@ -473,17 +487,14 @@ public static class ProjectGuardrailChecker
                 !pathComparer.Equals(Path.GetFullPath(file), rootEditorConfig))
             {
                 var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-                ValidateSubdirectoryEditorConfig(rel, file);
+                ValidateEditorConfig($"Subdirectory {rel}", file, isRoot: false);
             }
         }
     }
 
-    private static void ValidateRootEditorConfig(string fullPath)
+    private static IEnumerable<EditorConfigEntry> EnumerateEditorConfigEntries(string fullPath)
     {
-        var hasRootTrue = false;
-        var globalErrorDiagnostics = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? currentSection = null;
-
         foreach (var rawLine in File.ReadLines(fullPath, Encoding.UTF8))
         {
             var line = rawLine.Trim();
@@ -504,32 +515,51 @@ public static class ProjectGuardrailChecker
                 continue;
             }
 
-            var key = line[..eqIdx].Trim();
-            var value = line[(eqIdx + 1)..].Trim();
+            yield return new EditorConfigEntry(
+                currentSection,
+                line[..eqIdx].Trim(),
+                line[(eqIdx + 1)..].Trim());
+        }
+    }
 
-            if (currentSection is null &&
-                string.Equals(key, "root", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+    private static void ValidateEditorConfig(string displayPath, string fullPath, bool isRoot)
+    {
+        var hasRootTrue = false;
+        var globalErrorDiagnostics = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var entry in EnumerateEditorConfigEntries(fullPath))
+        {
+            if (entry.Section is null &&
+                string.Equals(entry.Key, "root", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(entry.Value, "true", StringComparison.OrdinalIgnoreCase))
             {
-                hasRootTrue = true;
-                continue;
+                if (isRoot)
+                {
+                    hasRootTrue = true;
+                    continue;
+                }
+
+                throw new ProjectGuardrailException(
+                    "editorconfig",
+                    $"{displayPath} must not set 'root = true' (would bypass root guardrail severities)");
             }
 
-            var diagMatch = EditorConfigDiagnosticSeverityRegex.Match(key);
+            var diagMatch = EditorConfigDiagnosticSeverityRegex.Match(entry.Key);
             if (diagMatch.Success)
             {
                 var id = diagMatch.Groups[1].Value;
                 if (IsProtectedDiagnosticId(id))
                 {
-                    if (!string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(entry.Value, "error", StringComparison.OrdinalIgnoreCase))
                     {
                         throw new ProjectGuardrailException(
                             "editorconfig",
-                            $"Root .editorconfig must keep {id} severity at error (found '{value}' in section '{currentSection ?? "<top>"}')");
+                            $"{displayPath} must keep {id} severity at error (found '{entry.Value}' in section '{entry.Section ?? "<top>"}')");
                     }
 
-                    if (string.Equals(currentSection, "[*.cs]", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(currentSection, "[*]", StringComparison.OrdinalIgnoreCase))
+                    if (isRoot &&
+                        (string.Equals(entry.Section, "[*.cs]", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(entry.Section, "[*]", StringComparison.OrdinalIgnoreCase)))
                     {
                         globalErrorDiagnostics.Add(id);
                     }
@@ -538,13 +568,18 @@ public static class ProjectGuardrailChecker
                 continue;
             }
 
-            if (EditorConfigAnalyzerCategorySeverityRegex.IsMatch(key) &&
-                !string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
+            if (EditorConfigAnalyzerCategorySeverityRegex.IsMatch(entry.Key) &&
+                !string.Equals(entry.Value, "error", StringComparison.OrdinalIgnoreCase))
             {
                 throw new ProjectGuardrailException(
                     "editorconfig",
-                    $"Root .editorconfig must not downgrade analyzer severity via {key} = {value}");
+                    $"{displayPath} must not downgrade analyzer severity via {entry.Key} = {entry.Value}");
             }
+        }
+
+        if (!isRoot)
+        {
+            return;
         }
 
         if (!hasRootTrue)
@@ -559,66 +594,6 @@ public static class ProjectGuardrailChecker
                 throw new ProjectGuardrailException(
                     "editorconfig",
                     $"Root .editorconfig must explicitly set dotnet_diagnostic.{requiredId}.severity = error in [*.cs]");
-            }
-        }
-    }
-
-    private static void ValidateSubdirectoryEditorConfig(string relativePath, string fullPath)
-    {
-        string? currentSection = null;
-        foreach (var rawLine in File.ReadLines(fullPath, Encoding.UTF8))
-        {
-            var line = rawLine.Trim();
-            if (line.Length == 0 || line[0] == '#' || line[0] == ';')
-            {
-                continue;
-            }
-
-            if (line.StartsWith('[') && line.EndsWith(']'))
-            {
-                currentSection = line;
-                continue;
-            }
-
-            var eqIdx = line.IndexOf('=');
-            if (eqIdx <= 0)
-            {
-                continue;
-            }
-
-            var key = line[..eqIdx].Trim();
-            var value = line[(eqIdx + 1)..].Trim();
-
-            if (currentSection is null &&
-                string.Equals(key, "root", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ProjectGuardrailException(
-                    "editorconfig",
-                    $"Subdirectory {relativePath} must not set 'root = true' (would bypass root guardrail severities)");
-            }
-
-            var diagMatch = EditorConfigDiagnosticSeverityRegex.Match(key);
-            if (diagMatch.Success)
-            {
-                var id = diagMatch.Groups[1].Value;
-                if (IsProtectedDiagnosticId(id) &&
-                    !string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new ProjectGuardrailException(
-                        "editorconfig",
-                        $"Subdirectory {relativePath} must not downgrade {id} severity to '{value}'");
-                }
-
-                continue;
-            }
-
-            if (EditorConfigAnalyzerCategorySeverityRegex.IsMatch(key) &&
-                !string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ProjectGuardrailException(
-                    "editorconfig",
-                    $"Subdirectory {relativePath} must not downgrade analyzer severity via {key} = {value}");
             }
         }
     }
@@ -749,28 +724,14 @@ public static class ProjectGuardrailChecker
         {
             foreach (XmlElement node in projRefNodes)
             {
-                var include = node.GetAttribute("Include");
-                var outType = node.GetAttribute("OutputItemType");
-                var refOut = node.GetAttribute("ReferenceOutputAssembly");
-                var isAnalyzerOutput = string.Equals(outType, "Analyzer", StringComparison.Ordinal);
-
-                string? resolved = null;
-                if (!string.IsNullOrEmpty(include) && !HasWildcardOrProperty(include))
+                var refInfo = ClassifyProjectReference(node, projectDir, analyzerProjectFull, pathComparer);
+                if (refInfo.IsAnalyzerReference)
                 {
-                    resolved = Path.GetFullPath(Path.Combine(projectDir, include));
-                }
-
-                var pointsToAnalyzers = resolved is not null && pathComparer.Equals(resolved, analyzerProjectFull);
-                if (pointsToAnalyzers || isAnalyzerOutput)
-                {
-                    if (!pointsToAnalyzers ||
-                        !isAnalyzerOutput ||
-                        !string.Equals(refOut, "false", StringComparison.Ordinal) ||
-                        HasConditionOnSelfOrAncestor(node))
+                    if (!refInfo.IsValidAnalyzerMount || HasConditionOnSelfOrAncestor(node))
                     {
                         throw new ProjectGuardrailException(
                             "analyzer-wiring",
-                            $"{spec.RelativePath} has malformed or conditional Pal.Analyzers reference: '{include}'");
+                            $"{spec.RelativePath} has malformed or conditional Pal.Analyzers reference: '{refInfo.Include}'");
                     }
 
                     analyzerMountCount++;
@@ -926,17 +887,15 @@ public static class ProjectGuardrailChecker
         {
             foreach (XmlElement node in nodes)
             {
-                var include = node.GetAttribute("Include");
-                if (string.IsNullOrEmpty(include) || HasWildcardOrProperty(include))
+                var refInfo = ClassifyProjectReference(node, projectDir, analyzerProjectFull, pathComparer);
+                if (refInfo.ResolvedFullPath is null)
                 {
                     throw new ProjectGuardrailException(
                         "project-reference",
-                        $"{spec.RelativePath} has nonliteral ProjectReference: '{include}'");
+                        $"{spec.RelativePath} has nonliteral ProjectReference: '{refInfo.Include}'");
                 }
 
-                var resolved = Path.GetFullPath(Path.Combine(projectDir, include));
-                if (string.Equals(node.GetAttribute("OutputItemType"), "Analyzer", StringComparison.Ordinal) &&
-                    pathComparer.Equals(resolved, analyzerProjectFull))
+                if (refInfo.HasAnalyzerOutputType && refInfo.PointsToAnalyzerProject)
                 {
                     continue;
                 }
@@ -945,10 +904,10 @@ public static class ProjectGuardrailChecker
                 {
                     throw new ProjectGuardrailException(
                         "project-reference",
-                        $"{spec.RelativePath} must not gate ProjectReference with Condition: '{include}'");
+                        $"{spec.RelativePath} must not gate ProjectReference with Condition: '{refInfo.Include}'");
                 }
 
-                runtimeRefs.Add(resolved);
+                runtimeRefs.Add(refInfo.ResolvedFullPath);
             }
         }
 
@@ -1040,7 +999,7 @@ public static class ProjectGuardrailChecker
                     break;
 
                 case ProjectTier.CliProduction:
-                    if (MatchesAnyForbiddenPackage(include, ForbiddenCliPackagePrefixes))
+                    if (MatchesAnyForbiddenPackage(include, ForbiddenCliPackageRules))
                     {
                         throw new ProjectGuardrailException(
                             "package-policy",
@@ -1050,7 +1009,7 @@ public static class ProjectGuardrailChecker
                     break;
 
                 case ProjectTier.GameProduction:
-                    if (MatchesAnyForbiddenPackage(include, ForbiddenGameProductionPackagePrefixes))
+                    if (MatchesAnyForbiddenPackage(include, ForbiddenGameProductionPackageRules))
                     {
                         throw new ProjectGuardrailException(
                             "package-policy",
@@ -1142,16 +1101,11 @@ public static class ProjectGuardrailChecker
         }
     }
 
-    private static bool MatchesAnyForbiddenPackage(string packageId, string[] forbiddenPrefixes)
+    private static bool MatchesAnyForbiddenPackage(string packageId, PackagePrefixRule[] forbiddenRules)
     {
-        foreach (var prefix in forbiddenPrefixes)
+        foreach (var rule in forbiddenRules)
         {
-            if (string.Equals(packageId, prefix, StringComparison.OrdinalIgnoreCase) ||
-                packageId.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase) ||
-                (string.Equals(prefix, "Godot", StringComparison.OrdinalIgnoreCase) &&
-                 packageId.StartsWith("Godot", StringComparison.OrdinalIgnoreCase)) ||
-                (string.Equals(prefix, "NUnit", StringComparison.OrdinalIgnoreCase) &&
-                 packageId.StartsWith("NUnit", StringComparison.OrdinalIgnoreCase)))
+            if (rule.Matches(packageId))
             {
                 return true;
             }
