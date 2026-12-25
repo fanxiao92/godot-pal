@@ -14,6 +14,8 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <ProjectReference Include="../../tools/Pal.Build/Pal.Build.csproj" />
+    <Compile Include="../Fixtures/OwnedFixtureDirectory.cs" Link="OwnedFixtureDirectory.cs" />
+    <Compile Include="../Pal.Extract.UnitTests/Fixtures/GodotBinaryFixture.cs" Link="Fixtures/GodotBinaryFixture.cs" />
   </ItemGroup>
   <!-- Run the built CLI, not dotnet run, so builds cannot hide its output/exit code. -->
   <Target Name="CopyCliForProcessTests" AfterTargets="Build">

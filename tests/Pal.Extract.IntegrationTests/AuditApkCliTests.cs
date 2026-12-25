@@ -73,7 +73,7 @@ public sealed class AuditApkCliTests : IDisposable
     [Fact]
     public async Task Audit_apk_cli_exits_1_when_shell_apk_contains_forbidden_asset()
     {
-        string[] entries = [.. ApkTestFixture.CleanShellEntries, "assets/Assets/World/WorldManifest.tres"];
+        string[] entries = [.. ApkTestFixture.CleanShellEntries, "assets/Assets/World/WorldManifest.res"];
         using (var ms = ApkTestFixture.BuildApkStream(
             entries,
             signingBlockSchemeIds: [ApkTestFixture.ApkSigSchemeV2Id]))
@@ -90,7 +90,7 @@ public sealed class AuditApkCliTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("APK Package Audit (shell): FAIL", result.Stderr);
-        Assert.Contains("assets/Assets/World/WorldManifest.tres", result.Stderr);
+        Assert.Contains("assets/Assets/World/WorldManifest.res", result.Stderr);
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public sealed class AuditApkCliTests : IDisposable
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("APK Package Audit (embedded): FAIL", result.Stderr);
-        Assert.Contains("WorldManifest.tres", result.Stderr);
+        Assert.Contains("WorldManifest.res", result.Stderr);
     }
 
     [Fact]

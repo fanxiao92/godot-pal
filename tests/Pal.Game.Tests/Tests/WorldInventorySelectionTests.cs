@@ -10,7 +10,6 @@ using Pal.Game.Resources;
 using Pal.Game.UI;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -461,7 +460,7 @@ public class WorldInventorySelectionTests
     public void Missing_menu_font_file_rejects_the_campaign_before_opening_the_world()
     {
         using var fixture = MenuFontCampaign(0);
-        string path = $"{fixture.DialogueDirectoryUri}/Font.tres";
+        string path = $"{fixture.DialogueDirectoryUri}/Font.res";
         System.IO.File.Delete(ProjectSettings.GlobalizePath(path));
         var main = new Main();
         main.Configure(fixture.CreateConfiguration(saveDirectory: $"user://menu-font-{fixture.Guid}", battleSeed: 1));
@@ -483,8 +482,8 @@ public class WorldInventorySelectionTests
         if (fault == "duplicate") font.Glyphs.Add(SyntheticFont.CreateGlyph(glyph.Codepoint));
         else if (fault == "truncated") glyph.Bitmap = glyph.Bitmap[..^1];
         else font.Glyphs.Remove(glyph);
-        string path = $"{fixture.DialogueDirectoryUri}/Font.tres";
-        AssertThat(ResourceSaver.Save(font, path)).IsEqual(Error.Ok);
+        string path = $"{fixture.DialogueDirectoryUri}/Font.res";
+        AssertThat(ResourceSaver.Save(font, path, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
 
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration(saveDirectory: $"user://menu-font-{fixture.Guid}", battleSeed: 1));
         await host.AwaitUpdates(1);
@@ -503,7 +502,7 @@ public class WorldInventorySelectionTests
         AssertThat(menu.Entries[menu.SelectedEntry].Page).IsEqual(fault == "description" ? ExplorationMenuPage.Items : ExplorationMenuPage.Status);
         int before = host.UpdateCount;
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || host.UpdateCount > before, "menu confirmation");
+        await host.WaitFor(() => host.UpdateCount > before, "menu confirmation", expectFailure: true);
         AssertThat(main.Failure!).IsEqual($"World menu failed: {path}: {diagnostic}");
         AssertThat(main.MenuView).IsNull();
     }
@@ -533,7 +532,7 @@ public class WorldInventorySelectionTests
     {
         string Slf(string language)
         {
-            var data = ResourceLoader.Load<PalDialogueLanguage>($"{fixture.DialogueDirectoryUri}/Language.{language}.tres",
+            var data = ResourceLoader.Load<PalDialogueLanguage>($"{fixture.DialogueDirectoryUri}/Language.{language}.res",
                 cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             var words = string.Join("\n", data.Words.Select(pair => $"{pair.Key}={pair.Value}"));
             string message = data.Messages.Single().Entries.Single().Text;
@@ -546,7 +545,7 @@ public class WorldInventorySelectionTests
         var font = new PalDialogueFont { SourceIdentity = fixture.SourceIdentity };
         foreach (int cp in DialogueLanguageExporter.CollectFourClassFontCodepoints(zh, en))
             font.Glyphs.Add(SyntheticFont.CreateGlyph(cp));
-        AssertThat(ResourceSaver.Save(font, $"{fixture.DialogueDirectoryUri}/Font.tres")).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(font, $"{fixture.DialogueDirectoryUri}/Font.res", ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         return font;
     }
 

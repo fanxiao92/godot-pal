@@ -180,6 +180,13 @@ public class DialogueLanguageCliTests
             var result = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", output]);
 
             Assert.True(result.ExitCode == 0, result.Stderr);
+            foreach (var (language, text) in new[] { ("zh-Hans", "劍"), ("en", "Sword") })
+            {
+                using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(output, language + ".json")));
+                var word = Assert.Single(document.RootElement.GetProperty("words").EnumerateArray());
+                Assert.Equal(10, word.GetProperty("id").GetInt32());
+                Assert.Equal(text, word.GetProperty("text").GetString());
+            }
             using var font = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "font.json")));
             var codepoints = font.RootElement.GetProperty("glyphs").EnumerateArray()
                 .Select(g => g.GetProperty("codepoint").GetInt32())

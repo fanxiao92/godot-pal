@@ -8,7 +8,6 @@ using Pal.Core.Exploration;
 using Pal.Core.Save;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static Pal.Game.Tests.WorldScriptWordSaveTests;
 
 namespace Pal.Game.Tests;
@@ -36,9 +35,8 @@ public class WorldMovementSaveTests
                 var storage = host.Main.SaveStorage!;
                 AssertThat(storage.SlotExists(1)).IsFalse();
                 var before = (npc.X, npc.Y, npc.CurrentFrame);
-                int updates = host.UpdateCount;
                 host.Tap(Key.Enter);
-                await host.WaitFor(() => host.Main.Failure is not null || host.UpdateCount > updates, "save decision");
+                await host.AwaitUpdates(1);
                 AssertThat((before, host.Main.Failure, storage.SlotExists(1))).IsEqual(((savedX, savedY, 1), (string?)null, true));
                 var save = PlayerSaveJson.Decode(storage.ReadSlot(1)!, fixture.SourceIdentity);
                 var row = save.World.Objects.Single(o => o.ObjectId == 2);

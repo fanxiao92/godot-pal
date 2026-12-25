@@ -8,7 +8,6 @@ using Pal.Game.Battle;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -47,7 +46,7 @@ public class WorldImmediateMapReloadTests
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0, "first exploration frame");
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || main.WorldCash!.Cash > 0, "0084 success or failure branch");
+        await host.WaitFor(() => main.WorldCash!.Cash > 0, "0084 success or failure branch");
         host.AssertHealthy();
         AssertThat(world.Scenes[1].MapId).IsEqual(scene == 0 ? 1 : 2);
         AssertThat(main.WorldMapReloads).IsEqual(scene == 65535 ? 1 : 0);
@@ -177,7 +176,7 @@ public class WorldImmediateMapReloadTests
             if (map != maps[^1]) maps.Add(map);
         }
         world.WorldChanged += Observe;
-        try { await host.WaitFor(() => main.Failure is not null || cash.Cash != 0, "first map or continuation"); }
+        try { await host.WaitFor(() => cash.Cash != 0, "first map or continuation", expectFailure: intermediate == 3); }
         finally { world.WorldChanged -= Observe; }
         if (intermediate == 3)
         {

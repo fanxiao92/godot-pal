@@ -1,10 +1,8 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
-using Microsoft.Extensions.Logging;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
@@ -193,12 +191,18 @@ public class WorldInputAndDialogueBoundaryTests
         short xMid = host.Main.Exploration!.Leader.X;
         await host.WaitFor(() => host.Main.Exploration!.Leader.X > xMid, "D still drives east after Right release");
 
-        // Release D -> must stop moving
+        AssertThat(host.Main.LogicalInput.CurrentDirection).IsEqual(LogicalDirection.East);
+        AssertThat(host.Main.Exploration!.IsWalking).IsTrue();
+
+        var world = host.Main.Dynamic!.World;
         host.Release(Key.D);
-        await host.AwaitUpdates(2);
-        short xStopped = host.Main.Exploration!.Leader.X;
-        await host.AwaitUpdates(2);
-        AssertThat(host.Main.Exploration!.Leader.X).IsEqual(xStopped);
+        var leaderAtRelease = host.Main.Exploration!.Leader;
+        uint frameAtRelease = world.FrameNumber;
+        await host.WaitFor(() => world.FrameNumber > frameAtRelease, "first exploration tick after releasing D");
+        var stopped = host.Main.Exploration!;
+        AssertThat(host.Main.LogicalInput.CurrentDirection).IsNull();
+        AssertThat((stopped.Leader.X, stopped.Leader.Y)).IsEqual((leaderAtRelease.X, leaderAtRelease.Y));
+        AssertThat(stopped.IsWalking).IsFalse();
         host.AssertHealthy();
     }
 
@@ -486,10 +490,33 @@ public class WorldInputAndDialogueBoundaryTests
     [TestCase("lower", 5, Timeout = 20000)]
     [TestCase("upper", 0, Timeout = 20000)]
     [TestCase("lower", 6, Timeout = 20000)]
-    public async Task First_dialogue_display_binds_the_requested_portrait_or_reports_its_id(string box, int portrait)
+    public async Task First_dialogue_display_binds_the_requested_portrait_or_reports_its_id(string box, int portrait) =>
+        await AssertFirstPortrait(box, portrait, mountAliases: false);
+
+    [TestCase(Timeout = 20000)]
+    public async Task MountedPortraitAliasesCannotSupplyOrReplaceCanonicalImages()
+    {
+        await AssertFirstPortrait("upper", 6, mountAliases: true);
+        await AssertFirstPortrait("upper", 5, mountAliases: true);
+        await AssertFirstPortrait("lower", 1005, mountAliases: true);
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task MountedInvalidPortraitFailsOnlyAtFirstUse()
+    {
+        try { await AssertFirstPortrait("upper", 999, mountAliases: false); }
+        catch (System.InvalidOperationException error) when (error.Message.Contains("Startup failed (mode=campaign")
+            && error.Message.Contains("Portrait-999.res:") && error.Message.Contains("RSCC"))
+        {
+            AssertThat(error.Message.Contains("Portrait-999.res:")).OverrideFailureMessage("Startup preloaded RSRC portrait 999").IsFalse();
+            throw;
+        }
+    }
+
+    private static async Task AssertFirstPortrait(string box, int portrait, bool mountAliases)
     {
         int opcode = box == "upper" ? 0x003C : 0x003D;
-        using var fixture = SyntheticCampaignFixture.Create().WithPortraits(5).WithEventObject1Trigger(1)
+        using var fixture = SyntheticCampaignFixture.Create().WithPortraits(5, 1005).WithEventObject1Trigger(1)
             .WithCommandsJson($$$"""
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
@@ -498,16 +525,68 @@ public class WorldInputAndDialogueBoundaryTests
               {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
             ]
             """).Build();
+        if (portrait == 999)
+        {
+            string dir = fixture.DialogueDirectoryUri;
+            string uri = dir + "/Portrait-999.res";
+            var image = ResourceLoader.Load<PalDialogueIndexedImage>(dir + "/Portrait-005.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            AssertThat(ResourceSaver.Save(image, uri)).IsEqual(Error.Ok);
+            string path = System.IO.Path.Combine(fixture.DiskRoot, "invalid-portrait.pck");
+            var pack = new PckPacker();
+            AssertThat(pack.PckStart(path)).IsEqual(Error.Ok);
+            AssertThat(pack.AddFile(uri, ProjectSettings.GlobalizePath(uri))).IsEqual(Error.Ok);
+            AssertThat(pack.Flush()).IsEqual(Error.Ok);
+            AssertThat(ProjectSettings.LoadResourcePack(path)).IsTrue();
+            AssertThat(ResourceLoader.ListDirectory(dir).Contains("Portrait-999.res")).IsTrue();
+        }
+        if (mountAliases)
+        {
+            string dir = fixture.DialogueDirectoryUri;
+            System.IO.File.Delete(ProjectSettings.GlobalizePath(dir + "/Portrait-1005.res"));
+            string path = System.IO.Path.Combine(fixture.DiskRoot, "aliases.pck");
+            var pack = new PckPacker();
+            AssertThat(pack.PckStart(path)).IsEqual(Error.Ok);
+            // Aliases are 16x16, canonical portraits are 48x48. The alias-only ID always fails
+            // on the old loader, even if a canonical entry happens to enumerate last for ID 5.
+            foreach (string name in new[] { "6", "0006", "5", "0005" })
+                AssertThat(pack.AddFile($"{dir}/Portrait-{name}.res", ProjectSettings.GlobalizePath(dir + "/Prompt-00.res"))).IsEqual(Error.Ok);
+            AssertThat(pack.AddFile(dir + "/Portrait-005.res", ProjectSettings.GlobalizePath(dir + "/Portrait-005.res"))).IsEqual(Error.Ok);
+            string remap = $"[remap]\n\npath=\"{dir}/Portrait-005.res\"\n";
+            AssertThat(pack.AddFileFromBuffer(dir + "/Portrait-1005.res.remap", System.Text.Encoding.UTF8.GetBytes(remap))).IsEqual(Error.Ok);
+            AssertThat(pack.Flush()).IsEqual(Error.Ok);
+            AssertThat(ProjectSettings.LoadResourcePack(path)).IsTrue();
+            var names = ResourceLoader.ListDirectory(dir);
+            foreach (string id in new[] { "6", "0006", "5", "0005", "005" })
+                AssertThat(names.Contains($"Portrait-{id}.res")).IsTrue();
+        }
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://portrait-{fixture.Guid}"));
         await host.AwaitUpdates(1);
         host.AssertHealthy();
         var main = host.Main;
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
-            "first bound dialogue or missing portrait diagnostic");
+        const string boundary = "first bound dialogue or missing portrait diagnostic";
+        try
+        {
+            await host.WaitFor(() => main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
+                boundary, expectFailure: portrait is 6 or 999);
+        }
+        catch (System.InvalidOperationException ex) when (mountAliases && portrait == 6 && ex.Message == "Expected Main.Failure before: " + boundary)
+        {
+            AssertThat(main.Failure is not null).OverrideFailureMessage("Alias supplied portrait 6").IsTrue();
+            throw;
+        }
+        if (portrait == 999)
+        {
+            AssertThat(main.Failure!).Contains(fixture.DialogueDirectoryUri + "/Portrait-999.res:");
+            AssertThat(main.Failure!).Contains("RSCC");
+            AssertThat(main.Failure!.Split("make assets-pack").Length).IsEqual(2);
+            return;
+        }
         if (portrait == 6)
         {
             AssertThat(main.Failure!).Contains("missing bound dialogue portrait 6.");
+            AssertThat(main.Failure!).Contains(fixture.DialogueDirectoryUri + "/Portrait-006.res");
+            AssertThat(main.Failure!.Split("make assets-pack").Length).IsEqual(2);
             return;
         }
         host.AssertHealthy();
@@ -672,119 +751,6 @@ public class WorldInputAndDialogueBoundaryTests
             host.Main.UpdateCompleted -= Record;
             foreach (var batch in samples.Chunk(8))
                 GD.Print($"WalkTo {session.MovementMode} turn={turn} search={search}: " + string.Join("; ", batch));
-        }
-    }
-
-    internal sealed class WorldBoundaryHost : IDisposable
-    {
-        private readonly ISceneRunner runner;
-        internal ISceneRunner Runner => runner;
-        private readonly HashSet<Key> held = [];
-        public Main Main { get; }
-        public int UpdateCount { get; private set; }
-
-        public WorldBoundaryHost(SyntheticCampaignFixture fixture, ExplorationMovementMode mode, ulong? battleSeed = null)
-            : this(GameSceneConfiguration.Create(fixture.RootUri, titleMenu: false, settingsPath: fixture.SettingsPath,
-                battleSeed: battleSeed, movementMode: mode), expectedMode: mode) { }
-
-        public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null,
-            ExplorationMovementMode? expectedMode = null)
-        {
-            Main = new Main();
-            Main.Configure(config, loggerFactory);
-            Main.UpdateCompleted += OnUpdated;
-            try
-            {
-                runner = ISceneRunner.Load(Main, autoFree: true);
-                AssertHealthy();
-                if (expectedMode is { } mode && Main.Dynamic?.MovementMode != mode)
-                    throw new InvalidOperationException($"Expected movement mode {mode}, got {Main.Dynamic?.MovementMode}.");
-            }
-            catch
-            {
-                Dispose();
-                throw;
-            }
-        }
-
-        private void OnUpdated() => UpdateCount++;
-
-        public void AssertHealthy() => AssertThat(Main.Failure).IsNull();
-
-        public void Press(Key key)
-        {
-            held.Add(key);
-            SceneRunnerInput.Send(runner, key, pressed: true);
-        }
-
-        public void Release(Key key)
-        {
-            SceneRunnerInput.Send(runner, key, pressed: false);
-            held.Remove(key);
-        }
-
-        public void Tap(Key key)
-        {
-            Press(key);
-            Release(key);
-        }
-
-        // WaitFor may span several updates. Release on the first movement, not on the next poll.
-        public async Task<(bool Stepping, int X, int Y)> FirstRightStep(bool tap, Action? onFirst = null)
-        {
-            var session = Main.Dynamic!;
-            var world = session.World;
-            var start = (world.Leader.X, world.Leader.Y);
-            (bool Stepping, int X, int Y)? first = null;
-            void Observe()
-            {
-                if (first.HasValue || (!tap && !session.IsStepping && (world.Leader.X, world.Leader.Y) == start)) return;
-                first = (session.IsStepping, world.Leader.X, world.Leader.Y);
-                if (!tap) Release(Key.Right);
-                onFirst?.Invoke();
-            }
-            Main.UpdateCompleted += Observe;
-            try
-            {
-                if (tap) Tap(Key.Right);
-                else Press(Key.Right);
-                await WaitFor(() => first.HasValue, "first Right input update or movement");
-                return first!.Value;
-            }
-            finally
-            {
-                Main.UpdateCompleted -= Observe;
-                if (held.Contains(Key.Right)) Release(Key.Right);
-            }
-        }
-
-        public void SendRaw(Key key, bool pressed, bool echo = false) =>
-            SceneRunnerInput.Send(runner, key, pressed, echo);
-
-        public async Task WaitFor(Func<bool> predicate, string reason, int timeoutMs = 10000)
-        {
-            ulong start = Time.GetTicksMsec();
-            while (!predicate())
-            {
-                AssertHealthy();
-                if (Time.GetTicksMsec() - start > (ulong)timeoutMs)
-                    throw new TimeoutException($"Timed out waiting for: {reason}");
-                await runner.SimulateFrames(1, 20);
-            }
-        }
-
-        public async Task AwaitUpdates(int count, int timeoutMs = 10000)
-        {
-            int target = UpdateCount + count;
-            await WaitFor(() => UpdateCount >= target, $"{count} production updates", timeoutMs);
-        }
-
-        public void Dispose()
-        {
-            foreach (Key key in held.ToArray())
-                Release(key);
-            Main.UpdateCompleted -= OnUpdated;
-            runner?.Dispose(); // Load can throw before the constructor takes ownership.
         }
     }
 }

@@ -35,7 +35,7 @@
 生产客户端与本地实机 GPU E2E 仅消费外部只读双包（`pal-assets.pck` + `pal-audio.pck`），不再依赖本地散文件缓存：
 
 1. **生成外部双包**：设置 `PAL_RAW_DATA_DIR` 指向本地正版 98 柔情版原始归档目录，运行 `make assets-pack`（内部完成增量转换与实料准备全量闭环审计后原子写入 `.artifacts/asset-packs/`）。
-2. **核验包状态与闭环**：运行 `make assets-status` 检查 GDPC 结构与原生清单签名；运行 `make assets-audit` 对外部双包执行纯 .NET 实料准备闭环核验。
+2. **核验包状态与闭环**：运行 `make assets-status` 检查 GDPC 索引、压缩 `.manifest.res` 清单及双包签名一致性。旧包、混版或残留 `.tres` 须用 `make assets-pack` 一起重建（见 [ADR-0019](adr/0019-compressed-external-pack-manifests.md)）；运行 `make assets-audit` 对外部双包执行纯 .NET 实料准备闭环核验。
 3. **运行实机 GPU E2E**：只需目标目录存在合法双 `.pck`，**无需设置 `PAL_RAW_DATA_DIR`**。包目录按三层优先级发现（显式覆盖严格 fail-closed，绝不静默回退）：
    - CLI `--assets-pck-dir <dir>`
    - 环境变量 `PAL_ASSETS_PACK_DIR`

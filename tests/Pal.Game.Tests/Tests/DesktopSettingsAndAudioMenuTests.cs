@@ -19,7 +19,6 @@ using Pal.Game.Cutscene;
 using Pal.Game.Tests.Synthetic;
 using Pal.Tests.Fixtures;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -591,7 +590,7 @@ public class DesktopSettingsAndAudioMenuTests
         AssertThat(screen.Encloses(view.ActiveBoxPlans.Single().TotalRect)).IsTrue();
         AssertThat(view.InteractiveItemRects.Count).IsEqual(10);
         AssertThat(view.SystemItemLines[9]).IsEqual("MOVEMENT: CLASSIC");
-        var font = ResourceLoader.Load<PalDialogueFont>($"{run.Config.AssetRootUri}/Dialogue/Dialogue/Font.tres",
+        var font = ResourceLoader.Load<PalDialogueFont>($"{run.Config.AssetRootUri}/Dialogue/Dialogue/Font.res",
             cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         int InkColumns(char character)
         {

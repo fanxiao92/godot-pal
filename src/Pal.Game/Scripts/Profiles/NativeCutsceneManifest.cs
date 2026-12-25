@@ -8,7 +8,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
 
-/// <summary>Checked runtime loader for native PalCutsceneManifest.tres and binary (.res)
+/// <summary>Checked runtime loader for native PalCutsceneManifest.res and binary (.res)
 /// PalRngMovie / PalFbpImage / PalCutsceneSprite resources.
 /// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep)
 /// and bounds transient RNG/FBP/MGO residency with LRU eviction.</summary>
@@ -88,8 +88,8 @@ public sealed class NativeCutsceneManifest
         int maxCachedFbpImages = DefaultMaxCachedFbpImages,
         int maxCachedMgoSprites = DefaultMaxCachedMgoSprites)
     {
-        NativeContentDependencies.ValidateUri(manifestUri);
-        Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native cutscene manifest missing; prepare cutscene resources explicitly");
+        NativeContentDependencies.ValidateDomainUri(manifestUri);
+        NativeContentDependencies.RequireResource(manifestUri, "native cutscene manifest missing; prepare cutscene resources explicitly");
         var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalCutsceneManifest;
         Require(manifest is not null, manifestUri + ": expected PalCutsceneManifest");
         Require(manifest.FormatVersion == 1, manifestUri + ": FormatVersion must be 1");
@@ -137,7 +137,7 @@ public sealed class NativeCutsceneManifest
         if (loadedRngMovies.TryGet(movieId, out var cached))
             return cached;
 
-        Require(ResourceLoader.Exists(uri), $"{uri}: missing native RNG movie resource");
+        NativeContentDependencies.RequireResource(uri, "missing native RNG movie resource");
         var movie = ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalRngMovie;
         Require(movie is not null, $"{uri}: expected PalRngMovie");
         Require(movie.MovieId == movieId, $"{uri}: MovieId mismatch ({movie.MovieId} != {movieId})");
@@ -167,7 +167,7 @@ public sealed class NativeCutsceneManifest
         if (loadedFbpImages.TryGet(fbpId, out var cached))
             return cached;
 
-        Require(ResourceLoader.Exists(uri), $"{uri}: missing native FBP image resource");
+        NativeContentDependencies.RequireResource(uri, "missing native FBP image resource");
         var fbp = ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalFbpImage;
         Require(fbp is not null, $"{uri}: expected PalFbpImage");
         Require(fbp.FbpId == fbpId, $"{uri}: FbpId mismatch ({fbp.FbpId} != {fbpId})");
@@ -187,7 +187,7 @@ public sealed class NativeCutsceneManifest
         if (loadedMgoSprites.TryGet(spriteId, out var cached))
             return cached;
 
-        Require(ResourceLoader.Exists(uri), $"{uri}: missing native MGO cutscene sprite resource");
+        NativeContentDependencies.RequireResource(uri, "missing native MGO cutscene sprite resource");
         var sprite = ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalCutsceneSprite;
         Require(sprite is not null, $"{uri}: expected PalCutsceneSprite");
         Require(sprite.SpriteId == spriteId, $"{uri}: SpriteId mismatch ({sprite.SpriteId} != {spriteId})");
@@ -227,7 +227,7 @@ public sealed class NativeCutsceneManifest
             Require(pair.Key >= 0, $"{manifestUri}: {kind} id {pair.Key} must be non-negative");
             Require(!string.IsNullOrWhiteSpace(pair.Value) && pair.Value.EndsWith(".res", StringComparison.Ordinal),
                 $"{manifestUri}: {kind} {pair.Key} URI must be a native .res resource");
-            NativeContentDependencies.ValidateUri(pair.Value);
+            NativeContentDependencies.ValidateDomainUri(pair.Value);
             result[pair.Key] = pair.Value;
         }
         return result;

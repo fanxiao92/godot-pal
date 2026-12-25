@@ -12,6 +12,7 @@ using Pal.Core.Cutscene;
 using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Extract;
 using Pal.Game.Cutscene;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
@@ -256,7 +257,7 @@ public class SoakLifecycleTests
                 LoopEnd = sampleCount,
                 Data = pcm,
             };
-            Error err = ResourceSaver.Save(stream, uri);
+            Error err = ResourceSaver.Save(stream, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new IOException($"Failed to save synthetic BGM {uri}: {err}");
 
             manifest.BgmTracks.Add(new PalAudioTrackRecord
@@ -272,20 +273,21 @@ public class SoakLifecycleTests
             manifest.BgmStreamUris[id] = uri;
         }
 
+        byte[] sfxQoa = QoaEncoder.EncodeMono16Pcm(pcm, sampleRate);
         for (int id = 1; id <= sfxCount; id++)
         {
             string uri = $"{rootUri}/Audio/Sfx/sfx_{id:D4}.res";
             var stream = new AudioStreamWav
             {
-                Format = AudioStreamWav.FormatEnum.Format16Bits,
+                Format = AudioStreamWav.FormatEnum.Qoa,
                 Stereo = false,
                 MixRate = sampleRate,
                 LoopMode = AudioStreamWav.LoopModeEnum.Disabled,
                 LoopBegin = 0,
                 LoopEnd = 0,
-                Data = pcm,
+                Data = sfxQoa,
             };
-            Error err = ResourceSaver.Save(stream, uri);
+            Error err = ResourceSaver.Save(stream, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new IOException($"Failed to save synthetic SFX {uri}: {err}");
 
             manifest.SfxTracks.Add(new PalAudioTrackRecord
@@ -297,12 +299,13 @@ public class SoakLifecycleTests
                 LoopEnabled = false,
                 LoopBeginSample = 0,
                 LoopEndSample = 0,
+                Format = "qoa",
             });
             manifest.SfxStreamUris[id] = uri;
         }
 
-        string manifestUri = rootUri + "/Audio/PalAudioManifest.tres";
-        Error manifestErr = ResourceSaver.Save(manifest, manifestUri);
+        string manifestUri = rootUri + "/Audio/PalAudioManifest.res";
+        Error manifestErr = ResourceSaver.Save(manifest, manifestUri, ResourceSaver.SaverFlags.Compress);
         if (manifestErr != Error.Ok) throw new IOException($"Failed to save synthetic audio manifest {manifestUri}: {manifestErr}");
         return manifestUri;
     }
@@ -336,7 +339,7 @@ public class SoakLifecycleTests
                 FrameOffsets = [0, frame0.Length, blob.Length],
                 FrameBytecodeBlob = blob,
             };
-            Error err = ResourceSaver.Save(movie, uri);
+            Error err = ResourceSaver.Save(movie, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new IOException($"Failed to save synthetic RNG {uri}: {err}");
 
             manifest.RngMovieUris[id] = uri;
@@ -356,14 +359,14 @@ public class SoakLifecycleTests
                 Height = PalFbpImage.ExpectedHeight,
                 Indices = indices,
             };
-            Error err = ResourceSaver.Save(fbp, uri);
+            Error err = ResourceSaver.Save(fbp, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new IOException($"Failed to save synthetic FBP {uri}: {err}");
 
             manifest.FbpImageUris[id] = uri;
         }
 
-        string manifestUri = rootUri + "/Cutscenes/PalCutsceneManifest.tres";
-        Error manifestErr = ResourceSaver.Save(manifest, manifestUri);
+        string manifestUri = rootUri + "/Cutscenes/PalCutsceneManifest.res";
+        Error manifestErr = ResourceSaver.Save(manifest, manifestUri, ResourceSaver.SaverFlags.Compress);
         if (manifestErr != Error.Ok) throw new IOException($"Failed to save synthetic cutscene manifest {manifestUri}: {manifestErr}");
         return manifestUri;
     }
@@ -616,8 +619,8 @@ public class RealAssetSoakLifecycleTests
         string[] required =
         [
             defaults.WorldManifest,
-            $"{dialogueDir}/Font.tres",
-            $"{dialogueDir}/Language.zh-Hans.tres",
+            $"{dialogueDir}/Font.res",
+            $"{dialogueDir}/Language.zh-Hans.res",
             defaults.AudioManifest,
             defaults.CutsceneManifest,
             defaults.CampaignData,

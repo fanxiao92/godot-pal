@@ -7,6 +7,178 @@ namespace Pal.Core.UnitTests;
 
 public class ExternalAssetPackPolicyTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PreparedEntryRejectsLiteralSeparator(bool directory)
+    {
+        const string root = "FireEffects/Sprites";
+        string name = directory ? @"nested\child" : @"nested\0.res";
+        var attributes = directory ? FileAttributes.Directory : FileAttributes.Normal;
+        var error = Assert.Throws<InvalidDataException>(() => ExternalAssetPackPolicy.FindPreparedRemap(root,
+            path => path == root ? [(root + "/" + name, name, attributes)] : []));
+        Assert.DoesNotContain("nested", error.ToString());
+        Assert.Contains("Invalid prepared entry name", error.Message);
+    }
+
+    [Fact]
+    public void PreparedEntryAcceptsNativePaths()
+    {
+        const string root = @"C:\stage\FireEffects";
+        const string sprites = root + @"\Sprites";
+        Assert.Null(ExternalAssetPackPolicy.FindPreparedRemap(root, path => path switch
+        {
+            root => [(sprites, "Sprites", FileAttributes.Directory)],
+            sprites => [(sprites + @"\0.res", "0.res", FileAttributes.Normal)],
+            _ => throw new InvalidOperationException(),
+        }));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void PreparedRemapScanRedactsEnumerationFailures(bool lazy, bool denied)
+    {
+        const string root = "C:/private-sentinel";
+        Exception failure = denied ? new UnauthorizedAccessException(root) : new IOException(root);
+        IEnumerable<(string, string, FileAttributes)> ReadEntries()
+        {
+            yield return ("ok.res", "ok.res", FileAttributes.Normal);
+            throw failure;
+        }
+
+        var error = Record.Exception(() => ExternalAssetPackPolicy.FindPreparedRemap(root,
+            _ => lazy ? ReadEntries() : throw failure));
+        Assert.True(error is InvalidDataException, "Prepared scan propagated an unsafe filesystem error");
+        Assert.Equal("Cannot inspect prepared assets for resource remaps.", error.Message);
+        Assert.Null(error.InnerException);
+        Assert.DoesNotContain(root, error.ToString());
+    }
+
+    [Theory]
+    [InlineData("PAL-ASSETS.PCK", "unused/deep/file.tres")]
+    [InlineData("pal-audio.pck", "Assets/Packs/pal-audio.manifest.TRES")]
+    [InlineData("PAL-ASSETS.PCK", "Assets/unused/deep/file.ReMaP")]
+    [InlineData("pal-audio.pck", "Assets/unused/deep/file.ReMaP")]
+    public void BaseDirectoryChecksNamesWithoutReadingEntryPayloads(string pack, string relative) =>
+        AssertRejectedEntry(pack, relative);
+
+    [Theory]
+    [InlineData("PAL-ASSETS.PCK", "Assets/Audio/Bgm/song.res")]
+    [InlineData("pal-audio.pck", "Assets/World/WorldManifest.res")]
+    [InlineData("pal-audio.pck", "Assets/CutsceneVideos/3.ogv")]
+    public void BaseDirectoryRejectsForeignDomain(string pack, string relative) =>
+        AssertRejectedEntry(pack, relative);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BaseDirectoryOmitsUnsafeNamesFromBothViolations(bool remap)
+    {
+        const string pack = "PAL-ASSETS.PCK";
+        string[] unsafeNames =
+        [
+            @"Z:\sentinel\x", @"\\sentinel\share\x", "/sentinel/x", "/Assets/Audio/sentinel",
+            "res:///sentinel/x", "Assets/Audio/Z:/sentinel", "Assets/Audio/../sentinel",
+            "Assets/Audio//sentinel", "Assets/Audio/./sentinel", "Assets/Audio/sentinel\r\nx",
+            "Assets/Audio/sentinel\0x", "Assets/Audio/sentinel\u2028x", "Assets/Audio/sentinel\u202ex",
+            "Assets/Audio/sentinel" + new string('x', 512),
+        ];
+        foreach (string name in unsafeNames)
+        {
+            if (!remap && !name.TrimStart('/').StartsWith("Assets/Audio/", StringComparison.Ordinal)) continue;
+            string message = RejectionMessage(pack, name + (remap ? ".ReMaP" : ".res"));
+            string expected = remap
+                ? "PAL-ASSETS.PCK: Forbidden resource remap '<omitted>' in prepared assets or base packs. Re-run `make assets-pack`."
+                : "PAL-ASSETS.PCK: resource '<omitted>' belongs to the other base pack. Re-run `make assets-pack`.";
+            Assert.True(message == expected, "Unsafe base pack name was not omitted");
+        }
+    }
+
+    [Fact]
+    public void BasePackRejectsUnreferencedTextResource()
+    {
+        const string uri = "res://Assets/unused/deep/file.TrEs";
+        string? violation = ExternalAssetPackPolicy.BasePackEntryViolation("PAL-AUDIO.PCK", uri);
+        Assert.NotNull(violation);
+        Assert.Contains(uri, violation);
+        Assert.Equal(2, violation.Split("make assets-pack").Length);
+    }
+
+    [Fact]
+    public void PatchAllowsOrdinaryTextResource() =>
+        Assert.Null(ExternalAssetPackPolicy.BasePackEntryViolation("pal-patch-01.pck", "res://Assets/unused/deep/file.TrEs"));
+
+    [Fact]
+    public void BaseDirectoryRejectsMagicWithoutEchoingBytes()
+    {
+        using var stream = new MemoryStream(new byte[100]);
+        stream.Write("X\r\nY"u8);
+        var error = Assert.Throws<InvalidDataException>(() =>
+            ExternalAssetPackPolicy.ValidateBasePackDirectory(stream, "pal-assets.pck"));
+        Assert.True(error.Message == "Invalid GDPC magic header: expected 'GDPC'.", "GDPC magic echoed untrusted bytes");
+    }
+
+    [Fact]
+    public void BaseDirectoryPreservesSafeNamesAndRelativeRemapDiagnostics()
+    {
+        const string uri = "res://Assets/aUdIo/曲目 01-test.ReMaP";
+        Assert.Contains(uri, RejectionMessage("pal-assets.pck", uri));
+        Assert.Contains("Audio/曲目 01-test.ReMaP", ExternalAssetPackPolicy.RemapViolation("Audio/曲目 01-test.ReMaP"));
+    }
+
+    private static void AssertRejectedEntry(string pack, string relative)
+    {
+        string message = RejectionMessage(pack, relative);
+        Assert.Contains("res://" + relative, message);
+        Assert.Contains(pack, message);
+        Assert.Equal(2, message.Split("make assets-pack").Length);
+    }
+
+    private static string RejectionMessage(string pack, string relative)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        writer.Write("GDPC"u8);
+        writer.Write(2u);
+        writer.Write(new byte[88]); // version fields, flags, file_base and reserved words
+        writer.Write(1u);
+        void Entry(string relative)
+        {
+            byte[] path = System.Text.Encoding.UTF8.GetBytes(relative + "\0\0");
+            writer.Write(path.Length);
+            writer.Write(path);
+            writer.Write(ulong.MaxValue); // Not readable; mounting only probes directory metadata.
+            writer.Write(64UL);
+            writer.Write(new byte[20]);
+        }
+        Entry("Assets/unused/unused.remap.res");
+        ExternalAssetPackPolicy.ValidateBasePackDirectory(stream, pack);
+        stream.Position = 96;
+        writer.Write(2u);
+        stream.Position = stream.Length;
+        Entry(relative);
+        var error = Record.Exception(() => ExternalAssetPackPolicy.ValidateBasePackDirectory(stream, pack));
+        Assert.True(error is InvalidDataException, "Expected a base pack violation");
+        ExternalAssetPackPolicy.ValidateBasePackDirectory(stream, "pal-patch-01.pck");
+        return error.Message;
+    }
+
+    [Fact]
+    public void OptionalBaseOverlayCannotOmitItsManifest()
+    {
+        var location = new ExternalAssetPackLocation(ExternalAssetPackSource.ExecutableDirectory, "packs");
+        var plan = ExternalAssetPackPolicy.BuildOverlayMountPlan(location, true, ["PAL-AUDIO.PCK"]);
+        var entry = Assert.Single(plan.Packs);
+        Assert.False(entry.Required);
+        Assert.Equal("res://Assets/Packs/pal-audio.manifest.res", entry.ManifestUri);
+        var error = Assert.Throws<InvalidDataException>(() => ExternalAssetPackPolicy.ValidateManifest(entry, null, false));
+        Assert.Contains(entry.ManifestUri, error.Message);
+        Assert.Contains("make assets-pack", error.Message);
+    }
+
     [Fact]
     public void ExtractCliOption_ParsesStandaloneAndCombinedArguments()
     {
@@ -166,17 +338,17 @@ public class ExternalAssetPackPolicyTests
         Assert.Equal("pal-assets.pck", plan.Packs[0].PackFileName);
         Assert.True(plan.Packs[0].Required);
         Assert.Equal("assets", plan.Packs[0].ExpectedPackKind);
-        Assert.Equal("res://Assets/Packs/pal-assets.manifest.tres", plan.Packs[0].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-assets.manifest.res", plan.Packs[0].ManifestUri);
 
         Assert.Equal("pal-audio.pck", plan.Packs[1].PackFileName);
         Assert.True(plan.Packs[1].Required);
         Assert.Equal("audio", plan.Packs[1].ExpectedPackKind);
-        Assert.Equal("res://Assets/Packs/pal-audio.manifest.tres", plan.Packs[1].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-audio.manifest.res", plan.Packs[1].ManifestUri);
 
         Assert.Equal("pal-patch-01-base.pck", plan.Packs[2].PackFileName);
         Assert.False(plan.Packs[2].Required);
         Assert.Equal("patch", plan.Packs[2].ExpectedPackKind);
-        Assert.Equal("res://Assets/Packs/pal-patch-01-base.manifest.tres", plan.Packs[2].ManifestUri);
+        Assert.Equal("res://Assets/Packs/pal-patch-01-base.manifest.res", plan.Packs[2].ManifestUri);
 
         Assert.Equal("pal-patch-02-dialogue.pck", plan.Packs[3].PackFileName);
         Assert.Equal("pal-patch-10-hotfix.pck", plan.Packs[4].PackFileName);
@@ -187,7 +359,7 @@ public class ExternalAssetPackPolicyTests
     {
         var requiredEntry = new ExternalAssetPackEntry(
             "pal-assets.pck",
-            "res://Assets/Packs/pal-assets.manifest.tres",
+            "res://Assets/Packs/pal-assets.manifest.res",
             Required: true,
             ExpectedPackKind: "assets");
 
@@ -223,7 +395,7 @@ public class ExternalAssetPackPolicyTests
     {
         var patchEntry = new ExternalAssetPackEntry(
             "pal-patch-01.pck",
-            "res://Assets/Packs/pal-patch-01.manifest.tres",
+            "res://Assets/Packs/pal-patch-01.manifest.res",
             Required: false,
             ExpectedPackKind: "patch");
 
@@ -414,9 +586,9 @@ public class ExternalAssetPackPolicyTests
     [Fact]
     public void EmbeddedCoreAssetMarkerUris_ReferenceCanonicalResAssetsManifests()
     {
-        Assert.Contains("res://Assets/World/WorldManifest.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
-        Assert.Contains("res://Assets/CampaignData/PalCampaignData.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
-        Assert.Contains("res://Assets/Audio/PalAudioManifest.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
-        Assert.Contains("res://Assets/Cutscenes/PalCutsceneManifest.tres", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
+        Assert.Contains("res://Assets/World/WorldManifest.res", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
+        Assert.Contains("res://Assets/CampaignData/PalCampaignData.res", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
+        Assert.Contains("res://Assets/Audio/PalAudioManifest.res", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
+        Assert.Contains("res://Assets/Cutscenes/PalCutsceneManifest.res", ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris);
     }
 }

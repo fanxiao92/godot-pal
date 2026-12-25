@@ -27,11 +27,15 @@ internal static class ApkTestFixture
 
     public static readonly string[] CleanEmbeddedCoreAssetEntries =
     [
-        "assets/Assets/Dialogue/Dialogue/Font.tres",
-        "assets/Assets/World/WorldManifest.tres",
-        "assets/Assets/Audio/PalAudioManifest.tres",
-        "assets/Assets/Cutscenes/PalCutsceneManifest.tres",
-        "assets/Assets/CampaignData/PalCampaignData.tres",
+        "assets/Assets/Dialogue/Dialogue/Font.res",
+        "assets/Assets/Dialogue/Dialogue/Language.zh-Hans.res",
+        "assets/Assets/Dialogue/Dialogue/Prompt-00.res",
+        "assets/Assets/Dialogue/Dialogue/Prompt-01.res",
+        "assets/Assets/Dialogue/Dialogue/Prompt-02.res",
+        "assets/Assets/World/WorldManifest.res",
+        "assets/Assets/Audio/PalAudioManifest.res",
+        "assets/Assets/Cutscenes/PalCutsceneManifest.res",
+        "assets/Assets/CampaignData/PalCampaignData.res",
         "assets/Assets/UiSprite/Sprites/9.res",
         "assets/Assets/EffectSprite/Sprites/10.res",
         "assets/Assets/FireEffects/Sprites/0.res",

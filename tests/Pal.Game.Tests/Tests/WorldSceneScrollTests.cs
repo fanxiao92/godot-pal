@@ -9,7 +9,6 @@ using Pal.Core.Exploration;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using WorldBoundaryHost = Pal.Game.Tests.WorldInputAndDialogueBoundaryTests.WorldBoundaryHost;
 
 namespace Pal.Game.Tests;
 
@@ -23,14 +22,12 @@ public class WorldSceneScrollTests
         using var fixture = SyntheticCampaignFixture.Create().WithEventObjects(
             new() { OwnerId = 1, X = 144, Y = 120, State = 1, SpriteId = 10, SpriteFrames = 1 },
             new() { OwnerId = 2, X = 336, Y = 160, State = 1, SpriteId = 11, SpriteFrames = 1 }).Build();
-        string uri = fixture.RootUri + "/World/Maps/Map-1.tres";
+        string uri = fixture.RootUri + "/World/Maps/Map-1.res";
         var map = ResourceLoader.Load<PalMap>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         // Raised roof at (5,7,0): world top-left (144,104), cover baseline 128.
         const int roof = (7 * 64 + 5) * 2;
         map.RawCells[roof] = 0x01020000;
-        map.TopFrames[roof] = 1;
-        map.TopHeights[roof] = 1;
-        AssertThat(ResourceSaver.Save(map, uri)).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(map, uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
 
         using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
         var main = host.Main;

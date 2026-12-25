@@ -12,7 +12,6 @@ using Pal.Game.Battle;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static Pal.Game.Tests.WorldScriptWordSaveTests;
 
 namespace Pal.Game.Tests;
@@ -31,7 +30,7 @@ public class WorldBattleVictoryHandoffTests
         var manifest = ResourceLoader.Load<PalWorldManifest>(fixture.WorldManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         foreach (var role in manifest.NewGameBaseline.Roles) role.NameWord = 36 + role.RoleId;
         manifest.PartyRoleNameWords = [36, 37, 38, 39, 40, 41];
-        AssertThat(ResourceSaver.Save(manifest, fixture.WorldManifestUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(manifest, fixture.WorldManifestUri);
         string saves = $"user://victory-handoff-{fixture.Guid}";
         try
         {
@@ -117,7 +116,7 @@ public class WorldBattleVictoryHandoffTests
         {
             var manifest = ResourceLoader.Load<PalCutsceneManifest>(fixture.CutsceneManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             manifest.RngFrameCounts[0] = 2; // registered movie has only one frame
-            AssertThat(ResourceSaver.Save(manifest, fixture.CutsceneManifestUri)).IsEqual(Error.Ok);
+            SyntheticCampaignFixture.RewriteDomainResource(manifest, fixture.CutsceneManifestUri);
         }
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://victory-rejection-{fixture.Guid}", battleSeed: 1));
         await host.AwaitUpdates(1);
@@ -132,8 +131,8 @@ public class WorldBattleVictoryHandoffTests
         AssertThat(battle.PendingPause!.Kind).IsEqual("battleEnd");
         AssertThat(battle.State.Cash!.Value).IsEqual(23u);
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || !main.WorldBattleActive || battle.PendingPause?.Kind == "waitForAnyKey",
-            "rejection before private battle publication");
+        await host.WaitFor(() => !main.WorldBattleActive || battle.PendingPause?.Kind == "waitForAnyKey",
+            "rejection before private battle publication", expectFailure: true);
         string category = opcode is 0x26 or 0x27 ? "interactive" : "terminal";
         AssertThat(main.Failure ?? "").Contains(badMovie ? "FrameCount mismatch" : $"unsupported {category} input '{op}' (0x{opcode:X4})");
         AssertThat(battle.PendingPause!.Kind).IsEqual(badMovie ? "playRng" : "battleEnd");

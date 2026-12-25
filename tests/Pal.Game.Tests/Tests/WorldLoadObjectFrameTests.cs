@@ -11,7 +11,6 @@ using Pal.Extract;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -46,7 +45,7 @@ public class WorldLoadObjectFrameTests
             sprite.Frames.Add(new PalFrame { Index = i, SourceOffset = image!.SourceOffset, Width = image.Width,
                 Height = image.Height, Indices = image.Pixels, Alpha = image.Alpha });
         }
-        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.tres")).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.res", ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://script-frame-{fixture.Guid}"));
         var main = host.Main;
         await host.AwaitUpdates(1);
@@ -54,7 +53,7 @@ public class WorldLoadObjectFrameTests
         AssertThat(main.WorldRenderPlan!.Commands.Single(c => c.ObjectId == 2).FrameIndex).IsEqual(0);
         AssertThat(main.ActiveScene!.SceneSprites[11].FrameCount).IsEqual(2);
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || obj.Direction == 1, "first scripted facing update");
+        await host.WaitFor(() => obj.Direction == 1, "first scripted facing update", expectFailure: !drawable);
         AssertThat((obj.Direction, obj.CurrentFrame)).IsEqual((1, frame));
         if (!drawable)
         {
@@ -83,7 +82,7 @@ public class WorldLoadObjectFrameTests
         // A prepared tail alias is addressable without extending the automatic animation cycle.
         var sprite = SyntheticIndexedFrame.CreateSprite(11, scenario == "tail alias" ? 2 : nominal, createRgbaTexture: true);
         sprite.FrameCount = nominal;
-        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.tres")).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.res", ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         string saves = $"user://world-load-frame-{Guid.NewGuid():N}";
         try
         {

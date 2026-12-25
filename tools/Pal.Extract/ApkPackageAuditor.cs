@@ -119,7 +119,7 @@ public static class ApkPackageAuditor
         }
 
         var filePathSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var virtualAssetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var virtualAssetPaths = new HashSet<string>(StringComparer.Ordinal);
 
         bool hasManifest = false;
         bool hasClassesDex = false;
@@ -191,7 +191,7 @@ public static class ApkPackageAuditor
 
                     // Mode-specific entry checks
                     string auditPath = StripApkAssetsContainerPrefix(fullName);
-                    if (!isDir && fullName.StartsWith("assets/", StringComparison.Ordinal))
+                    if (!isDir && entry.FullName == fullName && fullName.StartsWith("assets/", StringComparison.Ordinal))
                         virtualAssetPaths.Add(auditPath);
 
                     bool isPck = !isDir && fullName.EndsWith(".pck", StringComparison.OrdinalIgnoreCase);
@@ -378,15 +378,13 @@ public static class ApkPackageAuditor
             entryStream.CopyTo(ms);
             ms.Position = 0;
 
-            GdpcManifest manifest = ShellPackageAuditor.ReadGdpc(ms);
+            GdpcManifest manifest = ShellPackageAuditor.ReadGdpc(ms, out var nonCanonicalEntries);
             nestedPcks.Add(new ApkNestedPckAudit(fullName, ms.Length, manifest));
 
             foreach (GdpcEntry ge in manifest.Entries)
             {
-                string virtualPath = ge.Path.StartsWith("res://", StringComparison.OrdinalIgnoreCase)
-                    ? ge.Path["res://".Length..]
-                    : ge.Path.TrimStart('/');
-                virtualAssetPaths.Add(virtualPath);
+                if (mode == ApkAuditMode.Embedded && !nonCanonicalEntries.Contains(ge))
+                    virtualAssetPaths.Add(ge.Path["res://".Length..]);
 
                 string? forbidden = mode == ApkAuditMode.Shell
                     ? PackageAuditRules.MatchShellForbiddenPath(ge.Path)

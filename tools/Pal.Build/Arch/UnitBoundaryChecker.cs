@@ -17,6 +17,13 @@ public sealed class UnitBoundaryException : Exception
 
 public static class UnitBoundaryChecker
 {
+    private const string BuildProject = "tools/Pal.Build/Pal.Build.csproj";
+    private const string ExtractProject = "tools/Pal.Extract/Pal.Extract.csproj";
+    private const string GameProject = "src/Pal.Game/Pal.Game.csproj";
+    private const string GameTestsProject = "tests/Pal.Game.Tests/Pal.Game.Tests.csproj";
+    private const string PrepareTestsProject = "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj";
+    private const string AnalyzerProject = "tools/Pal.Analyzers/Pal.Analyzers.csproj";
+    private const string CompressionPackage = "ZstdSharp.Port";
     private static readonly string[] DefaultProjects = ["core", "cli-unit", "solver"];
 
     // Root-level entries are allowlisted: one-off helper scripts accidentally committed at the repository
@@ -63,7 +70,7 @@ public static class UnitBoundaryChecker
     private static readonly Dictionary<string, string> ProductionProjects = new(StringComparer.Ordinal)
     {
         ["core"] = "src/Pal.Core/Pal.Core.csproj",
-        ["cli-unit"] = "tools/Pal.Extract/Pal.Extract.csproj",
+        ["cli-unit"] = ExtractProject,
         ["solver"] = "src/Pal.BattleSolver/Pal.BattleSolver.csproj",
     };
 
@@ -87,7 +94,7 @@ public static class UnitBoundaryChecker
         "Microsoft.Extensions.Logging.Abstractions",
     };
 
-    // Additional Serilog CLI host packages allowed strictly for tools/Pal.Extract/Pal.Extract.csproj (ADR-0018).
+    // Additional CLI host packages allowed strictly for tools/Pal.Extract/Pal.Extract.csproj (ADR-0018, #711).
     private static readonly HashSet<string> AllowedExtractHostPackages = new(StringComparer.Ordinal)
     {
         "Serilog",
@@ -96,6 +103,24 @@ public static class UnitBoundaryChecker
         "Serilog.Sinks.File",
         "Serilog.Settings.Configuration",
         "Microsoft.Extensions.Configuration.Json",
+        CompressionPackage,
+    };
+
+    // MSBuild properties can redirect implicit imports to arbitrary filenames. Do not evaluate them.
+    private static readonly HashSet<string> AllowedGameProperties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TargetFramework", "EnableDynamicLoading", "Nullable",
+    };
+
+    // An unknown wrapper can itself depend on offline tooling. Review new direct dependencies explicitly.
+    private static readonly HashSet<string> AllowedGamePackages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Serilog",
+        "Serilog.Extensions.Logging",
+        "Serilog.Settings.Configuration",
+        "Serilog.Sinks.File",
+        "Microsoft.Extensions.Configuration.Json",
+        "Microsoft.CodeAnalysis.BannedApiAnalyzers",
     };
 
     private static readonly HashSet<string> AllowedAssemblyAttributes = new(StringComparer.Ordinal)
@@ -103,21 +128,38 @@ public static class UnitBoundaryChecker
         "System.Runtime.CompilerServices.InternalsVisibleToAttribute",
     };
 
+    private static readonly Regex PackageIdRegex = new(@"\A[A-Za-z0-9_.-]+\z", RegexOptions.Compiled);
     private static readonly Regex VersionRegex = new(@"^\d[\w.+-]*$", RegexOptions.Compiled);
     private static readonly Regex BannedSymbolsFileRegex = new(@"^BannedSymbols.*\.txt$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex BinObjSegmentRegex = new(@"(^|[\\/])(bin|obj)([\\/]|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly HashSet<string> UnitOutputDirs = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj" };
     private static readonly Regex LiteralStripRegex = new(
         @"(?s)//[^\r\n]*|/\*.*?\*/|\$*(?<quotes>""{3,}).*?\k<quotes>|\$?@""(?:""""|[^""])*""|\$?""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'",
         RegexOptions.Compiled);
     private static readonly Regex NonNewlineRegex = new(@"[^\r\n]", RegexOptions.Compiled);
+    private static readonly Regex FileAttributesAliasRegex = new(
+        @"\busing\s+(?:FileAttributes|System)\s*=",
+        RegexOptions.Compiled);
+    private static readonly Regex AllowedEnumMemberRegex = new(
+        @"(?<![.\w]|::)(?<!(?:\.|::)\s+)(?:(?:global\s*::\s*)?System\s*\.\s*IO\s*\.\s*)?FileAttributes\s*\.\s*Directory\b(?!\s*\.)",
+        RegexOptions.Compiled);
     private static readonly Regex ForbiddenTokenRegex = new(
         @"\b(?:CliProcess|DirectoryLinkFixture|MkfFixture|CaseSensitiveFileSystemFact(?:Attribute)?|File|Directory|FileInfo|DirectoryInfo|FileStream|FileSystemWatcher|StreamReader|StreamWriter|Process|ProcessStartInfo|Godot|GdUnit4|DllImport|LibraryImport)\b|\bPath\s*\.\s*GetTemp(?:Path|FileName)\s*\(",
         RegexOptions.Compiled);
 
     public static void Verify(string repositoryRoot, IReadOnlyList<string>? projects = null, TextWriter? output = null)
     {
-        var writer = output ?? TextWriter.Null;
-        var selected = projects is null ? DefaultProjects : projects;
+        try
+        {
+            VerifyProjects(repositoryRoot, projects ?? DefaultProjects, output ?? TextWriter.Null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new UnitBoundaryException("project-read", "Cannot inspect repository project files.");
+        }
+    }
+
+    private static void VerifyProjects(string repositoryRoot, IReadOnlyList<string> selected, TextWriter writer)
+    {
         if (selected.Count == 0)
         {
             throw new UnitBoundaryException("selection", "Select at least one of core, cli-unit, solver");
@@ -128,82 +170,44 @@ public static class UnitBoundaryChecker
         {
             if (string.IsNullOrEmpty(name) || !TestIdentities.ContainsKey(name) || !seen.Add(name))
             {
-                throw new UnitBoundaryException("selection", $"Unknown, empty or duplicate project selection: '{name}'; allowed: core, cli-unit, solver");
+                throw new UnitBoundaryException("selection", "Unknown, empty or duplicate project selection; allowed: core, cli-unit, solver");
             }
         }
 
-        if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot))
+        if (string.IsNullOrWhiteSpace(repositoryRoot) ||
+            (RepoHygieneChecker.ScanAttributes(repositoryRoot, repositoryRoot) & FileAttributes.Directory) != FileAttributes.Directory)
         {
-            throw new UnitBoundaryException("project-missing", $"Repository root not found: {repositoryRoot}");
+            throw new UnitBoundaryException("project-missing", "Repository root not found.");
         }
 
-        var root = Path.GetFullPath(repositoryRoot);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryRoot));
         CheckRootEntries(root);
-
-        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var coreProjFull = Path.GetFullPath(Path.Combine(root, "src", "Pal.Core", "Pal.Core.csproj"));
+        var repositoryProjects = ReadRepositoryProjects(root);
 
         foreach (var name in selected)
         {
-            var projectPath = Path.GetFullPath(Path.Combine(root, TestIdentities[name]));
-            if (!File.Exists(projectPath))
-            {
-                throw new UnitBoundaryException("project-missing", $"Missing applicable unit project: {projectPath}");
-            }
-
-            var xml = ReadAndValidateProject(root, projectPath);
+            var projectPath = TestIdentities[name];
+            var xml = ValidatePureProject(root, projectPath, repositoryProjects);
             var testIdentityNodes = xml.SelectNodes("/Project/PropertyGroup/IsTestProject");
             if (testIdentityNodes is null || testIdentityNodes.Count != 1 || !string.Equals(testIdentityNodes[0]?.InnerText, "true", StringComparison.OrdinalIgnoreCase))
             {
                 throw new UnitBoundaryException("test-project", $"{projectPath} requires explicit IsTestProject=true");
             }
 
-            var expectedProduction = Path.GetFullPath(Path.Combine(root, ProductionProjects[name]));
+            var expectedProduction = ProductionProjects[name];
             var runtimeRefs = GetRuntimeProjectReferences(xml);
-            var projectDir = Path.GetDirectoryName(projectPath)!;
-            foreach (var reference in runtimeRefs)
-            {
-                var include = reference.GetAttribute("Include");
-                if (HasWildcardOrProperty(include) ||
-                    !pathComparer.Equals(Path.GetFullPath(Path.Combine(projectDir, include)), expectedProduction))
-                {
-                    throw new UnitBoundaryException("project-reference", $"{projectPath} references forbidden or nonliteral project: {include}");
-                }
-            }
-
-            if (runtimeRefs.Count != 1)
+            if (runtimeRefs.Count != 1 || ResolveInclude(root, projectPath, runtimeRefs[0]) != expectedProduction)
             {
                 throw new UnitBoundaryException("project-reference", $"{projectPath} must reference exactly {expectedProduction}");
             }
 
-            if (!File.Exists(expectedProduction))
-            {
-                throw new UnitBoundaryException("project-missing", $"Missing production project: {expectedProduction}");
-            }
-
-            var productionXml = ReadAndValidateProject(root, expectedProduction);
-            var approvedProductionRefs = name switch
-            {
-                "core" => Array.Empty<string>(),
-                "cli-unit" => [coreProjFull],
-                "solver" => [coreProjFull],
-                _ => Array.Empty<string>(),
-            };
-
+            var productionXml = ValidatePureProject(root, expectedProduction, repositoryProjects);
             var productionRuntimeRefs = GetRuntimeProjectReferences(productionXml);
-            var prodDir = Path.GetDirectoryName(expectedProduction)!;
             foreach (var reference in productionRuntimeRefs)
             {
-                var include = reference.GetAttribute("Include");
-                if (HasWildcardOrProperty(include))
+                if (name == "core" || ResolveInclude(root, expectedProduction, reference) != ProductionProjects["core"])
                 {
-                    throw new UnitBoundaryException("project-reference", $"{expectedProduction} has a nonliteral production reference: {include}");
-                }
-
-                var resolved = Path.GetFullPath(Path.Combine(prodDir, include));
-                if (!approvedProductionRefs.Any(a => string.Equals(a, resolved, StringComparison.Ordinal)))
-                {
-                    throw new UnitBoundaryException("project-reference", $"{expectedProduction} has an unapproved transitive project reference: {include}");
+                    throw new UnitBoundaryException("project-reference", $"{expectedProduction} has an unapproved or nonliteral project reference");
                 }
             }
 
@@ -214,19 +218,16 @@ public static class UnitBoundaryChecker
                     throw new UnitBoundaryException("project-reference", $"{expectedProduction} must reference Pal.Core exactly once");
                 }
 
-                var symbolsPath = Path.GetFullPath(Path.Combine(root, "tools", "Pal.Analyzers", "BannedSymbols.PureDotNet.txt"));
+                const string symbolsPath = "tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt";
                 foreach (var (purePath, pureXml) in new[] { (projectPath, xml), (expectedProduction, productionXml) })
                 {
-                    var pureDir = Path.GetDirectoryName(purePath)!;
                     var tableCount = 0;
                     var additionalNodes = pureXml.SelectNodes("//AdditionalFiles");
                     if (additionalNodes is not null)
                     {
                         foreach (XmlElement node in additionalNodes)
                         {
-                            var inc = node.GetAttribute("Include");
-                            if (!string.IsNullOrEmpty(inc) &&
-                                string.Equals(Path.GetFullPath(Path.Combine(pureDir, inc)), symbolsPath, StringComparison.OrdinalIgnoreCase))
+                            if (string.Equals(ResolveInclude(root, purePath, node), symbolsPath, StringComparison.OrdinalIgnoreCase))
                             {
                                 tableCount++;
                             }
@@ -256,6 +257,177 @@ public static class UnitBoundaryChecker
             var sourceCount = InspectUnitSources(root, projectPath, xml);
             writer.WriteLine($"PASS unit-boundary: {name} ({sourceCount} sources inspected; explicit production reference checked)");
         }
+
+        if (repositoryProjects.TryGetValue(GameProject, out var game))
+        {
+            CheckGameProjectBoundary(root, game, writer);
+        }
+
+        CheckOfflineOwnership(root, repositoryProjects);
+    }
+
+    private static void CheckGameProjectBoundary(string root, XmlDocument xml, TextWriter writer)
+    {
+        foreach (XmlElement node in xml.SelectNodes("//*")!)
+        {
+            if (!IsApprovedProperty(GameProject, node))
+                throw new UnitBoundaryException("game-package", "Pal.Game has an unapproved build property.");
+
+            string kind = node.LocalName.ToUpperInvariant();
+            string include = node.GetAttribute("Include");
+            if (kind == "PACKAGEREFERENCE" && HasSingleInclude(node) && AllowedGamePackages.Contains(include)) continue;
+            if (kind == "PROJECTREFERENCE")
+            {
+                var path = ResolveInclude(root, GameProject, node);
+                if (path is not null && IsApprovedReference(GameProject, path, node)) continue;
+            }
+
+            if (kind is "PACKAGEREFERENCE" or "PROJECTREFERENCE" or "REFERENCE" or "IMPORT")
+                throw new UnitBoundaryException("game-package", "Pal.Game has an unapproved or nonliteral dependency.");
+        }
+
+        writer.WriteLine("PASS unit-boundary: game-client (declared package and project references checked)");
+    }
+
+    // Inspect all groups, including conditional branches and targets, without evaluating MSBuild.
+    private static bool IsApprovedProperty(string project, XmlElement node)
+    {
+        if (node.LocalName.Equals("Output", StringComparison.OrdinalIgnoreCase) &&
+            node.Attributes.Cast<XmlAttribute>().Any(a => a.LocalName.Equals("PropertyName", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (node.ParentNode is not XmlElement parent || !parent.LocalName.Equals("PropertyGroup", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (HasChildElements(node)) return false;
+        var name = node.LocalName;
+        if (project == GameProject) return AllowedGameProperties.Contains(name);
+        if (AllowedProperties.Contains(name)) return true;
+        return project switch
+        {
+            BuildProject => name is "AssemblyName" or "RootNamespace",
+            AnalyzerProject => name is "LangVersion" or "EnforceExtendedAnalyzerRules" or "IsRoslynComponent" or "NoWarn",
+            GameTestsProject => name is "EnableDynamicLoading" or "CopyLocalLockFileAssemblies"
+                or "NoWarn" or "RunSettingsFilePath" or "DefaultItemExcludes",
+            _ => false,
+        };
+    }
+
+    private static void CheckOfflineOwnership(string root, IReadOnlyDictionary<string, XmlDocument> projects)
+    {
+        int packages = 0, references = 0;
+        foreach (var (project, xml) in projects)
+        {
+            if (project == GameProject) continue; // The client has a stricter dependency allowlist.
+            foreach (XmlElement node in xml.SelectNodes("//*")!)
+            {
+                if (!IsApprovedProperty(project, node))
+                    throw OfflineError(project, "has an unapproved build property");
+                var kind = node.LocalName.ToUpperInvariant();
+                if (kind == "PACKAGEREFERENCE")
+                {
+                    var id = node.GetAttribute("Include");
+                    if (!PackageIdRegex.IsMatch(id) || !HasSingleInclude(node))
+                        throw OfflineError(project, "requires a literal package ID");
+                    if (!id.Equals(CompressionPackage, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    if (project != ExtractProject || id != CompressionPackage || node.Name != "PackageReference" ||
+                        !IsDirectItem(node) || node.Attributes.Count != 2 || !VersionRegex.IsMatch(node.GetAttribute("Version")))
+                        throw OfflineError(project, "only Pal.Extract may declare the offline compression package directly");
+                    packages++;
+                }
+                else if (kind == "PROJECTREFERENCE")
+                {
+                    var target = ResolveInclude(root, project, node);
+                    if (target is null || !IsApprovedReference(project, target, node))
+                        throw OfflineError(project, "has an unapproved or nonliteral project reference");
+                    if (project != BuildProject)
+                    {
+                        if (!project.StartsWith("tests/", StringComparison.Ordinal) && target.Equals(ExtractProject, StringComparison.OrdinalIgnoreCase))
+                            throw OfflineError(project, "only Pal.Build may consume Pal.Extract in production");
+                        continue;
+                    }
+
+                    if (target == ExtractProject) references++;
+                }
+                else if (kind is "IMPORT" or "REFERENCE")
+                {
+                    throw OfflineError(project, "has an unsupported import or assembly reference");
+                }
+            }
+        }
+
+        // Small pure-unit repositories need not contain the build host.
+        if (packages > 1 || (projects.ContainsKey(BuildProject) && (packages != 1 || references != 1)))
+            throw OfflineError(BuildProject, "requires exactly one Pal.Extract reference and one compression package in Pal.Extract");
+    }
+
+    private static UnitBoundaryException OfflineError(string project, string reason)
+        => new("offline-package", $"{DiagnosticProject(project)}: {reason}");
+
+    private static bool IsDirectItem(XmlElement node)
+        => node.ParentNode is XmlElement { Name: "ItemGroup", HasAttributes: false } group &&
+           group.ParentNode == node.OwnerDocument?.DocumentElement && group.ParentNode?.Name == "Project" &&
+           node.NamespaceURI.Length == 0 && !HasChildElements(node);
+
+    // Forwarded MSBuild properties can redirect imports in the referenced project. Accept only
+    // the metadata used by repository references, without expanding or unescaping expressions.
+    private static bool IsApprovedReference(string project, string target, XmlElement node)
+    {
+        if (node.Name != "ProjectReference" || !IsDirectItem(node) || !string.IsNullOrWhiteSpace(node.InnerText))
+            return false;
+        if (target == AnalyzerProject && IsAnalyzerReference(node)) return true;
+        if (project == GameProject)
+        {
+            if (target != ProductionProjects["core"]) return false;
+            return (node.Attributes.Count, node.GetAttribute("SetConfiguration"), node.GetAttribute("Condition")) switch
+            {
+                (1, "", "") => true,
+                (3, "Configuration=Debug", "'$(Configuration)' == 'ExportDebug'") => true,
+                (3, "Configuration=Release", "'$(Configuration)' == 'ExportRelease'") => true,
+                (2, "", "'$(Configuration)' != 'ExportRelease'") => true,
+                (2, "", "'$(Configuration)' != 'ExportDebug' and '$(Configuration)' != 'ExportRelease'") => true,
+                _ => false,
+            };
+        }
+
+        if (project == BuildProject && target != ExtractProject) return false;
+        return node.Attributes.Cast<XmlAttribute>().All(a => a.Name switch
+        {
+            "Include" => true,
+            "ReferenceOutputAssembly" or "Private" => a.Value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                (project.StartsWith("tests/", StringComparison.Ordinal) && a.Value.Equals("false", StringComparison.OrdinalIgnoreCase)),
+            "Condition" => project == PrepareTestsProject && target == BuildProject && a.Value == "'$(PalSkipBuildPalBuild)' != 'true'",
+            _ => false,
+        });
+    }
+
+    private static bool IsAnalyzerReference(XmlElement node)
+        => node.Name == "ProjectReference" && node.Attributes.Count == 3 && !HasChildElements(node) &&
+           node.GetAttribute("OutputItemType") == "Analyzer" &&
+           node.GetAttribute("ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasSingleInclude(XmlElement node)
+        => node.Attributes.Cast<XmlAttribute>().Count(a => a.LocalName.Equals("Include", StringComparison.OrdinalIgnoreCase)) == 1;
+
+    private static string? ResolveInclude(string root, string project, XmlElement node)
+    {
+        var include = node.GetAttribute("Include");
+        if (string.IsNullOrWhiteSpace(include) || include.Length > 1024 || !HasSingleInclude(node) ||
+            include.IndexOfAny(['$', '@', '%', '*', '?', ';', ':', '|', '"', '<', '>']) >= 0 || include.Any(char.IsControl))
+            return null;
+
+        include = include.Replace('\\', '/');
+        if (Path.IsPathRooted(include)) return null;
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.Combine(root, project))!;
+            var full = Path.GetFullPath(include, directory);
+            var relative = Path.GetRelativePath(root, full).Replace('\\', '/');
+            return relative == ".." || relative.StartsWith("../", StringComparison.Ordinal) ? null : relative;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return null;
+        }
     }
 
     private static void CheckRootEntries(string root)
@@ -274,31 +446,107 @@ public static class UnitBoundaryChecker
                 {
                     throw new UnitBoundaryException(
                         "root-files",
-                        $"Unexpected root directory: {entry.Name}; allowed: {string.Join(", ", AllowedRootDirectories.OrderBy(x => x, StringComparer.Ordinal))}");
+                        $"Unexpected root directory: {DiagnosticName(entry.Name)}");
                 }
             }
             else if (!AllowedRootFiles.Contains(entry.Name))
             {
                 throw new UnitBoundaryException(
                     "root-files",
-                    $"Unexpected root file: {entry.Name}; one-off helper scripts do not belong at the repository root (allowed: {string.Join(", ", AllowedRootFiles.OrderBy(x => x, StringComparer.Ordinal))})");
+                    $"Unexpected root file: {DiagnosticName(entry.Name)}; one-off helper scripts do not belong at the repository root");
             }
         }
     }
 
-    private static XmlDocument ReadAndValidateProject(string root, string path)
+    private static string DiagnosticName(string name)
+        => name.Length <= 80 && !name.Any(char.IsControl) ? name : "<redacted>";
+
+    private static string DiagnosticProject(string project)
+        => project is BuildProject or ExtractProject or GameProject or GameTestsProject or PrepareTestsProject or AnalyzerProject ||
+           ProductionProjects.ContainsValue(project) || TestIdentities.ContainsValue(project) ? project : "<project>";
+
+    private static Dictionary<string, XmlDocument> ReadRepositoryProjects(string root)
     {
-        var xml = new XmlDocument();
+        // Merge explicit solution entries with shallow discovery. Never walk test staging trees,
+        // follow ProjectReference paths, or evaluate MSBuild imports to discover dependencies.
+        var projects = new Dictionary<string, XmlDocument>(StringComparer.Ordinal);
+        if (RepoHygieneChecker.ScanAttributes(root, Path.Combine(root, "GodotPal.sln")) is not null)
+        {
+            foreach (var project in AffectedSelector.GetSolutionProjects(root))
+                AddProject(project);
+        }
+
+        var topOnly = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = 0, IgnoreInaccessible = false };
+        foreach (var area in new[] { "src", "tools", "tests" })
+        {
+            var parent = new DirectoryInfo(Path.Combine(root, area));
+            if (RepoHygieneChecker.ScanAttributes(root, parent.FullName) is null) continue;
+
+            foreach (var folder in parent.EnumerateDirectories(area == "tests" ? "Pal.*" : "*", topOnly))
+            {
+                if ((folder.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new UnitBoundaryException("project-read", "Linked project directory.");
+
+                foreach (var entry in folder.EnumerateFileSystemInfos("*.csproj", topOnly))
+                    AddProject($"{area}/{folder.Name}/{entry.Name}");
+            }
+        }
+
+        return projects;
+
+        void AddProject(string project)
+        {
+            if (projects.ContainsKey(project)) return;
+            var path = AffectedSelector.CheckedProjectPath(root, project);
+            foreach (var canonical in new[] { BuildProject, GameProject, GameTestsProject, ExtractProject })
+            {
+                if (project != canonical && project.Equals(canonical, StringComparison.OrdinalIgnoreCase))
+                    throw new UnitBoundaryException("project-shape", "Noncanonical project path casing");
+            }
+
+            CheckImplicitImports(root, project);
+            projects.Add(project, ReadProject(path, project));
+        }
+    }
+
+    private static XmlDocument ReadProject(string path, string project)
+    {
         try
         {
-            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };
-            using var reader = XmlReader.Create(path, settings);
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            using var stream = File.OpenRead(path);
+            using var reader = XmlReader.Create(stream, settings);
+            var xml = new XmlDocument();
             xml.Load(reader);
+            var sdk = project is GameProject or GameTestsProject ? "Godot.NET.Sdk/4.7.2" : "Microsoft.NET.Sdk";
+            if (xml.DocumentElement is not { Name: "Project", NamespaceURI: "", Attributes.Count: 1 } element ||
+                element.GetAttribute("Sdk") != sdk ||
+                xml.GetElementsByTagName("*").Cast<XmlElement>().Any(n => n.LocalName.Equals("Sdk", StringComparison.OrdinalIgnoreCase)))
+                throw new UnitBoundaryException("project-shape", $"{DiagnosticProject(project)} requires only the {sdk} SDK.");
+            return xml;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
         {
-            throw new UnitBoundaryException("project-read", $"Cannot read project {path}: {ex.Message}");
+            throw new UnitBoundaryException("project-read", $"Cannot read project {DiagnosticProject(project)}");
         }
+    }
+
+    private static void CheckImplicitImports(string root, string project)
+    {
+        for (var directory = Path.GetDirectoryName(project); directory is not null; directory = Path.GetDirectoryName(directory))
+        {
+            foreach (var implicitFile in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
+            {
+                if (RepoHygieneChecker.ScanAttributes(root, Path.Combine(root, directory, implicitFile)) is not null)
+                    throw new UnitBoundaryException("project-shape", $"{DiagnosticProject(project)} has unsupported implicit import: {implicitFile}");
+            }
+        }
+    }
+
+    private static XmlDocument ValidatePureProject(string root, string path, IReadOnlyDictionary<string, XmlDocument> projects)
+    {
+        if (!projects.TryGetValue(path, out var xml))
+            throw new UnitBoundaryException("project-missing", $"Missing project: {path}");
 
         var forbiddenBuildNodes = xml.SelectNodes("//Target | //Copy | //Exec");
         if (forbiddenBuildNodes is not null && forbiddenBuildNodes.Count > 0)
@@ -312,16 +560,6 @@ public static class UnitBoundaryChecker
 
     private static void ValidateProjectShape(string root, string path, XmlDocument xml)
     {
-        var docElem = xml.DocumentElement;
-        if (docElem is null ||
-            !string.Equals(docElem.Name, "Project", StringComparison.Ordinal) ||
-            !string.IsNullOrEmpty(docElem.NamespaceURI) ||
-            !string.Equals(docElem.GetAttribute("Sdk"), "Microsoft.NET.Sdk", StringComparison.Ordinal))
-        {
-            throw new UnitBoundaryException("project-shape", $"{path} requires the ordinary Microsoft.NET.Sdk project shape");
-        }
-
-        var analyzerProjectFull = Path.GetFullPath(Path.Combine(root, "tools", "Pal.Analyzers", "Pal.Analyzers.csproj"));
         var allNodes = xml.SelectNodes("//*");
         if (allNodes is not null)
         {
@@ -344,7 +582,7 @@ public static class UnitBoundaryChecker
                         attr.Value.Contains('$') ||
                         attr.Value.Contains('@'))
                     {
-                        throw new UnitBoundaryException("project-shape", $"{path} unsupported attribute: {node.Name}.{attr.Name}");
+                        throw new UnitBoundaryException("project-shape", $"{path} has an unsupported attribute");
                     }
                 }
 
@@ -364,20 +602,18 @@ public static class UnitBoundaryChecker
 
                 if (!supported)
                 {
-                    throw new UnitBoundaryException("project-shape", $"{path} unsupported project element: {node.Name}");
+                    throw new UnitBoundaryException("project-shape", $"{path} has an unsupported project element");
                 }
 
                 if (string.Equals(node.Name, "PackageReference", StringComparison.Ordinal))
                 {
                     var include = node.GetAttribute("Include");
                     var version = node.GetAttribute("Version");
-                    var relProj = Path.GetRelativePath(root, path).Replace('\\', '/');
-                    var isExtractHost = string.Equals(relProj, "tools/Pal.Extract/Pal.Extract.csproj", StringComparison.Ordinal);
                     var packageAllowed = AllowedPurePackages.Contains(include) ||
-                        (isExtractHost && AllowedExtractHostPackages.Contains(include));
+                        (path == ExtractProject && AllowedExtractHostPackages.Contains(include));
                     if (!packageAllowed || !VersionRegex.IsMatch(version))
                     {
-                        throw new UnitBoundaryException("project-shape", $"{path} unapproved package dependency: {include}");
+                        throw new UnitBoundaryException("project-shape", $"{path} has an unapproved package dependency");
                     }
                 }
 
@@ -386,24 +622,23 @@ public static class UnitBoundaryChecker
                     var include = node.GetAttribute("Include");
                     if (!AllowedAssemblyAttributes.Contains(include))
                     {
-                        throw new UnitBoundaryException("project-shape", $"{path} unapproved assembly attribute: {include}");
+                        throw new UnitBoundaryException("project-shape", $"{path} has an unapproved assembly attribute");
                     }
 
-                    var relProj = Path.GetRelativePath(root, path).Replace('\\', '/');
                     var param1 = node.SelectSingleNode("_Parameter1")?.InnerText.Trim() ?? string.Empty;
-                    if (!string.Equals(relProj, "src/Pal.Core/Pal.Core.csproj", StringComparison.Ordinal) ||
+                    if (path != ProductionProjects["core"] ||
                         !string.Equals(param1, "Pal.Extract", StringComparison.Ordinal))
                     {
-                        throw new UnitBoundaryException("project-shape", $"{path} unauthorized InternalsVisibleTo friend assembly '{param1}' (only src/Pal.Core/Pal.Core.csproj -> Pal.Extract is allowed)");
+                        throw new UnitBoundaryException("project-shape", $"{path} unauthorized InternalsVisibleTo friend assembly (only Pal.Core -> Pal.Extract is allowed)");
                     }
                 }
 
                 if (string.Equals(node.Name, "AdditionalFiles", StringComparison.Ordinal))
                 {
                     var addInclude = node.GetAttribute("Include");
-                    if (string.IsNullOrEmpty(addInclude) || HasWildcardOrProperty(addInclude) || !BannedSymbolsFileRegex.IsMatch(Path.GetFileName(addInclude)))
+                    if (ResolveInclude(root, path, node) is null || !BannedSymbolsFileRegex.IsMatch(Path.GetFileName(addInclude)))
                     {
-                        throw new UnitBoundaryException("project-shape", $"{path} unapproved AdditionalFiles entry: {addInclude}");
+                        throw new UnitBoundaryException("project-shape", $"{path} has an unapproved AdditionalFiles entry");
                     }
                 }
 
@@ -413,39 +648,13 @@ public static class UnitBoundaryChecker
                     var refOut = node.GetAttribute("ReferenceOutputAssembly");
                     if (!string.IsNullOrEmpty(outType) || !string.IsNullOrEmpty(refOut))
                     {
-                        var inc = node.GetAttribute("Include");
-                        var resolvedRef = !string.IsNullOrEmpty(inc) && !HasWildcardOrProperty(inc)
-                            ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, inc))
-                            : string.Empty;
-                        if (!string.Equals(outType, "Analyzer", StringComparison.Ordinal) ||
-                            !string.Equals(refOut, "false", StringComparison.Ordinal) ||
-                            !string.Equals(resolvedRef, analyzerProjectFull, StringComparison.Ordinal))
+                        if (!IsAnalyzerReference(node) || ResolveInclude(root, path, node) != AnalyzerProject)
                         {
-                            throw new UnitBoundaryException("project-shape", $"{path} unsupported analyzer ProjectReference attributes on: {inc}");
+                            throw new UnitBoundaryException("project-shape", $"{path} has unsupported analyzer ProjectReference attributes");
                         }
                     }
                 }
             }
-        }
-
-        var directory = Path.GetDirectoryName(path);
-        while (!string.IsNullOrEmpty(directory) && directory.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-        {
-            foreach (var implicitFile in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
-            {
-                if (File.Exists(Path.Combine(directory, implicitFile)))
-                {
-                    throw new UnitBoundaryException("project-shape", $"{path} has unsupported implicit import: {directory}/{implicitFile}");
-                }
-            }
-
-            var parent = Path.GetDirectoryName(directory);
-            if (string.Equals(parent, directory, StringComparison.OrdinalIgnoreCase))
-            {
-                break;
-            }
-
-            directory = parent;
         }
     }
 
@@ -471,16 +680,12 @@ public static class UnitBoundaryChecker
 
     private static int InspectUnitSources(string root, string projectPath, XmlDocument xml)
     {
-        var directory = Path.GetDirectoryName(projectPath)!;
+        var directory = Path.GetDirectoryName(Path.Combine(root, projectPath))!;
         var sources = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-        foreach (var file in Directory.EnumerateFiles(directory, "*.cs", SearchOption.AllDirectories))
+        foreach (var file in RepoHygieneChecker.EnumerateFilesPruned(root, directory, f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase), UnitOutputDirs))
         {
-            var rel = Path.GetRelativePath(directory, file);
-            if (!BinObjSegmentRegex.IsMatch(rel))
-            {
-                sources.Add(Path.GetFullPath(file));
-            }
+            sources.Add(file);
         }
 
         var allowedLinks = new (string Path, string Link)[]
@@ -497,20 +702,20 @@ public static class UnitBoundaryChecker
         {
             foreach (XmlElement compile in compileNodes)
             {
-                var include = compile.GetAttribute("Include");
-                if (string.IsNullOrEmpty(include) || HasWildcardOrProperty(include))
+                var include = ResolveInclude(root, projectPath, compile);
+                if (include is null)
                 {
                     throw new UnitBoundaryException("source-selection", $"{projectPath} requires literal explicit Compile Include");
                 }
 
-                var linkedPath = Path.GetFullPath(Path.Combine(directory, include));
+                var linkedPath = Path.GetFullPath(Path.Combine(root, include));
                 var linkAttr = compile.GetAttribute("Link");
                 var isAllowed = allowedLinks.Any(a =>
                     string.Equals(a.Path, linkedPath, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(a.Link, linkAttr, StringComparison.Ordinal));
                 if (!isAllowed)
                 {
-                    throw new UnitBoundaryException("source-selection", $"{projectPath} only permits the explicit pure shared fixture links, not: {include}");
+                    throw new UnitBoundaryException("source-selection", $"{projectPath} only permits the explicit pure shared fixture links");
                 }
 
                 sources.Add(linkedPath);
@@ -524,9 +729,9 @@ public static class UnitBoundaryChecker
 
         foreach (var source in sources.OrderBy(s => s, StringComparer.Ordinal))
         {
-            if (!File.Exists(source))
+            if (!RepoHygieneChecker.IsScanFile(root, source))
             {
-                throw new UnitBoundaryException("source-selection", $"Missing Compile source: {source}");
+                throw new UnitBoundaryException("source-selection", $"{projectPath} has a missing Compile source");
             }
 
             InspectSourceTokens(source);
@@ -547,6 +752,10 @@ public static class UnitBoundaryChecker
 
             return NonNewlineRegex.Replace(match.Value, " ");
         });
+        if (!FileAttributesAliasRegex.IsMatch(code))
+        {
+            code = AllowedEnumMemberRegex.Replace(code, match => NonNewlineRegex.Replace(match.Value, " "));
+        }
 
         var match = ForbiddenTokenRegex.Match(code);
         if (match.Success)
@@ -560,7 +769,7 @@ public static class UnitBoundaryChecker
                 }
             }
 
-            throw new UnitBoundaryException("source-forbidden", $"{sourcePath}:{line} forbidden unit fixture token: {match.Value}");
+            throw new UnitBoundaryException("source-forbidden", $"{DiagnosticName(Path.GetFileName(sourcePath))}:{line} forbidden unit fixture token: {DiagnosticName(match.Value)}");
         }
     }
 
@@ -576,7 +785,4 @@ public static class UnitBoundaryChecker
 
         return false;
     }
-
-    private static bool HasWildcardOrProperty(string value)
-        => value.IndexOfAny(['$', '*', '?', ';']) >= 0;
 }

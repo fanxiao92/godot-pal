@@ -74,9 +74,7 @@ public sealed class ActiveSceneScope : IDisposable
         ArgumentNullException.ThrowIfNull(worldManifest);
         Require(worldManifest.ScenesById.TryGetValue(sceneId, out var sceneRecord) && sceneRecord.Selected,
             $"Scene {sceneId} is not selected in world manifest");
-        NativeContentDependencies.ValidateUri(sceneRecord.SceneResourceUri);
-        Require(ResourceLoader.Exists(sceneRecord.SceneResourceUri),
-            sceneRecord.SceneResourceUri + ": native Scene-{id}.tres missing");
+        NativeContentDependencies.RequireResource(sceneRecord.SceneResourceUri, $"native Scene-{sceneId}.res missing");
 
         var loadedScene = ResourceLoader.Load(sceneRecord.SceneResourceUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalSceneData;
         Require(loadedScene != null && loadedScene.SceneId == sceneId,
@@ -94,8 +92,7 @@ public sealed class ActiveSceneScope : IDisposable
         {
             Require(worldManifest.MapsById.TryGetValue(effectiveMapId, out var mapRecord),
                 $"Map {effectiveMapId} for scene {sceneId} is not in world manifest");
-            NativeContentDependencies.ValidateUri(mapRecord.MapResourceUri);
-            Require(ResourceLoader.Exists(mapRecord.MapResourceUri), mapRecord.MapResourceUri + ": native Map-{id}.tres missing");
+            NativeContentDependencies.RequireResource(mapRecord.MapResourceUri, $"native Map-{effectiveMapId}.res missing for scene {sceneId}");
             effectiveMap = ResourceLoader.Load(mapRecord.MapResourceUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalMap
                 ?? throw new InvalidDataException(mapRecord.MapResourceUri + ": expected PalMap");
             loadedScene.MapId = effectiveMapId;
@@ -133,7 +130,7 @@ public sealed class ActiveSceneScope : IDisposable
 
         var sceneMap = new SceneMap(
             effectiveMapId,
-            effectiveMap.RawCells.Select(c => checked((uint)c)),
+            effectiveMap.RawCells.Select(static c => unchecked((uint)c)),
             effectiveMap.Tiles.Frames.Select(f => new SceneFrame(f.Index, f.Width, f.Height)));
         var rules = new StaticSceneRules(sceneMap, []);
 

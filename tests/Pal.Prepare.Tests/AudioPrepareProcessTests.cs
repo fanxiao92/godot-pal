@@ -35,15 +35,17 @@ public sealed class AudioPrepareProcessTests : IDisposable
         var result = await Editor("--audio-input", Input, "--audio-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "bgm=2;sfx=2;", result.Text);
-        Assert.Equal(new[] { "Bgm", "PalAudioManifest.tres", "Sfx" }, TopLevel(output));
+        Assert.Equal(new[] { "Bgm", "PalAudioManifest.res", "Sfx" }, TopLevel(output));
         Assert.Equal(new[]
         {
             "Bgm/bgm_0005.res",
             "Bgm/bgm_0009.res",
-            "PalAudioManifest.tres",
+            "PalAudioManifest.res",
             "Sfx/sfx_0045.res",
             "Sfx/sfx_0078.res",
         }, Files(output));
+        foreach (string relative in Files(output))
+            Assert.True(File.ReadAllBytes(Path.Combine(output, relative)).AsSpan().StartsWith("RSCC"u8), relative);
         Assert.Equal(before, Snapshot(Input));
 
         string[] published = Snapshot(output);
@@ -91,7 +93,7 @@ public sealed class AudioPrepareProcessTests : IDisposable
         {
             Assert.True(result.ExitCode == 0, result.Text);
             Assert.Contains(Marker + "bgm=2;sfx=0;", result.Text);
-            Assert.Equal(new[] { "Bgm/bgm_0005.res", "Bgm/bgm_0009.res", "PalAudioManifest.tres" }, Files(output));
+            Assert.Equal(new[] { "Bgm/bgm_0005.res", "Bgm/bgm_0009.res", "PalAudioManifest.res" }, Files(output));
             return;
         }
 
@@ -196,7 +198,7 @@ public sealed class AudioPrepareProcessTests : IDisposable
         Assert.True(prepared.ExitCode == 0, prepared.Text);
         Assert.Contains(Marker + "bgm=2;sfx=2;", prepared.Text);
         Assert.Contains("Prepared native Godot audio resources.", prepared.Text);
-        Assert.Equal(new[] { "Bgm", "PalAudioManifest.tres", "Sfx" }, TopLevel(output));
+        Assert.Equal(new[] { "Bgm", "PalAudioManifest.res", "Sfx" }, TopLevel(output));
         string[] published = Snapshot(output);
         Assert.Equal(before, Snapshot(Input));
 
