@@ -22,7 +22,7 @@ public sealed class AnalyzerSuiteContractTests
     }
 
     [Fact]
-    public void Themed_analyzers_expose_exact_PAL0001_to_PAL0016_contracts_with_no_duplicate_ids()
+    public void Themed_analyzers_expose_exact_PAL0001_to_PAL0017_contracts_with_no_duplicate_ids()
     {
         Assert.Equal(
             ["PAL0001", "PAL0002", "PAL0003"],
@@ -39,6 +39,10 @@ public sealed class AnalyzerSuiteContractTests
         Assert.Equal(
             ["PAL0015", "PAL0016"],
             new LoggingContractAnalyzer().SupportedDiagnostics.Select(d => d.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray());
+
+        Assert.Equal(
+            ["PAL0017"],
+            new PureBoundarySuppressionAnalyzer().SupportedDiagnostics.Select(d => d.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray());
 
         ImmutableArray<DiagnosticAnalyzer> allAnalyzers = CreateAllExportedAnalyzers();
         DiagnosticDescriptor[] allDescriptors = allAnalyzers.SelectMany(a => a.SupportedDiagnostics).ToArray();

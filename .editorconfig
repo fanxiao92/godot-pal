@@ -18,6 +18,7 @@ dotnet_diagnostic.PAL0001.severity = error
 dotnet_diagnostic.PAL0002.severity = error
 dotnet_diagnostic.PAL0003.severity = error
 dotnet_diagnostic.PAL0015.severity = error
+dotnet_diagnostic.PAL0017.severity = error
 dotnet_diagnostic.CA2254.severity = error
 dotnet_diagnostic.RS2008.severity = none
 
