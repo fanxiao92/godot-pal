@@ -39,11 +39,7 @@ public readonly record struct AttributeValueResult
 
     public static AttributeValueResult Failure(GasFailureReason reason, string? message = null)
     {
-        if (reason == GasFailureReason.None || !Enum.IsDefined(reason))
-        {
-            throw new ArgumentException("Failure reason must be a defined non-None GasFailureReason.", nameof(reason));
-        }
-
+        GasFailureReasonGuard.ThrowIfInvalidFailure(reason);
         return new AttributeValueResult(isSuccess: false, value: 0.0, reason, message);
     }
 

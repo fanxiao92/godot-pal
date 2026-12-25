@@ -9,7 +9,7 @@ namespace Pal.Gameplay.GAS;
 public sealed class AbilitySystem
 {
     private readonly GrantHandleGenerator _handleGenerator;
-    private readonly AbilitySystemDispatchCoordinator _dispatchCoordinator;
+    private readonly FifoGasDispatchCoordinator _dispatchCoordinator;
     private int _batchDepth;
 
     public AbilitySystem(
@@ -36,7 +36,7 @@ public sealed class AbilitySystem
         OwnerId = ownerId;
         Definition = definition;
         _handleGenerator = new GrantHandleGenerator();
-        _dispatchCoordinator = new AbilitySystemDispatchCoordinator(effectiveMaxRounds);
+        _dispatchCoordinator = new FifoGasDispatchCoordinator(effectiveMaxRounds);
         Tags = new GameplayTagSet(_handleGenerator, _dispatchCoordinator);
         Attributes = new AttributeSet(definition.Attributes, definition.ClampPolicy, _handleGenerator, _dispatchCoordinator);
     }
@@ -56,7 +56,7 @@ public sealed class AbilitySystem
         _batchDepth++;
         Tags.EnterExternalBatch();
         Attributes.EnterExternalBatch();
-        return new BatchScope(this);
+        return new GasBatchScope(ExitBatchScope);
     }
 
     public GasResult Revoke(GrantHandle handle)
@@ -66,26 +66,16 @@ public sealed class AbilitySystem
             return GasResult.Failure(GasFailureReason.InvalidHandle, "GrantHandle must be valid.");
         }
 
-        if (Tags.TryGetGrant(handle, out _))
+        var tagResult = Tags.Revoke(handle);
+        if (tagResult.IsSuccess || tagResult.FailureReason == GasFailureReason.AlreadyRevoked)
         {
-            return Tags.Revoke(handle);
+            return tagResult;
         }
 
-        if (Attributes.TryGetModifier(handle, out _))
+        var attributeResult = Attributes.RevokeModifier(handle);
+        if (attributeResult.IsSuccess || attributeResult.FailureReason == GasFailureReason.AlreadyRevoked)
         {
-            return Attributes.RevokeModifier(handle);
-        }
-
-        var tagProbe = Tags.Revoke(handle);
-        if (tagProbe.FailureReason == GasFailureReason.AlreadyRevoked)
-        {
-            return tagProbe;
-        }
-
-        var attributeProbe = Attributes.RevokeModifier(handle);
-        if (attributeProbe.FailureReason == GasFailureReason.AlreadyRevoked)
-        {
-            return attributeProbe;
+            return attributeResult;
         }
 
         return GasResult.Failure(
@@ -196,36 +186,13 @@ public sealed class AbilitySystem
 
         _batchDepth--;
 
-        var tagItems = new List<TagDispatchItem>();
-        var attributeItems = new List<AttributeDispatchItem>();
-        Tags.ExitExternalBatch(tagItems);
-        Attributes.ExitExternalBatch(attributeItems);
+        var items = new List<GasDispatchItem>();
+        Tags.ExitExternalBatch(items);
+        Attributes.ExitExternalBatch(items);
 
-        if (tagItems.Count > 0 || attributeItems.Count > 0)
+        if (items.Count > 0)
         {
-            _dispatchCoordinator.EnqueueAndDrain(tagItems, attributeItems);
-        }
-    }
-
-    private sealed class BatchScope : IDisposable
-    {
-        private AbilitySystem? _owner;
-
-        public BatchScope(AbilitySystem owner)
-        {
-            _owner = owner;
-        }
-
-        public void Dispose()
-        {
-            var owner = _owner;
-            if (owner is null)
-            {
-                return;
-            }
-
-            _owner = null;
-            owner.ExitBatchScope();
+            _dispatchCoordinator.EnqueueAndDrain(items);
         }
     }
 }

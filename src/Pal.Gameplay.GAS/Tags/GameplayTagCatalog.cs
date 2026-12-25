@@ -398,8 +398,29 @@ public sealed class GameplayTagCatalog
         return new GasValidationReport(diagnostics, isUnverified: false);
     }
 
+    private delegate bool DeclarationResolver<in T>(
+        T input,
+        int index,
+        out GameplayTag tag,
+        out GasValidationDiagnostic? errorDiagnostic);
+
     private static GasValidationReport BuildValidated(
         IEnumerable<GameplayTag> declaredTags,
+        out GameplayTag[] tags,
+        out Dictionary<GameplayTag, GameplayTag> lookup,
+        out HashSet<GameplayTag> knownOrAncestors)
+        => BuildValidatedCore(declaredTags, TryResolveDeclaredTag, out tags, out lookup, out knownOrAncestors);
+
+    private static GasValidationReport BuildValidated(
+        IEnumerable<string?> rawDeclaredTags,
+        out GameplayTag[] tags,
+        out Dictionary<GameplayTag, GameplayTag> lookup,
+        out HashSet<GameplayTag> knownOrAncestors)
+        => BuildValidatedCore(rawDeclaredTags, TryResolveRawDeclaredTag, out tags, out lookup, out knownOrAncestors);
+
+    private static GasValidationReport BuildValidatedCore<T>(
+        IEnumerable<T> declaredTags,
+        DeclarationResolver<T> resolveTag,
         out GameplayTag[] tags,
         out Dictionary<GameplayTag, GameplayTag> lookup,
         out HashSet<GameplayTag> knownOrAncestors)
@@ -410,15 +431,11 @@ public sealed class GameplayTagCatalog
         knownOrAncestors = new HashSet<GameplayTag>();
 
         var index = 0;
-        foreach (var tag in declaredTags)
+        foreach (var entry in declaredTags)
         {
-            if (!tag.IsValid)
+            if (!resolveTag(entry, index, out var tag, out var errorDiagnostic))
             {
-                diagnostics.Add(new GasValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GameplayTagValidationCodes.InvalidTag,
-                    $"declaredTags[{index}]",
-                    $"Catalog declaration at index {index} is an invalid (default) GameplayTag."));
+                diagnostics.Add(errorDiagnostic!);
             }
             else if (lookup.TryGetValue(tag, out var existing))
             {
@@ -442,48 +459,46 @@ public sealed class GameplayTagCatalog
         return new GasValidationReport(diagnostics, isUnverified: false);
     }
 
-    private static GasValidationReport BuildValidated(
-        IEnumerable<string?> rawDeclaredTags,
-        out GameplayTag[] tags,
-        out Dictionary<GameplayTag, GameplayTag> lookup,
-        out HashSet<GameplayTag> knownOrAncestors)
+    private static bool TryResolveDeclaredTag(
+        GameplayTag input,
+        int index,
+        out GameplayTag tag,
+        out GasValidationDiagnostic? errorDiagnostic)
     {
-        var diagnostics = new List<GasValidationDiagnostic>();
-        var list = new List<GameplayTag>();
-        lookup = new Dictionary<GameplayTag, GameplayTag>();
-        knownOrAncestors = new HashSet<GameplayTag>();
-
-        var index = 0;
-        foreach (var rawTag in rawDeclaredTags)
+        if (input.IsValid)
         {
-            if (!GameplayTag.TryParse(rawTag, out var tag))
-            {
-                diagnostics.Add(new GasValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GameplayTagValidationCodes.InvalidSyntax,
-                    $"declaredTags[{index}]",
-                    $"Catalog declaration at index {index} ({FormatRawTagForMessage(rawTag)}) is not a valid GameplayTag."));
-            }
-            else if (lookup.TryGetValue(tag, out var existing))
-            {
-                diagnostics.Add(new GasValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GameplayTagValidationCodes.DuplicateTag,
-                    tag.Value,
-                    $"Duplicate GameplayTag declaration '{tag.Value}' conflicts with earlier declaration '{existing.Value}'."));
-            }
-            else
-            {
-                list.Add(tag);
-                lookup.Add(tag, tag);
-                AddHierarchy(knownOrAncestors, tag);
-            }
-
-            index++;
+            tag = input;
+            errorDiagnostic = null;
+            return true;
         }
 
-        tags = list.Count == 0 ? [] : list.ToArray();
-        return new GasValidationReport(diagnostics, isUnverified: false);
+        tag = default;
+        errorDiagnostic = new GasValidationDiagnostic(
+            GasValidationSeverity.Error,
+            GameplayTagValidationCodes.InvalidTag,
+            $"declaredTags[{index}]",
+            $"Catalog declaration at index {index} is an invalid (default) GameplayTag.");
+        return false;
+    }
+
+    private static bool TryResolveRawDeclaredTag(
+        string? rawTag,
+        int index,
+        out GameplayTag tag,
+        out GasValidationDiagnostic? errorDiagnostic)
+    {
+        if (GameplayTag.TryParse(rawTag, out tag))
+        {
+            errorDiagnostic = null;
+            return true;
+        }
+
+        errorDiagnostic = new GasValidationDiagnostic(
+            GasValidationSeverity.Error,
+            GameplayTagValidationCodes.InvalidSyntax,
+            $"declaredTags[{index}]",
+            $"Catalog declaration at index {index} ({FormatRawTagForMessage(rawTag)}) is not a valid GameplayTag.");
+        return false;
     }
 
     private static void AddHierarchy(HashSet<GameplayTag> knownOrAncestors, GameplayTag tag)

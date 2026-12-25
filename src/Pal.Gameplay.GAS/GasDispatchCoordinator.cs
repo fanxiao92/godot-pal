@@ -1,25 +1,28 @@
 namespace Pal.Gameplay.GAS;
 
-internal readonly record struct TagDispatchItem(string TargetName, Action Deliver);
+internal readonly record struct GasDispatchItem(string TargetName, Action Deliver);
 
 /// <summary>
-/// Internal FIFO notification dispatch seam allowing standalone <see cref="GameplayTagSet"/>
-/// and composite coordinators (such as <c>AbilitySystem</c>) to share reentrancy draining and cycle limits.
+/// Internal FIFO notification dispatch seam shared by standalone <see cref="GameplayTagSet"/>,
+/// standalone <see cref="AttributeSet"/>, and composite <see cref="AbilitySystem"/> instances so
+/// re-entrant callbacks drain deterministically in FIFO order with a bounded cycle guard.
 /// </summary>
-internal interface ITagDispatchCoordinator
+internal interface IGasDispatchCoordinator
 {
-    void EnqueueAndDrain(ReadOnlySpan<TagDispatchItem> items);
+    void EnqueueAndDrain(ReadOnlySpan<GasDispatchItem> items);
+
+    void EnqueueAndDrain(List<GasDispatchItem> items);
 }
 
-internal sealed class StandaloneTagDispatchCoordinator : ITagDispatchCoordinator
+internal sealed class FifoGasDispatchCoordinator : IGasDispatchCoordinator
 {
     private const int DiagnosticCaptureTailRounds = 4;
 
     private readonly int _maxReentrancyRounds;
-    private readonly Queue<TagDispatchItem> _queue = new();
+    private readonly Queue<GasDispatchItem> _queue = new();
     private bool _isDraining;
 
-    public StandaloneTagDispatchCoordinator(int maxReentrancyRounds)
+    public FifoGasDispatchCoordinator(int maxReentrancyRounds)
     {
         if (maxReentrancyRounds <= 0)
         {
@@ -32,7 +35,7 @@ internal sealed class StandaloneTagDispatchCoordinator : ITagDispatchCoordinator
         _maxReentrancyRounds = maxReentrancyRounds;
     }
 
-    public void EnqueueAndDrain(ReadOnlySpan<TagDispatchItem> items)
+    public void EnqueueAndDrain(ReadOnlySpan<GasDispatchItem> items)
     {
         if (items.IsEmpty)
         {
@@ -44,6 +47,28 @@ internal sealed class StandaloneTagDispatchCoordinator : ITagDispatchCoordinator
             _queue.Enqueue(items[i]);
         }
 
+        DrainIfOuter();
+    }
+
+    public void EnqueueAndDrain(List<GasDispatchItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            _queue.Enqueue(items[i]);
+        }
+
+        DrainIfOuter();
+    }
+
+    private void DrainIfOuter()
+    {
         if (_isDraining)
         {
             return;

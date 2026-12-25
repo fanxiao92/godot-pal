@@ -15,17 +15,13 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 {
     private readonly IAttributeClampPolicy? _clampPolicy;
     private readonly GrantHandleGenerator _handleGenerator;
-    private readonly IAttributeDispatchCoordinator _dispatchCoordinator;
+    private readonly IGasDispatchCoordinator _dispatchCoordinator;
+    private readonly GasEventHub<AttributeChangedEvent> _eventHub = new();
     private readonly double[] _baseValues;
     private readonly double[] _currentValues;
     private readonly List<ActiveAttributeModifier>[] _modifiersByAttribute;
     private readonly Dictionary<GrantHandle, ModifierSlot> _activeModifiersByHandle = [];
     private readonly HashSet<GrantHandle> _revokedHandles = [];
-
-    private readonly List<SubscriberEntry> _subscribers = [];
-    private Action<AttributeChangedEvent>[] _subscriberSnapshot = [];
-    private bool _subscriberSnapshotDirty;
-    private ulong _nextSubscriptionId;
 
     private BatchAttributeSnapshot[]? _batchSnapshots;
     private int _batchTouchedCount;
@@ -39,7 +35,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             ValidateDefinition(definition),
             clampPolicy,
             new GrantHandleGenerator(),
-            new StandaloneAttributeDispatchCoordinator(maxReentrancyRounds))
+            new FifoGasDispatchCoordinator(maxReentrancyRounds))
     {
     }
 
@@ -47,7 +43,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         AttributeSetDefinition definition,
         IAttributeClampPolicy? clampPolicy,
         GrantHandleGenerator handleGenerator,
-        IAttributeDispatchCoordinator dispatchCoordinator)
+        IGasDispatchCoordinator dispatchCoordinator)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(handleGenerator);
@@ -72,34 +68,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 
     public event Action<AttributeChangedEvent>? AttributeChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            _nextSubscriptionId++;
-            _subscribers.Add(new SubscriberEntry(_nextSubscriptionId, value));
-            _subscriberSnapshotDirty = true;
-        }
-        remove
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            for (var i = _subscribers.Count - 1; i >= 0; i--)
-            {
-                if (_subscribers[i].Handler == value)
-                {
-                    _subscribers.RemoveAt(i);
-                    _subscriberSnapshotDirty = true;
-                    break;
-                }
-            }
-        }
+        add => _eventHub.Add(value);
+        remove => _eventHub.Remove(value);
     }
 
     public AttributeSetDefinition Definition { get; }
@@ -107,20 +77,12 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
     public int ActiveModifierCount => _activeModifiersByHandle.Count;
 
     public IDisposable Subscribe(Action<AttributeChangedEvent> handler)
-    {
-        ArgumentNullException.ThrowIfNull(handler);
-
-        _nextSubscriptionId++;
-        var id = _nextSubscriptionId;
-        _subscribers.Add(new SubscriberEntry(id, handler));
-        _subscriberSnapshotDirty = true;
-        return new SubscriptionScope(this, id);
-    }
+        => _eventHub.Subscribe(handler);
 
     public IDisposable BeginBatch()
     {
         _batchDepth++;
-        return new BatchScope(this);
+        return new GasBatchScope(ExitBatchScope);
     }
 
     internal void EnterExternalBatch()
@@ -128,7 +90,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         _batchDepth++;
     }
 
-    internal void ExitExternalBatch(List<AttributeDispatchItem> destination)
+    internal void ExitExternalBatch(List<GasDispatchItem> destination)
     {
         ArgumentNullException.ThrowIfNull(destination);
 
@@ -343,7 +305,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         var oldRootCurrent = _currentValues[index];
         List<AttributeChangeCandidate>? changes = null;
 
-        if (_clampPolicy is null)
+        ExecuteWithClampRollback(() =>
         {
             _baseValues[index] = normalized;
             RecalculateFromSingleIndex(
@@ -352,32 +314,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 oldRootCurrent,
                 AttributeChangeReason.BaseValueChanged,
                 ref changes);
-        }
-        else
-        {
-            var savedBase = (double[])_baseValues.Clone();
-            var savedCurrent = (double[])_currentValues.Clone();
-            var committed = false;
-            try
-            {
-                _baseValues[index] = normalized;
-                RecalculateFromSingleIndex(
-                    index,
-                    oldRootBase,
-                    oldRootCurrent,
-                    AttributeChangeReason.BaseValueChanged,
-                    ref changes);
-                committed = true;
-            }
-            finally
-            {
-                if (!committed)
-                {
-                    Array.Copy(savedBase, _baseValues, savedBase.Length);
-                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
-                }
-            }
-        }
+        });
 
         PublishChanges(changes, triggerSource);
         return GasResult.Success();
@@ -471,23 +408,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         var oldRootCurrent = _currentValues[slot.AttributeIndex];
         List<AttributeChangeCandidate>? changes = null;
 
-        if (_clampPolicy is null)
-        {
-            RemoveModifierFromTables(handle, slot);
-            _revokedHandles.Add(handle);
-            RecalculateFromSingleIndex(
-                slot.AttributeIndex,
-                oldRootBase,
-                oldRootCurrent,
-                AttributeChangeReason.ModifierRevoked,
-                ref changes);
-        }
-        else
-        {
-            var savedBase = (double[])_baseValues.Clone();
-            var savedCurrent = (double[])_currentValues.Clone();
-            var committed = false;
-            try
+        ExecuteWithClampRollback(
+            () =>
             {
                 RemoveModifierFromTables(handle, slot);
                 _revokedHandles.Add(handle);
@@ -497,19 +419,12 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                     oldRootCurrent,
                     AttributeChangeReason.ModifierRevoked,
                     ref changes);
-                committed = true;
-            }
-            finally
+            },
+            () =>
             {
-                if (!committed)
-                {
-                    _revokedHandles.Remove(handle);
-                    InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
-                    Array.Copy(savedBase, _baseValues, savedBase.Length);
-                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
-                }
-            }
-        }
+                _revokedHandles.Remove(handle);
+                InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
+            });
 
         PublishChanges(changes, slot.ActiveModifier.Source);
         return GasResult.Success();
@@ -546,27 +461,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         var isDirect = new bool[Definition.Count];
         List<AttributeChangeCandidate>? changes = null;
 
-        if (_clampPolicy is null)
-        {
-            for (var i = 0; i < toRevoke.Count; i++)
-            {
-                var slot = toRevoke[i];
-                var handle = slot.ActiveModifier.Handle;
-                revokedHandles[i] = handle;
-                RemoveModifierFromTables(handle, slot);
-                _revokedHandles.Add(handle);
-                dirty[slot.AttributeIndex] = true;
-                isDirect[slot.AttributeIndex] = true;
-            }
-
-            RecalculateDirtyAttributes(dirty, isDirect, AttributeChangeReason.SourceRevoked, ref changes);
-        }
-        else
-        {
-            var savedBase = (double[])_baseValues.Clone();
-            var savedCurrent = (double[])_currentValues.Clone();
-            var committed = false;
-            try
+        ExecuteWithClampRollback(
+            () =>
             {
                 for (var i = 0; i < toRevoke.Count; i++)
                 {
@@ -580,24 +476,16 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 }
 
                 RecalculateDirtyAttributes(dirty, isDirect, AttributeChangeReason.SourceRevoked, ref changes);
-                committed = true;
-            }
-            finally
+            },
+            () =>
             {
-                if (!committed)
+                for (var i = 0; i < toRevoke.Count; i++)
                 {
-                    for (var i = 0; i < toRevoke.Count; i++)
-                    {
-                        var slot = toRevoke[i];
-                        _revokedHandles.Remove(slot.ActiveModifier.Handle);
-                        InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
-                    }
-
-                    Array.Copy(savedBase, _baseValues, savedBase.Length);
-                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                    var slot = toRevoke[i];
+                    _revokedHandles.Remove(slot.ActiveModifier.Handle);
+                    InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
                 }
-            }
-        }
+            });
 
         PublishChanges(changes, source);
         return AttributeRevocationResult.Success(revokedHandles);
@@ -618,22 +506,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         var oldRootCurrent = _currentValues[attributeIndex];
         List<AttributeChangeCandidate>? changes = null;
 
-        if (_clampPolicy is null)
-        {
-            InsertModifierIntoTables(attributeIndex, active);
-            RecalculateFromSingleIndex(
-                attributeIndex,
-                oldRootBase,
-                oldRootCurrent,
-                AttributeChangeReason.ModifierAdded,
-                ref changes);
-        }
-        else
-        {
-            var savedBase = (double[])_baseValues.Clone();
-            var savedCurrent = (double[])_currentValues.Clone();
-            var committed = false;
-            try
+        ExecuteWithClampRollback(
+            () =>
             {
                 InsertModifierIntoTables(attributeIndex, active);
                 RecalculateFromSingleIndex(
@@ -642,21 +516,38 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                     oldRootCurrent,
                     AttributeChangeReason.ModifierAdded,
                     ref changes);
-                committed = true;
-            }
-            finally
-            {
-                if (!committed)
-                {
-                    RemoveModifierFromTables(handle, new ModifierSlot(attributeIndex, active));
-                    Array.Copy(savedBase, _baseValues, savedBase.Length);
-                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
-                }
-            }
-        }
+            },
+            () => RemoveModifierFromTables(handle, new ModifierSlot(attributeIndex, active)));
 
         PublishChanges(changes, source);
         return GrantResult.Success(handle);
+    }
+
+    private void ExecuteWithClampRollback(Action mutateAndRecalculate, Action? rollbackExtraState = null)
+    {
+        if (_clampPolicy is null)
+        {
+            mutateAndRecalculate();
+            return;
+        }
+
+        var savedBase = (double[])_baseValues.Clone();
+        var savedCurrent = (double[])_currentValues.Clone();
+        var committed = false;
+        try
+        {
+            mutateAndRecalculate();
+            committed = true;
+        }
+        finally
+        {
+            if (!committed)
+            {
+                rollbackExtraState?.Invoke();
+                Array.Copy(savedBase, _baseValues, savedBase.Length);
+                Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+            }
+        }
     }
 
     private void InitializeValues()
@@ -928,7 +819,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             return;
         }
 
-        var items = new AttributeDispatchItem[changes.Count];
+        var items = new GasDispatchItem[changes.Count];
         for (var i = 0; i < changes.Count; i++)
         {
             var candidate = changes[i];
@@ -941,7 +832,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 _currentValues[candidate.Index],
                 triggerSource,
                 candidate.Reason);
-            items[i] = new AttributeDispatchItem(attributeId, () => DeliverEvent(changedEvent));
+            items[i] = new GasDispatchItem(attributeId, () => _eventHub.Publish(changedEvent));
         }
 
         _dispatchCoordinator.EnqueueAndDrain(items);
@@ -965,15 +856,15 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             return;
         }
 
-        var items = new List<AttributeDispatchItem>(_batchTouchedCount);
+        var items = new List<GasDispatchItem>(_batchTouchedCount);
         CollectPendingBatchDispatchItems(items);
         if (items.Count > 0)
         {
-            _dispatchCoordinator.EnqueueAndDrain(items.ToArray());
+            _dispatchCoordinator.EnqueueAndDrain(items);
         }
     }
 
-    private void CollectPendingBatchDispatchItems(List<AttributeDispatchItem> destination)
+    private void CollectPendingBatchDispatchItems(List<GasDispatchItem> destination)
     {
         if (_batchTouchedCount == 0 || _batchSnapshots is null)
         {
@@ -1010,7 +901,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 finalCurrent,
                 triggerSource,
                 AttributeChangeReason.BatchCommitted);
-            destination.Add(new AttributeDispatchItem(attributeId, () => DeliverEvent(changedEvent)));
+            destination.Add(new GasDispatchItem(attributeId, () => _eventHub.Publish(changedEvent)));
         }
     }
 
@@ -1037,36 +928,6 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         }
     }
 
-    private void DeliverEvent(AttributeChangedEvent changedEvent)
-    {
-        if (_subscriberSnapshotDirty)
-        {
-            _subscriberSnapshot = _subscribers.Count == 0
-                ? []
-                : _subscribers.Select(static s => s.Handler).ToArray();
-            _subscriberSnapshotDirty = false;
-        }
-
-        var handlers = _subscriberSnapshot;
-        for (var i = 0; i < handlers.Length; i++)
-        {
-            handlers[i](changedEvent);
-        }
-    }
-
-    private void UnsubscribeById(ulong subscriptionId)
-    {
-        for (var i = 0; i < _subscribers.Count; i++)
-        {
-            if (_subscribers[i].Id == subscriptionId)
-            {
-                _subscribers.RemoveAt(i);
-                _subscriberSnapshotDirty = true;
-                break;
-            }
-        }
-    }
-
     private static AttributeSetDefinition ValidateDefinition(AttributeSetDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -1088,53 +949,5 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         public double InitialCurrentValue;
         public GrantSource? SingleSource;
         public bool HasMultipleSources;
-    }
-
-    private readonly record struct SubscriberEntry(ulong Id, Action<AttributeChangedEvent> Handler);
-
-    private sealed class BatchScope : IDisposable
-    {
-        private AttributeSet? _owner;
-
-        public BatchScope(AttributeSet owner)
-        {
-            _owner = owner;
-        }
-
-        public void Dispose()
-        {
-            var owner = _owner;
-            if (owner is null)
-            {
-                return;
-            }
-
-            _owner = null;
-            owner.ExitBatchScope();
-        }
-    }
-
-    private sealed class SubscriptionScope : IDisposable
-    {
-        private AttributeSet? _owner;
-        private readonly ulong _subscriptionId;
-
-        public SubscriptionScope(AttributeSet owner, ulong subscriptionId)
-        {
-            _owner = owner;
-            _subscriptionId = subscriptionId;
-        }
-
-        public void Dispose()
-        {
-            var owner = _owner;
-            if (owner is null)
-            {
-                return;
-            }
-
-            _owner = null;
-            owner.UnsubscribeById(_subscriptionId);
-        }
     }
 }

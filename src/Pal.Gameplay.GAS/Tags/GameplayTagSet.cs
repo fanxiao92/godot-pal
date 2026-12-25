@@ -9,7 +9,8 @@ namespace Pal.Gameplay.GAS;
 public sealed class GameplayTagSet
 {
     private readonly GrantHandleGenerator _handleGenerator;
-    private readonly ITagDispatchCoordinator _dispatchCoordinator;
+    private readonly IGasDispatchCoordinator _dispatchCoordinator;
+    private readonly GasEventHub<TagChangedEvent> _eventHub = new();
 
     private readonly Dictionary<GameplayTag, int> _exactCounts = new();
     private readonly Dictionary<GameplayTag, int> _hierarchicalCounts = new();
@@ -21,17 +22,12 @@ public sealed class GameplayTagSet
     private readonly Dictionary<GameplayTag, BatchTagSnapshot> _batchSnapshots = new();
     private int _batchDepth;
 
-    private readonly List<SubscriberEntry> _subscribers = new();
-    private Action<TagChangedEvent>[] _subscriberSnapshot = [];
-    private bool _subscriberSnapshotDirty;
-    private ulong _nextSubscriptionId;
-
     public GameplayTagSet(int maxReentrancyRounds = GasReentrancyLimitExceededException.DefaultMaxRounds)
-        : this(new GrantHandleGenerator(), new StandaloneTagDispatchCoordinator(maxReentrancyRounds))
+        : this(new GrantHandleGenerator(), new FifoGasDispatchCoordinator(maxReentrancyRounds))
     {
     }
 
-    internal GameplayTagSet(GrantHandleGenerator handleGenerator, ITagDispatchCoordinator dispatchCoordinator)
+    internal GameplayTagSet(GrantHandleGenerator handleGenerator, IGasDispatchCoordinator dispatchCoordinator)
     {
         ArgumentNullException.ThrowIfNull(handleGenerator);
         ArgumentNullException.ThrowIfNull(dispatchCoordinator);
@@ -42,48 +38,14 @@ public sealed class GameplayTagSet
 
     public event Action<TagChangedEvent>? TagChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            _nextSubscriptionId++;
-            _subscribers.Add(new SubscriberEntry(_nextSubscriptionId, value));
-            _subscriberSnapshotDirty = true;
-        }
-        remove
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            for (var i = _subscribers.Count - 1; i >= 0; i--)
-            {
-                if (_subscribers[i].Handler == value)
-                {
-                    _subscribers.RemoveAt(i);
-                    _subscriberSnapshotDirty = true;
-                    break;
-                }
-            }
-        }
+        add => _eventHub.Add(value);
+        remove => _eventHub.Remove(value);
     }
 
     public int ActiveGrantCount => _activeGrants.Count;
 
     public IDisposable Subscribe(Action<TagChangedEvent> handler)
-    {
-        ArgumentNullException.ThrowIfNull(handler);
-
-        _nextSubscriptionId++;
-        var id = _nextSubscriptionId;
-        _subscribers.Add(new SubscriberEntry(id, handler));
-        _subscriberSnapshotDirty = true;
-        return new SubscriptionScope(this, id);
-    }
+        => _eventHub.Subscribe(handler);
 
     public GrantResult Grant(GameplayTag tag, GrantSource source)
     {
@@ -110,7 +72,7 @@ public sealed class GameplayTagSet
         sourceHandles.Add(handle);
 
         var hierarchy = tag.HierarchySpan;
-        TagDispatchItem[]? immediateItems = _batchDepth == 0 ? new TagDispatchItem[hierarchy.Length] : null;
+        GasDispatchItem[]? immediateItems = _batchDepth == 0 ? new GasDispatchItem[hierarchy.Length] : null;
 
         _exactCounts.TryGetValue(tag, out var oldExact);
         _exactCounts[tag] = oldExact + 1;
@@ -130,7 +92,7 @@ public sealed class GameplayTagSet
             else
             {
                 var changedEvent = new TagChangedEvent(canonical, oldCount, newCount, source);
-                immediateItems![i] = new TagDispatchItem(canonical.Value, () => DeliverEvent(changedEvent));
+                immediateItems![i] = new GasDispatchItem(canonical.Value, () => _eventHub.Publish(changedEvent));
             }
         }
 
@@ -160,7 +122,7 @@ public sealed class GameplayTagSet
         RemoveHandleFromSourceIndex(record.Source, handle);
 
         var hierarchy = record.Tag.HierarchySpan;
-        TagDispatchItem[]? immediateItems = _batchDepth == 0 ? new TagDispatchItem[hierarchy.Length] : null;
+        GasDispatchItem[]? immediateItems = _batchDepth == 0 ? new GasDispatchItem[hierarchy.Length] : null;
 
         DecrementExactCount(record.Tag);
 
@@ -188,7 +150,7 @@ public sealed class GameplayTagSet
             else
             {
                 var changedEvent = new TagChangedEvent(canonical, oldCount, newCount, record.Source);
-                immediateItems![i] = new TagDispatchItem(canonical.Value, () => DeliverEvent(changedEvent));
+                immediateItems![i] = new GasDispatchItem(canonical.Value, () => _eventHub.Publish(changedEvent));
             }
         }
 
@@ -231,7 +193,7 @@ public sealed class GameplayTagSet
     public IDisposable BeginBatch()
     {
         _batchDepth++;
-        return new BatchScope(this);
+        return new GasBatchScope(ExitBatchScope);
     }
 
     public bool HasTag(GameplayTag tag)
@@ -475,7 +437,7 @@ public sealed class GameplayTagSet
         _batchDepth++;
     }
 
-    internal void ExitExternalBatch(List<TagDispatchItem> destination)
+    internal void ExitExternalBatch(List<GasDispatchItem> destination)
     {
         ArgumentNullException.ThrowIfNull(destination);
 
@@ -511,15 +473,15 @@ public sealed class GameplayTagSet
             return;
         }
 
-        var items = new List<TagDispatchItem>(_batchSnapshots.Count);
+        var items = new List<GasDispatchItem>(_batchSnapshots.Count);
         CollectPendingBatchDispatchItems(items);
         if (items.Count > 0)
         {
-            _dispatchCoordinator.EnqueueAndDrain(items.ToArray());
+            _dispatchCoordinator.EnqueueAndDrain(items);
         }
     }
 
-    private void CollectPendingBatchDispatchItems(List<TagDispatchItem> destination)
+    private void CollectPendingBatchDispatchItems(List<GasDispatchItem> destination)
     {
         if (_batchSnapshots.Count == 0)
         {
@@ -552,7 +514,7 @@ public sealed class GameplayTagSet
         for (var i = 0; i < changedTags.Count; i++)
         {
             var changedEvent = changedTags[i];
-            destination.Add(new TagDispatchItem(changedEvent.Tag.Value, () => DeliverEvent(changedEvent)));
+            destination.Add(new GasDispatchItem(changedEvent.Tag.Value, () => _eventHub.Publish(changedEvent)));
         }
     }
 
@@ -613,87 +575,9 @@ public sealed class GameplayTagSet
         }
     }
 
-    private void UnsubscribeById(ulong subscriptionId)
-    {
-        for (var i = 0; i < _subscribers.Count; i++)
-        {
-            if (_subscribers[i].Id == subscriptionId)
-            {
-                _subscribers.RemoveAt(i);
-                _subscriberSnapshotDirty = true;
-                break;
-            }
-        }
-    }
-
-    private void DeliverEvent(TagChangedEvent changedEvent)
-    {
-        if (_subscriberSnapshotDirty)
-        {
-            _subscriberSnapshot = _subscribers.Count == 0
-                ? []
-                : _subscribers.Select(static s => s.Handler).ToArray();
-            _subscriberSnapshotDirty = false;
-        }
-
-        var handlers = _subscriberSnapshot;
-        for (var i = 0; i < handlers.Length; i++)
-        {
-            handlers[i](changedEvent);
-        }
-    }
-
     private readonly record struct BatchTagSnapshot(
         GameplayTag CanonicalTag,
         int InitialCount,
         GrantSource SingleSource,
         bool HasMultipleSources);
-
-    private readonly record struct SubscriberEntry(ulong Id, Action<TagChangedEvent> Handler);
-
-    private sealed class BatchScope : IDisposable
-    {
-        private GameplayTagSet? _owner;
-
-        public BatchScope(GameplayTagSet owner)
-        {
-            _owner = owner;
-        }
-
-        public void Dispose()
-        {
-            var owner = _owner;
-            if (owner is null)
-            {
-                return;
-            }
-
-            _owner = null;
-            owner.ExitBatchScope();
-        }
-    }
-
-    private sealed class SubscriptionScope : IDisposable
-    {
-        private GameplayTagSet? _owner;
-        private readonly ulong _subscriptionId;
-
-        public SubscriptionScope(GameplayTagSet owner, ulong subscriptionId)
-        {
-            _owner = owner;
-            _subscriptionId = subscriptionId;
-        }
-
-        public void Dispose()
-        {
-            var owner = _owner;
-            if (owner is null)
-            {
-                return;
-            }
-
-            _owner = null;
-            owner.UnsubscribeById(_subscriptionId);
-        }
-    }
 }

@@ -36,11 +36,7 @@ public readonly record struct AttributeBreakdownResult
 
     public static AttributeBreakdownResult Failure(GasFailureReason reason, string? message = null)
     {
-        if (reason == GasFailureReason.None || !Enum.IsDefined(reason))
-        {
-            throw new ArgumentException("Failure reason must be a defined non-None GasFailureReason.", nameof(reason));
-        }
-
+        GasFailureReasonGuard.ThrowIfInvalidFailure(reason);
         return new AttributeBreakdownResult(isSuccess: false, breakdown: null, reason, message);
     }
 

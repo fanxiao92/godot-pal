@@ -288,32 +288,13 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
 
     private static GameplayTagQuery CreateComposite(
         GameplayTagQueryKind kind,
-        GameplayTagQuery[] children)
-    {
-        ArgumentNullException.ThrowIfNull(children);
-
-        var copy = children.Length == 0 ? [] : new GameplayTagQuery[children.Length];
-        for (var i = 0; i < children.Length; i++)
-        {
-            var child = children[i];
-            if (child is null)
-            {
-                throw new ArgumentException($"Child query at index {i} cannot be null.", nameof(children));
-            }
-
-            copy[i] = child;
-        }
-
-        return new GameplayTagQuery(kind, GameplayTagMatchMode.Hierarchical, [], copy);
-    }
-
-    private static GameplayTagQuery CreateComposite(
-        GameplayTagQueryKind kind,
         IEnumerable<GameplayTagQuery> children)
     {
         ArgumentNullException.ThrowIfNull(children);
 
-        var list = new List<GameplayTagQuery>();
+        var list = children is ICollection<GameplayTagQuery> collection
+            ? new List<GameplayTagQuery>(collection.Count)
+            : new List<GameplayTagQuery>();
         var index = 0;
         foreach (var child in children)
         {

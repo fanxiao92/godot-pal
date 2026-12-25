@@ -35,11 +35,7 @@ public readonly record struct GrantResult
 
     public static GrantResult Failure(GasFailureReason reason, string? message = null)
     {
-        if (reason == GasFailureReason.None || !Enum.IsDefined(reason))
-        {
-            throw new ArgumentException("Failure reason must be a defined non-None GasFailureReason.", nameof(reason));
-        }
-
+        GasFailureReasonGuard.ThrowIfInvalidFailure(reason);
         return new GrantResult(isSuccess: false, GrantHandle.Invalid, reason, message);
     }
 

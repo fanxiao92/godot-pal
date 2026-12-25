@@ -109,11 +109,7 @@ public sealed class AbilitySystemRevocationResult
 
     public static AbilitySystemRevocationResult Failure(GasFailureReason reason, string? message = null)
     {
-        if (reason == GasFailureReason.None || !Enum.IsDefined(reason))
-        {
-            throw new ArgumentException("Failure reason must be a defined non-None GasFailureReason.", nameof(reason));
-        }
-
+        GasFailureReasonGuard.ThrowIfInvalidFailure(reason);
         return new AbilitySystemRevocationResult(
             isSuccess: false,
             source: default,
