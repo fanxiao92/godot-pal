@@ -9,7 +9,6 @@ using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -117,7 +116,7 @@ public class WorldLoadRandomTests
             string uri = manifest.BgmTracksById[2].StreamUri;
             if (scenario == "cached") AssertThat(manifest.LoadBgmRixTrack(2)!.TrackId).IsEqual(2);
             if (scenario is "missing" or "cached") File.Delete(ProjectSettings.GlobalizePath(uri));
-            if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(3), uri)).IsEqual(Error.Ok);
+            if (scenario == "wrong id") SyntheticCampaignFixture.RewriteDomainResource(SyntheticAudio.CreateRixTrack(3), uri);
 
             // The second equipment script switches tracks after the first has drawn at random.
             var saved = PlayerSaveJson.Decode(main.SaveStorage!.ReadSlot(1)!, fixture.SourceIdentity);
@@ -131,6 +130,7 @@ public class WorldLoadRandomTests
             {
                 AssertThat(main.WorldLoadFailure!).Contains(uri);
                 AssertThat(main.WorldLoadFailure!).Contains(scenario == "missing" ? "missing native BGM" : "TrackId mismatch (3 != 2)");
+                AssertThat(main.WorldLoadFailure!.Split("make assets-pack").Length).IsEqual(scenario == "missing" ? 2 : 1);
             }
             AssertThat(ReferenceEquals(main.Menu, menu)).IsEqual(rejected);
             AssertThat(main.CurrentRecoverySlot).IsEqual(rejected ? 2 : 1);
@@ -162,7 +162,7 @@ public class WorldLoadRandomTests
             AssertThat(main.WorldCash!.Cash).IsEqual(rejected ? 310u : 301u);
             if (rejected)
             {
-                AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(2), uri)).IsEqual(Error.Ok);
+                SyntheticCampaignFixture.RewriteDomainResource(SyntheticAudio.CreateRixTrack(2), uri);
                 await SaveBothAndSelectFirstForLoad(host);
                 await Press(host, Key.Enter);
                 AssertThat(main.WorldLoadFailure).IsNull();

@@ -6,7 +6,8 @@
 
 为彻底消除散文件缓存、旧版本兼容分支与版权泄漏风险，仓库将运行期与测试期资产收敛为**双轨正交**结构：
 
-- **生产与实机 E2E 轨道（正式外部资产包）**：由 `make assets-pack` 从用户本地正版 98 柔情版原始归档离线转换生成的只读双包——`pal-assets.pck` 与 `pal-audio.pck`，统一挂载至虚拟根 `res://Assets`（原生清单位于 `res://Assets/Packs/pal-{assets,audio}.manifest.tres`）。默认输出至 `.artifacts/asset-packs/`，永不入库、永不上传。
+- **生产与实机 E2E 轨道（正式外部资产包）**：由 `make assets-pack` 从用户本地正版 98 柔情版原始归档离线转换生成的只读双包——`pal-assets.pck` 与 `pal-audio.pck`，统一挂载至虚拟根 `res://Assets`（原生清单位于 `res://Assets/Packs/pal-{assets,audio}.manifest.res`）。默认输出至 `.artifacts/asset-packs/`，永不入库、永不上传。
+  - 顶层包清单、域内原生资源及各域清单使用 Godot 压缩二进制 `.res`（`RSCC`），含中英词表和消息、四类码位并集字库、头像、提示帧与昼夜调色板。可选 Theora `.ogv` 不变。旧包请用 `make assets-pack` 重建；战役闭环只认正式域路径，不以 `.tres` 或离线导出镜像替代。
 - **离线无版权 CI 轨道（最小合成测试替身）**：`tests/Pal.Game.Tests` 中的 `SyntheticCampaignFixture` 纯代码合成覆盖全部 11 个必选资源域与完整 71 帧 `UiSprite` 契约的零版权数据集，并可复用生产打包器产出临时双 `.pck`，使 `ci prepare` 与 `ci game` 在无任何真实素材条件下走完与生产一致的加载与渲染路径。
 
 ## 2. 12 域离线打包管线与启动硬校验
@@ -18,7 +19,21 @@
 - **`pal-assets.pck`**：10 个必选域（`World`、`Dialogue`、`Cutscenes`、`CampaignData`、`UiSprite`、`EffectSprite`、`FireEffects`、`FighterSprites`、`EnemySprites`、`ItemBitmaps`）+ 1 个条件可选域（`CutsceneVideos`，按本地是否存在源 `AVI` 决定）。
 - **`pal-audio.pck`**：1 个必选域（`Audio`）。
 
+正式制备目录和两个基础包都禁止 `.remap` 文件（含 `.res.remap`，不区分大小写）。即使原件和重映射目标都是合法 `RSCC`，运行时仍可能加载审计未检查的目标，所以未引用的文件、嵌套目录、只打单包以及嵌入模式下可选的基础包也不例外。制备审计、缓存就绪和嵌入复制检查源目录；基础包审计、状态检查和挂载检查包内目录名，不跟随重映射，也不为此解压资源。
+
+限制不适用于 Godot 在嵌入导出时生成的重映射和 `pal-patch-*.pck` 补丁。运行时仍在加载域资源时检查重映射实际指向的文件是否为 `RSCC`，不以基础包的同名原件代替。
+
+### 顶层清单与混版拒绝（[ADR-0019](../adr/0019-compressed-external-pack-manifests.md)）
+
+两份基础包的整个索引都不得含 `.tres`（不分大小写）。打包前连未选中的基础域也要检查，但根级制备元数据目录 `Packs/` 和 `.stamps/` 不入包。每个基础包的原生 `PalAssetPackManifest` 须在自身规范路径，`PackKind` 与包名匹配，`PrepareSignature` 非空且两包一致。改扩展名、未压缩 `RSRC`、只更新一包而另一包仍是旧格式都不能通过。嵌入模式可只提供一个基础包，但不能借用嵌入清单。
+
+补丁可以不带清单；若提供，必须是对应 `res://Assets/Packs/pal-patch-*.manifest.res` 的 `RSCC`，种类为 `patch`，独立签名非空。自身旧文本清单不可与新清单并存或被当成缺省。此约束不禁止普通补丁 `.tres` 和仓内自有资源。
+
 ### 打包流程与三层发现策略
+
+二进制域使用共享缓存根下的 `staging/<rawHash>-rscc-v1/`，与旧文本版本的 `staging/<rawHash>/` 并列。即使两个工作树使用同一原料，旧版也不能在新版审计后覆盖待打包目录。无需迁移或删除旧缓存；`rawHash`、`PrepareSignature`、`goldens/<rawHash>/` 和域级增量规则不变。
+
+制备目录和双包审计均检查 `World`、`CampaignData`、`Cutscenes` 与 `Audio` 的必选域入口。前三者须在 `pal-assets.pck`，音频清单须在 `pal-audio.pck`；音轨齐全不能替代清单。若仅更新了其中一个包而另一包仍用旧格式，请用 `make assets-pack` 重建双包。
 
 1. **原子打包**：`make assets-pack` 在本机内部暂存目录完成增量转换与 Godot headless 原生导入后，**强制执行实料准备闭环审计**；仅在审计 100% 通过后才原子写出最终 `.pck`。
 2. **三层发现优先级（`ExternalAssetPackPolicy`）**：所有运行入口（导出客户端、编辑器开发、本地实机 GPU E2E）共用同一发现顺序，显式覆盖不合法时立刻 fail-closed，绝不跨层静默回退：

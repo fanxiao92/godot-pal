@@ -9,7 +9,6 @@ using Pal.Game.Battle;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -238,11 +237,7 @@ public class WorldBattleDynamicEnemyTests
     {
         var main = host.Main;
         AssertThat(main.WorldCash!.Cash).IsEqual(0u);
-        await host.WaitFor(() =>
-        {
-            if (main.WorldBattleMode == StoryBattlePresentation.Settlement) host.Tap(Key.Enter);
-            return !main.WorldBattleActive && main.Dynamic?.Phase == DynamicEventPhase.Exploring;
-        }, "story continuation");
+        await WorldBattleSettlement.AdvanceToExploration(host, "story continuation");
         var result = request.Session.Result!;
         AssertThat(result.Outcome).IsEqual(ClassicBattlePhase.Won);
         AssertThat(result.BranchAddress).IsEqual(2);
@@ -344,7 +339,7 @@ public class WorldBattleDynamicEnemyTests
         var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         data.EnemyPosX = Enumerable.Range(0, 25).Select(i => 40 + 35 * (i / 5) + i % 5).ToArray();
         data.BattleEffectAttackIndices = new int[6];
-        AssertThat(ResourceSaver.Save(data, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(data, fixture.CampaignDataUri);
         return fixture;
     }
 }

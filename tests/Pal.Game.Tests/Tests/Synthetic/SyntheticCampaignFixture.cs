@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.Json.Nodes;
 using Godot;
 using Pal.Core;
@@ -45,17 +44,27 @@ public sealed class SyntheticCampaignFixture : IDisposable
     public const string DefaultSourceIdentity = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     public const string DefaultPrepareSignature = "synthetic:m15-1:v1";
 
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private readonly SyntheticCampaignSpec spec;
+    private bool disposed;
 
     internal SyntheticCampaignFixture(SyntheticCampaignSpec spec, string guid)
     {
+        if (!System.Guid.TryParseExact(guid, "N", out _)) throw new ArgumentException("Invalid fixture GUID.", nameof(guid));
         this.spec = spec;
         Guid = guid;
         RootUri = $"res://{RuntimeCampaignRelativeRoot}/{guid}";
         DiskRoot = ProjectSettings.GlobalizePath(RootUri);
         SourceIdentity = spec.SourceIdentity;
-        MaterializeTo(RootUri, DiskRoot, spec);
+        RequireNewRoot(DiskRoot);
+        try
+        {
+            MaterializeTo(RootUri, RootUri, spec);
+        }
+        catch
+        {
+            DeleteDirectorySafe(DiskRoot);
+            throw;
+        }
     }
 
     public string Guid { get; }
@@ -66,11 +75,11 @@ public sealed class SyntheticCampaignFixture : IDisposable
     public string SourceIdentity { get; }
 
     // All 11 required formal domain URIs
-    public string WorldManifestUri => $"{RootUri}/World/WorldManifest.tres";
+    public string WorldManifestUri => $"{RootUri}/World/WorldManifest.res";
     public string DialogueDirectoryUri => $"{RootUri}/Dialogue/Dialogue";
-    public string AudioManifestUri => $"{RootUri}/Audio/PalAudioManifest.tres";
-    public string CutsceneManifestUri => $"{RootUri}/Cutscenes/PalCutsceneManifest.tres";
-    public string CampaignDataUri => $"{RootUri}/CampaignData/PalCampaignData.tres";
+    public string AudioManifestUri => $"{RootUri}/Audio/PalAudioManifest.res";
+    public string CutsceneManifestUri => $"{RootUri}/Cutscenes/PalCutsceneManifest.res";
+    public string CampaignDataUri => $"{RootUri}/CampaignData/PalCampaignData.res";
     public string UiSpritesDirectoryUri => $"{RootUri}/UiSprite";
     public string EffectSpritesDirectoryUri => $"{RootUri}/EffectSprite";
     public string FireSpritesDirectoryUri => $"{RootUri}/FireEffects";
@@ -92,29 +101,29 @@ public sealed class SyntheticCampaignFixture : IDisposable
         Directory.CreateDirectory(diskRoot);
 
         // 2. Dialogue
-        if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Font.tres"))
-            Save(root, SyntheticFont.Create(["开始新游戏", "读取进度", "存储进度", "系统", "状态", "道具", "法术", "装备", "是", "否"], DefaultSourceIdentity), "Dialogue/Dialogue/Font.tres");
+        if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Font.res"))
+            Save(root, SyntheticFont.Create(["开始新游戏", "读取进度", "存储进度", "系统", "状态", "道具", "法术", "装备", "是", "否"], DefaultSourceIdentity), "Dialogue/Dialogue/Font.res");
         foreach (string lang in new[] { "zh-Hans", "en" })
         {
-            if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Language.{lang}.tres"))
+            if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Language.{lang}.res"))
             {
                 Save(root, new PalDialogueLanguage
                 {
                     FormatVersion = 1,
                     Language = lang,
                     SourceIdentity = DefaultSourceIdentity,
-                }, $"Dialogue/Dialogue/Language.{lang}.tres");
+                }, $"Dialogue/Dialogue/Language.{lang}.res");
             }
         }
         for (int promptFrame = 0; promptFrame < 3; promptFrame++)
         {
-            string rel = $"Dialogue/Dialogue/Prompt-{promptFrame:D2}.tres";
+            string rel = $"Dialogue/Dialogue/Prompt-{promptFrame:D2}.res";
             if (!Godot.FileAccess.FileExists($"{root}/{rel}"))
                 Save(root, SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + promptFrame), DefaultSourceIdentity), rel);
         }
 
         // 3. Audio
-        if (!Godot.FileAccess.FileExists($"{root}/Audio/PalAudioManifest.tres"))
+        if (!Godot.FileAccess.FileExists($"{root}/Audio/PalAudioManifest.res"))
         {
             string bgmRel = "Audio/Bgm/bgm_0001.res";
             string bgmUri = $"{root}/{bgmRel}";
@@ -139,11 +148,11 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 Format = "rix",
             });
             audioManifest.BgmStreamUris[1] = bgmUri;
-            Save(root, audioManifest, "Audio/PalAudioManifest.tres");
+            Save(root, audioManifest, "Audio/PalAudioManifest.res");
         }
 
         // 4. Cutscenes
-        if (!Godot.FileAccess.FileExists($"{root}/Cutscenes/PalCutsceneManifest.tres"))
+        if (!Godot.FileAccess.FileExists($"{root}/Cutscenes/PalCutsceneManifest.res"))
         {
             var cutsceneManifest = new PalCutsceneManifest
             {
@@ -162,17 +171,17 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 IndicesSha256 = DefaultSourceIdentity,
             }, fbpRel);
             cutsceneManifest.FbpImageUris[0] = $"{root}/{fbpRel}";
-            Save(root, cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
+            Save(root, cutsceneManifest, "Cutscenes/PalCutsceneManifest.res");
         }
 
         // 5. CampaignData
-        if (!Godot.FileAccess.FileExists($"{root}/CampaignData/PalCampaignData.tres"))
+        if (!Godot.FileAccess.FileExists($"{root}/CampaignData/PalCampaignData.res"))
         {
             var defaultSpec = new SyntheticCampaignSpec();
             var campaign = new PalCampaignData
             {
                 FormatVersion = 1,
-                Profile = "faithful",
+                Profile = "synthetic-test",
                 ObjectVariant = "win95",
                 SourceSha256 = DefaultSourceIdentity,
                 LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
@@ -183,15 +192,15 @@ public sealed class SyntheticCampaignFixture : IDisposable
             foreach (PalCampaignEnemy enemy in defaultSpec.Enemies) campaign.Enemies.Add(CloneEnemy(enemy));
             foreach (PalCampaignEnemyTeam team in defaultSpec.EnemyTeams) campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = team.TeamId, Enemies = team.Enemies.ToArray() });
             foreach (PalCampaignObject obj in defaultSpec.Objects) campaign.Objects.Add(new PalCampaignObject { ObjectId = obj.ObjectId, View = obj.View, RawWords = obj.RawWords.ToArray() });
-            Save(root, campaign, "CampaignData/PalCampaignData.tres");
+            Save(root, campaign, "CampaignData/PalCampaignData.res");
         }
 
         // 6. UiSprite
-        if (!Godot.FileAccess.FileExists($"{root}/UiSprite/Sprites/9.res") && !Godot.FileAccess.FileExists($"{root}/UiSprite/Sprites/9.tres"))
+        if (!Godot.FileAccess.FileExists($"{root}/UiSprite/Sprites/9.res"))
             Save(root, SyntheticUiSprite.Create(), "UiSprite/Sprites/9.res");
 
         // 7. EffectSprite
-        if (!Godot.FileAccess.FileExists($"{root}/EffectSprite/Sprites/10.res") && !Godot.FileAccess.FileExists($"{root}/EffectSprite/Sprites/10.tres"))
+        if (!Godot.FileAccess.FileExists($"{root}/EffectSprite/Sprites/10.res"))
             Save(root, SyntheticIndexedFrame.CreateSprite(10, frameCount: 4, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
 
         // 8..11. Sprite/Bitmap directories
@@ -214,8 +223,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
     private static bool HasAnySpriteFile(string diskDir)
     {
         if (!Directory.Exists(diskDir)) return false;
-        return Directory.EnumerateFiles(diskDir, "*.res").Any()
-            || Directory.EnumerateFiles(diskDir, "*.tres").Any();
+        return Directory.EnumerateFiles(diskDir, "*.res").Any();
     }
 
     /// <summary>Builds a <see cref="GameSceneConfiguration"/> pointing at all 11 required formal domains
@@ -253,12 +261,11 @@ public sealed class SyntheticCampaignFixture : IDisposable
         string stagingRootUri = $"res://{RuntimeCampaignRelativeRoot}/{stagingGuid}";
         string stagingDiskRoot = ProjectSettings.GlobalizePath(stagingRootUri);
 
+        RequireNewRoot(stagingDiskRoot);
         try
         {
-            // Materialize into a temporary staging dir, then rewrite all text .tres URIs from the
-            // staging res:// path to PackVirtualRoot so mounted .pck resources resolve cleanly.
-            MaterializeTo(stagingRootUri, stagingDiskRoot, spec);
-            RewriteTresRootUri(stagingDiskRoot, stagingRootUri, PackVirtualRoot);
+            // Serialize canonical references directly; no staging paths may enter the pack.
+            MaterializeTo(stagingRootUri, PackVirtualRoot, spec);
 
             PackExternalAssetsResult packResult = PackExternalAssets.Pack(new PackExternalAssets.PackOptions(
                 SourceDir: stagingDiskRoot,
@@ -279,7 +286,12 @@ public sealed class SyntheticCampaignFixture : IDisposable
         }
     }
 
-    public void Dispose() => DeleteOwnedDirectories(DeleteDirectorySafe);
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        DeleteOwnedDirectories(DeleteDirectorySafe);
+    }
 
     internal void DeleteOwnedDirectories(Action<string> delete)
     {
@@ -291,20 +303,10 @@ public sealed class SyntheticCampaignFixture : IDisposable
         if (errors.Count != 0) throw new AggregateException(errors);
     }
 
-    private static void RewriteTresRootUri(string diskRoot, string fromRootUri, string toRootUri)
+    private static void MaterializeTo(string outputUri, string rootUri, SyntheticCampaignSpec spec)
     {
-        foreach (string file in Directory.EnumerateFiles(diskRoot, "*.tres", SearchOption.AllDirectories))
-        {
-            string text = File.ReadAllText(file, Utf8NoBom);
-            if (!text.Contains(fromRootUri, StringComparison.Ordinal))
-                continue;
-            File.WriteAllText(file, text.Replace(fromRootUri, toRootUri, StringComparison.Ordinal), Utf8NoBom);
-        }
-    }
-
-    private static void MaterializeTo(string rootUri, string diskRoot, SyntheticCampaignSpec spec)
-    {
-        Directory.CreateDirectory(diskRoot);
+        T SaveDomain<T>(T resource, string relative) where T : Resource =>
+            Save(outputUri, resource, relative, rootUri);
 
         // ------------------------------------------------------------------
         // 1. World domain (World/*)
@@ -313,8 +315,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
         var palettesById = new Dictionary<int, PalPalette>();
         foreach (int paletteId in spec.PaletteIds)
         {
-            var day = Save(rootUri, SyntheticPalette.CreateResource(paletteId, "day"), $"World/Palettes/Palette-{paletteId}.tres");
-            Save(rootUri, SyntheticPalette.CreateResource(paletteId, "night"), $"World/Palettes/Palette-{paletteId}-night.tres");
+            var day = SaveDomain(SyntheticPalette.CreateResource(paletteId, "day"), $"World/Palettes/Palette-{paletteId}.res");
+            SaveDomain(SyntheticPalette.CreateResource(paletteId, "night"), $"World/Palettes/Palette-{paletteId}-night.res");
             palettesById[paletteId] = day;
         }
         PalPalette defaultPalette = palettesById[0];
@@ -323,7 +325,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         foreach (int mapId in spec.Scenes.Select(s => s.MapId).Union(spec.DynamicMapIds).Order())
         {
             spec.BlockedCellsByMap.TryGetValue(mapId, out HashSet<int>? blockedCells);
-            mapsById[mapId] = SaveMap(rootUri, mapId, blockedCells);
+            mapsById[mapId] = SaveMap(outputUri, rootUri, mapId, blockedCells);
         }
 
         var allWorldSpriteIds = new SortedSet<int>(spec.WorldSpriteIds);
@@ -342,17 +344,17 @@ public sealed class SyntheticCampaignFixture : IDisposable
         var spriteUris = new Godot.Collections.Dictionary<int, string>();
         foreach (int sid in allWorldSpriteIds)
         {
-            string rel = $"World/Sprites/Sprite-{sid}.tres";
-            spritesById[sid] = Save(rootUri, SyntheticIndexedFrame.CreateSprite(sid, frameCount: 16, width: 16, height: 24, createRgbaTexture: true), rel);
+            string rel = $"World/Sprites/Sprite-{sid}.res";
+            spritesById[sid] = SaveDomain(SyntheticIndexedFrame.CreateSprite(sid, frameCount: 16, width: 16, height: 24, createRgbaTexture: true), rel);
             spriteUris[sid] = $"{rootUri}/{rel}";
         }
 
-        Save(rootUri, new PalGlobalEventObjects
+        SaveDomain(new PalGlobalEventObjects
         {
             FormatVersion = 1,
             SourceIdentity = spec.SourceIdentity,
             Objects = spec.EventObjects.ToArray(),
-        }, "World/GlobalEventObjects.tres");
+        }, "World/GlobalEventObjects.res");
 
         var parsedCmds = JsonNode.Parse(spec.CommandsJson)!.AsArray();
         int instructionCount = parsedCmds.Count;
@@ -370,7 +372,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
             IndexText = indexText,
         };
         archive.EventFiles["world"] = fileText;
-        Save(rootUri, archive, "World/EventArchive.tres");
+        SaveDomain(archive, "World/EventArchive.res");
 
         var baseline = new PalWorldNewGameBaseline
         {
@@ -419,22 +421,22 @@ public sealed class SyntheticCampaignFixture : IDisposable
             PartyRoleWalkFrames = spec.Roles.Select(r => r.WalkFrames).ToArray(),
             PartyRoleNameWords = Enumerable.Repeat(0, spec.Roles.Count).ToArray(),
             FollowerSpriteIds = spec.FollowerSpriteIds,
-            GlobalEventObjectsUri = $"{worldRoot}/GlobalEventObjects.tres",
-            EventArchiveUri = $"{worldRoot}/EventArchive.tres",
+            GlobalEventObjectsUri = $"{worldRoot}/GlobalEventObjects.res",
+            EventArchiveUri = $"{worldRoot}/EventArchive.res",
             NewGameBaseline = baseline,
         };
         foreach (int paletteId in spec.PaletteIds)
         {
-            worldManifest.PaletteUris[paletteId] = $"{worldRoot}/Palettes/Palette-{paletteId}.tres";
-            worldManifest.NightPaletteUris[paletteId] = $"{worldRoot}/Palettes/Palette-{paletteId}-night.tres";
+            worldManifest.PaletteUris[paletteId] = $"{worldRoot}/Palettes/Palette-{paletteId}.res";
+            worldManifest.NightPaletteUris[paletteId] = $"{worldRoot}/Palettes/Palette-{paletteId}-night.res";
         }
         foreach (int mapId in mapsById.Keys.Order())
         {
             worldManifest.Maps.Add(new PalWorldMapRecord
             {
                 MapId = mapId,
-                MapResourceUri = $"{worldRoot}/Maps/Map-{mapId}.tres",
-                TilesResourceUri = $"{worldRoot}/Tiles/Tiles-{mapId}.tres",
+                MapResourceUri = $"{worldRoot}/Maps/Map-{mapId}.res",
+                TilesResourceUri = $"{worldRoot}/Tiles/Tiles-{mapId}.res",
             });
         }
         foreach (SyntheticSceneSpec scene in spec.Scenes)
@@ -455,8 +457,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
             };
             foreach (int sid in sceneSpriteIds)
                 sceneData.Sprites.Add(spritesById[sid]);
-            string relScene = $"World/Scenes/Scene-{scene.SceneId}.tres";
-            Save(rootUri, sceneData, relScene);
+            string relScene = $"World/Scenes/Scene-{scene.SceneId}.res";
+            SaveDomain(sceneData, relScene);
             worldManifest.Scenes.Add(new PalWorldSceneRecord
             {
                 SceneId = scene.SceneId,
@@ -470,7 +472,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 SceneResourceUri = $"{rootUri}/{relScene}",
             });
         }
-        Save(rootUri, worldManifest, "World/WorldManifest.tres");
+        SaveDomain(worldManifest, "World/WorldManifest.res");
 
         // ------------------------------------------------------------------
         // 2. Dialogue domain (Dialogue/Dialogue/*)
@@ -489,7 +491,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 }
             }
         }
-        Save(rootUri, SyntheticFont.Create(extraFontTexts, spec.SourceIdentity), "Dialogue/Dialogue/Font.tres");
+        SaveDomain(SyntheticFont.Create(extraFontTexts, spec.SourceIdentity), "Dialogue/Dialogue/Font.res");
 
         foreach (string lang in new[] { "zh-Hans", "en" })
         {
@@ -509,17 +511,17 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 foreach ((int wordId, string wordText) in words)
                     langRes.Words[wordId] = wordText;
             }
-            Save(rootUri, langRes, $"Dialogue/Dialogue/Language.{lang}.tres");
+            SaveDomain(langRes, $"Dialogue/Dialogue/Language.{lang}.res");
         }
         for (int promptFrame = 0; promptFrame < 3; promptFrame++)
         {
-            Save(rootUri, SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + promptFrame), spec.SourceIdentity),
-                $"Dialogue/Dialogue/Prompt-{promptFrame:D2}.tres");
+            SaveDomain(SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + promptFrame), spec.SourceIdentity),
+                $"Dialogue/Dialogue/Prompt-{promptFrame:D2}.res");
         }
         foreach (int portraitId in spec.PortraitIds)
         {
-            Save(rootUri, SyntheticIndexedFrame.CreateDialogueImage(48, 48, (byte)((portraitId % 200) + 20), spec.SourceIdentity),
-                $"Dialogue/Dialogue/Portrait-{portraitId:D3}.tres");
+            SaveDomain(SyntheticIndexedFrame.CreateDialogueImage(48, 48, (byte)((portraitId % 200) + 20), spec.SourceIdentity),
+                $"Dialogue/Dialogue/Portrait-{portraitId:D3}.res");
         }
 
         // ------------------------------------------------------------------
@@ -534,7 +536,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         {
             string rel = $"Audio/Bgm/bgm_{bgmId:D4}.res";
             string uri = $"{rootUri}/{rel}";
-            Save(rootUri, SyntheticAudio.CreateRixTrack(bgmId, SyntheticAudio.DefaultRixSampleRate, spec.SourceIdentity), rel);
+            SaveDomain(SyntheticAudio.CreateRixTrack(bgmId, SyntheticAudio.DefaultRixSampleRate, spec.SourceIdentity), rel);
             audioManifest.BgmTracks.Add(new PalAudioTrackRecord
             {
                 TrackId = bgmId,
@@ -555,7 +557,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         {
             string rel = $"Audio/Sfx/sfx_{sfxId:D4}.res";
             string uri = $"{rootUri}/{rel}";
-            Save(rootUri, SyntheticAudio.CreateSfxWav(SyntheticAudio.DefaultSfxSampleRate, SyntheticAudio.DefaultSfxSampleCount), rel);
+            SaveDomain(SyntheticAudio.CreateSfxWav(SyntheticAudio.DefaultSfxSampleRate, SyntheticAudio.DefaultSfxSampleCount), rel);
             audioManifest.SfxTracks.Add(new PalAudioTrackRecord
             {
                 TrackId = sfxId,
@@ -568,11 +570,11 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 SourceArchive = "sounds.mkf",
                 SourceSha256 = spec.SourceIdentity,
                 WavSha256 = spec.SourceIdentity,
-                Format = "wav",
+                Format = "qoa",
             });
             audioManifest.SfxStreamUris[sfxId] = uri;
         }
-        Save(rootUri, audioManifest, "Audio/PalAudioManifest.tres");
+        SaveDomain(audioManifest, "Audio/PalAudioManifest.res");
 
         // ------------------------------------------------------------------
         // 4. Cutscenes domain (Cutscenes/*)
@@ -585,7 +587,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         foreach ((int fbpId, byte[] indices) in spec.FbpImages.OrderBy(kv => kv.Key))
         {
             string rel = $"Cutscenes/Fbp/fbp_{fbpId:D4}.res";
-            Save(rootUri, new PalFbpImage
+            SaveDomain(new PalFbpImage
             {
                 FbpId = fbpId,
                 Width = PalFbpImage.ExpectedWidth,
@@ -600,7 +602,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         foreach (int rngId in spec.RngMovieIds)
         {
             string rel = $"Cutscenes/Rng/rng_{rngId:D4}.res";
-            Save(rootUri, new PalRngMovie
+            SaveDomain(new PalRngMovie
             {
                 MovieId = rngId,
                 Width = PalFbpImage.ExpectedWidth,
@@ -618,19 +620,19 @@ public sealed class SyntheticCampaignFixture : IDisposable
         foreach (int mgoId in spec.MgoSpriteIds)
         {
             string rel = $"Cutscenes/Sprites/mgo_{mgoId:D4}.res";
-            Save(rootUri, SyntheticIndexedFrame.CreateCutsceneSprite(mgoId, frameCount: 1, width: 16, height: 16, sourceIdentity: spec.SourceIdentity), rel);
+            SaveDomain(SyntheticIndexedFrame.CreateCutsceneSprite(mgoId, frameCount: 1, width: 16, height: 16, sourceIdentity: spec.SourceIdentity), rel);
             cutsceneManifest.MgoSpriteUris[mgoId] = $"{rootUri}/{rel}";
             cutsceneManifest.MgoFrameCounts[mgoId] = 1;
         }
-        Save(rootUri, cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
+        SaveDomain(cutsceneManifest, "Cutscenes/PalCutsceneManifest.res");
 
         // ------------------------------------------------------------------
-        // 5. CampaignData domain (CampaignData/PalCampaignData.tres)
+        // 5. CampaignData domain (CampaignData/PalCampaignData.res)
         // ------------------------------------------------------------------
         var campaign = new PalCampaignData
         {
             FormatVersion = 1,
-            Profile = "faithful",
+            Profile = "synthetic-test",
             ObjectVariant = "win95",
             SourceSha256 = spec.SourceIdentity,
             BattleEffectPreMagicIndices = spec.PreMagicIndices,
@@ -661,54 +663,50 @@ public sealed class SyntheticCampaignFixture : IDisposable
         {
             foreach ((int id, string text) in enWords) campaign.WordsEn[id] = text;
         }
-        Save(rootUri, campaign, "CampaignData/PalCampaignData.tres");
+        SaveDomain(campaign, "CampaignData/PalCampaignData.res");
 
         // ------------------------------------------------------------------
         // 6..11. Native sprite/bitmap domains
         // ------------------------------------------------------------------
         // 6. UiSprite (DATA.MKF #9 — 71 frames)
-        Save(rootUri, SyntheticUiSprite.Create(), "UiSprite/Sprites/9.res");
+        SaveDomain(SyntheticUiSprite.Create(), "UiSprite/Sprites/9.res");
 
         // 7. EffectSprite (DATA.MKF #10)
         int effectFrames = spec.PreMagicIndices.Length == 0 ? 4 : 25 + 10 * spec.PreMagicIndices.Max();
-        Save(rootUri, SyntheticIndexedFrame.CreateSprite(10, effectFrames, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
+        SaveDomain(SyntheticIndexedFrame.CreateSprite(10, effectFrames, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
 
         // 8. FireEffects (FIRE.MKF)
         foreach (int fireId in spec.FireEffectIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(fireId, frameCount: 4, width: 24, height: 24, baseColorIndex: 40), $"FireEffects/Sprites/{fireId}.res");
+            SaveDomain(SyntheticIndexedFrame.CreateSprite(fireId, frameCount: 4, width: 24, height: 24, baseColorIndex: 40), $"FireEffects/Sprites/{fireId}.res");
 
         // 9. FighterSprites (F.MKF)
         foreach (int fighterId in spec.FighterSpriteIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(fighterId, frameCount: 11, width: 24, height: 32, baseColorIndex: 50), $"FighterSprites/Sprites/{fighterId}.res");
+            SaveDomain(SyntheticIndexedFrame.CreateSprite(fighterId, frameCount: 11, width: 24, height: 32, baseColorIndex: 50), $"FighterSprites/Sprites/{fighterId}.res");
 
         // 10. EnemySprites (ABC.MKF)
         foreach (int enemySpriteId in spec.EnemySpriteIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(enemySpriteId, frameCount: 4, width: 32, height: 32, baseColorIndex: 60), $"EnemySprites/Sprites/{enemySpriteId}.res");
+            SaveDomain(SyntheticIndexedFrame.CreateSprite(enemySpriteId, frameCount: 4, width: 32, height: 32, baseColorIndex: 60), $"EnemySprites/Sprites/{enemySpriteId}.res");
 
         // 11. ItemBitmaps (BALL.MKF)
         foreach (int itemBitmapId in spec.ItemBitmapIds)
-            Save(rootUri, SyntheticIndexedFrame.CreateSprite(itemBitmapId, frameCount: 1, width: 24, height: 24, baseColorIndex: 70), $"ItemBitmaps/Sprites/{itemBitmapId}.res");
+            SaveDomain(SyntheticIndexedFrame.CreateSprite(itemBitmapId, frameCount: 1, width: 24, height: 24, baseColorIndex: 70), $"ItemBitmaps/Sprites/{itemBitmapId}.res");
     }
 
-    private static PalMap SaveMap(string rootUri, int mapId, HashSet<int>? blockedCells)
+    private static PalMap SaveMap(string outputUri, string rootUri, int mapId, HashSet<int>? blockedCells)
     {
         var tiles = new PalTiles { MapId = mapId };
         for (int f = 0; f < 2; f++)
             tiles.Frames.Add(SyntheticIndexedFrame.Create(f, 32, 15, (byte)(2 + f), alpha: 255, createRgbaTexture: true));
-        Save(rootUri, tiles, $"World/Tiles/Tiles-{mapId}.tres");
+        Save(outputUri, tiles, $"World/Tiles/Tiles-{mapId}.res", rootUri);
 
         const int cells = 16384;
-        var topFrames = new int[cells];
-        Array.Fill(topFrames, -1);
-        var rawCells = new long[cells];
-        var blocked = new byte[cells];
+        var rawCells = new int[cells];
         if (blockedCells is not null)
         {
             foreach (int cell in blockedCells)
             {
                 if (cell >= 0 && cell < cells)
                 {
-                    blocked[cell] = 1;
                     rawCells[cell] = 0x2000;
                 }
             }
@@ -723,24 +721,29 @@ public sealed class SyntheticCampaignFixture : IDisposable
             CellOrder = "[y,x,h]",
             Tiles = tiles,
             RawCells = rawCells,
-            BottomFrames = new int[cells],
-            TopFrames = topFrames,
-            BottomHeights = new int[cells],
-            TopHeights = new int[cells],
-            Blocked = blocked,
         };
-        return Save(rootUri, map, $"World/Maps/Map-{mapId}.tres");
+        return Save(outputUri, map, $"World/Maps/Map-{mapId}.res", rootUri);
     }
 
-    private static T Save<T>(string rootUri, T resource, string rel) where T : Resource
+    internal static void RewriteDomainResource(Resource resource, string uri)
     {
-        string uri = $"{rootUri}/{rel}";
+        GdUnit4.Assertions.AssertThat(ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
+        using var stream = File.OpenRead(ProjectSettings.GlobalizePath(uri));
+        Span<byte> header = stackalloc byte[4];
+        stream.ReadExactly(header);
+        GdUnit4.Assertions.AssertThat(header.SequenceEqual("RSCC"u8))
+            .OverrideFailureMessage($"Expected RSCC after rewriting {uri}").IsTrue();
+    }
+
+    private static T Save<T>(string outputUri, T resource, string rel, string? referenceRoot = null) where T : Resource
+    {
+        string uri = $"{outputUri}/{rel}";
         string full = ProjectSettings.GlobalizePath(uri);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        Error err = ResourceSaver.Save(resource, uri);
+        Error err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
         if (err != Error.Ok)
             throw new InvalidOperationException($"Failed to save synthetic resource '{uri}': {err}");
-        resource.SetPathCache(uri);
+        resource.SetPathCache(referenceRoot is null ? uri : $"{referenceRoot}/{rel}");
         return resource;
     }
 
@@ -851,20 +854,56 @@ public sealed class SyntheticCampaignFixture : IDisposable
             CollectValue = src.CollectValue,
         };
 
+    private static void RequireNewRoot(string diskPath)
+    {
+        if (CampaignRootExists(diskPath)) throw new IOException("Synthetic campaign root already exists.");
+    }
+
+    private static bool CampaignRootExists(string diskPath)
+    {
+        // Check Tests and RuntimeCampaign before looking up the owned GUID child.
+        var root = new DirectoryInfo(diskPath);
+        foreach (var directory in new[] { root.Parent!.Parent!, root.Parent!, root })
+        {
+            try
+            {
+                var attributes = File.GetAttributes(directory.FullName);
+                if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    throw new IOException("Unsafe synthetic campaign directory.");
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+        }
+        return true;
+    }
+
     private static void DeleteDirectorySafe(string diskPath)
     {
-        if (!Directory.Exists(diskPath))
-            return;
         try
         {
-            Directory.Delete(diskPath, recursive: true);
+            if (!CampaignRootExists(diskPath)) return;
+            try
+            {
+                Directory.Delete(diskPath, recursive: true);
+            }
+            catch (IOException)
+            {
+                if (!CampaignRootExists(diskPath)) return;
+                // Directory.Delete does not follow links. Neither may the read-only fallback.
+                var options = new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint,
+                    IgnoreInaccessible = false,
+                };
+                foreach (var file in new DirectoryInfo(diskPath).EnumerateFiles("*", options))
+                    if (file.IsReadOnly) file.IsReadOnly = false;
+                Directory.Delete(diskPath, recursive: true);
+            }
         }
-        catch (IOException)
+        catch (Exception ex)
         {
-            // Retry once after clearing read-only attributes if any.
-            foreach (string file in Directory.GetFiles(diskPath, "*", SearchOption.AllDirectories))
-                File.SetAttributes(file, FileAttributes.Normal);
-            Directory.Delete(diskPath, recursive: true);
+            throw new AggregateException("Failed to clean synthetic campaign directory.", new IOException(ex.GetType().Name));
         }
     }
 }

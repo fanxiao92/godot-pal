@@ -26,7 +26,7 @@ public sealed record PrepareCutscenesResult(
 /// <summary>Explicit offline cutscene preparation (M9-9 #314): consumes one Pal.Extract export-cutscenes
 /// package (cutscene-manifest.json + PRNG v1 .bin + 64,000-byte FBP .bin + MGO sprite .json) and publishes
 /// binary native Godot resources (PalRngMovie.res, PalFbpImage.res, PalCutsceneSprite.res) plus an
-/// independent PalCutsceneManifest.tres. Never referenced by Main or runtime scripts.</summary>
+/// independent PalCutsceneManifest.res. Never referenced by Main or runtime scripts.</summary>
 public partial class PrepareCutscenes : Node
 {
     public const string Marker = "PAL_PREPARE_CUTSCENES:";
@@ -183,9 +183,9 @@ public partial class PrepareCutscenes : Node
                 manifest.MgoFrameCounts[entry.Id] = entry.FrameCount;
             }
 
-            string manifestUri = $"{outputUri}/PalCutsceneManifest.tres";
-            string manifestDiskPath = Path.Combine(output, "PalCutsceneManifest.tres");
-            Require(ResourceSaver.Save(manifest, manifestUri) == Error.Ok, "could not save PalCutsceneManifest.tres: " + manifestUri);
+            string manifestUri = $"{outputUri}/PalCutsceneManifest.res";
+            string manifestDiskPath = Path.Combine(output, "PalCutsceneManifest.res");
+            Require(ResourceSaver.Save(manifest, manifestUri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save PalCutsceneManifest.res: " + manifestUri);
             publishedFiles.Add(manifestDiskPath);
 
             RequireOutputPublished(output, publishedFiles);

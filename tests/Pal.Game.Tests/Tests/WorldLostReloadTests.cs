@@ -11,7 +11,6 @@ using Pal.Game.Battle;
 using Pal.Game.Cutscene;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -326,7 +325,7 @@ public class WorldLostReloadTests
         AssertThat(host.Main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.MainMenu);
     }
 
-    private static Task AwaitExploration(WorldBoundaryHost host) =>
+    private static WorldBoundaryHost.UpdateWait AwaitExploration(WorldBoundaryHost host) =>
         host.WaitFor(() => host.Main.Dynamic is { BlocksSceneUpdates: false, World.EnteringScene: false }
             && host.Main.ActiveWorldTransition is null, "exploration accepts input");
 

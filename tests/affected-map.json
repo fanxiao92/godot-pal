@@ -154,6 +154,17 @@
       ]
     },
     {
+      "name": "linked-owned-fixture-directory",
+      "paths": [
+        "tests/Fixtures/OwnedFixtureDirectory.cs"
+      ],
+      "targets": [
+        "core-unit",
+        "extract-integration",
+        "prepare"
+      ]
+    },
+    {
       "name": "linked-battle-context-fixture",
       "paths": [
         "tests/Fixtures/BattleContextTestFixture.cs"
@@ -192,6 +203,18 @@
       "targets": [
         "extract-unit",
         "extract-integration"
+      ]
+    },
+    {
+      "name": "linked-godot-binary-fixture",
+      "paths": [
+        "tests/Pal.Extract.UnitTests/Fixtures/GodotBinaryFixture.cs"
+      ],
+      "targets": [
+        "core-unit",
+        "extract-unit",
+        "extract-integration",
+        "prepare"
       ]
     },
     {

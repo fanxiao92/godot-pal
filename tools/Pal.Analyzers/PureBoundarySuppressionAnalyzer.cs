@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Pal.Analyzers;
 
-/// <summary>Compile-time pure .NET boundary guardrail (PAL0017, ADR-0019):
+/// <summary>Compile-time pure .NET boundary guardrail (PAL0017, ADR-0020):
 /// forbids suppressing RS0030 or PAL0017 via #pragma warning disable or SuppressMessageAttribute
 /// in pure .NET assemblies.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -31,7 +31,7 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
     public static readonly DiagnosticDescriptor PureBoundarySuppressionForbiddenRule = new(
         id: PureBoundarySuppressionForbiddenId,
         title: "Do not suppress RS0030 or PAL0017 in pure .NET assemblies",
-        messageFormat: "违规事实：纯 .NET 程序集 {0} 中禁止通过 {1} 抑制 RS0030/PAL0017（纯 .NET 边界护栏）。架构理由：纯 .NET 核心与纯单测边界必须由编译期语义护栏（RS0030 + PAL0017）完整兜底，任何局部或全局抑制都会绕过纯内存与确定性时间隔离（ADR-0019）。自修复指引：请移除该抑制并改用纯内存/确定性接口，或将宿主 I/O、进程及原生互操作代码移入 CLI、Game 或 Integration 工程。",
+        messageFormat: "违规事实：纯 .NET 程序集 {0} 中禁止通过 {1} 抑制 RS0030/PAL0017（纯 .NET 边界护栏）。架构理由：纯 .NET 核心与纯单测边界必须由编译期语义护栏（RS0030 + PAL0017）完整兜底，任何局部或全局抑制都会绕过纯内存与确定性时间隔离（ADR-0020）。自修复指引：请移除该抑制并改用纯内存/确定性接口，或将宿主 I/O、进程及原生互操作代码移入 CLI、Game 或 Integration 工程。",
         category: "Architecture",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,

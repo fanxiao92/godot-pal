@@ -1,25 +1,47 @@
 using System.Buffers.Binary;
 using System.Text.Json;
 using Pal.Extract;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Prepare.Tests;
 
 public sealed class DialoguePrepareProcessTests : IDisposable
 {
-    private readonly string root = Path.Combine(Path.GetTempPath(), "pal-dialogue-prepare-" + Guid.NewGuid().ToString("N"));
-    private readonly string repo;
+    private readonly OwnedFixtureDirectory inputs = new();
     private readonly string output;
-    private string Input => Path.Combine(root, "dialogue");
-    private string Project => Path.Combine(repo, "src", "Pal.Game");
+    private string Input { get; }
+    private bool disposed;
+    private string Project => Path.Combine(inputs.RepositoryRoot, "src", "Pal.Game");
     private static string Godot => Environment.GetEnvironmentVariable("PAL_TEST_GODOT") ?? throw new InvalidOperationException("Set PAL_TEST_GODOT.");
 
     public DialoguePrepareProcessTests()
     {
-        repo = AppContext.BaseDirectory;
-        while (!File.Exists(Path.Combine(repo, "GodotPal.sln"))) repo = Directory.GetParent(repo)!.FullName;
-        output = Path.Combine(Project, "Assets", "PrepareTests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Path.Combine(Input, "images"));
+        try
+        {
+            output = Path.Combine(Project, "Assets", "PrepareTests", Guid.NewGuid().ToString("N"));
+            CheckOutputParents();
+            Input = inputs.CreateDirectory("dialogue");
+            inputs.CreateDirectory("dialogue/images");
+        }
+        catch (Exception ex)
+        {
+            inputs.Dispose();
+            throw new AggregateException("Failed to initialize dialogue fixtures.", new IOException(ex.GetType().Name));
+        }
+    }
+
+    [Fact]
+    public async Task Fixture_disposes_owned_dialogue_input_and_editor_output()
+    {
+        WriteDialoguePackage([59], legacySingleOnly: false);
+        Assert.True(File.Exists(Path.Combine(Input, "images", "portrait-059.pimg")));
+        var result = await Editor("--prepare-input", Input, "--prepare-output", output);
+        Assert.True(result.ExitCode == 0, result.Text);
+        Assert.True(File.Exists(Path.Combine(output, "Dialogue", "Portrait-059.res")));
+        Dispose();
+        Assert.False(Directory.Exists(inputs.Root));
+        Assert.False(Directory.Exists(output));
     }
 
     [Fact]
@@ -31,16 +53,18 @@ public sealed class DialoguePrepareProcessTests : IDisposable
         Assert.Contains("PAL_PREPARE_DIALOGUE_NATIVE", result.Text);
         Assert.Equal(new[]
         {
-            "Dialogue/Font.tres",
-            "Dialogue/Language.en.tres",
-            "Dialogue/Language.zh-Hans.tres",
-            "Dialogue/Portrait-001.tres",
-            "Dialogue/Portrait-059.tres",
-            "Dialogue/Portrait-102.tres",
-            "Dialogue/Prompt-00.tres",
-            "Dialogue/Prompt-01.tres",
-            "Dialogue/Prompt-02.tres",
+            "Dialogue/Font.res",
+            "Dialogue/Language.en.res",
+            "Dialogue/Language.zh-Hans.res",
+            "Dialogue/Portrait-001.res",
+            "Dialogue/Portrait-059.res",
+            "Dialogue/Portrait-102.res",
+            "Dialogue/Prompt-00.res",
+            "Dialogue/Prompt-01.res",
+            "Dialogue/Prompt-02.res",
         }, Files(output));
+        foreach (string relative in Files(output))
+            Assert.True(File.ReadAllBytes(Path.Combine(output, relative)).AsSpan().StartsWith("RSCC"u8), relative);
     }
 
     [Fact]
@@ -50,7 +74,7 @@ public sealed class DialoguePrepareProcessTests : IDisposable
         var result = await Editor("--prepare-input", Input, "--prepare-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains("PAL_PREPARE_DIALOGUE_NATIVE", result.Text);
-        Assert.True(File.Exists(Path.Combine(output, "Dialogue", "Portrait-059.tres")));
+        Assert.True(File.Exists(Path.Combine(output, "Dialogue", "Portrait-059.res")));
     }
 
     [Fact]
@@ -67,21 +91,52 @@ public sealed class DialoguePrepareProcessTests : IDisposable
     [Fact]
     public async Task Editor_preserves_unique_status_and_description_glyphs_from_the_four_class_union()
     {
-        const string zh = "[BEGIN WORDS]\n36=甲\n[END WORDS]\n[BEGIN MESSAGE] 61\nA药\n[END MESSAGE] 62";
-        const string en = "[BEGIN WORDS]\n36=Hero\n[END WORDS]\n[BEGIN MESSAGE] 61\nA\n[END MESSAGE] 62";
-        var glyphs = DialogueLanguageExporter.CollectFourClassFontCodepoints(zh, en).Order().Select(cp => cp < 256
-            ? new { codepoint = cp, source = "ISO", width = 8, height = 15, rowBytes = 1, bitmap = new string('1', 30) }
-            : new { codepoint = cp, source = "Unifont", width = 16, height = 16, rowBytes = 2, bitmap = new string('2', 64) });
-        WriteDialoguePackage([59], legacySingleOnly: false, glyphs: glyphs.ToArray(), chineseMessage: "A药");
+        WriteFourClassPackage();
         var result = await Editor("--prepare-input", Input, "--prepare-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains("PAL_PREPARE_DIALOGUE_NATIVE", result.Text);
-        var lines = File.ReadAllLines(Path.Combine(output, "Dialogue", "Font.tres"));
+        var font = GodotBinaryResourceReader.Read(File.ReadAllBytes(Path.Combine(output, "Dialogue", "Font.res")));
         foreach (char ch in "甲吉运A药")
-            Assert.Single(lines, line => line == $"Codepoint = {(int)ch}");
+        {
+            var glyph = Assert.Single(font.InternalResources, r => r.TryGetInt32("Codepoint", out int cp) && cp == ch);
+            Assert.Equal(ch < 256 ? 15 : 32, Assert.IsType<byte[]>(glyph.Properties["Bitmap"].Value).Length);
+        }
+        foreach (string language in new[] { "zh-Hans", "en" })
+        {
+            var data = GodotBinaryResourceReader.ReadDialogueLanguage(
+                File.ReadAllBytes(Path.Combine(output, "Dialogue", $"Language.{language}.res")));
+            Assert.Equal(language, data.Language);
+            Assert.Equal(language == "zh-Hans" ? "甲" : "Hero", data.Words[36]);
+            var range = Assert.Single(data.MessageRanges);
+            Assert.Equal((61, 62), (range.StartMessageId, range.EndMessageId));
+            Assert.Equal(language == "zh-Hans" ? "A药" : "A", Assert.Single(range.Entries).Text);
+        }
     }
 
-    private void WriteDialoguePackage(int[] portraitChunks, bool legacySingleOnly, object[]? glyphs = null, string chineseMessage = "A")
+    [Theory]
+    [InlineData(0x7532)]
+    [InlineData(0x20000)]
+    public async Task Editor_rejects_missing_word_only_glyph(int missing)
+    {
+        WriteFourClassPackage(missing);
+        var result = await Editor("--prepare-input", Input, "--prepare-output", output);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains($"Dialogue native import failed: Dialogue font has no glyph for U+{missing:X4}.", result.Text);
+        Assert.DoesNotContain("PAL_PREPARE_DIALOGUE_NATIVE", result.Text);
+    }
+
+    private void WriteFourClassPackage(int? missing = null)
+    {
+        string englishWord = missing == 0x20000 ? "Hero\U00020000" : "Hero";
+        const string zh = "[BEGIN WORDS]\n36=甲\n[END WORDS]\n[BEGIN MESSAGE] 61\nA药\n[END MESSAGE] 62";
+        string en = $"[BEGIN WORDS]\n36={englishWord}\n[END WORDS]\n[BEGIN MESSAGE] 61\nA\n[END MESSAGE] 62";
+        var glyphs = DialogueLanguageExporter.CollectFourClassFontCodepoints(zh, en).Where(cp => cp != missing).Order().Select(cp => cp < 256
+            ? new { codepoint = cp, source = "ISO", width = 8, height = 15, rowBytes = 1, bitmap = new string('1', 30) }
+            : new { codepoint = cp, source = "Unifont", width = 16, height = 16, rowBytes = 2, bitmap = new string('2', 64) });
+        WriteDialoguePackage([59], legacySingleOnly: false, glyphs: glyphs.ToArray(), chineseMessage: "A药", englishWord: englishWord);
+    }
+
+    private void WriteDialoguePackage(int[] portraitChunks, bool legacySingleOnly, object[]? glyphs = null, string chineseMessage = "A", string englishWord = "Hero")
     {
         File.WriteAllText(Path.Combine(Input, "index.json"), JsonSerializer.Serialize(new
         {
@@ -92,7 +147,7 @@ public sealed class DialoguePrepareProcessTests : IDisposable
         }));
         foreach ((string lang, string file) in new[] { ("zh-Hans", "m_chs.slf"), ("en", "m_eng.slf") })
         {
-            File.WriteAllText(Path.Combine(Input, lang + ".json"), JsonSerializer.Serialize(new
+            var language = JsonSerializer.SerializeToNode(new
             {
                 formatVersion = 1,
                 language = lang,
@@ -106,7 +161,10 @@ public sealed class DialoguePrepareProcessTests : IDisposable
                         entries = new object[] { new { kind = "text", text = lang == "zh-Hans" ? chineseMessage : "A" } },
                     },
                 },
-            }));
+            })!.AsObject();
+            if (glyphs is not null)
+                language["words"] = JsonSerializer.SerializeToNode(new[] { new { id = 36, text = lang == "zh-Hans" ? "甲" : englishWord } });
+            File.WriteAllText(Path.Combine(Input, lang + ".json"), language.ToJsonString());
         }
         File.WriteAllText(Path.Combine(Input, "font.json"), JsonSerializer.Serialize(new
         {
@@ -174,10 +232,44 @@ public sealed class DialoguePrepareProcessTests : IDisposable
     private static string[] Files(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
         .Select(path => Path.GetRelativePath(directory, path).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
 
+    private void CheckOutputParents()
+    {
+        string assets = Path.Combine(Project, "Assets");
+        foreach (string path in new[] { Project, assets, Path.Combine(assets, "PrepareTests") })
+        {
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Unexpected dialogue output parent link.");
+            }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+        }
+    }
+
     public void Dispose()
     {
-        if (Directory.Exists(root)) Directory.Delete(root, true);
-        if (Directory.Exists(output)) Directory.Delete(output, true);
-        PrepareProcessRunner.PruneEmptyPrepareParents(Project);
+        if (disposed) return;
+        disposed = true;
+        var errors = new List<Exception>();
+        void Clean(string step, Action action)
+        {
+            try { action(); }
+            catch (Exception ex) { errors.Add(new IOException($"{step}: {ex.GetType().Name}")); }
+        }
+
+        Clean("dialogue input", inputs.Dispose);
+        Clean("editor output", () =>
+        {
+            CheckOutputParents();
+            try { Directory.Delete(output, recursive: true); }
+            catch (DirectoryNotFoundException) { /* The editor may have rejected the input. */ }
+        });
+        Clean("empty prepare parents", () =>
+        {
+            CheckOutputParents();
+            PrepareProcessRunner.PruneEmptyPrepareParents(Project);
+        });
+        if (errors.Count != 0) throw new AggregateException("Failed to clean dialogue fixtures.", errors);
     }
 }

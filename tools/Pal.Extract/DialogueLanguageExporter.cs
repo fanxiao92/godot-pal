@@ -206,6 +206,8 @@ public static class DialogueLanguageExporter
             formatVersion = 1,
             language,
             source = new { file = Path.GetFileName(path), sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) },
+            words = CampaignDataExporter.ParseSlfWords(source, Path.GetFileName(path))
+                .Select(word => new { id = word.Id, text = word.Text }),
             messages
         };
     }

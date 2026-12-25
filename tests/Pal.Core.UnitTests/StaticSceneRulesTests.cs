@@ -7,6 +7,23 @@ namespace Pal.Core.Tests;
 
 public class StaticSceneRulesTests
 {
+    [Theory]
+    [InlineData(0u, 0, -1, 0, 0, false)]
+    [InlineData(0x03022500u, 0, 1, 5, 3, true)]
+    [InlineData(0x07012401u, 1, 0, 4, 7, true)]
+    [InlineData(0x0B030901u, 1, 2, 9, 11, false)]
+    [InlineData(0x12051304u, 260, 260, 3, 2, false)]
+    [InlineData(0x83022500u, 0, 1, 5, 3, true)]
+    [InlineData(0x80000F01u, 1, -1, 15, 0, false)]
+    [InlineData(0xFFFFFFFFu, 511, 510, 15, 15, true)]
+    public void SceneMapCell_decodes_both_layers_and_blocking_from_the_original_DWORD(
+        uint raw, int bottom, int top, int bottomHeight, int topHeight, bool blocked)
+    {
+        var cell = new SceneMapCell(raw);
+        Assert.Equal((bottom, top, bottomHeight, topHeight, blocked),
+            (cell.BottomFrame, cell.TopFrame, cell.BottomHeight, cell.TopHeight, cell.Blocked));
+    }
+
     [Fact]
     public void Static_leader_uses_standing_frame_camera_and_party_anchor_without_advancing_phase()
     {

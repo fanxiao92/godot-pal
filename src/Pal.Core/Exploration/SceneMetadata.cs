@@ -11,6 +11,18 @@ public sealed record SceneFrame(int Index, int Width, int Height)
     }
 }
 
+// Each layer stores frame bit 8 in bit 12. Top frames are one-based; zero means no tile.
+public readonly record struct SceneMapCell(uint Raw)
+{
+    public int BottomFrame => Frame(Raw);
+    public int TopFrame => Frame(Raw >> 16) - 1;
+    public int BottomHeight => (int)((Raw >> 8) & 15);
+    public int TopHeight => (int)((Raw >> 24) & 15);
+    public bool Blocked => (Raw & 0x2000) != 0;
+
+    private static int Frame(uint word) => (int)((word & 0xff) | ((word >> 4) & 0x100));
+}
+
 public sealed class SceneMap
 {
     public int MapId { get; }

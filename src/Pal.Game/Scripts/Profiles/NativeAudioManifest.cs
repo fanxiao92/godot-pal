@@ -9,7 +9,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
 
-/// <summary>Checked runtime loader for native PalAudioManifest.tres and binary AudioStreamWav (.res) tracks.
+/// <summary>Checked runtime loader for native PalAudioManifest.res and binary AudioStreamWav (.res) tracks.
 /// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep)
 /// and bounds cached BGM/SFX streams with LRU eviction so evicted tracks reload cleanly on demand.</summary>
 public sealed class NativeAudioManifest
@@ -17,6 +17,10 @@ public sealed class NativeAudioManifest
     public const int DefaultMaxCachedBgmTracks = 6;
     public const int DefaultMaxCachedSfxTracks = 64;
     public const long DefaultMaxCachedSfxBytes = 16 * 1024 * 1024;
+
+    private enum TrackKind { Bgm, Sfx }
+
+    private static string TrackLabel(TrackKind kind) => kind == TrackKind.Sfx ? "SFX" : "BGM";
 
     private readonly BoundedLruCache<int, Resource> loadedBgmStreams;
     private readonly BoundedLruCache<int, AudioStreamWav> loadedSfxStreams;
@@ -76,8 +80,8 @@ public sealed class NativeAudioManifest
         int maxCachedSfxTracks = DefaultMaxCachedSfxTracks,
         long maxCachedSfxBytes = DefaultMaxCachedSfxBytes)
     {
-        NativeContentDependencies.ValidateUri(manifestUri);
-        Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native audio manifest missing; prepare audio resources explicitly");
+        NativeContentDependencies.ValidateDomainUri(manifestUri);
+        NativeContentDependencies.RequireResource(manifestUri, "native audio manifest missing; prepare audio resources explicitly");
         var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalAudioManifest;
         Require(manifest is not null, manifestUri + ": expected PalAudioManifest");
         Require(manifest.FormatVersion == 2, manifestUri + ": FormatVersion must be 2");
@@ -86,8 +90,8 @@ public sealed class NativeAudioManifest
         Require(manifest.BgmStreamUris is not null && manifest.SfxStreamUris is not null, manifestUri + ": BgmStreamUris and SfxStreamUris are required");
         Require(manifest.BgmTracks.Count > 0 || manifest.SfxTracks.Count > 0, manifestUri + ": manifest must contain at least one BGM or SFX track");
 
-        var bgmById = ValidateTrackCollection(manifest.BgmTracks, manifest.BgmStreamUris, manifestUri, "BGM");
-        var sfxById = ValidateTrackCollection(manifest.SfxTracks, manifest.SfxStreamUris, manifestUri, "SFX");
+        var bgmById = ValidateTrackCollection(manifest.BgmTracks, manifest.BgmStreamUris, manifestUri, TrackKind.Bgm);
+        var sfxById = ValidateTrackCollection(manifest.SfxTracks, manifest.SfxStreamUris, manifestUri, TrackKind.Sfx);
 
         return new NativeAudioManifest(
             manifestUri,
@@ -114,7 +118,7 @@ public sealed class NativeAudioManifest
         if (loadedBgmStreams.TryGet(musicId, out var cached))
             return cached as AudioStreamWav;
 
-        var stream = LoadAndVerifyStream(record, "BGM");
+        var stream = LoadAndVerifyStream(record, TrackKind.Bgm);
         loadedBgmStreams.Set(musicId, stream, stream.Data?.Length ?? 0);
         return stream;
     }
@@ -140,7 +144,7 @@ public sealed class NativeAudioManifest
         if (loadedSfxStreams.TryGet(soundId, out var cached))
             return cached;
 
-        var stream = LoadAndVerifyStream(record, "SFX");
+        var stream = LoadAndVerifyStream(record, TrackKind.Sfx);
         loadedSfxStreams.Set(soundId, stream, stream.Data?.Length ?? 0);
         return stream;
     }
@@ -153,7 +157,7 @@ public sealed class NativeAudioManifest
 
     private static PalRixTrack LoadAndVerifyRixTrack(PalAudioTrackRecord record)
     {
-        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native BGM PalRixTrack resource");
+        NativeContentDependencies.RequireResource(record.StreamUri, "missing native BGM PalRixTrack resource");
         var track = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalRixTrack;
         Require(track is not null, $"{record.StreamUri}: expected PalRixTrack");
         Require(track.TrackId == record.TrackId, $"{record.StreamUri}: TrackId mismatch ({track.TrackId} != {record.TrackId})");
@@ -163,16 +167,26 @@ public sealed class NativeAudioManifest
         return track;
     }
 
-    private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, string kind)
+    private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, TrackKind trackKind)
     {
-        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native {kind} AudioStreamWav resource");
+        NativeContentDependencies.RequireResource(record.StreamUri, $"missing native {TrackLabel(trackKind)} AudioStreamWav resource");
         var stream = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as AudioStreamWav;
         Require(stream is not null, $"{record.StreamUri}: expected AudioStreamWav");
-        Require(stream.Format == AudioStreamWav.FormatEnum.Format16Bits, $"{record.StreamUri}: AudioStreamWav must be 16-bit PCM");
         Require(!stream.Stereo, $"{record.StreamUri}: AudioStreamWav must be mono");
         Require(stream.MixRate == record.SampleRate, $"{record.StreamUri}: MixRate mismatch ({stream.MixRate} != {record.SampleRate})");
-        Require(stream.Data is not null && stream.Data.Length == record.SampleCount * 2,
-            $"{record.StreamUri}: PCM payload byte length mismatch ({stream.Data?.Length ?? 0} != {record.SampleCount * 2})");
+
+        if (trackKind == TrackKind.Sfx)
+        {
+            Require(stream.Format == AudioStreamWav.FormatEnum.Qoa, $"{record.StreamUri}: AudioStreamWav must use QOA format");
+            QoaContainer.ValidateMonoContainer(stream.Data, record.SampleRate, record.SampleCount);
+        }
+        else
+        {
+            Require(stream.Format == AudioStreamWav.FormatEnum.Format16Bits, $"{record.StreamUri}: AudioStreamWav must be 16-bit PCM");
+            Require(stream.Data is not null && stream.Data.Length == record.SampleCount * 2,
+                $"{record.StreamUri}: PCM payload byte length mismatch ({stream.Data?.Length ?? 0} != {record.SampleCount * 2})");
+        }
+
         if (record.LoopEnabled)
         {
             Require(stream.LoopMode == AudioStreamWav.LoopModeEnum.Forward, $"{record.StreamUri}: expected Forward loop mode");
@@ -190,8 +204,9 @@ public sealed class NativeAudioManifest
         Godot.Collections.Array<PalAudioTrackRecord> tracks,
         Godot.Collections.Dictionary<int, string> uriMap,
         string manifestUri,
-        string kind)
+        TrackKind trackKind)
     {
+        string kind = TrackLabel(trackKind);
         var byId = new Dictionary<int, PalAudioTrackRecord>(tracks.Count);
         foreach (var record in tracks)
         {
@@ -200,9 +215,14 @@ public sealed class NativeAudioManifest
             Require(!byId.ContainsKey(record.TrackId), $"{manifestUri}: duplicate {kind} TrackId {record.TrackId}");
             Require(!string.IsNullOrWhiteSpace(record.StreamUri) && record.StreamUri.EndsWith(".res", StringComparison.Ordinal),
                 $"{manifestUri}: {kind} track {record.TrackId} StreamUri must be a native .res resource");
-            NativeContentDependencies.ValidateUri(record.StreamUri);
+            NativeContentDependencies.ValidateDomainUri(record.StreamUri);
             Require(record.SampleRate > 0, $"{manifestUri}: {kind} track {record.TrackId} SampleRate must be positive");
             Require(record.SampleCount >= 0, $"{manifestUri}: {kind} track {record.TrackId} SampleCount must be non-negative");
+            if (trackKind == TrackKind.Sfx)
+            {
+                Require(record.Format == "qoa", $"{manifestUri}: {kind} track {record.TrackId} must use QOA format");
+                Require(record.SampleCount > 0, $"{manifestUri}: {kind} track {record.TrackId} must have samples");
+            }
             Require(record.LoopBeginSample >= 0 && record.LoopEndSample >= record.LoopBeginSample && record.LoopEndSample <= record.SampleCount,
                 $"{manifestUri}: {kind} track {record.TrackId} has invalid loop bounds ({record.LoopBeginSample}..{record.LoopEndSample} / {record.SampleCount})");
             Require(uriMap.TryGetValue(record.TrackId, out string? mappedUri) && string.Equals(mappedUri, record.StreamUri, StringComparison.Ordinal),

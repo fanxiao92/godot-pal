@@ -8,7 +8,6 @@ using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -47,8 +46,8 @@ public class WorldSceneRevisitTests
             try
             {
                 host.Tap(Key.Enter);
-                await host.WaitFor(() => main.Failure is not null || main.WorldSceneSwitches != 0,
-                    "separate search requests scene 2");
+                await host.WaitFor(() => main.WorldSceneSwitches != 0,
+                    "separate search requests scene 2", expectFailure: store == 0);
             }
             finally { main.UpdateCompleted -= ObserveFirstDraw; }
 
@@ -140,8 +139,8 @@ public class WorldSceneRevisitTests
                 {
                     int disposed = main.ActiveSceneDisposedCount;
                     host.Tap(Key.Enter);
-                    await host.WaitFor(() => main.Failure is not null || main.WorldSceneSwitches != 0,
-                        "check dormant object on scene 2 entry");
+                    await host.WaitFor(() => main.WorldSceneSwitches != 0,
+                        "check dormant object on scene 2 entry", expectFailure: entry != 9);
                     if (entry != 9)
                     {
                         AssertThat(main.Failure!).Contains(diagnostic);

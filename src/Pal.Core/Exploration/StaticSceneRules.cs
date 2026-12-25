@@ -222,16 +222,17 @@ public sealed class StaticSceneRules
     private int TileHeight(int x, int y, int h, int layer)
     {
         x = unchecked((byte)x); y = unchecked((byte)y); h = unchecked((byte)h);
-        return x >= 64 || y >= 128 || h > 1 ? 0
-            : (int)((map.RawCells[(y * 64 + x) * 2 + h] >> (layer * 16 + 8)) & 15);
+        if (x >= 64 || y >= 128 || h > 1) return 0;
+        var cell = new SceneMapCell(map.RawCells[(y * 64 + x) * 2 + h]);
+        return layer == 0 ? cell.BottomHeight : cell.TopHeight;
     }
 
     private SceneFrame? Tile(int x, int y, int h, int layer)
     {
         x = unchecked((byte)x); y = unchecked((byte)y); h = unchecked((byte)h);
         if (x >= 64 || y >= 128 || h > 1) return null;
-        uint cell = map.RawCells[(y * 64 + x) * 2 + h] >> (layer * 16);
-        int index = (int)((cell & 0xff) | ((cell >> 4) & 0x100)) - layer;
+        var cell = new SceneMapCell(map.RawCells[(y * 64 + x) * 2 + h]);
+        int index = layer == 0 ? cell.BottomFrame : cell.TopFrame;
         if (index < 0) return null;
         return map.TileFrames.TryGetValue(index, out var frame) ? frame
             : throw new InvalidOperationException($"Map {map.MapId} is missing tile frame {index}.");
@@ -269,7 +270,7 @@ public sealed class StaticSceneRules
         }
         x = unchecked((byte)x);
         y = unchecked((byte)y);
-        if (x >= 64 || y >= 128 || (map.RawCells[(y * 64 + x) * 2 + h] & 0x2000) != 0)
+        if (x >= 64 || y >= 128 || new SceneMapCell(map.RawCells[(y * 64 + x) * 2 + h]).Blocked)
             return true;
         return checkObjects && Objects.Any(o => o.Id != selfObjectId && o.State >= 2 &&
             Math.Abs(o.X - px) + Math.Abs(o.Y - py) * 2 < 16);

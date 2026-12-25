@@ -26,7 +26,7 @@ using Pal.Game.UI;
 namespace Pal.Game;
 
 /// <summary>M8-7 (#291) multi-scene runtime host for canonical world mode:
-/// - Normal New Game directly from PalWorldManifest.tres + native event .tres (zero MKF / JSON)
+/// - Normal New Game directly from PalWorldManifest.res + native event .res (zero MKF / JSON)
 /// - Two-phase atomic scene switch (ActiveSceneScope fail-closed load -> deterministic unload -> CommitSceneChange)
 /// - 0x0099 hot map reload (CommitMapReload without onEnter)
 /// - 0x000A confirm dialog (WaitingForConfirm / AcknowledgeConfirm)
@@ -45,6 +45,7 @@ public partial class Main
     private CashLiveState? worldCash;
     private ExplorationSaveGate? worldSaveGate;
     private DialogueLanguagePackage? worldDialogueLanguage;
+    private readonly HashSet<int> worldPortraitIds = [];
     private PalDialogueDisplay? worldDialogueDisplay;
     private PalUiLutContext? worldUiLutContext;
     private PalUiSpriteSheet? worldUiSpriteSheet;
@@ -199,9 +200,8 @@ public partial class Main
             }
             catch (InvalidDataException error) when (manifest.ScenesById.TryGetValue(world.SceneId, out var scene))
             {
-                throw new InvalidDataException(
-                    $"Initial scene={world.SceneId}, map={scene.MapId}: {error.Message}. " +
-                    $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate the packs.", error);
+                string detail = NativeContentDependencies.WithRebuildHint(error.Message);
+                throw new InvalidDataException($"Initial scene={world.SceneId}, map={scene.MapId}: {detail}", error);
             }
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
@@ -381,6 +381,7 @@ public partial class Main
             dynamicFont = null;
             dynamicPrompts = null;
             dynamicPortraits = null;
+            worldPortraitIds.Clear();
             dynamicPalette = null;
             dynamicBoundDisplay = Guid.Empty;
             Display = null;
@@ -398,35 +399,37 @@ public partial class Main
     private DialogueLanguagePackage LoadWorldDialogueResources(
         string? dialogueDirectory, string languageId, Color[] palette, PalUiLutContext uiLut, out PalDialogueDisplay? display)
     {
+        worldPortraitIds.Clear();
+        dynamicPortraits = null;
         if (string.IsNullOrWhiteSpace(dialogueDirectory))
         {
             display = null;
             return new DialogueLanguagePackage(languageId, []);
         }
         string dir = dialogueDirectory.TrimEnd('/');
-        var langRes = ResourceLoader.Load<PalDialogueLanguage>($"{dir}/Language.{languageId}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-            ?? throw new InvalidDataException($"Missing world dialogue language resource: {dir}/Language.{languageId}.tres");
-        var font = ResourceLoader.Load<PalDialogueFont>($"{dir}/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-            ?? throw new InvalidDataException($"Missing world dialogue font resource: {dir}/Font.tres");
+        var langRes = NativeContentDependencies.LoadDomainResource<PalDialogueLanguage>(
+            $"{dir}/Language.{languageId}.res", "Missing world dialogue language resource");
+        var font = NativeContentDependencies.LoadDomainResource<PalDialogueFont>(
+            $"{dir}/Font.res", "Missing world dialogue font resource");
         var prompts = new PalDialogueIndexedImage[3];
         for (int i = 0; i < 3; i++)
         {
-            prompts[i] = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/Prompt-{i:00}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
+            prompts[i] = NativeContentDependencies.LoadDomainResource<PalDialogueIndexedImage>(
+                $"{dir}/Prompt-{i:00}.res", "Missing world dialogue prompt resource");
         }
-        var portraits = new Dictionary<int, PalDialogueIndexedImage>();
-        // Keep the mounted dialogue directory authoritative; never merge a host directory listing.
-        foreach (string entry in ResourceLoader.ListDirectory(dir))
+        // Index logical names only; unused portraits must not be opened during startup.
+        foreach (string file in DirAccess.Open(dir)?.GetFiles() ?? [])
         {
-            if (!entry.StartsWith("Portrait-", StringComparison.Ordinal) || !entry.EndsWith(".tres", StringComparison.Ordinal)) continue;
-            string numText = entry["Portrait-".Length..^".tres".Length];
-            if (!int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid)) continue;
-            var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-            if (img is not null) portraits[pid] = img;
+            string entry = file.EndsWith(".res.remap", StringComparison.Ordinal) ? file[..^6] : file;
+            if (!entry.StartsWith("Portrait-", StringComparison.Ordinal) || !entry.EndsWith(".res", StringComparison.Ordinal)) continue;
+            string numText = entry["Portrait-".Length..^".res".Length];
+            if (!int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid)
+                || !entry.Equals($"Portrait-{pid:D3}.res", StringComparison.Ordinal)) continue;
+            worldPortraitIds.Add(pid);
         }
         dynamicFont = font;
         dynamicPrompts = prompts;
-        dynamicPortraits = portraits;
+        dynamicPortraits = [];
         dynamicPalette = palette.ToArray();
         dynamicBoundDisplay = Guid.Empty;
 
@@ -490,14 +493,11 @@ public partial class Main
         if (dynamicBoundDisplay == request.Id) return;
         dynamicBoundDisplay = request.Id;
         var display = Display!;
-        int portraitId = request.Context.PortraitId;
-        var portrait = portraitId == 0 ? null : ResolveWorldPortrait(portraitId);
-        if (portraitId != 0 && portrait is null)
+        try
         {
-            Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {portraitId}.");
-            return;
+            var portrait = ResolveDialoguePortrait(request.Context.PortraitId);
+            display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
         }
-        try { display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!); }
         catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
         if (request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
         // A synchronously completed display still carries its restoration effect.
@@ -1599,7 +1599,7 @@ public partial class Main
             worldUiSpriteSheet,
             statusFbp0: worldCutsceneManifest?.LoadFbpImage(0),
             equipFbp1: worldCutsceneManifest?.LoadFbpImage(1),
-            portraits: ResolveMenuPortraits(),
+            portraits: dynamicPortraits,
             objectTable: worldManifest?.ObjectTable);
         AddGameCanvasChild(menuView);
         if (Display is not null && GodotObject.IsInstanceValid(Display))
@@ -1608,26 +1608,37 @@ public partial class Main
             MoveGameCanvasChildToFront(worldConfirmDialogView);
     }
 
+    private string WorldPortraitUri(int id) => $"{configuration!.WorldDialogueDirectory}/Portrait-{id:D3}.res";
+
+    private PalDialogueIndexedImage? ResolveDialoguePortrait(int id) => id == 0 ? null :
+        ResolveWorldPortrait(id) ?? throw new InvalidDataException(NativeContentDependencies.WithRebuildHint(
+            $"missing bound dialogue portrait {id}. Expected {WorldPortraitUri(id)}."));
+
     private PalDialogueIndexedImage? ResolveWorldPortrait(int id)
     {
         if (dynamicPortraits is null) return null;
         if (dynamicPortraits.TryGetValue(id, out var portrait)) return portrait;
-        // Only an explicitly configured noncanonical root can have an unlisted synthetic resource.
-        if (configuration is null || configuration.AssetRootUri == GameSceneConfiguration.DefaultAssetRootUri)
-            return null;
-        string uri = $"{configuration.WorldDialogueDirectory}/Portrait-{id:D3}.tres";
-        if (!ResourceLoader.Exists(uri)) return null;
-        var image = ResourceLoader.Load<PalDialogueIndexedImage>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-        if (image is not null) dynamicPortraits[id] = image;
+        if (!worldPortraitIds.Contains(id))
+        {
+            // Only an explicitly configured synthetic root may have loose files omitted
+            // from the mounted index. Do not let a case-insensitive lookup supply an alias.
+            if (configuration is null || configuration.AssetRootUri == GameSceneConfiguration.DefaultAssetRootUri)
+                return null;
+            string name = $"Portrait-{id:D3}.res";
+            var loose = DirAccess.Open(ProjectSettings.GlobalizePath(configuration.WorldDialogueDirectory));
+            if (loose is null || !loose.GetFiles().Any(file => file == name || file == name + ".remap")) return null;
+        }
+        string uri = WorldPortraitUri(id);
+        NativeContentDependencies.RequireResource(uri, "unavailable bound portrait");
+        if (ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) is not PalDialogueIndexedImage image)
+            throw new InvalidDataException(NativeContentDependencies.WithRebuildHint($"{uri}: expected a dialogue portrait."));
+        try { image.Validate(); }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException(NativeContentDependencies.WithRebuildHint($"{uri}: {error.Message}"), error);
+        }
+        dynamicPortraits.Add(id, image);
         return image;
-    }
-
-    private IReadOnlyDictionary<int, PalDialogueIndexedImage>? ResolveMenuPortraits()
-    {
-        if (dynamicSession is not null && roleLiveState is not null)
-            foreach (int role in dynamicSession.World.PartyRoles)
-                ResolveWorldPortrait(roleLiveState.Roles[role].Avatar);
-        return dynamicPortraits;
     }
 
     private int ReadSlotSavedTimes(int slot)
@@ -1686,6 +1697,7 @@ public partial class Main
         int? statusPortraitId = menu.Mode == ExplorationMenuMode.Status && dynamicSession is not null
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
+        if (statusPortraitId is int id) ResolveWorldPortrait(id);
         uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
         // Refresh on entry and save confirmation, not on every cursor blink.
         if (menu.Mode == ExplorationMenuMode.SystemMenu)
@@ -2251,6 +2263,8 @@ public partial class Main
         worldCash = null;
         worldSaveGate = null;
         worldDialogueLanguage = null;
+        worldPortraitIds.Clear();
+        dynamicPortraits = null;
         worldPalette = null;
         worldAppliedPaletteId = 0;
         worldAppliedNightPalette = false;

@@ -48,7 +48,7 @@ steps:
       - "compositor.bgCommands > 0"
       - "compositor.fgCommands > 0"
       - "world.nightPalette == false"
-  # 1) BGM & SFX playback state probes on real prepared PalAudioManifest.tres
+  # 1) BGM & SFX playback state probes on real prepared PalAudioManifest.res
   - action: audio_play_bgm
     bgmId: 4
     loop: true

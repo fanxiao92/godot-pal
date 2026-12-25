@@ -33,8 +33,8 @@ public class WorldCampaignHostTests
             titleMenu: false,
             language: "zh-Hans",
             battleSeed: 42);
-        AssertThat(config.WorldManifest).IsEqual("res://Assets/TestWorld/World/WorldManifest.tres");
-        AssertThat(config.CampaignData).IsEqual("res://Assets/TestWorld/CampaignData/PalCampaignData.tres");
+        AssertThat(config.WorldManifest).IsEqual("res://Assets/TestWorld/World/WorldManifest.res");
+        AssertThat(config.CampaignData).IsEqual("res://Assets/TestWorld/CampaignData/PalCampaignData.res");
         AssertThat(config.BattleEnemySprites).IsEqual("res://Assets/TestWorld/EnemySprites");
         AssertThat(config.BattleFighterSprites).IsEqual("res://Assets/TestWorld/FighterSprites");
         AssertThat(config.BattleFireSprites).IsEqual("res://Assets/TestWorld/FireEffects");
@@ -442,8 +442,8 @@ public class WorldCampaignHostTests
         private const string FakeSha = "2222222222222222222222222222222222222222222222222222222222222222";
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldCampaign-" + Guid.NewGuid().ToString("N");
         public string AssetRootUri => RootUri;
-        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
+        public string ManifestUri => RootUri + "/World/WorldManifest.res";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.res";
         public string? CutsceneManifestUri { get; }
 
         public SyntheticWorldCampaignFixture(int obj1Trigger, string commandsJson, IReadOnlyDictionary<int, byte[]>? battlefieldFbps = null)
@@ -451,8 +451,8 @@ public class WorldCampaignHostTests
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
             byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
-            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
-            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.tres");
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.res");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.res");
 
             var map1 = SaveMap(1);
             int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11];
@@ -460,7 +460,7 @@ public class WorldCampaignHostTests
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in allSpriteIds)
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -470,7 +470,7 @@ public class WorldCampaignHostTests
                 new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1 },
                 new PalGlobalEventObject { OwnerId = 2, X = 224, Y = 160, State = 2, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 },
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
@@ -482,7 +482,7 @@ public class WorldCampaignHostTests
                 """;
             var archive = new PalEventArchive { FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = instructionCount, IndexText = indexText };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1Data = new PalSceneData
             {
@@ -492,7 +492,7 @@ public class WorldCampaignHostTests
             };
             scene1Data.Sprites.Add(sprites[10]);
             scene1Data.Sprites.Add(sprites[11]);
-            Save(scene1Data, "Scenes/Scene-1.tres");
+            Save(scene1Data, "Scenes/Scene-1.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -518,17 +518,17 @@ public class WorldCampaignHostTests
                 SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "World/WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            Save(manifest, "World/WorldManifest.res");
 
-            // Build PalCampaignData.tres (6 roles, Store 0 alchemy, Store 1 shop, Enemy 1 & Team 1, Item 101)
+            // Build PalCampaignData.res (6 roles, Store 0 alchemy, Store 1 shop, Enemy 1 & Team 1, Item 101)
             var campaign = new PalCampaignData
             {
                 FormatVersion = 1, Profile = "faithful", ObjectVariant = "win95", SourceSha256 = FakeSha,
@@ -567,7 +567,7 @@ public class WorldCampaignHostTests
             campaign.WordsZhHans[201] = "鼠儿果";
             campaign.WordsZhHans[202] = "还魂香";
             campaign.WordsZhHans[203] = "天仙玉露";
-            Save(campaign, "CampaignData/PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.res");
 
             if (battlefieldFbps is { Count: > 0 })
             {
@@ -591,10 +591,10 @@ public class WorldCampaignHostTests
                     }, rel);
                     cutsceneManifest.FbpImageUris[fbpId] = RootUri + "/" + rel;
                 }
-                Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
-                CutsceneManifestUri = RootUri + "/Cutscenes/PalCutsceneManifest.tres";
+                Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.res");
+                CutsceneManifestUri = RootUri + "/Cutscenes/PalCutsceneManifest.res";
             }
-            Save(Pal.Game.Tests.Synthetic.SyntheticFont.Create(["获得鼠儿果还魂香天仙玉露止血草", "开始新游戏读取进度存储进度系统状态道具法术装备是否"], FakeSha), "Dialogue/Dialogue/Font.tres");
+            Save(Pal.Game.Tests.Synthetic.SyntheticFont.Create(["获得鼠儿果还魂香天仙玉露止血草", "开始新游戏读取进度存储进度系统状态道具法术装备是否"], FakeSha), "Dialogue/Dialogue/Font.res");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
@@ -607,17 +607,14 @@ public class WorldCampaignHostTests
                 img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
                 tiles.Frames.Add(new PalFrame { Index = f, Width = 32, Height = 15, Indices = new byte[32 * 15], Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
-            var topFrames = new int[cells];
-            Array.Fill(topFrames, -1);
             var map = new PalMap
             {
                 MapId = mapId, Width = 64, Height = 128, HalfRows = 2, DecodedByteLength = 65536, CellOrder = "[y,x,h]",
-                Tiles = tiles, RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
-                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+                Tiles = tiles, RawCells = new int[cells],
             };
-            return Save(map, $"Maps/Map-{mapId}.tres");
+            return Save(map, $"Maps/Map-{mapId}.res");
         }
 
         private PalSprite SaveSprite(int spriteId, string rel)
@@ -637,7 +634,7 @@ public class WorldCampaignHostTests
             string uri = RootUri + "/" + rel;
             string full = ProjectSettings.GlobalizePath(uri);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            var err = ResourceSaver.Save(resource, uri);
+            var err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
             resource.SetPathCache(uri);
             return resource;

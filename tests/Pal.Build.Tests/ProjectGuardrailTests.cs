@@ -235,7 +235,7 @@ public sealed class ProjectGuardrailTests : IDisposable
                 </PackageReference>
                 <AdditionalFiles Include="../Pal.Analyzers/BannedSymbols.Cli.txt" Link="BannedSymbols.Cli.txt" />
                 <ProjectReference Include="../Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-                <Compile Include="../../src/Pal.Core/Logging/LogPathRedactor.cs" Link="Core/LogPathRedactor.cs" />
+                <ProjectReference Include="../Pal.Extract/Pal.Extract.csproj" />
               </ItemGroup>
             </Project>
             """);

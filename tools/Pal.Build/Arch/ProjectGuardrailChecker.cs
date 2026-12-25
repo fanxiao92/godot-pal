@@ -185,7 +185,7 @@ public static class ProjectGuardrailChecker
 
         // 3 production CLI projects
         new("tools/Pal.Extract/Pal.Extract.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
-        new("tools/Pal.Build/Pal.Build.csproj", ProjectTier.CliProduction, CliSymbolsFile, []),
+        new("tools/Pal.Build/Pal.Build.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"]),
         new("tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"]),
 
         // 1 game production project
@@ -332,8 +332,10 @@ public static class ProjectGuardrailChecker
                 var isAllowedConditionalRuntimeRef = spec.AllowsConditionalRuntimeRefs &&
                     string.Equals(node.Name, "ProjectReference", StringComparison.Ordinal) &&
                     !ClassifyProjectReference(node, projectDir, analyzerProjectFull, pathComparer).IsAnalyzerReference;
+                var isAllowedGameConditionalCompile = spec.Tier == ProjectTier.GameProduction &&
+                    string.Equals(node.Name, "Compile", StringComparison.Ordinal);
 
-                if (!isAllowedConditionalRuntimeRef)
+                if (!isAllowedConditionalRuntimeRef && !isAllowedGameConditionalCompile)
                 {
                     throw new ProjectGuardrailException(
                         "build-side-effect",

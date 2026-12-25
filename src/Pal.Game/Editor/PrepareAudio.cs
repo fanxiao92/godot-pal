@@ -10,6 +10,7 @@ using System.Text.Json;
 using Godot;
 using Microsoft.Extensions.Logging;
 using Pal.Core.Audio;
+using Pal.Extract;
 using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
@@ -21,7 +22,7 @@ public sealed record PrepareAudioResult(string ManifestUri, int BgmCount, int Sf
 
 /// <summary>Explicit offline audio preparation (M9-5 #310): consumes one Pal.Extract export-audio
 /// package (audio-manifest.json + 16-bit mono WAV PCM) and publishes binary AudioStreamWav (.res)
-/// tracks plus an independent PalAudioManifest.tres. Never referenced by Main or runtime scripts.</summary>
+/// tracks plus an independent PalAudioManifest.res. Never referenced by Main or runtime scripts.</summary>
 public partial class PrepareAudio : Node
 {
     public const string Marker = "PAL_PREPARE_AUDIO:";
@@ -116,7 +117,7 @@ public partial class PrepareAudio : Node
                 }
                 else
                 {
-                    var stream = BuildAudioStreamWav(entry);
+                    var stream = BuildAudioStreamWav(entry, AudioStreamWav.FormatEnum.Format16Bits, entry.PayloadBytes);
                     Require(ResourceSaver.Save(stream, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
                         "could not save native BGM AudioStreamWav: " + streamUri);
                 }
@@ -142,13 +143,18 @@ public partial class PrepareAudio : Node
             if (package.SfxEntries.Count > 0)
                 CreateOwnedDirectory(sfxDir, createdDirectories);
 
+            var expectedSfxQoa = new Dictionary<int, byte[]>(package.SfxEntries.Count);
             foreach (var entry in package.SfxEntries)
             {
                 string fileName = $"sfx_{entry.Id:D4}.res";
                 string streamUri = $"{outputUri}/Sfx/{fileName}";
                 string diskPath = Path.Combine(sfxDir, fileName);
 
-                var stream = BuildAudioStreamWav(entry);
+                Require(entry.SampleCount > 0, $"SFX {entry.Id}: QOA requires at least one sample");
+                byte[] qoaBytes = QoaEncoder.EncodeMono16Pcm(entry.PayloadBytes, entry.SampleRate);
+                expectedSfxQoa[entry.Id] = qoaBytes;
+
+                var stream = BuildAudioStreamWav(entry, AudioStreamWav.FormatEnum.Qoa, qoaBytes);
                 Require(ResourceSaver.Save(stream, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
                     "could not save native SFX AudioStreamWav: " + streamUri);
                 publishedFiles.Add(diskPath);
@@ -165,14 +171,14 @@ public partial class PrepareAudio : Node
                     SourceArchive = entry.SourceArchive,
                     SourceSha256 = entry.SourceSha256,
                     WavSha256 = entry.PayloadSha256,
-                    Format = "wav",
+                    Format = "qoa",
                 });
                 manifest.SfxStreamUris[entry.Id] = streamUri;
             }
 
-            string manifestUri = $"{outputUri}/PalAudioManifest.tres";
-            string manifestDiskPath = Path.Combine(output, "PalAudioManifest.tres");
-            Require(ResourceSaver.Save(manifest, manifestUri) == Error.Ok, "could not save PalAudioManifest.tres: " + manifestUri);
+            string manifestUri = $"{outputUri}/PalAudioManifest.res";
+            string manifestDiskPath = Path.Combine(output, "PalAudioManifest.res");
+            Require(ResourceSaver.Save(manifest, manifestUri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save PalAudioManifest.res: " + manifestUri);
             publishedFiles.Add(manifestDiskPath);
 
             RequireOutputPublished(output, publishedFiles);
@@ -199,8 +205,10 @@ public partial class PrepareAudio : Node
             foreach (var entry in package.SfxEntries)
             {
                 var loaded = verified.LoadSfxStream(entry.Id);
-                Require(loaded is not null && loaded.Data.SequenceEqual(entry.PayloadBytes),
-                    $"SFX {entry.Id} PCM readback mismatch");
+                Require(loaded is not null
+                    && loaded.Format == AudioStreamWav.FormatEnum.Qoa
+                    && loaded.Data.SequenceEqual(expectedSfxQoa[entry.Id]),
+                    $"SFX {entry.Id} QOA readback mismatch");
             }
 
             RequireInputUnchanged(input, inputState);
@@ -232,12 +240,12 @@ public partial class PrepareAudio : Node
         }
     }
 
-    private static AudioStreamWav BuildAudioStreamWav(AudioTrackInput entry) => new()
+    private static AudioStreamWav BuildAudioStreamWav(AudioTrackInput entry, AudioStreamWav.FormatEnum format, byte[] payload) => new()
     {
-        Format = AudioStreamWav.FormatEnum.Format16Bits,
+        Format = format,
         Stereo = false,
         MixRate = entry.SampleRate,
-        Data = entry.PayloadBytes,
+        Data = payload,
         LoopMode = entry.LoopForward ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled,
         LoopBegin = entry.LoopForward ? entry.LoopBeginSample : 0,
         LoopEnd = entry.LoopForward ? entry.LoopEndSample : 0,

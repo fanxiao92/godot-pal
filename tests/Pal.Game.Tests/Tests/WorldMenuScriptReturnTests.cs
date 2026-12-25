@@ -15,7 +15,6 @@ using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -65,7 +64,7 @@ public class WorldMenuScriptReturnTests
         AssertThat(campaign.ObjectVariant).IsEqual("win95");
         using var fixture = ShopCampaign(1, false).WithSourceIdentity(identity)
             .WithRoles(rows => { rows.Clear(); rows.AddRange(campaign.Roles); }).Build();
-        AssertThat(ResourceSaver.Save(campaign, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(campaign, fixture.CampaignDataUri);
         string saves = $"user://prepared-{fixture.Guid}";
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration(language, saves, titleMenu: true,
             battleSeed: 1, settingsPath: saves + "/settings.json"));
@@ -162,7 +161,7 @@ public class WorldMenuScriptReturnTests
         var cash = main.WorldCash!;
         var bag = main.WorldInventory!;
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.Failure is not null || main.Shop?.Mode == ExplorationShopMode.BuyList, "empty store rejected");
+        await host.WaitFor(() => main.Shop?.Mode == ExplorationShopMode.BuyList, "empty store rejected", expectFailure: true);
         AssertThat(main.Failure!).Contains(auto ? "Store row 1 is not authored" : "showBuyMenu store 1 is not authored");
         AssertThat(cash.Cash).IsEqual(auto ? 300u : 0u);
         AssertThat(bag.GetAmount(101)).IsEqual(0);

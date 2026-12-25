@@ -7,9 +7,9 @@ func _initialize() -> void:
         fail("expected --native-root")
         return
     var root := args[1]
-    var manifest = load(root + "/WorldManifest.tres")
+    var manifest = load(root + "/WorldManifest.res")
     if manifest == null:
-        fail("WorldManifest.tres missing")
+        fail("WorldManifest.res missing")
         return
     if manifest.get("FormatVersion") != 1 or manifest.get("TotalSceneCount") != 3:
         fail("manifest version or scene count mismatch")
@@ -55,12 +55,12 @@ func _initialize() -> void:
         fail("NewGameBaseline roles mismatch")
         return
 
-    # Verify all 3 scenes load as PalSceneData and share deduplicated Map-1.tres / Sprite-10.tres
+    # Verify all 3 scenes load as PalSceneData and scenes 1 and 2 share the same map.
     var scene1 = load(scenes[0].get("SceneResourceUri"))
     var scene2 = load(scenes[1].get("SceneResourceUri"))
     var scene3 = load(scenes[2].get("SceneResourceUri"))
     if scene1 == null or scene2 == null or scene3 == null:
-        fail("Scene-{id}.tres missing")
+        fail("Scene-{id}.res missing")
         return
     if scene1.get("SceneId") != 1 or scene1.get("MapId") != 1 or scene1.get("WScriptOnEnter") != 1 or scene1.get("WScriptOnTeleport") != 2:
         fail("Scene 1 metadata mismatch")
@@ -71,18 +71,26 @@ func _initialize() -> void:
     if scene3.get("SceneId") != 3 or scene3.get("MapId") != 2 or scene3.get("WScriptOnTeleport") != 4:
         fail("Scene 3 metadata mismatch")
         return
-    if scene1.get("Map").resource_path != scene2.get("Map").resource_path:
-        fail("Scene 1 and Scene 2 did not share deduplicated Map-1.tres")
+    var map1 = scene1.get("Map")
+    var map2 = scene3.get("Map")
+    if map1 == null or map2 == null or scene2.get("Map") == null:
+        fail("Scene map resource missing")
         return
-    if scene1.get("Map").resource_path == scene3.get("Map").resource_path:
-        fail("Scene 3 must reference distinct Map-2.tres")
+    if map1 != scene2.get("Map") or map1.resource_path != scene2.get("Map").resource_path:
+        fail("Scene 1 and Scene 2 did not share deduplicated Map-1.res")
+        return
+    if map1.resource_path == map2.resource_path:
+        fail("Scene 3 must reference distinct Map-2.res")
         return
 
-    # Verify map cells & authoritative indexed tile frame (zero legacy PNG/.ctex, ADR-0011)
-    var map1 = scene1.get("Map")
-    if map1.get("RawCells").size() != 16384 or map1.get("RawCells")[0] != 0x03022500 or map1.get("RawCells")[134] != 0x07012401:
-        fail("Map 1 cells mismatch")
+    # Hand-counted [y,x,h] offsets; all other cells, including opposite halves and transposes, are zero.
+    if not verify_compact_map(map1, 1, {0: 0x03022500, 134: 0x07012401, 16383: 0x83022500}):
         return
+    # [3,1,1] and [5,7,1]; opposite halves 386/654 and transposes 135/907 must stay empty.
+    if not verify_compact_map(map2, 2, {387: 0x02020900, 655: 0x00000C01}):
+        return
+
+    # Verify authoritative indexed tile frame (zero legacy PNG/.ctex, ADR-0011)
     var tile_frame = map1.get("Tiles").get("Frames")[0]
     if tile_frame == null or tile_frame.get("Width") != 2 or tile_frame.get("Height") != 2:
         fail("Map 1 tile frame dimensions mismatch")
@@ -100,19 +108,19 @@ func _initialize() -> void:
         fail("Night palette resource mismatch")
         return
 
-    # Verify GlobalEventObjects.tres
+    # Verify GlobalEventObjects.res
     var globals = load(manifest.get("GlobalEventObjectsUri"))
     if globals == null or globals.get("Objects").size() != 4:
-        fail("GlobalEventObjects.tres mismatch")
+        fail("GlobalEventObjects.res mismatch")
         return
     if globals.get("Objects")[0].get("OwnerId") != 1 or globals.get("Objects")[0].get("X") != 160 or globals.get("Objects")[3].get("VanishTime") != -3:
         fail("GlobalEventObjects record fields mismatch")
         return
 
-    # Verify EventArchive.tres
+    # Verify EventArchive.res
     var archive = load(manifest.get("EventArchiveUri"))
     if archive == null or archive.get("FormatVersion") != 1:
-        fail("EventArchive.tres missing")
+        fail("EventArchive.res missing")
         return
     if archive.get("ObjectScripts").size() != 3 or archive.get("ObjectRecords").size() != 6:
         fail("EventArchive object scripts/records count mismatch")
@@ -137,6 +145,26 @@ func _initialize() -> void:
 
     print("PAL_WORLD_VERIFIED")
     quit(0)
+
+func verify_compact_map(native_map: Resource, map_id: int, nonzero_cells: Dictionary) -> bool:
+    if native_map.get("MapId") != map_id:
+        fail("Expected map %d" % map_id)
+        return false
+    var raw_cells = native_map.get("RawCells")
+    if not (raw_cells is PackedInt32Array) or raw_cells.size() != 16384:
+        fail("Map %d must store 16384 packed 32-bit cells" % map_id)
+        return false
+    for index in range(16384):
+        var actual: int = raw_cells[index] & 0xFFFFFFFF
+        var expected: int = nonzero_cells.get(index, 0)
+        if actual != expected:
+            fail("Map %d cell %d: expected 0x%08X, got 0x%08X" % [map_id, index, expected, actual])
+            return false
+    for removed in ["BottomFrames", "TopFrames", "BottomHeights", "TopHeights", "Blocked"]:
+        if removed in native_map:
+            fail("Map %d still exports redundant array: %s" % [map_id, removed])
+            return false
+    return true
 
 func fail(message: String) -> void:
     push_error(message)

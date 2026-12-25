@@ -3,7 +3,7 @@ using Godot.Collections;
 
 namespace Pal.Game.Resources;
 
-/// <summary>Independent native audio manifest resource (PalAudioManifest.tres).
+/// <summary>Independent native audio manifest resource (PalAudioManifest.res).
 /// Completely separate from PalWorldManifest; maps BGM and SFX IDs to binary AudioStreamWav (.res) URIs.</summary>
 [GlobalClass]
 public partial class PalAudioManifest : Resource

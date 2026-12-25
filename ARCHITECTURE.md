@@ -39,7 +39,7 @@
 
 以下是单读局部代码不易察觉、但全仓强制执行的架构不变量：
 
-1. **纯核心零引擎依赖**：`Pal.Core`、`Pal.BattleSolver` 及其纯 .NET 单元测试项目严禁引用 `GodotSharp` 或任何具体日志实现包（仅允许 `Microsoft.Extensions.Logging.Abstractions`），由 `ProjectGuardrailChecker`（工程拓扑与护栏防拆除）配合编译期 `RS0030`/`PAL0017` 在 CI 机械校验（见 [ADR-0019](docs/adr/0019-roslyn-semantic-guardrails-and-project-meta-check.md)）。
+1. **纯核心零引擎依赖**：`Pal.Core`、`Pal.BattleSolver` 及其纯 .NET 单元测试项目严禁引用 `GodotSharp` 或任何具体日志实现包（仅允许 `Microsoft.Extensions.Logging.Abstractions`），由 `ProjectGuardrailChecker`（工程拓扑与护栏防拆除）配合编译期 `RS0030`/`PAL0017` 在 CI 机械校验（见 [ADR-0020](docs/adr/0020-roslyn-semantic-guardrails-and-project-meta-check.md)）。
 2. **生产零原始 MKF 与零静默回退**：生产客户端以规范的外部只读双 `.pck`（`res://Assets`）纯引擎空壳模式为唯一可分发形态，并支持仅限本地个人自用的内嵌现代资产模式（`--embed-assets`，`#678`，严禁分发）；两种模式下 `Main` 启动时均硬校验全部 11 个必选资源域，缺字、缺包、显式覆盖路径不存在或清单异常一律 fail-closed，绝不静默回退至系统字体、占位纹理或旧格式分支。
 3. **单一入口与确定性战斗边界**：生产客户端仅 `GameStartup` 读取命令行参数且只接受 `--assets-pck-dir`（由 `PAL0013` 编译期锁死）；战斗核心仅消费显式构造的 `BattleSetup` 与规范固定数据（`BattleDataRepository`），战斗表现层与核心状态机解耦。
 4. **版权与参考源隔离**：仓库永不提交任何原版/派生素材、外部 `.pck` 或导出战斗快照；`reference/sdlpal/` 仅作只读规格参考，永不编译、永不进入构建或 CI 链路。
@@ -50,4 +50,4 @@
 - **三层防遗漏资产闭环**：通过实料准备全量审计（本地实料 100% 准备核验）、零版权静态消费账本（无版权 CI 账本校验与编译期封禁）与运行时脱敏消费探针（实机 E2E 必达门禁）防止原版资产遗漏或占位回流。详见 [docs/design/assets-and-pck.md](docs/design/assets-and-pck.md) 与 [ADR-0016](docs/adr/0016-three-layer-asset-closure-guardrails.md)。
 - **双通道结构化日志**：机器协议输出（`ProtocolOutput` / `TextWriter`）与人类诊断日志（`ILogger<T>` + `[LoggerMessage]` + `Serilog` 组合根 + `GodotLogEventSink`）物理隔离，配合 `LogPathRedactor` 与 `PAL0015`/`CA2254`/`CA1848` 守住隐私与热路径零分配。详见 [ADR-0018](docs/adr/0018-structured-logging-architecture.md)。
 - **多 worktree 并发护栏锁**：以 git worktree 为并发隔离单位，通过固定三层加锁序（worktree 引擎锁 → GPU 槽位池 / Reference Oracle 互斥锁 → 金图写锁）和进程级 `user://` 重定向实现安全并发。详见 [docs/testing.md](docs/testing.md) 与 [ADR-0014](docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)。
-- **机械化防漂移护栏**：全仓工程元检查与护栏防拆除（`ProjectGuardrailChecker`）、仓库卫生与死链（`RepoHygieneChecker`）、测试影响映射（`affected-map.json`）、能力/资产账本（`make check-ledger`）及 Roslyn 编译期分析器（`Pal.Analyzers` + `BannedApiAnalyzers`）共同构成自动化真源门禁。详见 [ADR-0019](docs/adr/0019-roslyn-semantic-guardrails-and-project-meta-check.md)。
+- **机械化防漂移护栏**：全仓工程元检查与护栏防拆除（`ProjectGuardrailChecker`）、仓库卫生与死链（`RepoHygieneChecker`）、测试影响映射（`affected-map.json`）、能力/资产账本（`make check-ledger`）及 Roslyn 编译期分析器（`Pal.Analyzers` + `BannedApiAnalyzers`）共同构成自动化真源门禁。详见 [ADR-0020](docs/adr/0020-roslyn-semantic-guardrails-and-project-meta-check.md)。

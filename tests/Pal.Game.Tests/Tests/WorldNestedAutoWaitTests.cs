@@ -11,7 +11,6 @@ using Pal.Core.Menu;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -38,8 +37,19 @@ public class WorldNestedAutoWaitTests
             var owner = world.Objects[1];
             var later = world.Objects[2];
             var bag = main.WorldInventory!;
-            host.Tap(Key.Enter);
-            await host.WaitFor(() => session.Trigger?.PendingSceneWait is not null, "searched object's wait");
+            int? firstWait = null;
+            void ObserveWait()
+            {
+                if (session.Trigger?.PendingSceneWait is not null) firstWait ??= host.UpdateCount;
+            }
+            main.UpdateCompleted += ObserveWait;
+            try
+            {
+                host.Tap(Key.Enter);
+                await host.WaitFor(() => session.Trigger?.PendingSceneWait is not null, "searched object's wait");
+            }
+            finally { main.UpdateCompleted -= ObserveWait; }
+            AssertThat(firstWait).IsEqual(host.UpdateCount);
             var parent = session.Trigger!;
             var request = session.PendingTrigger!;
             var wait = parent.PendingSceneWait!;
@@ -275,8 +285,8 @@ public class WorldNestedAutoWaitTests
         movie.FrameCount = manifest.RngFrameCounts[0] = 2;
         movie.FrameOffsets = [0, 4, 8];
         movie.FrameBytecodeBlob = [0x06, 1, 2, 0, 0x06, 3, 4, 0];
-        AssertThat(ResourceSaver.Save(movie, uri)).IsEqual(Error.Ok);
-        AssertThat(ResourceSaver.Save(manifest, fixture.CutsceneManifestUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(movie, uri);
+        SyntheticCampaignFixture.RewriteDomainResource(manifest, fixture.CutsceneManifestUri);
     }
 
     internal static async Task Run(SyntheticCampaignFixture fixture, Func<WorldBoundaryHost, Task> check)

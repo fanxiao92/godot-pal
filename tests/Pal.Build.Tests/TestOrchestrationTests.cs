@@ -245,14 +245,14 @@ public sealed class TestOrchestrationTests
     [Fact]
     public void TestE2E_DynamicBudget_L1Anomaly_LayerCGate_AndLockOrder()
     {
-        using var fixture = new FakeRepoFixture();
+        using var fixture = FakeRepoFixture.CreateWithLinks();
         WriteFakeSmartDotnet(fixture);
         var godotExe = WriteFakeGodot(fixture);
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "e2e-gpu.runsettings"), E2ERunSettingsXml);
 
         var packDir = Path.Combine(fixture.RootDir, "packs");
-        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-assets.pck"), "res://Assets/Packs/pal-assets.manifest.tres", "assets", "raw:sha256-abcdef0123456789");
-        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-audio.pck"), "res://Assets/Packs/pal-audio.manifest.tres", "audio", "raw:sha256-abcdef0123456789");
+        SyntheticAssetPack.Write(packDir, "assets", "raw:sha256-abcdef0123456789");
+        SyntheticAssetPack.Write(packDir, "audio", "raw:sha256-abcdef0123456789");
 
         var yamlPath = Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "E2E", "Scenarios", "mini-budget.yaml");
         FakeRepoFixture.WriteFile(yamlPath, """
@@ -572,40 +572,5 @@ public sealed class TestOrchestrationTests
             """;
 
         fixture.WriteFakeExecutable("dotnet", winScript.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixScript + "\n");
-    }
-
-    private static void WriteMinimalGdpcPack(string packPath, string manifestUri, string packKind, string prepareSignature)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(packPath)!);
-        var manifestContent = $"[gd_resource type=\"Resource\" format=3]\n\n[resource]\nPackKind = \"{packKind}\"\nPrepareSignature = \"{prepareSignature}\"\n";
-        var manifestBytes = Encoding.UTF8.GetBytes(manifestContent);
-        var pathBytes = Encoding.UTF8.GetBytes(manifestUri);
-        var paddedPathLen = (pathBytes.Length + 3) & ~3;
-        var paddedPathBytes = new byte[paddedPathLen];
-        Buffer.BlockCopy(pathBytes, 0, paddedPathBytes, 0, pathBytes.Length);
-
-        // GDPC v2 header: 4(magic) + 4(ver) + 12(maj/min/pat) + 4(flags) + 8(file_base) + 64(reserved) = 96 bytes
-        // Directory: 4(file_count) + 4(path_len) + paddedPathLen + 8(offset) + 8(size) + 16(md5) + 4(flags)
-        var dirBytes = 4 + 4 + paddedPathLen + 8 + 8 + 16 + 4;
-        var fileBase = (ulong)(96 + dirBytes);
-
-        using var fs = new FileStream(packPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        using var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false);
-        bw.Write(Encoding.ASCII.GetBytes("GDPC"));
-        bw.Write((uint)2); // version
-        bw.Write((uint)4); // major
-        bw.Write((uint)7); // minor
-        bw.Write((uint)2); // patch
-        bw.Write((uint)0); // flags
-        bw.Write(fileBase); // file_base
-        bw.Write(new byte[64]); // reserved[16]
-        bw.Write((uint)1); // file_count
-        bw.Write((uint)paddedPathLen);
-        bw.Write(paddedPathBytes);
-        bw.Write((ulong)0); // entry offset relative to file_base
-        bw.Write((ulong)manifestBytes.Length);
-        bw.Write(new byte[16]); // md5
-        bw.Write((uint)0); // entry flags
-        bw.Write(manifestBytes);
     }
 }

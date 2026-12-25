@@ -131,16 +131,16 @@ public class WorldBattleCommandsTests
             AssertThat(ResourceLoader.HasCached(uri)).OverrideFailureMessage(
                 "Native world authoring must preserve external paths without registering ResourceCache entries.").IsFalse();
         }
-        string sceneUri = fixture.RootUri + "/Scenes/Scene-1.tres";
-        string sceneText = Godot.FileAccess.GetFileAsString(sceneUri);
-        foreach (string relative in new[] { "Maps/Map-1.tres", "Palettes/Palette-0.tres", "Sprites/Sprite-10.tres", "Sprites/Sprite-11.tres" })
-            AssertThat(sceneText).Contains("path=\"" + fixture.RootUri + "/" + relative + "\"");
-        AssertThat(Godot.FileAccess.GetFileAsString(fixture.RootUri + "/Maps/Map-1.tres"))
-            .Contains("path=\"" + fixture.RootUri + "/Tiles/Tiles-1.tres\"");
+        string sceneUri = fixture.RootUri + "/Scenes/Scene-1.res";
+        var dependencies = NativeContentDependencies.Dependencies(sceneUri).ToArray();
+        foreach (string relative in new[] { "Maps/Map-1.res", "Palettes/Palette-0.res", "Sprites/Sprite-10.res", "Sprites/Sprite-11.res" })
+            AssertThat(dependencies.Contains(fixture.RootUri + "/" + relative)).IsTrue();
+        AssertThat(NativeContentDependencies.Dependencies(fixture.RootUri + "/Maps/Map-1.res")
+            .Contains(fixture.RootUri + "/Tiles/Tiles-1.res")).IsTrue();
         var scene = ResourceLoader.Load<PalSceneData>(sceneUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         AssertThat((scene.SceneId, scene.MapId, scene.WEventObjectIndex, scene.NextEventObjectIndex)).IsEqual((1, 1, 0, 2));
         AssertThat((scene.Map.MapId, scene.Map.Width, scene.Map.Height, scene.Map.RawCells.Length)).IsEqual((1, 64, 128, 16384));
-        AssertThat(scene.Map.Tiles.ResourcePath).IsEqual(fixture.RootUri + "/Tiles/Tiles-1.tres");
+        AssertThat(scene.Map.Tiles.ResourcePath).IsEqual(fixture.RootUri + "/Tiles/Tiles-1.res");
         AssertThat(scene.Map.Tiles.Frames.Count).IsEqual(2);
         AssertThat(scene.Sprites.Select(sprite => sprite.SpriteId).ToArray()).ContainsExactly(10, 11);
         AssertThat((scene.Sprites[0].Frames[0].Width, scene.Sprites[0].Frames[0].Height)).IsEqual((16, 24));
@@ -502,7 +502,7 @@ public class WorldBattleCommandsTests
             selectedCommands = input.ToJsonString();
         }
         using var fixture = new SyntheticBattleCommandsFixture(1, selectedCommands, battleEndScript: 5, rngDialogue: true);
-        AssertThat(ResourceLoader.Exists(fixture.RootUri + "/Dialogue/Dialogue/Portrait-001.tres")).IsTrue();
+        AssertThat(ResourceLoader.Exists(fixture.RootUri + "/Dialogue/Dialogue/Portrait-001.res")).IsTrue();
         using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true, outputUri: fixture.RootUri + "/Cutscenes");
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
@@ -1312,8 +1312,8 @@ public class WorldBattleCommandsTests
     {
         private const string FakeSha = "3333333333333333333333333333333333333333333333333333333333333333";
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldBattleCmds-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
+        public string ManifestUri => RootUri + "/World/WorldManifest.res";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.res";
         private readonly Action<Resource, string>? onSaved;
 
         public SyntheticBattleCommandsFixture(
@@ -1336,19 +1336,19 @@ public class WorldBattleCommandsTests
                 var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
                 language.Messages.Add(new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1,
                     Entries = [new() { Text = "A" }, new() { Kind = PalDialogueMessageEntry.EntryKind.Clear }, new() { Text = "A" }] });
-                Save(language, "Dialogue/Dialogue/Language.zh-Hans.tres");
+                Save(language, "Dialogue/Dialogue/Language.zh-Hans.res");
                 Save(Synthetic.SyntheticIndexedFrame.CreateDialogueImage(48, 48, 21, FakeSha),
-                    "Dialogue/Dialogue/Portrait-001.tres");
+                    "Dialogue/Dialogue/Portrait-001.res");
                 for (int i = 0; i < 3; i++)
                     Save(new PalDialogueIndexedImage { Width = 8, Height = 8, PaletteIndices = new byte[64],
-                        Alpha = Enumerable.Repeat((byte)255, 64).ToArray() }, $"Dialogue/Dialogue/Prompt-{i:00}.tres");
+                        Alpha = Enumerable.Repeat((byte)255, 64).ToArray() }, $"Dialogue/Dialogue/Prompt-{i:00}.res");
             }
 
             byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
-            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.res");
             byte[] nightRgb = distinctNightPalette
                 ? Enumerable.Range(0, 256).SelectMany(_ => new byte[] { 7, 8, 9 }).ToArray() : dayRgb;
-            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = nightRgb }, "Palettes/Palette-0-night.tres");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = nightRgb }, "Palettes/Palette-0-night.res");
 
             var map1 = SaveMap(1);
             int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11];
@@ -1356,7 +1356,7 @@ public class WorldBattleCommandsTests
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in allSpriteIds)
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -1366,7 +1366,7 @@ public class WorldBattleCommandsTests
                 new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1 },
                 new PalGlobalEventObject { OwnerId = 2, X = 224, Y = 160, State = 2, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 },
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
@@ -1378,7 +1378,7 @@ public class WorldBattleCommandsTests
                 """;
             var archive = new PalEventArchive { FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = instructionCount, IndexText = indexText };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1Data = new PalSceneData
             {
@@ -1388,7 +1388,7 @@ public class WorldBattleCommandsTests
             };
             scene1Data.Sprites.Add(sprites[10]);
             scene1Data.Sprites.Add(sprites[11]);
-            Save(scene1Data, "Scenes/Scene-1.tres");
+            Save(scene1Data, "Scenes/Scene-1.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -1420,15 +1420,15 @@ public class WorldBattleCommandsTests
                 SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = startOnEnter ? obj1Trigger : 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "World/WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = startOnEnter ? obj1Trigger : 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            Save(manifest, "World/WorldManifest.res");
 
             var campaign = new PalCampaignData
             {
@@ -1484,8 +1484,8 @@ public class WorldBattleCommandsTests
             campaign.WordsZhHans[38] = "林月如";
             campaign.WordsZhHans[101] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
-            Save(Synthetic.SyntheticFont.Create(campaign.WordsZhHans.Values, FakeSha), "Dialogue/Dialogue/Font.tres");
-            Save(campaign, "CampaignData/PalCampaignData.tres");
+            Save(Synthetic.SyntheticFont.Create(campaign.WordsZhHans.Values, FakeSha), "Dialogue/Dialogue/Font.res");
+            Save(campaign, "CampaignData/PalCampaignData.res");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
@@ -1498,17 +1498,14 @@ public class WorldBattleCommandsTests
                 img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
                 tiles.Frames.Add(new PalFrame { Index = f, Width = 32, Height = 15, Indices = new byte[32 * 15], Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
-            var topFrames = new int[cells];
-            Array.Fill(topFrames, -1);
             var map = new PalMap
             {
                 MapId = mapId, Width = 64, Height = 128, HalfRows = 2, DecodedByteLength = 65536, CellOrder = "[y,x,h]",
-                Tiles = tiles, RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
-                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+                Tiles = tiles, RawCells = new int[cells],
             };
-            return Save(map, $"Maps/Map-{mapId}.tres");
+            return Save(map, $"Maps/Map-{mapId}.res");
         }
 
         private PalSprite SaveSprite(int spriteId, string rel)
@@ -1528,7 +1525,7 @@ public class WorldBattleCommandsTests
             string uri = RootUri + "/" + rel;
             string full = ProjectSettings.GlobalizePath(uri);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            var err = ResourceSaver.Save(resource, uri);
+            var err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
             resource.SetPathCache(uri);
             onSaved?.Invoke(resource, uri);

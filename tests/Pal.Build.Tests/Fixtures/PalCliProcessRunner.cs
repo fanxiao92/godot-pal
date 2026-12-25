@@ -20,6 +20,14 @@ public static class PalCliProcessRunner
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
+    private static readonly string[] GitRepositoryRedirects =
+    [
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH",
+        "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE", "GIT_TEMPLATE_DIR",
+        "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
+    ];
+
     public static string CliDllPath
     {
         get
@@ -160,6 +168,13 @@ public static class PalCliProcessRunner
                     psi.Environment[key] = value;
                 }
             }
+        }
+
+        // WorkingDirectory cannot override Git's repository paths. Strip them after merging
+        // overrides, including for CLI children that launch Git, but keep GIT_CEILING_DIRECTORIES.
+        foreach (var key in GitRepositoryRedirects)
+        {
+            psi.Environment.Remove(key);
         }
 
         return psi;

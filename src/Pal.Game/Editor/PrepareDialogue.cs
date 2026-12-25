@@ -64,11 +64,11 @@ public partial class PrepareDialogue : Node
             PalDialogueFont font = Font(input, packageId);
             var portraitImages = portraits.Select(p => (Spec: p, Image: Image(input, p.Name, imageId))).ToArray();
             PalDialogueIndexedImage[] prompts = Enumerable.Range(0, 3).Select(frame => Image(input, $"prompt-0{frame}", imageId)).ToArray();
-            Save(chinese, "Language.zh-Hans.tres"); Save(english, "Language.en.tres"); Save(font, "Font.tres");
+            Save(chinese, "Language.zh-Hans.res"); Save(english, "Language.en.res"); Save(font, "Font.res");
             foreach ((PortraitSpec spec, PalDialogueIndexedImage portraitImage) in portraitImages)
                 Save(portraitImage, spec.ResourceFileName);
-            for (int frame = 0; frame < prompts.Length; frame++) Save(prompts[frame], $"Prompt-{frame:00}.tres");
-            VerifySavedResources(input, packageId, imageId, portraits);
+            for (int frame = 0; frame < prompts.Length; frame++) Save(prompts[frame], $"Prompt-{frame:00}.res");
+            VerifySavedResources(input, packageId, imageId, portraits, chinese, english);
             ProtocolOutput.WriteLine("PAL_PREPARE_DIALOGUE_NATIVE");
             loggingHost.FlushAndDispose();
             GC.Collect();
@@ -125,7 +125,7 @@ public partial class PrepareDialogue : Node
         string name = $"portrait-{chunk:D3}";
         string file = name + ".pimg";
         Require(Text(record, "file") == file, "dialogue portrait reference mismatch");
-        return new PortraitSpec(chunk, name, file, $"Portrait-{chunk:D3}.tres");
+        return new PortraitSpec(chunk, name, file, $"Portrait-{chunk:D3}.res");
     }
 
     private static void ValidateFileSet(string input, IReadOnlyList<PortraitSpec> portraits)
@@ -158,11 +158,25 @@ public partial class PrepareDialogue : Node
         byte[] bytes = File.ReadAllBytes(path);
         using JsonDocument document = JsonDocument.Parse(bytes);
         JsonElement root = document.RootElement;
-        Properties(root, "formatVersion", "language", "source", "messages");
+        // Older intermediate exports contain only messages. New exports carry SLF words too.
+        if (root.TryGetProperty("words", out JsonElement words))
+            Properties(root, "formatVersion", "language", "source", "messages", "words");
+        else
+            Properties(root, "formatVersion", "language", "source", "messages");
         Require(Int(root, "formatVersion") == 1 && Text(root, "language") == language, "dialogue language identity or version mismatch");
         JsonElement source = root.GetProperty("source");
         CheckSource(source, language == "en" ? "m_eng.slf" : "m_chs.slf");
         var resource = new PalDialogueLanguage { Language = language, SourceIdentity = $"package:{packageId};language:{Hash(bytes)};source:{Text(source, "sha256")}" };
+        if (words.ValueKind != JsonValueKind.Undefined)
+        {
+            foreach (JsonElement word in words.EnumerateArray())
+            {
+                Properties(word, "id", "text");
+                int id = Int(word, "id");
+                Require(id is >= 0 and <= ushort.MaxValue && !resource.Words.ContainsKey(id), "invalid or duplicate dialogue word ID");
+                resource.Words.Add(id, Text(word, "text"));
+            }
+        }
         foreach (JsonElement item in root.GetProperty("messages").EnumerateArray())
         {
             Properties(item, "startMessageId", "endMessageId", "entries");
@@ -237,9 +251,16 @@ public partial class PrepareDialogue : Node
         foreach (PalDialogueMessageRange range in language.Messages)
         foreach (PalDialogueMessageEntry entry in range.Entries)
             if (entry.Kind == PalDialogueMessageEntry.EntryKind.Text)
-                foreach (Rune rune in entry.Text.EnumerateRunes())
-                    if (!available.Contains(rune.Value))
-                        throw new InvalidDataException($"Dialogue font has no glyph for U+{rune.Value:X4}.");
+                ValidateText(entry.Text);
+        foreach (string word in language.Words.Values)
+            ValidateText(word);
+
+        void ValidateText(string text)
+        {
+            foreach (Rune rune in text.EnumerateRunes())
+                if (!available.Contains(rune.Value))
+                    throw new InvalidDataException($"Dialogue font has no glyph for U+{rune.Value:X4}.");
+        }
     }
 
     private static string ImageIdentity(string input, string name, string manifestId) =>
@@ -251,19 +272,24 @@ public partial class PrepareDialogue : Node
         return Text(document.RootElement.GetProperty("source"), "sha256");
     }
 
-    private void VerifySavedResources(string input, string packageId, string imageId, IReadOnlyList<PortraitSpec> portraits)
+    private void VerifySavedResources(string input, string packageId, string imageId, IReadOnlyList<PortraitSpec> portraits,
+        PalDialogueLanguage expectedChinese, PalDialogueLanguage expectedEnglish)
     {
-        PalDialogueLanguage chinese = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.zh-Hans.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+        PalDialogueLanguage chinese = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.zh-Hans.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("saved Chinese language resource could not be loaded");
-        PalDialogueLanguage english = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.en.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+        PalDialogueLanguage english = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.en.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("saved English language resource could not be loaded");
-        PalDialogueFont font = ResourceLoader.Load<PalDialogueFont>(_output + "/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+        PalDialogueFont font = ResourceLoader.Load<PalDialogueFont>(_output + "/Dialogue/Font.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("saved dialogue font resource could not be loaded");
         string chineseIdentity = $"package:{packageId};language:{Hash(File.ReadAllBytes(Path.Combine(input, "zh-Hans.json")))};source:{SourceHash(input, "zh-Hans")}";
         string englishIdentity = $"package:{packageId};language:{Hash(File.ReadAllBytes(Path.Combine(input, "en.json")))};source:{SourceHash(input, "en")}";
         string fontIdentity = $"package:{packageId};font:{Hash(File.ReadAllBytes(Path.Combine(input, "font.json")))}";
         Require(chinese.SourceIdentity == chineseIdentity && english.SourceIdentity == englishIdentity
             && font.SourceIdentity == fontIdentity, "native language/font source identities do not match their manifests");
+        Require(chinese.Language == "zh-Hans" && english.Language == "en"
+            && chinese.Words.OrderBy(pair => pair.Key).SequenceEqual(expectedChinese.Words.OrderBy(pair => pair.Key))
+            && english.Words.OrderBy(pair => pair.Key).SequenceEqual(expectedEnglish.Words.OrderBy(pair => pair.Key)),
+            "saved language identity or words do not match the dialogue package");
         _ = chinese.ToCorePackage().Resolve(61, 1);
         _ = english.ToCorePackage().Resolve(61, 1);
         ValidateGlyphCoverage(chinese, font);
@@ -277,7 +303,7 @@ public partial class PrepareDialogue : Node
         }
         for (int frame = 0; frame < 3; frame++)
         {
-            PalDialogueIndexedImage prompt = ResourceLoader.Load<PalDialogueIndexedImage>(_output + $"/Dialogue/Prompt-{frame:00}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+            PalDialogueIndexedImage prompt = ResourceLoader.Load<PalDialogueIndexedImage>(_output + $"/Dialogue/Prompt-{frame:00}.res", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
                 ?? throw new InvalidDataException("saved prompt resource could not be loaded");
             prompt.Validate();
             Require(prompt.SourceIdentity == ImageIdentity(input, $"prompt-0{frame}", imageId), "native prompt source identity does not match its manifest");
@@ -290,7 +316,7 @@ public partial class PrepareDialogue : Node
         string full = ProjectSettings.GlobalizePath(uri);
         Require(!File.Exists(full), "native dialogue resource already exists: " + name);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        Require(ResourceSaver.Save(resource, uri) == Error.Ok, "could not save native dialogue resource: " + name);
+        Require(ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save native dialogue resource: " + name);
     }
 
     private static void CheckSource(JsonElement source, string expectedFile, params string[] extraProperties)

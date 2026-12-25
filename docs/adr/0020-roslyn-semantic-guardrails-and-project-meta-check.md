@@ -3,7 +3,7 @@ status: Accepted
 date: 2026-12-25
 ---
 
-# ADR-0019：编译期 Roslyn 语义护栏与 MSBuild 工程元检查职责边界
+# ADR-0020：编译期 Roslyn 语义护栏与 MSBuild 工程元检查职责边界
 
 - **现状文档**：架构护栏与验证分层见 [ARCHITECTURE.md](../../ARCHITECTURE.md)、[docs/testing.md](../testing.md)
 - **演进关系**：接替早期 `#32` 时期以文本正则扫描纯单测源码的 `UnitBoundaryChecker` 模型，与 [ADR-0018](0018-structured-logging-architecture.md)（纯核心依赖隔离与结构化日志编译期护栏）协同演进。

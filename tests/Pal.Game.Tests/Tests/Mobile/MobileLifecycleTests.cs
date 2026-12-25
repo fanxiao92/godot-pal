@@ -13,7 +13,6 @@ using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using Pal.Game.UI;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using FileAccess = Godot.FileAccess;
 
 namespace Pal.Game.Tests.Mobile;

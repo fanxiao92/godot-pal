@@ -29,9 +29,8 @@ public static class RepoHygieneChecker
     private static readonly Regex SymlinkCreateRegex = new(@"CreateSymbolicLink", RegexOptions.Compiled);
     private static readonly Regex DirectoryDeleteRegex = new(@"Directory\.Delete\s*\(", RegexOptions.Compiled);
     private static readonly Regex IsWindowsGuardRegex = new(@"OperatingSystem\.IsWindows\s*\(", RegexOptions.Compiled);
-    private static readonly Regex GodotExcludedSegmentRegex = new(@"(?:\\|/)(?:\.godot|bin|obj|Assets)(?:\\|/)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex BuildOutputSegmentRegex = new(@"(?:\\|/)(?:bin|obj|\.godot)(?:\\|/)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex LiteralScanExcludedSegmentRegex = new(@"(?:\\|/)(?:bin|obj|\.godot|\.artifacts|TestResults)(?:\\|/)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly HashSet<string> BuildOutputDirs = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", ".godot" };
+    private static readonly HashSet<string> LiteralScanExcludedDirs = new(BuildOutputDirs, StringComparer.OrdinalIgnoreCase) { ".artifacts", "TestResults" };
 
     private static readonly Regex ForbiddenTrackedAsset1 = new(@"^data/raw/(?!README\.md$|\.gitkeep$).+", RegexOptions.Compiled);
     private static readonly Regex ForbiddenTrackedAsset2 = new(@"^data/extracted/", RegexOptions.Compiled);
@@ -148,14 +147,9 @@ public static class RepoHygieneChecker
         string.Join('|', RetiredLiterals.Select(Regex.Escape)),
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    private static readonly HashSet<string> GodotProjectExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".godot",
-        "bin",
-        "obj",
-        "Assets",
-        "T3Real",
-    };
+    private static readonly Regex TestStagingDirectory = new(
+        @"\Atests/(?:pal-fixture|repo-hygiene)-[0-9a-f]{32}(?:/|\z)",
+        RegexOptions.Compiled | (OperatingSystem.IsWindows() ? RegexOptions.IgnoreCase | RegexOptions.CultureInvariant : RegexOptions.None));
 
     private static readonly HashSet<string> ExcludedMdScanDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -237,20 +231,37 @@ public static class RepoHygieneChecker
         TextWriter? output = null,
         CancellationToken cancellationToken = default)
     {
-        var writer = output ?? TextWriter.Null;
+        try
+        {
+            await VerifyCoreAsync(repositoryRoot, allDocs, output ?? TextWriter.Null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (LinkedPathException ex)
+        {
+            throw new InvalidOperationException(ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.ComponentModel.Win32Exception)
+        {
+            throw new InvalidOperationException("[hygiene:scan] Cannot safely inspect repository files.");
+        }
+    }
+
+    private static async Task VerifyCoreAsync(string repositoryRoot, bool allDocs, TextWriter writer, CancellationToken cancellationToken)
+    {
         var root = Path.GetFullPath(repositoryRoot);
         var failures = new List<string>();
         var headingSlugCache = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 
         // 0. Git-boundary repository root entries allowlist (requires a valid Git repository).
-        var (isValidGitRepo, trackedFiles) = await CheckGitRootEntriesAsync(root, failures, cancellationToken).ConfigureAwait(false);
+        var (isValidGitRepo, _) = await CheckGitRootEntriesAsync(root, failures, cancellationToken).ConfigureAwait(false);
 
         // 1. No stray .uid files inside .gdignore-isolated directories under Godot projects.
         CheckGdignoreStrayUids(root, failures);
 
         // 2 & 3. Relative Markdown links, #anchor fragments, private paths, and orphan doc reachability.
-        var docFiles = CollectMarkdownFiles(root, allDocs, out var reachabilityPool);
-        var adjacency = CheckMarkdownLinksAndPrivatePaths(root, docFiles, headingSlugCache, failures);
+        // Use the index to authorize the single documentation exception before resolving any links.
+        var allowRawReadme = await CheckGitTrackedAndReferenceIsolationAsync(root, isValidGitRepo, failures, cancellationToken).ConfigureAwait(false);
+        var docFiles = CollectMarkdownFiles(root, allDocs, allowRawReadme, out var reachabilityPool);
+        var adjacency = CheckMarkdownLinksAndPrivatePaths(root, docFiles, allowRawReadme, headingSlugCache, failures);
         if (allDocs)
         {
             CheckOrphanDocs(root, reachabilityPool, adjacency, failures);
@@ -264,9 +275,6 @@ public static class RepoHygieneChecker
 
         // 6. Godot C# script .cs.uid pairing guard.
         CheckGodotCsUidPairing(root, failures);
-
-        // 7 & 8 & 11. Tracked-asset isolation, private paths, reference/sdlpal read-only, UTF-8 no BOM.
-        await CheckGitTrackedAndReferenceIsolationAsync(root, isValidGitRepo, trackedFiles, failures, cancellationToken).ConfigureAwait(false);
 
         // 9 & 10. Project purity, standalone observer mount, [TestSuite] category, export_presets.cfg, *.runsettings.
         CheckProjectAndConfigInvariants(root, failures);
@@ -471,21 +479,21 @@ public static class RepoHygieneChecker
         foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
         {
             var projectRoot = Path.Combine(root, godotDir.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(projectRoot))
+            if (!IsScanDirectory(root, projectRoot))
             {
                 continue;
             }
 
             foreach (var ignoreFile in EnumerateFilesPruned(
-                projectRoot,
+                root, projectRoot,
                 f => string.Equals(Path.GetFileName(f), ".gdignore", StringComparison.OrdinalIgnoreCase),
-                GodotProjectExcludedDirs))
+                BuildOutputDirs))
             {
                 var isolated = Path.GetDirectoryName(ignoreFile)!;
                 foreach (var uid in EnumerateFilesPruned(
-                    isolated,
+                    root, isolated,
                     f => f.EndsWith(".uid", StringComparison.OrdinalIgnoreCase),
-                    GodotProjectExcludedDirs))
+                    BuildOutputDirs))
                 {
                     var rel = RepoRootResolver.ConvertToRepoRelativePath(root, uid);
                     failures.Add($"[hygiene:stray-uid] Stray .uid inside .gdignore directory: {rel}");
@@ -494,40 +502,111 @@ public static class RepoHygieneChecker
         }
     }
 
-    private static IEnumerable<string> EnumerateFilesPruned(
-        string rootDir,
-        Func<string, bool> filePredicate,
-        HashSet<string> excludedDirNames)
+    private static string DiagnosticPath(string relative)
+        => relative.Length <= 140 && !relative.Any(char.IsControl) && !PrivatePathRegex.IsMatch(relative) ? relative : "<redacted>";
+
+    private const string RawReadme = "data/raw/README.md";
+
+    private static bool IsAssetPath(string relative) =>
+        relative.Equals("data", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("data/", StringComparison.OrdinalIgnoreCase) ||
+        relative.Equals("src/Pal.Game/Assets", StringComparison.OrdinalIgnoreCase) || relative.StartsWith("src/Pal.Game/Assets/", StringComparison.OrdinalIgnoreCase);
+
+    // Never probe a descendant before its parent. Exists alone conflates missing and broken links.
+    internal static FileAttributes? ScanAttributes(string root, string path, bool allowRawReadme = false)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new IOException("[hygiene:linked-path] Scan path leaves the repository.");
+        var normalized = relative.Replace(Path.DirectorySeparatorChar, '/');
+        if ((IsAssetPath(normalized) && !(allowRawReadme && normalized == RawReadme)) ||
+            TestStagingDirectory.IsMatch(normalized) ||
+            (OperatingSystem.IsWindows() && normalized != "." && normalized.Split('/').Any(p => p.EndsWith('.') || p.EndsWith(' ') || p.Contains(':'))))
+            throw new IOException("[hygiene:scan] Protected path.");
+        var current = root;
+        var attributes = ReadAttributes(current);
+        if (relative == ".") return attributes;
+        foreach (var segment in relative.Split(Path.DirectorySeparatorChar))
+        {
+            if ((attributes & FileAttributes.Directory) != FileAttributes.Directory) return null;
+            current = Path.Combine(current, segment);
+            attributes = ReadAttributes(current);
+        }
+        return attributes;
+    }
+
+    private static FileAttributes? ReadAttributes(string path)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(path);
+            RejectLink(attributes);
+            return attributes;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            if (new FileInfo(path).LinkTarget is not null) RejectLink(FileAttributes.ReparsePoint);
+            return null;
+        }
+    }
+
+    private static void RejectLink(FileAttributes attributes)
+    {
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+            throw new LinkedPathException();
+    }
+
+    private sealed class LinkedPathException : IOException
+    {
+        public LinkedPathException() : base("[hygiene:linked-path] Protected repository paths must not cross reparse points.") { }
+    }
+
+    private static bool IsScanDirectory(string root, string path) =>
+        (ScanAttributes(root, path) & FileAttributes.Directory) == FileAttributes.Directory;
+
+    internal static bool IsScanFile(string root, string path) =>
+        (ScanAttributes(root, path) & FileAttributes.Directory) == 0;
+
+    internal static IEnumerable<string> EnumerateFilesPruned(
+        string root, string rootDir, Func<string, bool> filePredicate,
+        HashSet<string>? excludedDirNames = null, bool markdownScan = false)
     {
         var stack = new Stack<string>();
         stack.Push(rootDir);
-
-        while (stack.Count > 0)
+        while (stack.TryPop(out var directory))
         {
-            var curDir = stack.Pop();
-            foreach (var entry in new DirectoryInfo(curDir).EnumerateFileSystemInfos())
+            if (!IsScanDirectory(root, directory)) throw new IOException("[hygiene:scan] Missing scan directory.");
+            var isRepoRoot = string.Equals(directory, root, StringComparison.Ordinal);
+            foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
             {
-                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    continue;
-                }
-
                 if (entry is DirectoryInfo)
                 {
-                    if (!excludedDirNames.Contains(entry.Name))
-                    {
-                        stack.Push(entry.FullName);
-                    }
+                    var relative = Path.GetRelativePath(root, entry.FullName).Replace(Path.DirectorySeparatorChar, '/');
+                    if (excludedDirNames?.Contains(entry.Name) == true || relative == "src/Pal.Game/Assets" ||
+                        (markdownScan && relative == "data") || TestStagingDirectory.IsMatch(relative)) continue;
+                    RejectLink(entry.Attributes);
+                    if (markdownScan && isRepoRoot && !AllowedRootDirectories.Contains(entry.Name)) continue;
+                    if (!markdownScan || relative != "reference/sdlpal") stack.Push(entry.FullName);
                 }
-                else if (filePredicate(entry.FullName))
+                else
                 {
-                    yield return entry.FullName;
+                    RejectLink(entry.Attributes);
+                    if (markdownScan && isRepoRoot && !AllowedRootFiles.Contains(entry.Name)) continue;
+                    if (filePredicate(entry.FullName)) yield return entry.FullName;
                 }
             }
         }
     }
 
-    private static List<string> CollectMarkdownFiles(string root, bool allDocs, out HashSet<string> reachabilityPool)
+    private static IEnumerable<string> TopFiles(string root, string directory, string pattern)
+    {
+        foreach (var file in Directory.EnumerateFiles(directory, pattern, SearchOption.TopDirectoryOnly))
+        {
+            if (!IsScanFile(root, file)) throw new IOException();
+            yield return file;
+        }
+    }
+
+    private static List<string> CollectMarkdownFiles(string root, bool allDocs, bool allowRawReadme, out HashSet<string> reachabilityPool)
     {
         var docFiles = new List<string>();
         var docSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -551,7 +630,7 @@ public static class RepoHygieneChecker
         foreach (var top in new[] { "AGENTS.md", "ARCHITECTURE.md", "CODING_STANDARDS.md", "GLOSSARY.md", "README.md", "docs/README.md" })
         {
             var p = Path.Combine(root, top.Replace('/', Path.DirectorySeparatorChar));
-            if (File.Exists(p))
+            if (IsScanFile(root, p))
             {
                 AddDoc(p, inReachabilityPool: true);
             }
@@ -559,49 +638,23 @@ public static class RepoHygieneChecker
 
         if (allDocs)
         {
+            var rawReadme = Path.Combine(root, RawReadme);
+            if (allowRawReadme && (ScanAttributes(root, rawReadme, allowRawReadme) & FileAttributes.Directory) == 0)
+                AddDoc(rawReadme, inReachabilityPool: false);
+
             var docsRoot = Path.Combine(root, "docs");
-            if (Directory.Exists(docsRoot))
+            if (IsScanDirectory(root, docsRoot))
             {
-                foreach (var f in Directory.EnumerateFiles(docsRoot, "*.md", SearchOption.AllDirectories))
+                foreach (var f in EnumerateFilesPruned(root, docsRoot, f => f.EndsWith(".md", StringComparison.OrdinalIgnoreCase)))
                 {
                     AddDoc(f, inReachabilityPool: true);
                 }
             }
 
-            var stack = new Stack<string>();
-            stack.Push(root);
-            while (stack.Count > 0)
+            foreach (var file in EnumerateFilesPruned(root, root, f => f.EndsWith(".md", StringComparison.OrdinalIgnoreCase),
+                         ExcludedMdScanDirs, markdownScan: true))
             {
-                var curDir = stack.Pop();
-                var isRepoRoot = string.Equals(curDir, root, StringComparison.Ordinal);
-                foreach (var entry in new DirectoryInfo(curDir).EnumerateFileSystemInfos())
-                {
-                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                    {
-                        continue;
-                    }
-
-                    var relChild = RepoRootResolver.ConvertToRepoRelativePath(root, entry.FullName);
-                    if (string.Equals(relChild, "reference/sdlpal", StringComparison.OrdinalIgnoreCase) ||
-                        relChild.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    if (entry is DirectoryInfo)
-                    {
-                        if (!ExcludedMdScanDirs.Contains(entry.Name) &&
-                            (!isRepoRoot || AllowedRootDirectories.Contains(entry.Name)))
-                        {
-                            stack.Push(entry.FullName);
-                        }
-                    }
-                    else if (string.Equals(entry.Extension, ".md", StringComparison.OrdinalIgnoreCase) &&
-                             (!isRepoRoot || AllowedRootFiles.Contains(entry.Name)))
-                    {
-                        AddDoc(entry.FullName, inReachabilityPool: false);
-                    }
-                }
+                AddDoc(file, inReachabilityPool: false);
             }
         }
         else
@@ -609,9 +662,9 @@ public static class RepoHygieneChecker
             foreach (var sub in new[] { "docs/agents", "docs/adr", "docs/testing", "docs/design" })
             {
                 var subDir = Path.Combine(root, sub.Replace('/', Path.DirectorySeparatorChar));
-                if (Directory.Exists(subDir))
+                if (IsScanDirectory(root, subDir))
                 {
-                    foreach (var f in Directory.EnumerateFiles(subDir, "*.md", SearchOption.TopDirectoryOnly))
+                    foreach (var f in TopFiles(root, subDir, "*.md"))
                     {
                         AddDoc(f, inReachabilityPool: true);
                     }
@@ -625,6 +678,7 @@ public static class RepoHygieneChecker
     private static Dictionary<string, HashSet<string>> CheckMarkdownLinksAndPrivatePaths(
         string root,
         List<string> docFiles,
+        bool allowRawReadme,
         Dictionary<string, HashSet<string>> headingSlugCache,
         List<string> failures)
     {
@@ -639,7 +693,7 @@ public static class RepoHygieneChecker
             var privMatch = PrivatePathRegex.Match(rawText);
             if (privMatch.Success)
             {
-                failures.Add($"[hygiene:private-path] {relDoc} contains machine-specific user path '{privMatch.Value}'");
+                failures.Add($"[hygiene:private-path] {DiagnosticPath(relDoc)} contains a machine-specific user path");
             }
 
             if (!ArchiveDocExemptRegex.IsMatch(relDoc) &&
@@ -665,6 +719,7 @@ public static class RepoHygieneChecker
                 var anchorPart = hashIdx >= 0 ? rawTarget[(hashIdx + 1)..] : string.Empty;
 
                 string resolved;
+                bool isFile = true;
                 if (string.IsNullOrEmpty(filePart))
                 {
                     resolved = doc;
@@ -672,21 +727,22 @@ public static class RepoHygieneChecker
                 else
                 {
                     resolved = Path.GetFullPath(Path.Combine(dir, filePart));
-                    if (!File.Exists(resolved) && !Directory.Exists(resolved))
+                    var attributes = ScanAttributes(root, resolved, allowRawReadme);
+                    if (attributes is null)
                     {
                         failures.Add($"[hygiene:broken-link] {relDoc} -> {rawTarget}");
                         continue;
                     }
 
-                    if (File.Exists(resolved) && resolved.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                    isFile = (attributes & FileAttributes.Directory) == 0;
+                    if (isFile && resolved.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                     {
                         edges.Add(resolved);
                     }
                 }
 
                 if (!string.IsNullOrEmpty(anchorPart) &&
-                    File.Exists(resolved) &&
-                    resolved.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                    isFile && resolved.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                 {
                     var decodedAnchor = Uri.UnescapeDataString(anchorPart).ToLowerInvariant();
                     var slugs = GetMarkdownHeadingSlugs(resolved, headingSlugCache);
@@ -703,7 +759,7 @@ public static class RepoHygieneChecker
                 {
                     var targetPath = bm.Groups[1].Value;
                     var resolvedBacktick = Path.GetFullPath(Path.Combine(dir, targetPath));
-                    if (!File.Exists(resolvedBacktick) && !Directory.Exists(resolvedBacktick))
+                    if (ScanAttributes(root, resolvedBacktick, allowRawReadme) is null)
                     {
                         failures.Add($"[hygiene:broken-pointer] {relDoc} references missing file '{targetPath}'");
                     }
@@ -726,7 +782,7 @@ public static class RepoHygieneChecker
         foreach (var entryRel in new[] { "AGENTS.md", "README.md", "ARCHITECTURE.md", "docs/README.md" })
         {
             var entryFull = Path.GetFullPath(Path.Combine(root, entryRel.Replace('/', Path.DirectorySeparatorChar)));
-            if (File.Exists(entryFull) && visited.Add(entryFull))
+            if (IsScanFile(root, entryFull) && visited.Add(entryFull))
             {
                 queue.Enqueue(entryFull);
             }
@@ -773,23 +829,23 @@ public static class RepoHygieneChecker
     {
         var psFiles = new List<string>();
         var palFile = Path.Combine(root, "pal.ps1");
-        if (File.Exists(palFile))
+        if (IsScanFile(root, palFile))
         {
             psFiles.Add(palFile);
         }
 
         var scriptsDir = Path.Combine(root, "scripts");
-        if (Directory.Exists(scriptsDir))
+        if (IsScanDirectory(root, scriptsDir))
         {
             foreach (var retired in RetiredScripts)
             {
-                if (File.Exists(Path.Combine(scriptsDir, retired)))
+                if (IsScanFile(root, Path.Combine(scriptsDir, retired)))
                 {
                     failures.Add($"[hygiene:retired-script] Retired script must not reappear in scripts/: {retired}");
                 }
             }
 
-            foreach (var f in Directory.EnumerateFiles(scriptsDir, "*", SearchOption.AllDirectories))
+            foreach (var f in EnumerateFilesPruned(root, scriptsDir, _ => true))
             {
                 var ext = Path.GetExtension(f);
                 if (string.Equals(ext, ".ps1", StringComparison.OrdinalIgnoreCase) ||
@@ -817,7 +873,7 @@ public static class RepoHygieneChecker
                 {
                     var target = m.Groups[1].Value;
                     var resolved = Path.GetFullPath(Path.Combine(psDir, target));
-                    if (!File.Exists(resolved))
+                    if (!IsScanFile(root, resolved))
                     {
                         failures.Add($"[hygiene:missing-script-ref] {relPs} -> $PSScriptRoot/{target}");
                     }
@@ -827,7 +883,7 @@ public static class RepoHygieneChecker
                 {
                     var target = m.Groups[1].Value;
                     var resolved = Path.GetFullPath(Path.Combine(root, target));
-                    if (!File.Exists(resolved))
+                    if (!IsScanFile(root, resolved))
                     {
                         failures.Add($"[hygiene:missing-script-ref] {relPs} -> {target}");
                     }
@@ -842,15 +898,10 @@ public static class RepoHygieneChecker
 
         // Also enforce process privacy in Pal.Build C# sources.
         var cliDir = Path.Combine(root, "tools", "Pal.Build");
-        if (Directory.Exists(cliDir))
+        if (IsScanDirectory(root, cliDir))
         {
-            foreach (var cs in Directory.EnumerateFiles(cliDir, "*.cs", SearchOption.AllDirectories))
+            foreach (var cs in EnumerateFilesPruned(root, cliDir, f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase), BuildOutputDirs))
             {
-                if (BuildOutputSegmentRegex.IsMatch(cs))
-                {
-                    continue;
-                }
-
                 var relCs = RepoRootResolver.ConvertToRepoRelativePath(root, cs);
                 if (string.Equals(relCs, "tools/Pal.Build/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase))
                 {
@@ -879,15 +930,14 @@ public static class RepoHygieneChecker
     private static void CheckUnsafeSymlinkDeletes(string root, List<string> failures)
     {
         var testsDir = Path.Combine(root, "tests");
-        if (!Directory.Exists(testsDir))
+        if (!IsScanDirectory(root, testsDir))
         {
             return;
         }
 
-        foreach (var cs in Directory.EnumerateFiles(testsDir, "*.cs", SearchOption.AllDirectories))
+        foreach (var cs in EnumerateFilesPruned(root, testsDir, f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase), BuildOutputDirs))
         {
-            if (string.Equals(Path.GetFileName(cs), "GameProjectMount.cs", StringComparison.OrdinalIgnoreCase) ||
-                BuildOutputSegmentRegex.IsMatch(cs))
+            if (string.Equals(Path.GetFileName(cs), "GameProjectMount.cs", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -913,29 +963,29 @@ public static class RepoHygieneChecker
         foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
         {
             var projectRoot = Path.Combine(root, godotDir.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(projectRoot))
+            if (!IsScanDirectory(root, projectRoot))
             {
                 continue;
             }
 
             var ignoredDirs = EnumerateFilesPruned(
-                    projectRoot,
+                    root, projectRoot,
                     f => string.Equals(Path.GetFileName(f), ".gdignore", StringComparison.OrdinalIgnoreCase),
-                    GodotProjectExcludedDirs)
+                    BuildOutputDirs)
                 .Select(f => Path.GetDirectoryName(f)!.TrimEnd('\\', '/') + Path.DirectorySeparatorChar)
                 .ToList();
 
             foreach (var cs in EnumerateFilesPruned(
-                projectRoot,
+                root, projectRoot,
                 f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase),
-                GodotProjectExcludedDirs))
+                BuildOutputDirs))
             {
                 if (ignoredDirs.Any(ign => cs.StartsWith(ign, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
 
-                if (!File.Exists(cs + ".uid"))
+                if (!IsScanFile(root, cs + ".uid"))
                 {
                     var rel = RepoRootResolver.ConvertToRepoRelativePath(root, cs);
                     failures.Add($"[hygiene:missing-cs-uid] Missing paired .cs.uid for Godot script: {rel} (run make godot-import to generate)");
@@ -944,17 +994,16 @@ public static class RepoHygieneChecker
         }
     }
 
-    private static async Task CheckGitTrackedAndReferenceIsolationAsync(
+    private static async Task<bool> CheckGitTrackedAndReferenceIsolationAsync(
         string root,
         bool isValidGitRepo,
-        IReadOnlyList<string> trackedFiles,
         List<string> failures,
         CancellationToken cancellationToken)
     {
         var sdlpalDir = Path.Combine(root, "reference", "sdlpal");
-        if (Directory.Exists(sdlpalDir))
+        if (IsScanDirectory(root, sdlpalDir))
         {
-            foreach (var artifact in Directory.EnumerateFiles(sdlpalDir, "*", SearchOption.AllDirectories))
+            foreach (var artifact in EnumerateFilesPruned(root, sdlpalDir, _ => true))
             {
                 var ext = Path.GetExtension(artifact);
                 var name = Path.GetFileName(artifact);
@@ -966,84 +1015,65 @@ public static class RepoHygieneChecker
             }
         }
 
-        if (isValidGitRepo)
+        var gitAttributes = ScanAttributes(root, Path.Combine(root, ".git"));
+        bool allowRawReadme = gitAttributes is null;
+        if (isValidGitRepo && !allowRawReadme)
         {
             await VerifyLfsAsync(root, cancellationToken).ConfigureAwait(false);
-            foreach (var trk in trackedFiles)
+            var index = await ProcessRunner.RunCaptureAsync("git", ["-C", root, "ls-files", "--stage", "-z"], root, cancellationToken).ConfigureAwait(false);
+            if (index.ExitCode != 0 || index.StdErr.Length != 0) throw new IOException();
+            // ProcessRunner adds one line ending. NUL records preserve Unicode and spaces without Git quoting.
+            var records = index.StdOut.TrimEnd('\r', '\n');
+            if (records.Length != 0 && !records.EndsWith('\0')) throw new IOException();
+            foreach (var record in records.Split('\0', StringSplitOptions.RemoveEmptyEntries))
             {
-                if (ForbiddenTrackedAsset1.IsMatch(trk) ||
-                    ForbiddenTrackedAsset2.IsMatch(trk) ||
-                    ForbiddenTrackedAsset3.IsMatch(trk) ||
-                    ForbiddenTrackedAsset4.IsMatch(trk) ||
-                    ForbiddenTrackedAsset5.IsMatch(trk) ||
-                    ForbiddenTrackedAsset6.IsMatch(trk))
+                var tab = record.IndexOf('\t');
+                if (tab < 9 || !record[..tab].EndsWith(" 0", StringComparison.Ordinal)) throw new IOException();
+                if (record[..7] is not ("100644 " or "100755 ")) throw new LinkedPathException();
+                var trk = record[(tab + 1)..];
+                if (trk.Length == 0 || trk.Any(char.IsControl) || trk.Contains('\uFFFD')) throw new IOException();
+                if (ForbiddenTrackedAsset1.IsMatch(trk) || ForbiddenTrackedAsset2.IsMatch(trk) ||
+                    ForbiddenTrackedAsset3.IsMatch(trk) || ForbiddenTrackedAsset4.IsMatch(trk) ||
+                    ForbiddenTrackedAsset5.IsMatch(trk) || ForbiddenTrackedAsset6.IsMatch(trk))
                 {
-                    failures.Add($"[hygiene:forbidden-tracked-asset] Forbidden copyright/derived/screenshot asset tracked in Git: {trk}");
-                }
-
-                var fullTrk = Path.Combine(root, trk.Replace('/', Path.DirectorySeparatorChar));
-                if (!File.Exists(fullTrk))
-                {
+                    failures.Add($"[hygiene:forbidden-tracked-asset] Forbidden copyright/derived/screenshot asset tracked in Git: {DiagnosticPath(trk)}");
                     continue;
                 }
 
-                if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
-                    !trk.EndsWith(".md", StringComparison.OrdinalIgnoreCase) &&
-                    !trk.StartsWith("tests/", StringComparison.OrdinalIgnoreCase) &&
-                    TrackedSourcePrivateScanExt.IsMatch(trk))
-                {
-                    var pm = PrivatePathRegex.Match(File.ReadAllText(fullTrk, Encoding.UTF8));
-                    if (pm.Success)
-                    {
-                        failures.Add($"[hygiene:private-path] {trk} contains machine-specific user path '{pm.Value}'");
-                    }
-                }
+                if (IsAssetPath(trk) && trk != RawReadme) continue;
+                if (trk == RawReadme) allowRawReadme = true;
+                var fullTrk = Path.Combine(root, trk.Replace('/', Path.DirectorySeparatorChar));
+                if ((ScanAttributes(root, fullTrk, allowRawReadme) & FileAttributes.Directory) != 0)
+                    throw new InvalidOperationException("[hygiene:missing-tracked] Expected a regular tracked file.");
+                if (trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase)) continue;
 
-                // 11. Zero UTF-8 BOM on tracked source/script/config/doc files outside reference/sdlpal/.
-                if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
-                    BomCheckExt.IsMatch(trk))
-                {
-                    var bytes = File.ReadAllBytes(fullTrk);
-                    if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-                    {
-                        failures.Add($"[hygiene:utf8-no-bom] UTF-8 BOM is forbidden on tracked text file: {trk}");
-                    }
-                }
+                if (!trk.StartsWith("tests/", StringComparison.OrdinalIgnoreCase) && TrackedSourcePrivateScanExt.IsMatch(trk) &&
+                    PrivatePathRegex.IsMatch(File.ReadAllText(fullTrk, Encoding.UTF8)))
+                    failures.Add($"[hygiene:private-path] {DiagnosticPath(trk)} contains a machine-specific user path");
+
+                if (BomCheckExt.IsMatch(trk) && File.ReadAllBytes(fullTrk) is [0xEF, 0xBB, 0xBF, ..])
+                    failures.Add($"[hygiene:utf8-no-bom] UTF-8 BOM is forbidden on tracked text file: {DiagnosticPath(trk)}");
             }
 
-            if (Directory.Exists(sdlpalDir))
-            {
-                var statusRes = await ProcessRunner.RunCaptureAsync(
-                    "git",
-                    ["-C", root, "status", "--porcelain", "--ignored", "--", "reference/sdlpal"],
-                    root,
-                    cancellationToken).ConfigureAwait(false);
-                if (statusRes.ExitCode == 0)
-                {
-                    var dirtyLines = statusRes.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-                    if (dirtyLines.Length > 0)
-                    {
-                        failures.Add($"[hygiene:reference-readonly] reference/sdlpal must remain strictly unmodified and clean: {dirtyLines[0]}");
-                    }
-                }
-            }
+            _ = ScanAttributes(root, sdlpalDir);
+            var status = await ProcessRunner.RunCaptureAsync("git",
+                ["-C", root, "--no-optional-locks", "status", "--porcelain", "--ignored", "--", "reference/sdlpal"],
+                root, cancellationToken).ConfigureAwait(false);
+            if (status.ExitCode != 0 || status.StdErr.Length != 0) throw new IOException();
+            if (status.StdOut.Length != 0)
+                failures.Add("[hygiene:reference-readonly] reference/sdlpal must remain strictly unmodified and clean.");
         }
 
         foreach (var scanDir in new[] { "src", ".github/workflows" })
         {
             var absScan = Path.Combine(root, scanDir.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(absScan))
+            if (!IsScanDirectory(root, absScan))
             {
                 continue;
             }
 
-            foreach (var f in Directory.EnumerateFiles(absScan, "*", SearchOption.AllDirectories))
+            foreach (var f in EnumerateFilesPruned(root, absScan, _ => true, BuildOutputDirs))
             {
-                if (BuildOutputSegmentRegex.IsMatch(f))
-                {
-                    continue;
-                }
-
                 var ext = Path.GetExtension(f);
                 if (!ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
                     !ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase) &&
@@ -1066,12 +1096,14 @@ public static class RepoHygieneChecker
                 }
             }
         }
+
+        return allowRawReadme;
     }
 
     private static void CheckProjectAndConfigInvariants(string root, List<string> failures)
     {
         var gameProjFile = Path.Combine(root, "src", "Pal.Game", "Pal.Game.csproj");
-        if (File.Exists(gameProjFile))
+        if (IsScanFile(root, gameProjFile))
         {
             var gpText = File.ReadAllText(gameProjFile, Encoding.UTF8);
             if (GameProjTestSdkRegex.IsMatch(gpText))
@@ -1081,10 +1113,10 @@ public static class RepoHygieneChecker
         }
 
         var gameTestsRoot = Path.Combine(root, "tests", "Pal.Game.Tests");
-        if (Directory.Exists(gameTestsRoot))
+        if (IsScanDirectory(root, gameTestsRoot))
         {
             var gtProj = Path.Combine(gameTestsRoot, "Pal.Game.Tests.csproj");
-            if (File.Exists(gtProj))
+            if (IsScanFile(root, gtProj))
             {
                 var gtText = File.ReadAllText(gtProj, Encoding.UTF8);
                 if (CloudAiSdkRegex.IsMatch(gtText))
@@ -1093,20 +1125,15 @@ public static class RepoHygieneChecker
                 }
             }
 
-            foreach (var tscn in Directory.EnumerateFiles(gameTestsRoot, "*.tscn", SearchOption.AllDirectories))
+            foreach (var tscn in EnumerateFilesPruned(root, gameTestsRoot, f => f.EndsWith(".tscn", StringComparison.OrdinalIgnoreCase), BuildOutputDirs))
             {
-                if (GodotExcludedSegmentRegex.IsMatch(tscn))
-                {
-                    continue;
-                }
-
                 var tscnText = File.ReadAllText(tscn, Encoding.UTF8);
                 var match = TscnObserverScriptRegex.Match(tscnText);
                 if (match.Success)
                 {
                     var scriptRel = match.Groups[1].Value;
                     var scriptFull = Path.Combine(gameTestsRoot, scriptRel.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(scriptFull) || !EnsureMountedRegex.IsMatch(File.ReadAllText(scriptFull, Encoding.UTF8)))
+                    if (!IsScanFile(root, scriptFull) || !EnsureMountedRegex.IsMatch(File.ReadAllText(scriptFull, Encoding.UTF8)))
                     {
                         var relTscn = RepoRootResolver.ConvertToRepoRelativePath(root, tscn);
                         failures.Add($"[hygiene:observer-mount] Standalone observer scene {relTscn} ({scriptRel}) must call GameProjectMount.EnsureMounted()");
@@ -1115,9 +1142,9 @@ public static class RepoHygieneChecker
             }
 
             var suitesDir = Path.Combine(gameTestsRoot, "Tests");
-            if (Directory.Exists(suitesDir))
+            if (IsScanDirectory(root, suitesDir))
             {
-                foreach (var suiteCs in Directory.EnumerateFiles(suitesDir, "*Tests.cs", SearchOption.AllDirectories))
+                foreach (var suiteCs in EnumerateFilesPruned(root, suitesDir, f => f.EndsWith("Tests.cs", StringComparison.OrdinalIgnoreCase), BuildOutputDirs))
                 {
                     var sTxt = File.ReadAllText(suiteCs, Encoding.UTF8);
                     if (TestSuiteAttrRegex.IsMatch(sTxt) && !TestCategoryAttrRegex.IsMatch(sTxt))
@@ -1130,7 +1157,7 @@ public static class RepoHygieneChecker
         }
 
         var exportCfg = Path.Combine(root, "src", "Pal.Game", "export_presets.cfg");
-        if (File.Exists(exportCfg))
+        if (IsScanFile(root, exportCfg))
         {
             var cfgTxt = File.ReadAllText(exportCfg, Encoding.UTF8);
             var cfgLines = cfgTxt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
@@ -1178,7 +1205,7 @@ public static class RepoHygieneChecker
         foreach (var rsRel in new[] { "tests/unit.runsettings", "tests/Pal.Game.Tests/game.runsettings", "tests/Pal.Game.Tests/e2e-gpu.runsettings" })
         {
             var rsFull = Path.Combine(root, rsRel.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(rsFull))
+            if (!IsScanFile(root, rsFull))
             {
                 continue;
             }
@@ -1199,12 +1226,12 @@ public static class RepoHygieneChecker
     private static void CheckE2eYamlContracts(string root, List<string> failures)
     {
         var e2eScenariosDir = Path.Combine(root, "tests", "Pal.Game.Tests", "E2E", "Scenarios");
-        if (!Directory.Exists(e2eScenariosDir))
+        if (!IsScanDirectory(root, e2eScenariosDir))
         {
             return;
         }
 
-        foreach (var yaml in Directory.EnumerateFiles(e2eScenariosDir, "*.yaml", SearchOption.TopDirectoryOnly))
+        foreach (var yaml in TopFiles(root, e2eScenariosDir, "*.yaml"))
         {
             var relYaml = RepoRootResolver.ConvertToRepoRelativePath(root, yaml);
             var rawBytes = File.ReadAllBytes(yaml);
@@ -1330,44 +1357,34 @@ public static class RepoHygieneChecker
         foreach (var retiredDir in RetiredDirectories)
         {
             var retiredFull = Path.Combine(root, retiredDir.Replace('/', Path.DirectorySeparatorChar));
-            if (Directory.Exists(retiredFull) || File.Exists(retiredFull))
+            if (ScanAttributes(root, retiredFull) is not null)
             {
                 failures.Add($"[hygiene:retired-dir] Retired directory must not reappear: {retiredDir}");
             }
         }
 
-        var literalScanFiles = new List<string>();
         foreach (var scanRootRel in new[] { "src", "tests", "tools", ".agents/skills" })
         {
             var scanRootAbs = Path.Combine(root, scanRootRel.Replace('/', Path.DirectorySeparatorChar));
-            if (!Directory.Exists(scanRootAbs))
+            if (!IsScanDirectory(root, scanRootAbs))
             {
                 continue;
             }
 
-            foreach (var f in Directory.EnumerateFiles(scanRootAbs, "*", SearchOption.AllDirectories))
+            foreach (var file in EnumerateFilesPruned(root, scanRootAbs, f => LiteralScanExts.Contains(Path.GetExtension(f)), LiteralScanExcludedDirs))
             {
-                if (LiteralScanExts.Contains(Path.GetExtension(f)) && !LiteralScanExcludedSegmentRegex.IsMatch(f))
+                var relative = RepoRootResolver.ConvertToRepoRelativePath(root, file);
+                if (relative.Equals("tools/Pal.Build/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase) ||
+                    relative.Equals("tests/Pal.Build.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
                 {
-                    literalScanFiles.Add(f);
+                    continue;
                 }
-            }
-        }
 
-        foreach (var litFile in literalScanFiles)
-        {
-            var relLit = RepoRootResolver.ConvertToRepoRelativePath(root, litFile);
-            if (relLit.Equals("tools/Pal.Build/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase) ||
-                relLit.Equals("tests/Pal.Build.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            var litText = File.ReadAllText(litFile, Encoding.UTF8);
-            foreach (Match lm in RetiredLiteralRegex.Matches(litText))
-            {
-                failures.Add($"[hygiene:retired-literal] {relLit} references retired contract literal '{lm.Value}'");
-                break;
+                var match = RetiredLiteralRegex.Match(File.ReadAllText(file, Encoding.UTF8));
+                if (match.Success)
+                {
+                    failures.Add($"[hygiene:retired-literal] {DiagnosticPath(relative)} references retired contract literal '{match.Value}'");
+                }
             }
         }
     }
@@ -1375,7 +1392,7 @@ public static class RepoHygieneChecker
     private static void CheckMakefilePortable(string root, List<string> failures)
     {
         var makefilePath = Path.Combine(root, "Makefile");
-        if (!File.Exists(makefilePath))
+        if (!IsScanFile(root, makefilePath))
         {
             return;
         }
@@ -1437,7 +1454,7 @@ public static class RepoHygieneChecker
     private static void CheckReadmeNoAgent(string root, List<string> failures)
     {
         var readmePath = Path.Combine(root, "README.md");
-        if (!File.Exists(readmePath))
+        if (!IsScanFile(root, readmePath))
         {
             return;
         }
@@ -1457,12 +1474,12 @@ public static class RepoHygieneChecker
     {
         var retiredAdrPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var adrDir = Path.Combine(root, "docs", "adr");
-        if (!Directory.Exists(adrDir))
+        if (!IsScanDirectory(root, adrDir))
         {
             return retiredAdrPaths;
         }
 
-        var adrFiles = Directory.EnumerateFiles(adrDir, "*.md", SearchOption.TopDirectoryOnly)
+        var adrFiles = TopFiles(root, adrDir, "*.md")
             .Select(Path.GetFullPath)
             .Where(f => AdrFileNameRegex.IsMatch(Path.GetFileName(f)))
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
@@ -1546,7 +1563,7 @@ public static class RepoHygieneChecker
         }
 
         var indexPath = Path.Combine(adrDir, "README.md");
-        if (!File.Exists(indexPath))
+        if (!IsScanFile(root, indexPath))
         {
             failures.Add("[hygiene:adr-contract] docs/adr/README.md index is required when ADR files exist.");
             return retiredAdrPaths;
@@ -1717,7 +1734,7 @@ public static class RepoHygieneChecker
         List<string> failures)
     {
         var makefilePath = Path.Combine(root, "Makefile");
-        if (!File.Exists(makefilePath))
+        if (!IsScanFile(root, makefilePath))
         {
             return;
         }
@@ -1784,7 +1801,7 @@ public static class RepoHygieneChecker
     private static void CheckAgentsBudgetWarning(string root, TextWriter writer)
     {
         var agentsPath = Path.Combine(root, "AGENTS.md");
-        if (!File.Exists(agentsPath))
+        if (!IsScanFile(root, agentsPath))
         {
             return;
         }

@@ -8,7 +8,6 @@ using Pal.Game.Battle;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -29,7 +28,7 @@ public class WorldBattleEffectBindingTests
         // from an empty MKF chunk; the archive-aware closure audit must do so before launch.
         if (binding == "missing") System.IO.File.Delete(ProjectSettings.GlobalizePath(path));
         if (binding == "zero-frames")
-            AssertThat(ResourceSaver.Save(new PalSprite { SpriteId = effect }, path)).IsEqual(Error.Ok);
+            SyntheticCampaignFixture.RewriteDomainResource(new PalSprite { SpriteId = effect }, path);
         AssertThat(ResourceLoader.Exists(path)).IsEqual(binding != "missing");
         AssertThat(ResourceLoader.Exists($"{fixture.FireSpritesDirectoryUri}/Sprites/1.res")).IsTrue();
 
@@ -56,12 +55,12 @@ public class WorldBattleEffectBindingTests
         using var fixture = Campaign(0, summon: false).WithPreMagicIndices(0).Build();
         var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         data.BattleEffectAttackIndices = [2]; // DATA 10: frames 6, 7, 8
-        AssertThat(ResourceSaver.Save(data, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(data, fixture.CampaignDataUri);
         string path = $"{fixture.EffectSpritesDirectoryUri}/Sprites/10.res";
         var sprite = ResourceLoader.Load<PalSprite>(path, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         while (sprite.Frames.Count > frameCount) sprite.Frames.RemoveAt(sprite.Frames.Count - 1);
         sprite.FrameCount = frameCount;
-        AssertThat(ResourceSaver.Save(sprite, path)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(sprite, path);
         int[] expected = frameCount == 9 ? [6, 7, 8] : [6, 7];
         AssertThat(sprite.Frames.Skip(6).Select(f => f.Index).ToArray()).ContainsExactly(expected);
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration(language: "en",

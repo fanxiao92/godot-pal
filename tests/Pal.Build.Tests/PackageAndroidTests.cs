@@ -6,6 +6,7 @@ using Pal.Build.Assets;
 using Pal.Build.Packaging;
 using Pal.Build.Tests.Fixtures;
 using Pal.Core.Logging;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Build.Tests;
@@ -481,7 +482,8 @@ public sealed class PackageAndroidTests
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
-        var (rawDir, cacheDir) = SetupReadyStagingCache(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir) = SetupReadyStagingCache(staging.Root);
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
         var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
 
@@ -544,7 +546,8 @@ public sealed class PackageAndroidTests
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
-        var (rawDir, cacheDir) = SetupReadyStagingCache(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir) = SetupReadyStagingCache(staging.Root);
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
         var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
 
@@ -778,7 +781,7 @@ public sealed class PackageAndroidTests
                 ") else (",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ANDROID_BUILD_VERSION=MISSING",
                 ")",
-                "if exist \"!PROJ_DIR!\\Assets\\World\\WorldManifest.tres\" (",
+                "if exist \"!PROJ_DIR!\\Assets\\World\\WorldManifest.res\" (",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=1",
                 ") else (",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=0",
@@ -838,7 +841,7 @@ public sealed class PackageAndroidTests
                 "  else",
                 "    printf 'EXPORT_ANDROID_BUILD_VERSION=MISSING\\n' >> \"$PAL_TEST_CALLS_LOG\"",
                 "  fi",
-                "  if [ -f \"$PROJ_DIR/Assets/World/WorldManifest.tres\" ]; then",
+                "  if [ -f \"$PROJ_DIR/Assets/World/WorldManifest.res\" ]; then",
                 "    printf 'EXPORT_ASSETS_EXISTS=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
                 "  else",
                 "    printf 'EXPORT_ASSETS_EXISTS=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
@@ -950,16 +953,16 @@ public sealed class PackageAndroidTests
         fixture.WriteFakeExecutable("dotnet", winContent, unixContent);
     }
 
-    private static (string RawDir, string CacheDir) SetupReadyStagingCache(FakeRepoFixture fixture)
+    private static (string RawDir, string CacheDir) SetupReadyStagingCache(string root)
     {
-        var rawDir = Path.Combine(fixture.RootDir, "raw-data");
+        var rawDir = Path.Combine(root, "raw-data");
         Directory.CreateDirectory(rawDir);
         foreach (var archive in ExternalAssetPackInspector.CoreRawArchives)
         {
             File.WriteAllBytes(Path.Combine(rawDir, archive), Encoding.UTF8.GetBytes("raw-" + archive));
         }
 
-        var cacheDir = Path.Combine(fixture.RootDir, "pal-cache");
+        var cacheDir = Path.Combine(root, "pal-cache");
         var rawHashes = ExternalAssetPackInspector.GetRawArchiveMap(rawDir);
         var aviFingerprint = ExternalAssetPackInspector.GetCutsceneAviFingerprint(rawDir);
         var plan = ExternalAssetPackInspector.GetSubdomainPlan(rawHashes, aviFingerprint);
@@ -967,7 +970,7 @@ public sealed class PackageAndroidTests
         var rawHash = ExternalAssetPackInspector.GetRawDataHash(rawDir);
         var prepareSignature = $"raw:sha256-{rawHash}";
 
-        var stagingDir = Path.Combine(cacheDir, "staging", rawHash);
+        var stagingDir = ExternalAssetPackInspector.GetStagingDirectory(cacheDir, rawHash);
         var stampsDir = Path.Combine(stagingDir, ".stamps");
         Directory.CreateDirectory(stampsDir);
 
@@ -992,12 +995,12 @@ public sealed class PackageAndroidTests
                 if (Path.HasExtension(markerPath))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
-                    File.WriteAllText(markerPath, "[gd_resource]\n", Utf8NoBom);
+                    File.WriteAllBytes(markerPath, Pal.Extract.Tests.GodotBinaryFixture.CompressedResource());
                 }
                 else
                 {
                     Directory.CreateDirectory(markerPath);
-                    File.WriteAllText(Path.Combine(markerPath, "0.res"), "[gd_resource]\n", Utf8NoBom);
+                    File.WriteAllBytes(Path.Combine(markerPath, "0.res"), Pal.Extract.Tests.GodotBinaryFixture.CompressedResource());
                 }
             }
             else
