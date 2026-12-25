@@ -1,0 +1,1128 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml;
+
+namespace Pal.Build.Arch;
+
+public sealed class ProjectGuardrailException : Exception
+{
+    public ProjectGuardrailException(string code, string message)
+        : base($"[guardrail:{code}] {message}")
+    {
+        Code = code;
+    }
+
+    public string Code { get; }
+}
+
+public static class ProjectGuardrailChecker
+{
+    private const string AnalyzerProjectRelPath = "tools/Pal.Analyzers/Pal.Analyzers.csproj";
+    private const string BannedApiPackageId = "Microsoft.CodeAnalysis.BannedApiAnalyzers";
+    private const string PureDotNetSymbolsFile = "BannedSymbols.PureDotNet.txt";
+    private const string CliSymbolsFile = "BannedSymbols.Cli.txt";
+    private const string GameSymbolsFile = "BannedSymbols.Game.txt";
+
+    private static readonly Regex VersionRegex = new(@"^\d[\w.+-]*$", RegexOptions.Compiled);
+    private static readonly Regex EditorConfigDiagnosticSeverityRegex = new(
+        @"^dotnet_diagnostic\.([A-Za-z0-9_]+)\.severity$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex EditorConfigAnalyzerCategorySeverityRegex = new(
+        @"^dotnet_analyzer_diagnostic(?:\.category-[A-Za-z0-9_]+)?\.severity$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly string[] RequiredRootErrorDiagnostics =
+    [
+        "RS0030",
+        "RS0031",
+        "PAL0001",
+        "PAL0002",
+        "PAL0003",
+        "PAL0015",
+        "PAL0017",
+    ];
+
+    private static readonly HashSet<string> AllowedPureLibraryPackages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.CodeAnalysis.BannedApiAnalyzers",
+        "Microsoft.Extensions.Logging.Abstractions",
+    };
+
+    private static readonly HashSet<string> AllowedPureUnitTestPackages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.NET.Test.Sdk",
+        "xunit",
+        "xunit.runner.visualstudio",
+        "coverlet.collector",
+        "Microsoft.CodeAnalysis.BannedApiAnalyzers",
+        "Microsoft.Extensions.Logging.Abstractions",
+    };
+
+    private static readonly string[] ForbiddenCliPackagePrefixes =
+    [
+        "Godot",
+        "gdUnit4",
+        "Microsoft.NET.Test.Sdk",
+        "xunit",
+        "NUnit",
+        "MSTest",
+        "coverlet",
+        "TUnit",
+    ];
+
+    private static readonly string[] ForbiddenGameProductionPackagePrefixes =
+    [
+        "gdUnit4",
+        "Microsoft.NET.Test.Sdk",
+        "xunit",
+        "NUnit",
+        "MSTest",
+        "coverlet",
+        "TUnit",
+    ];
+
+    private static readonly HashSet<string> ForbiddenBuildElements = new(StringComparer.Ordinal)
+    {
+        "Import",
+        "ImportGroup",
+        "Sdk",
+        "UsingTask",
+        "Exec",
+        "PreBuildEvent",
+        "PostBuildEvent",
+        "Choose",
+        "When",
+        "Otherwise",
+    };
+
+    private static readonly HashSet<string> ForbiddenImplicitImportFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Directory.Build.props",
+        "Directory.Build.targets",
+        "Directory.Packages.props",
+    };
+
+    private static readonly string[] ApprovedPureSharedFixtureDirs =
+    [
+        "tests/Fixtures",
+        "tests/Pal.Extract.Tests/Fixtures",
+    ];
+
+    private static readonly HashSet<string> PrunedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git",
+        "bin",
+        "obj",
+        ".godot",
+        ".packages",
+        ".artifacts",
+    };
+
+    private enum ProjectTier
+    {
+        PureLibrary,
+        PureUnitTest,
+        CliProduction,
+        GameProduction,
+        NonPureTest,
+    }
+
+    private sealed record GovernedProjectSpec(
+        string RelativePath,
+        ProjectTier Tier,
+        string? ExpectedBannedSymbolsFile,
+        string[] ExpectedRuntimeProjectRefs,
+        bool IsGodotSdk = false,
+        bool IsTestProject = false,
+        bool AllowsCliStagingTarget = false,
+        bool AllowsConditionalRuntimeRefs = false);
+
+    private static readonly GovernedProjectSpec[] GovernedProjects =
+    [
+        // 2 pure .NET production libraries
+        new("src/Pal.Core/Pal.Core.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, []),
+        new("src/Pal.BattleSolver/Pal.BattleSolver.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
+
+        // 3 pure .NET unit test projects
+        new("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"], IsTestProject: true),
+        new("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"], IsTestProject: true),
+        new("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"], IsTestProject: true),
+
+        // 3 production CLI projects
+        new("tools/Pal.Extract/Pal.Extract.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
+        new("tools/Pal.Build/Pal.Build.csproj", ProjectTier.CliProduction, CliSymbolsFile, []),
+        new("tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"]),
+
+        // 1 game production project
+        new("src/Pal.Game/Pal.Game.csproj", ProjectTier.GameProduction, GameSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"], IsGodotSdk: true, AllowsConditionalRuntimeRefs: true),
+
+        // 5 non-pure test projects (integration / build / prepare / game)
+        new("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
+        new("tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
+        new("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
+        new("tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true, AllowsConditionalRuntimeRefs: true),
+        new("tests/Pal.Game.Tests/Pal.Game.Tests.csproj", ProjectTier.NonPureTest, null, [], IsGodotSdk: true, IsTestProject: true),
+    ];
+
+    public static void Verify(string repositoryRoot, TextWriter? output = null)
+    {
+        var writer = output ?? TextWriter.Null;
+        if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot))
+        {
+            throw new ProjectGuardrailException("project-missing", $"Repository root not found: {repositoryRoot}");
+        }
+
+        var root = Path.GetFullPath(repositoryRoot);
+        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var analyzerProjectFull = Path.GetFullPath(Path.Combine(root, AnalyzerProjectRelPath.Replace('/', Path.DirectorySeparatorChar)));
+
+        if (!File.Exists(analyzerProjectFull))
+        {
+            throw new ProjectGuardrailException("project-missing", $"Missing analyzer project: {AnalyzerProjectRelPath}");
+        }
+
+        ValidateRepositoryWideFiles(root, pathComparer);
+
+        foreach (var spec in GovernedProjects)
+        {
+            var projectPath = Path.GetFullPath(Path.Combine(root, spec.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
+            if (!File.Exists(projectPath))
+            {
+                throw new ProjectGuardrailException("project-missing", $"Missing governed project: {spec.RelativePath}");
+            }
+
+            var xml = LoadProjectXml(spec.RelativePath, projectPath);
+            ValidateProjectSdk(spec, xml);
+            ValidateBuildSideEffectsAndConditions(spec, projectPath, xml, analyzerProjectFull, pathComparer);
+            ValidateAnalyzerSuppression(spec, xml);
+            ValidateTestProjectIdentity(spec, xml);
+            ValidateAnalyzerAndBannedSymbolsWiring(root, spec, projectPath, xml, analyzerProjectFull, pathComparer);
+            ValidateProjectReferences(root, spec, projectPath, xml, analyzerProjectFull, pathComparer);
+            ValidatePackagePolicy(spec, xml);
+            ValidateAssemblyAttributes(spec, xml);
+            ValidatePureUnitCompileLinks(root, spec, projectPath, xml);
+        }
+
+        writer.WriteLine($"PASS project-guardrails: {GovernedProjects.Length} governed projects verified.");
+    }
+
+    private static XmlDocument LoadProjectXml(string relPath, string fullPath)
+    {
+        var xml = new XmlDocument();
+        try
+        {
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };
+            using var reader = XmlReader.Create(fullPath, settings);
+            xml.Load(reader);
+        }
+        catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException)
+        {
+            throw new ProjectGuardrailException("project-read", $"Cannot read project {relPath}: {ex.Message}");
+        }
+
+        return xml;
+    }
+
+    private static void ValidateProjectSdk(GovernedProjectSpec spec, XmlDocument xml)
+    {
+        var docElem = xml.DocumentElement;
+        if (docElem is null ||
+            !string.Equals(docElem.Name, "Project", StringComparison.Ordinal) ||
+            !string.IsNullOrEmpty(docElem.NamespaceURI))
+        {
+            throw new ProjectGuardrailException("project-sdk", $"{spec.RelativePath} must have a plain <Project> root element");
+        }
+
+        var sdk = docElem.GetAttribute("Sdk");
+        if (spec.IsGodotSdk)
+        {
+            if (!sdk.StartsWith("Godot.NET.Sdk/", StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException("project-sdk", $"{spec.RelativePath} must use Godot.NET.Sdk/* (found '{sdk}')");
+            }
+        }
+        else if (!string.Equals(sdk, "Microsoft.NET.Sdk", StringComparison.Ordinal))
+        {
+            throw new ProjectGuardrailException("project-sdk", $"{spec.RelativePath} must use Microsoft.NET.Sdk (found '{sdk}')");
+        }
+    }
+
+    private static void ValidateBuildSideEffectsAndConditions(
+        GovernedProjectSpec spec,
+        string projectPath,
+        XmlDocument xml,
+        string analyzerProjectFull,
+        StringComparer pathComparer)
+    {
+        var projectDir = Path.GetDirectoryName(projectPath)!;
+        var allNodes = xml.SelectNodes("//*");
+        if (allNodes is null)
+        {
+            return;
+        }
+
+        foreach (XmlElement node in allNodes)
+        {
+            if (ForbiddenBuildElements.Contains(node.Name))
+            {
+                throw new ProjectGuardrailException(
+                    "build-side-effect",
+                    $"{spec.RelativePath} contains forbidden MSBuild element <{node.Name}>");
+            }
+
+            if (string.Equals(node.Name, "Target", StringComparison.Ordinal))
+            {
+                if (!IsAllowedCliStagingTarget(spec, node))
+                {
+                    throw new ProjectGuardrailException(
+                        "build-side-effect",
+                        $"{spec.RelativePath} contains forbidden custom <Target Name=\"{node.GetAttribute("Name")}\">");
+                }
+            }
+
+            if (string.Equals(node.Name, "Copy", StringComparison.Ordinal))
+            {
+                if (node.ParentNode is not XmlElement parentEl ||
+                    !string.Equals(parentEl.Name, "Target", StringComparison.Ordinal) ||
+                    !IsAllowedCliStagingTarget(spec, parentEl))
+                {
+                    throw new ProjectGuardrailException(
+                        "build-side-effect",
+                        $"{spec.RelativePath} contains forbidden <Copy> task outside an approved CLI staging target");
+                }
+            }
+
+            if (node.HasAttribute("Condition"))
+            {
+                var isAllowedConditionalRuntimeRef = spec.AllowsConditionalRuntimeRefs &&
+                    string.Equals(node.Name, "ProjectReference", StringComparison.Ordinal) &&
+                    !IsAnalyzerProjectReference(node, projectDir, analyzerProjectFull, pathComparer);
+
+                if (!isAllowedConditionalRuntimeRef)
+                {
+                    throw new ProjectGuardrailException(
+                        "build-side-effect",
+                        $"{spec.RelativePath} contains forbidden Condition attribute on <{node.Name}>");
+                }
+            }
+        }
+    }
+
+    private static bool IsAllowedCliStagingTarget(GovernedProjectSpec spec, XmlElement target)
+    {
+        if (!spec.AllowsCliStagingTarget)
+        {
+            return false;
+        }
+
+        var name = target.GetAttribute("Name");
+        var afterTargets = target.GetAttribute("AfterTargets");
+        var beforeTargets = target.GetAttribute("BeforeTargets");
+        if (!name.StartsWith("CopyCliFor", StringComparison.Ordinal) ||
+            !string.Equals(afterTargets, "Build", StringComparison.Ordinal) ||
+            !string.IsNullOrEmpty(beforeTargets) ||
+            target.HasAttribute("Condition"))
+        {
+            return false;
+        }
+
+        foreach (XmlNode child in target.ChildNodes)
+        {
+            if (child is not XmlElement childEl)
+            {
+                continue;
+            }
+
+            if (childEl.Name is not ("ItemGroup" or "Copy"))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsAnalyzerProjectReference(
+        XmlElement node,
+        string projectDir,
+        string analyzerProjectFull,
+        StringComparer pathComparer)
+    {
+        if (string.Equals(node.GetAttribute("OutputItemType"), "Analyzer", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var include = node.GetAttribute("Include");
+        if (!string.IsNullOrEmpty(include) && !HasWildcardOrProperty(include))
+        {
+            var resolved = Path.GetFullPath(Path.Combine(projectDir, include));
+            if (pathComparer.Equals(resolved, analyzerProjectFull))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void ValidateAnalyzerSuppression(GovernedProjectSpec spec, XmlDocument xml)
+    {
+        foreach (var propName in new[] { "RunAnalyzers", "RunAnalyzersDuringBuild" })
+        {
+            var nodes = xml.SelectNodes($"//{propName}");
+            if (nodes is null)
+            {
+                continue;
+            }
+
+            foreach (XmlElement node in nodes)
+            {
+                var value = node.InnerText.Trim();
+                if (!string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-suppression",
+                        $"{spec.RelativePath} must not disable analyzers via <{propName}>{value}</{propName}>");
+                }
+            }
+        }
+
+        var noWarnNodes = xml.SelectNodes("//NoWarn");
+        if (noWarnNodes is null)
+        {
+            return;
+        }
+
+        foreach (XmlElement node in noWarnNodes)
+        {
+            var tokens = node.InnerText.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var token in tokens)
+            {
+                if (IsForbiddenNoWarnToken(token))
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-suppression",
+                        $"{spec.RelativePath} must not suppress guardrail diagnostic '{token}' in <NoWarn>");
+                }
+            }
+        }
+    }
+
+    private static bool IsForbiddenNoWarnToken(string token)
+    {
+        if (string.Equals(token, "RS0030", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(token, "RS0031", StringComparison.OrdinalIgnoreCase) ||
+            token.StartsWith("PAL", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (token.IndexOfAny(['$', '@', '%']) >= 0 &&
+            !string.Equals(token, "$(NoWarn)", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void ValidateRepositoryWideFiles(string root, StringComparer pathComparer)
+    {
+        var rootEditorConfig = Path.GetFullPath(Path.Combine(root, ".editorconfig"));
+        if (!File.Exists(rootEditorConfig))
+        {
+            throw new ProjectGuardrailException("editorconfig", "Missing root .editorconfig");
+        }
+
+        ValidateRootEditorConfig(rootEditorConfig);
+
+        foreach (var file in EnumerateRepositoryFilesPruned(root))
+        {
+            var fileName = Path.GetFileName(file);
+            if (ForbiddenImplicitImportFiles.Contains(fileName))
+            {
+                var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+                throw new ProjectGuardrailException(
+                    "implicit-import",
+                    $"Implicit MSBuild import file is forbidden: {rel}");
+            }
+
+            if (string.Equals(fileName, ".editorconfig", StringComparison.OrdinalIgnoreCase) &&
+                !pathComparer.Equals(Path.GetFullPath(file), rootEditorConfig))
+            {
+                var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
+                ValidateSubdirectoryEditorConfig(rel, file);
+            }
+        }
+    }
+
+    private static void ValidateRootEditorConfig(string fullPath)
+    {
+        var hasRootTrue = false;
+        var globalErrorDiagnostics = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? currentSection = null;
+
+        foreach (var rawLine in File.ReadLines(fullPath, Encoding.UTF8))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line[0] == '#' || line[0] == ';')
+            {
+                continue;
+            }
+
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                currentSection = line;
+                continue;
+            }
+
+            var eqIdx = line.IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            var key = line[..eqIdx].Trim();
+            var value = line[(eqIdx + 1)..].Trim();
+
+            if (currentSection is null &&
+                string.Equals(key, "root", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                hasRootTrue = true;
+                continue;
+            }
+
+            var diagMatch = EditorConfigDiagnosticSeverityRegex.Match(key);
+            if (diagMatch.Success)
+            {
+                var id = diagMatch.Groups[1].Value;
+                if (IsProtectedDiagnosticId(id))
+                {
+                    if (!string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new ProjectGuardrailException(
+                            "editorconfig",
+                            $"Root .editorconfig must keep {id} severity at error (found '{value}' in section '{currentSection ?? "<top>"}')");
+                    }
+
+                    if (string.Equals(currentSection, "[*.cs]", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(currentSection, "[*]", StringComparison.OrdinalIgnoreCase))
+                    {
+                        globalErrorDiagnostics.Add(id);
+                    }
+                }
+
+                continue;
+            }
+
+            if (EditorConfigAnalyzerCategorySeverityRegex.IsMatch(key) &&
+                !string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ProjectGuardrailException(
+                    "editorconfig",
+                    $"Root .editorconfig must not downgrade analyzer severity via {key} = {value}");
+            }
+        }
+
+        if (!hasRootTrue)
+        {
+            throw new ProjectGuardrailException("editorconfig", "Root .editorconfig must declare top-level 'root = true'");
+        }
+
+        foreach (var requiredId in RequiredRootErrorDiagnostics)
+        {
+            if (!globalErrorDiagnostics.Contains(requiredId))
+            {
+                throw new ProjectGuardrailException(
+                    "editorconfig",
+                    $"Root .editorconfig must explicitly set dotnet_diagnostic.{requiredId}.severity = error in [*.cs]");
+            }
+        }
+    }
+
+    private static void ValidateSubdirectoryEditorConfig(string relativePath, string fullPath)
+    {
+        string? currentSection = null;
+        foreach (var rawLine in File.ReadLines(fullPath, Encoding.UTF8))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0 || line[0] == '#' || line[0] == ';')
+            {
+                continue;
+            }
+
+            if (line.StartsWith('[') && line.EndsWith(']'))
+            {
+                currentSection = line;
+                continue;
+            }
+
+            var eqIdx = line.IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            var key = line[..eqIdx].Trim();
+            var value = line[(eqIdx + 1)..].Trim();
+
+            if (currentSection is null &&
+                string.Equals(key, "root", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(value, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ProjectGuardrailException(
+                    "editorconfig",
+                    $"Subdirectory {relativePath} must not set 'root = true' (would bypass root guardrail severities)");
+            }
+
+            var diagMatch = EditorConfigDiagnosticSeverityRegex.Match(key);
+            if (diagMatch.Success)
+            {
+                var id = diagMatch.Groups[1].Value;
+                if (IsProtectedDiagnosticId(id) &&
+                    !string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ProjectGuardrailException(
+                        "editorconfig",
+                        $"Subdirectory {relativePath} must not downgrade {id} severity to '{value}'");
+                }
+
+                continue;
+            }
+
+            if (EditorConfigAnalyzerCategorySeverityRegex.IsMatch(key) &&
+                !string.Equals(value, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ProjectGuardrailException(
+                    "editorconfig",
+                    $"Subdirectory {relativePath} must not downgrade analyzer severity via {key} = {value}");
+            }
+        }
+    }
+
+    private static bool IsProtectedDiagnosticId(string id)
+        => string.Equals(id, "RS0030", StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(id, "RS0031", StringComparison.OrdinalIgnoreCase) ||
+           id.StartsWith("PAL", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> EnumerateRepositoryFilesPruned(string root)
+    {
+        var stack = new Stack<string>();
+        stack.Push(root);
+
+        while (stack.Count > 0)
+        {
+            var currentDir = stack.Pop();
+            foreach (var file in Directory.EnumerateFiles(currentDir))
+            {
+                yield return file;
+            }
+
+            foreach (var subDir in Directory.EnumerateDirectories(currentDir))
+            {
+                var name = Path.GetFileName(subDir);
+                if (PrunedDirectoryNames.Contains(name))
+                {
+                    continue;
+                }
+
+                var relSubDir = Path.GetRelativePath(root, subDir).Replace('\\', '/');
+                if (string.Equals(relSubDir, "reference/sdlpal", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                stack.Push(subDir);
+            }
+        }
+    }
+
+    private static void ValidateTestProjectIdentity(GovernedProjectSpec spec, XmlDocument xml)
+    {
+        if (!spec.IsTestProject)
+        {
+            return;
+        }
+
+        var nodes = xml.SelectNodes("/Project/PropertyGroup/IsTestProject");
+        if (nodes is null || nodes.Count != 1)
+        {
+            throw new ProjectGuardrailException("test-project", $"{spec.RelativePath} requires explicit <IsTestProject>true</IsTestProject> exactly once");
+        }
+
+        var node = (XmlElement)nodes[0]!;
+        if (!string.Equals(node.InnerText.Trim(), "true", StringComparison.OrdinalIgnoreCase) ||
+            HasConditionOnSelfOrAncestor(node))
+        {
+            throw new ProjectGuardrailException("test-project", $"{spec.RelativePath} requires unconditional <IsTestProject>true</IsTestProject>");
+        }
+    }
+
+    private static void ValidateAnalyzerAndBannedSymbolsWiring(
+        string root,
+        GovernedProjectSpec spec,
+        string projectPath,
+        XmlDocument xml,
+        string analyzerProjectFull,
+        StringComparer pathComparer)
+    {
+        var projectDir = Path.GetDirectoryName(projectPath)!;
+
+        // 1. Pal.Analyzers exact mount (required on all 14 governed projects)
+        var analyzerMountCount = 0;
+        var projRefNodes = xml.SelectNodes("/Project/ItemGroup/ProjectReference");
+        if (projRefNodes is not null)
+        {
+            foreach (XmlElement node in projRefNodes)
+            {
+                var include = node.GetAttribute("Include");
+                var outType = node.GetAttribute("OutputItemType");
+                var refOut = node.GetAttribute("ReferenceOutputAssembly");
+                var isAnalyzerOutput = string.Equals(outType, "Analyzer", StringComparison.Ordinal);
+
+                string? resolved = null;
+                if (!string.IsNullOrEmpty(include) && !HasWildcardOrProperty(include))
+                {
+                    resolved = Path.GetFullPath(Path.Combine(projectDir, include));
+                }
+
+                var pointsToAnalyzers = resolved is not null && pathComparer.Equals(resolved, analyzerProjectFull);
+                if (pointsToAnalyzers || isAnalyzerOutput)
+                {
+                    if (!pointsToAnalyzers ||
+                        !isAnalyzerOutput ||
+                        !string.Equals(refOut, "false", StringComparison.Ordinal) ||
+                        HasConditionOnSelfOrAncestor(node))
+                    {
+                        throw new ProjectGuardrailException(
+                            "analyzer-wiring",
+                            $"{spec.RelativePath} has malformed or conditional Pal.Analyzers reference: '{include}'");
+                    }
+
+                    analyzerMountCount++;
+                }
+            }
+        }
+
+        if (analyzerMountCount != 1)
+        {
+            throw new ProjectGuardrailException(
+                "analyzer-wiring",
+                $"{spec.RelativePath} must mount {AnalyzerProjectRelPath} with OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" exactly once (found {analyzerMountCount})");
+        }
+
+        // 2. BannedApiAnalyzers package check
+        var bannedApiPkgCount = 0;
+        var pkgNodes = xml.SelectNodes("/Project/ItemGroup/PackageReference");
+        if (pkgNodes is not null)
+        {
+            foreach (XmlElement node in pkgNodes)
+            {
+                var include = node.GetAttribute("Include");
+                if (!string.Equals(include, BannedApiPackageId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (HasConditionOnSelfOrAncestor(node))
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-wiring",
+                        $"{spec.RelativePath} must not gate {BannedApiPackageId} with Condition");
+                }
+
+                var excludeAssets = GetAttributeOrChildValue(node, "ExcludeAssets");
+                if (!string.IsNullOrEmpty(excludeAssets) &&
+                    SplitAssetTokens(excludeAssets).Any(t =>
+                        string.Equals(t, "analyzers", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(t, "all", StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-wiring",
+                        $"{spec.RelativePath} must not exclude analyzers on {BannedApiPackageId}");
+                }
+
+                var includeAssets = GetAttributeOrChildValue(node, "IncludeAssets");
+                if (!string.IsNullOrEmpty(includeAssets) &&
+                    !SplitAssetTokens(includeAssets).Any(t =>
+                        string.Equals(t, "analyzers", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(t, "all", StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-wiring",
+                        $"{spec.RelativePath} IncludeAssets on {BannedApiPackageId} must include analyzers");
+                }
+
+                bannedApiPkgCount++;
+            }
+        }
+
+        var requiresBannedSymbols = spec.ExpectedBannedSymbolsFile is not null;
+        if (requiresBannedSymbols && bannedApiPkgCount != 1)
+        {
+            throw new ProjectGuardrailException(
+                "analyzer-wiring",
+                $"{spec.RelativePath} must reference {BannedApiPackageId} exactly once (found {bannedApiPkgCount})");
+        }
+
+        // 3. BannedSymbols.*.txt AdditionalFiles check
+        var expectedSymbolFull = requiresBannedSymbols
+            ? Path.GetFullPath(Path.Combine(root, "tools", "Pal.Analyzers", spec.ExpectedBannedSymbolsFile!))
+            : null;
+        var pureSymbolFull = Path.GetFullPath(Path.Combine(root, "tools", "Pal.Analyzers", PureDotNetSymbolsFile));
+
+        if (expectedSymbolFull is not null && !File.Exists(expectedSymbolFull))
+        {
+            throw new ProjectGuardrailException(
+                "analyzer-wiring",
+                $"Missing required banned symbols table: tools/Pal.Analyzers/{spec.ExpectedBannedSymbolsFile}");
+        }
+
+        var matchedExpectedCount = 0;
+        var additionalNodes = xml.SelectNodes("//AdditionalFiles");
+        if (additionalNodes is not null)
+        {
+            foreach (XmlElement node in additionalNodes)
+            {
+                var include = node.GetAttribute("Include");
+                if (string.IsNullOrEmpty(include) || HasWildcardOrProperty(include))
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-wiring",
+                        $"{spec.RelativePath} AdditionalFiles requires a literal path without wildcards or property expressions: '{include}'");
+                }
+
+                if (HasConditionOnSelfOrAncestor(node))
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-wiring",
+                        $"{spec.RelativePath} must not gate AdditionalFiles with Condition: '{include}'");
+                }
+
+                var resolved = Path.GetFullPath(Path.Combine(projectDir, include));
+                var fileName = Path.GetFileName(resolved);
+                var isBannedSymbolsFile = fileName.StartsWith("BannedSymbols", StringComparison.OrdinalIgnoreCase) &&
+                    fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+
+                if (!requiresBannedSymbols)
+                {
+                    if (pathComparer.Equals(resolved, pureSymbolFull) || isBannedSymbolsFile)
+                    {
+                        throw new ProjectGuardrailException(
+                            "analyzer-wiring",
+                            $"{spec.RelativePath} must not mount BannedSymbols table: '{include}'");
+                    }
+
+                    continue;
+                }
+
+                if (pathComparer.Equals(resolved, expectedSymbolFull!))
+                {
+                    matchedExpectedCount++;
+                }
+                else if (isBannedSymbolsFile)
+                {
+                    throw new ProjectGuardrailException(
+                        "analyzer-wiring",
+                        $"{spec.RelativePath} mounts unexpected BannedSymbols table '{include}' (expected tools/Pal.Analyzers/{spec.ExpectedBannedSymbolsFile})");
+                }
+            }
+        }
+
+        if (requiresBannedSymbols && matchedExpectedCount != 1)
+        {
+            throw new ProjectGuardrailException(
+                "analyzer-wiring",
+                $"{spec.RelativePath} must mount tools/Pal.Analyzers/{spec.ExpectedBannedSymbolsFile} as AdditionalFiles exactly once (found {matchedExpectedCount})");
+        }
+    }
+
+    private static void ValidateProjectReferences(
+        string root,
+        GovernedProjectSpec spec,
+        string projectPath,
+        XmlDocument xml,
+        string analyzerProjectFull,
+        StringComparer pathComparer)
+    {
+        var projectDir = Path.GetDirectoryName(projectPath)!;
+        var runtimeRefs = new List<string>();
+        var nodes = xml.SelectNodes("//ProjectReference");
+        if (nodes is not null)
+        {
+            foreach (XmlElement node in nodes)
+            {
+                var include = node.GetAttribute("Include");
+                if (string.IsNullOrEmpty(include) || HasWildcardOrProperty(include))
+                {
+                    throw new ProjectGuardrailException(
+                        "project-reference",
+                        $"{spec.RelativePath} has nonliteral ProjectReference: '{include}'");
+                }
+
+                var resolved = Path.GetFullPath(Path.Combine(projectDir, include));
+                if (string.Equals(node.GetAttribute("OutputItemType"), "Analyzer", StringComparison.Ordinal) &&
+                    pathComparer.Equals(resolved, analyzerProjectFull))
+                {
+                    continue;
+                }
+
+                if (!spec.AllowsConditionalRuntimeRefs && HasConditionOnSelfOrAncestor(node))
+                {
+                    throw new ProjectGuardrailException(
+                        "project-reference",
+                        $"{spec.RelativePath} must not gate ProjectReference with Condition: '{include}'");
+                }
+
+                runtimeRefs.Add(resolved);
+            }
+        }
+
+        if (spec.Tier == ProjectTier.NonPureTest)
+        {
+            return;
+        }
+
+        var expectedFullPaths = spec.ExpectedRuntimeProjectRefs
+            .Select(r => Path.GetFullPath(Path.Combine(root, r.Replace('/', Path.DirectorySeparatorChar))))
+            .ToArray();
+
+        foreach (var resolved in runtimeRefs)
+        {
+            if (!expectedFullPaths.Any(e => pathComparer.Equals(e, resolved)))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} has unauthorized runtime ProjectReference: {Path.GetRelativePath(root, resolved)}");
+            }
+        }
+
+        if (spec.Tier == ProjectTier.GameProduction)
+        {
+            if (runtimeRefs.Count == 0)
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} must reference {string.Join(", ", spec.ExpectedRuntimeProjectRefs)}");
+            }
+
+            return;
+        }
+
+        if (runtimeRefs.Count != expectedFullPaths.Length ||
+            expectedFullPaths.Any(e => runtimeRefs.Count(r => pathComparer.Equals(r, e)) != 1))
+        {
+            var expectedDesc = spec.ExpectedRuntimeProjectRefs.Length == 0
+                ? "no runtime project references"
+                : string.Join(", ", spec.ExpectedRuntimeProjectRefs);
+            throw new ProjectGuardrailException(
+                "project-reference",
+                $"{spec.RelativePath} must reference exactly [{expectedDesc}] once each (found {runtimeRefs.Count})");
+        }
+    }
+
+    private static void ValidatePackagePolicy(GovernedProjectSpec spec, XmlDocument xml)
+    {
+        var nodes = xml.SelectNodes("//PackageReference");
+        if (nodes is null)
+        {
+            return;
+        }
+
+        foreach (XmlElement node in nodes)
+        {
+            var include = node.GetAttribute("Include");
+            var version = GetAttributeOrChildValue(node, "Version");
+            if (string.IsNullOrEmpty(include) ||
+                HasWildcardOrProperty(include) ||
+                string.IsNullOrEmpty(version) ||
+                !VersionRegex.IsMatch(version))
+            {
+                throw new ProjectGuardrailException(
+                    "package-policy",
+                    $"{spec.RelativePath} has nonliteral or invalid PackageReference: Include='{include}' Version='{version}'");
+            }
+
+            switch (spec.Tier)
+            {
+                case ProjectTier.PureLibrary:
+                    if (!AllowedPureLibraryPackages.Contains(include))
+                    {
+                        throw new ProjectGuardrailException(
+                            "package-policy",
+                            $"{spec.RelativePath} unapproved pure library package dependency: {include}");
+                    }
+
+                    break;
+
+                case ProjectTier.PureUnitTest:
+                    if (!AllowedPureUnitTestPackages.Contains(include))
+                    {
+                        throw new ProjectGuardrailException(
+                            "package-policy",
+                            $"{spec.RelativePath} unapproved pure unit test package dependency: {include}");
+                    }
+
+                    break;
+
+                case ProjectTier.CliProduction:
+                    if (MatchesAnyForbiddenPackage(include, ForbiddenCliPackagePrefixes))
+                    {
+                        throw new ProjectGuardrailException(
+                            "package-policy",
+                            $"{spec.RelativePath} forbidden CLI package dependency: {include}");
+                    }
+
+                    break;
+
+                case ProjectTier.GameProduction:
+                    if (MatchesAnyForbiddenPackage(include, ForbiddenGameProductionPackagePrefixes))
+                    {
+                        throw new ProjectGuardrailException(
+                            "package-policy",
+                            $"{spec.RelativePath} forbidden test package dependency in game production project: {include}");
+                    }
+
+                    break;
+
+                case ProjectTier.NonPureTest:
+                    break;
+            }
+        }
+    }
+
+    private static void ValidateAssemblyAttributes(GovernedProjectSpec spec, XmlDocument xml)
+    {
+        var nodes = xml.SelectNodes("//AssemblyAttribute");
+        if (nodes is null)
+        {
+            return;
+        }
+
+        foreach (XmlElement node in nodes)
+        {
+            var include = node.GetAttribute("Include");
+            if (!string.Equals(include, "System.Runtime.CompilerServices.InternalsVisibleToAttribute", StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "assembly-attribute",
+                    $"{spec.RelativePath} unapproved AssemblyAttribute: {include}");
+            }
+
+            var param1 = node.SelectSingleNode("_Parameter1")?.InnerText.Trim() ?? string.Empty;
+            if (!string.Equals(spec.RelativePath, "src/Pal.Core/Pal.Core.csproj", StringComparison.Ordinal) ||
+                !string.Equals(param1, "Pal.Extract", StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "assembly-attribute",
+                    $"{spec.RelativePath} unauthorized InternalsVisibleTo friend assembly '{param1}' (only src/Pal.Core/Pal.Core.csproj -> Pal.Extract is allowed)");
+            }
+        }
+    }
+
+    private static void ValidatePureUnitCompileLinks(string root, GovernedProjectSpec spec, string projectPath, XmlDocument xml)
+    {
+        if (spec.Tier != ProjectTier.PureUnitTest)
+        {
+            return;
+        }
+
+        var compileNodes = xml.SelectNodes("//Compile");
+        if (compileNodes is null || compileNodes.Count == 0)
+        {
+            return;
+        }
+
+        var projectDir = Path.GetDirectoryName(projectPath)!;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var approvedPrefixes = ApprovedPureSharedFixtureDirs
+            .Select(dir => Path.GetFullPath(Path.Combine(root, dir.Replace('/', Path.DirectorySeparatorChar)))
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar)
+            .ToArray();
+
+        foreach (XmlElement node in compileNodes)
+        {
+            var include = node.GetAttribute("Include");
+            if (string.IsNullOrEmpty(include) || HasWildcardOrProperty(include))
+            {
+                throw new ProjectGuardrailException(
+                    "compile-boundary",
+                    $"{spec.RelativePath} explicit <Compile Include> must be a literal path without wildcards or property expressions: '{include}'");
+            }
+
+            var resolved = Path.GetFullPath(Path.Combine(projectDir, include));
+            var inApprovedDir = approvedPrefixes.Any(prefix => resolved.StartsWith(prefix, comparison));
+            if (!inApprovedDir || !resolved.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ProjectGuardrailException(
+                    "compile-boundary",
+                    $"{spec.RelativePath} <Compile Include=\"{include}\"> must point to a .cs file inside approved shared pure fixture directories ({string.Join(", ", ApprovedPureSharedFixtureDirs)})");
+            }
+
+            if (!File.Exists(resolved))
+            {
+                throw new ProjectGuardrailException(
+                    "compile-boundary",
+                    $"{spec.RelativePath} <Compile Include=\"{include}\"> target file does not exist on disk");
+            }
+        }
+    }
+
+    private static bool MatchesAnyForbiddenPackage(string packageId, string[] forbiddenPrefixes)
+    {
+        foreach (var prefix in forbiddenPrefixes)
+        {
+            if (string.Equals(packageId, prefix, StringComparison.OrdinalIgnoreCase) ||
+                packageId.StartsWith(prefix + ".", StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(prefix, "Godot", StringComparison.OrdinalIgnoreCase) &&
+                 packageId.StartsWith("Godot", StringComparison.OrdinalIgnoreCase)) ||
+                (string.Equals(prefix, "NUnit", StringComparison.OrdinalIgnoreCase) &&
+                 packageId.StartsWith("NUnit", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasConditionOnSelfOrAncestor(XmlElement element)
+    {
+        for (XmlNode? current = element; current is XmlElement el; current = current.ParentNode)
+        {
+            if (el.HasAttribute("Condition"))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string GetAttributeOrChildValue(XmlElement element, string name)
+    {
+        var attr = element.GetAttribute(name);
+        if (!string.IsNullOrEmpty(attr))
+        {
+            return attr.Trim();
+        }
+
+        foreach (XmlNode child in element.ChildNodes)
+        {
+            if (child is XmlElement childEl && string.Equals(childEl.Name, name, StringComparison.Ordinal))
+            {
+                return childEl.InnerText.Trim();
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private static IEnumerable<string> SplitAssetTokens(string value)
+        => value.Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static bool HasWildcardOrProperty(string value)
+        => value.IndexOfAny(['$', '@', '%', '*', '?', ';']) >= 0;
+}
