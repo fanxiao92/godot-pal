@@ -243,16 +243,6 @@ public sealed class FakeRepoFixture : IDisposable
             return;
         }
 
-        try
-        {
-            if (Directory.Exists(RootDir))
-            {
-                Directory.Delete(RootDir, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best effort temp cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(RootDir);
     }
 }

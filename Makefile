@@ -182,7 +182,7 @@ help:
 	$(info   make ci-game                  Run CI Job 3 (Pal.Game.Tests headless suite with JUnit/blame-hang/summary))
 	$(info   make affected                 Select and run affected tests from git diff (BASE=<ref>, ARGS=--explain))
 	$(info   make check-map                Verify MSBuild dependency graph and tests/affected-map.json)
-	$(info   make check-arch               Run unit boundary, repo hygiene, map self-check, ledger, and analyzer build)
+	$(info   make check-arch               Run project guardrails, repo hygiene, map self-check, ledger, and analyzer build)
 	$(info   make check-ledger             Verify capability & asset ledgers have zero drift (ARGS=--update))
 	$(info   make lint-guard               Run Pal.Build resource-lint guard and self-tests)
 	$(info   make godot-install            Download and verify pinned Godot 4.7.2-stable mono)

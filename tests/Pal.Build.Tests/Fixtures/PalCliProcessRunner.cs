@@ -116,14 +116,7 @@ public static class PalCliProcessRunner
         var effectiveTimeout = timeout ?? DefaultTimeout;
         if (!process.WaitForExit((int)effectiveTimeout.TotalMilliseconds))
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Best effort cleanup on timeout.
-            }
+            TestCleanupHelper.TryKillProcessTree(process);
 
             throw new TimeoutException($"Process '{fileName}' timed out after {effectiveTimeout.TotalSeconds:0.#}s.");
         }

@@ -26,15 +26,15 @@ public sealed class CiCommandModule : IPalCommandModule
 
     private static void RegisterCiDotnet(Command ciCommand, PalCommandExecutor executor)
     {
-        var cmd = new Command("dotnet", "[CI Job 1] LFS pointer guard, unit boundary, repo hygiene, map self-check, ledger, unit (--coverage), and pure-.NET integration.");
+        var cmd = new Command("dotnet", "[CI Job 1] Project guardrails, repo hygiene, map self-check, ledger, unit (--coverage), and pure-.NET integration.");
         cmd.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "ci dotnet",
             async (ctx, token) =>
             {
                 var logger = ctx.Io.CreateLogger<CiCommandModule>();
-                logger.LogInformation("CI guard: verifying unit boundary");
-                UnitBoundaryChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
+                logger.LogInformation("CI guard: verifying project guardrails");
+                ProjectGuardrailChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
 
                 logger.LogInformation("CI guard: verifying repo hygiene (--all-docs)");
                 await RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs: true, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);

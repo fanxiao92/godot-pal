@@ -77,10 +77,9 @@ public sealed class CapabilityLedgerAndArchTests
     }
 
     [Fact]
-    public void CheckArch_RunsFiveStepsWithoutPowerShellSyntax_AndFailsFastOnBoundaryViolation()
+    public void CheckArch_RunsFiveStepsWithoutPowerShellSyntax_AndFailsFastOnGuardrailViolation()
     {
         using var fixture = new FakeRepoFixture();
-        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "_stray.py"), "# stray\n");
 
         var outDir = fixture.CreateArtifactDir("arch-fail");
         var res = PalCliProcessRunner.RunCli(
@@ -89,8 +88,8 @@ public sealed class CapabilityLedgerAndArchTests
 
         Assert.Equal(1, res.ExitCode);
         var combined = res.StdOut + "\n" + res.StdErr;
-        Assert.Contains("[check-arch 1/5] Unit boundary", combined, StringComparison.Ordinal);
+        Assert.Contains("[check-arch 1/5] Project guardrails", combined, StringComparison.Ordinal);
         Assert.DoesNotContain("PowerShell syntax", combined, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("[boundary:root-files]", combined, StringComparison.Ordinal);
+        Assert.Contains("[guardrail:project-missing]", combined, StringComparison.Ordinal);
     }
 }
