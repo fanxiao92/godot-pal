@@ -13,6 +13,7 @@ public static class AffectedSelector
     private static readonly string[] FullTargets =
     [
         "core-unit",
+        "gas-unit",
         "extract-unit",
         "extract-integration",
         "solver-unit",

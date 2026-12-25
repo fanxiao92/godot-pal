@@ -132,6 +132,8 @@ public sealed class AffectedSelectionTests
             ("tests/Fixtures/SolverBattleFixture.cs", ["solver-unit", "solver-integration"]),
             ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", ["solver-unit"]),
             ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", ["solver-integration"]),
+            ("src/Pal.Gameplay.GAS/GrantSource.cs", ["gas-unit"]),
+            ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", ["gas-unit"]),
             // Pal.Build references Extract, so Build.Tests (core-unit) and BattleSolver.IntegrationTests also consume it.
             ("tools/Pal.Extract/Program.cs", ["core-unit", "extract-integration", "extract-unit", "game:*", "prepare", "solver-integration"]),
             ("tests/Fixtures/BattleContextTestFixture.cs", ["core-unit", "prepare", "game:*"]),
@@ -159,7 +161,7 @@ public sealed class AffectedSelectionTests
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
         var fullTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "core-unit", "extract-unit", "extract-integration", "solver-unit", "solver-integration", "prepare", "game:*",
+            "core-unit", "gas-unit", "extract-unit", "extract-integration", "solver-unit", "solver-integration", "prepare", "game:*",
         };
 
         string[] infraPaths =

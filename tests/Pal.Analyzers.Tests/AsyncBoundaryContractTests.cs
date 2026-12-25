@@ -16,7 +16,7 @@ public sealed class AsyncBoundaryContractTests
         "tests/Pal.Core.UnitTests", "tests/Pal.Core.UnitTests/Battle", "tests/Pal.Core.UnitTests/Events",
         "tests/Pal.Core.UnitTests/Input", "tests/Pal.Core.UnitTests/Logging", "tests/Pal.Core.UnitTests/Settings",
         "tests/Pal.Extract.IntegrationTests", "tests/Pal.Extract.Tests/Fixtures", "tests/Pal.Extract.UnitTests",
-        "tests/Pal.Extract.UnitTests/Fixtures", "tests/Pal.Game.Tests", "tests/Pal.Game.Tests/E2E",
+        "tests/Pal.Extract.UnitTests/Fixtures", "tests/Pal.Gameplay.GAS.UnitTests", "tests/Pal.Game.Tests", "tests/Pal.Game.Tests/E2E",
         "tests/Pal.Game.Tests/Tests", "tests/Pal.Game.Tests/Tests/Mobile", "tests/Pal.Game.Tests/Tests/Synthetic",
         "tests/Pal.Prepare.Tests", "tools", "tools/Pal.Analyzers", "tools/Pal.BattleSolver.Cli", "tools/Pal.Build",
         "tools/Pal.Build/Arch", "tools/Pal.Build/Assets", "tools/Pal.Build/Cli", "tools/Pal.Build/Commands",

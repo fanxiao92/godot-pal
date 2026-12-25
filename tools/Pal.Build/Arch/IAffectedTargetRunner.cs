@@ -43,6 +43,7 @@ public sealed class DefaultAffectedTargetRunner : IAffectedTargetRunner
         if (string.Equals(selection.Mode, "full", StringComparison.OrdinalIgnoreCase))
         {
             await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
+            await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
             await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
             await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Build.Tests/Pal.Build.Tests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
             await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
@@ -57,6 +58,11 @@ public sealed class DefaultAffectedTargetRunner : IAffectedTargetRunner
             await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
             await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
             await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Build.Tests/Pal.Build.Tests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (targets.Contains("gas-unit", StringComparer.OrdinalIgnoreCase))
+        {
+            await RunPureDotNetTargetAsync(context.RepoRoot, "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", isUnit: true, options, cancellationToken).ConfigureAwait(false);
         }
 
         if (targets.Contains("extract-unit", StringComparer.OrdinalIgnoreCase))

@@ -3,6 +3,7 @@
   "smokeGameCategory": "Smoke",
   "testProjects": {
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
+    "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
     "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj": "extract-integration",
     "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj": "prepare",
@@ -58,6 +59,22 @@
         "src/Pal.Core/**"
       ],
       "project": "src/Pal.Core/Pal.Core.csproj"
+    },
+    {
+      "name": "project-pal-gameplay-gas",
+      "paths": [
+        "src/Pal.Gameplay.GAS/**"
+      ],
+      "project": "src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"
+    },
+    {
+      "name": "tests-gas-unit",
+      "paths": [
+        "tests/Pal.Gameplay.GAS.UnitTests/**"
+      ],
+      "targets": [
+        "gas-unit"
+      ]
     },
     {
       "name": "project-pal-extract",

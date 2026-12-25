@@ -157,6 +157,8 @@ public static class ProjectGuardrailChecker
     {
         PureLibrary,
         PureUnitTest,
+        StandaloneLibraryCore,
+        StandaloneLibraryUnitTest,
         CliProduction,
         GameProduction,
         NonPureTest,
@@ -178,10 +180,16 @@ public static class ProjectGuardrailChecker
         new("src/Pal.Core/Pal.Core.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, []),
         new("src/Pal.BattleSolver/Pal.BattleSolver.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
 
+        // 1 standalone gameplay subsystem library (ADR-0021)
+        new("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
+
         // 3 pure .NET unit test projects
         new("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"], IsTestProject: true),
         new("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"], IsTestProject: true),
         new("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"], IsTestProject: true),
+
+        // 1 standalone gameplay subsystem unit test project (ADR-0021)
+        new("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"], IsTestProject: true),
 
         // 3 production CLI projects
         new("tools/Pal.Extract/Pal.Extract.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
@@ -220,6 +228,8 @@ public static class ProjectGuardrailChecker
 
         foreach (var spec in GovernedProjects)
         {
+            ValidateStandaloneLibrarySpecInvariants(spec);
+
             var projectPath = Path.GetFullPath(Path.Combine(root, spec.RelativePath.Replace('/', Path.DirectorySeparatorChar)));
             if (!File.Exists(projectPath))
             {
@@ -981,6 +991,7 @@ public static class ProjectGuardrailChecker
             switch (spec.Tier)
             {
                 case ProjectTier.PureLibrary:
+                case ProjectTier.StandaloneLibraryCore:
                     if (!AllowedPureLibraryPackages.Contains(include))
                     {
                         throw new ProjectGuardrailException(
@@ -991,6 +1002,7 @@ public static class ProjectGuardrailChecker
                     break;
 
                 case ProjectTier.PureUnitTest:
+                case ProjectTier.StandaloneLibraryUnitTest:
                     if (!AllowedPureUnitTestPackages.Contains(include))
                     {
                         throw new ProjectGuardrailException(
@@ -1055,9 +1067,37 @@ public static class ProjectGuardrailChecker
         }
     }
 
+    private static void ValidateStandaloneLibrarySpecInvariants(GovernedProjectSpec spec)
+    {
+        if (spec.Tier == ProjectTier.StandaloneLibraryCore)
+        {
+            if (spec.IsGodotSdk ||
+                spec.ExpectedRuntimeProjectRefs.Length != 0 ||
+                !string.Equals(spec.ExpectedBannedSymbolsFile, PureDotNetSymbolsFile, StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} violates ADR-0021 standalone core library invariants (must be non-Godot pure .NET with zero runtime ProjectReferences and PureDotNet banned symbols).");
+            }
+        }
+        else if (spec.Tier == ProjectTier.StandaloneLibraryUnitTest)
+        {
+            if (spec.IsGodotSdk ||
+                !spec.IsTestProject ||
+                spec.ExpectedRuntimeProjectRefs.Length != 1 ||
+                !spec.ExpectedRuntimeProjectRefs[0].StartsWith("src/Pal.Gameplay.", StringComparison.Ordinal) ||
+                !string.Equals(spec.ExpectedBannedSymbolsFile, PureDotNetSymbolsFile, StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} violates ADR-0021 standalone unit test invariants (must target exactly one src/Pal.Gameplay.* library with PureDotNet banned symbols).");
+            }
+        }
+    }
+
     private static void ValidatePureUnitCompileLinks(string root, GovernedProjectSpec spec, string projectPath, XmlDocument xml)
     {
-        if (spec.Tier != ProjectTier.PureUnitTest)
+        if (spec.Tier != ProjectTier.PureUnitTest && spec.Tier != ProjectTier.StandaloneLibraryUnitTest)
         {
             return;
         }
@@ -1066,6 +1106,13 @@ public static class ProjectGuardrailChecker
         if (compileNodes is null || compileNodes.Count == 0)
         {
             return;
+        }
+
+        if (spec.Tier == ProjectTier.StandaloneLibraryUnitTest)
+        {
+            throw new ProjectGuardrailException(
+                "compile-boundary",
+                $"{spec.RelativePath} is a standalone library unit test project and must not link external source files via <Compile Include>.");
         }
 
         var projectDir = Path.GetDirectoryName(projectPath)!;
