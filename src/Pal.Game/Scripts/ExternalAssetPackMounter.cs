@@ -58,7 +58,9 @@ public static class ExternalAssetPackMounter
         if (DirAccess.DirExistsAbsolute(root) || Directory.Exists(ProjectSettings.GlobalizePath(root)))
             throw new InvalidDataException(
                 $"Unexpected content at '{root}' before mounting external packs. " +
-                "Remove loose assets and restart with a clean game shell.");
+                "Remove loose assets and restart with a clean game shell. " +
+                $"For outdated or incomplete embedded assets, run `{ExternalAssetPackPolicy.PrepareCommandHint}` " +
+                "and rebuild the embedded package.");
 
         return MountLocation(location);
     }
@@ -119,24 +121,42 @@ public static class ExternalAssetPackMounter
         string? baseSignature = null;
         foreach (ExternalAssetPackEntry entry in plan.Packs)
         {
-            // LoadResourcePack overlays res://. An earlier pack must never supply the next base manifest.
-            if (entry.Required && baseSignature is not null && ResourceLoader.Exists(entry.ManifestUri))
-                throw new InvalidDataException(
-                    $"Manifest '{entry.ManifestUri}' already exists before mounting '{entry.PackFileName}'. " +
-                    $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate both packs together.");
-
             string fullPath = Path.Combine(location.LocationPath, entry.PackFileName);
+            bool basePack = ExternalAssetPackPolicy.IsBasePackFileName(entry.PackFileName);
+            bool manifestExists;
+            try
+            {
+                using var stream = File.OpenRead(fullPath);
+                manifestExists = ExternalAssetPackPolicy.InspectPackDirectory(stream, entry.PackFileName);
+            }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException(NativeContentDependencies.WithRebuildHint(error.Message), error);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidDataException(NativeContentDependencies.WithRebuildHint(
+                    $"Cannot read GDPC directory for '{entry.PackFileName}'."), error);
+            }
+            if (!manifestExists)
+                ExternalAssetPackPolicy.ValidateManifest(entry, null, manifestResourceExists: false);
+            // A manifest must come from this pack, not a previous mount or an embedded remap.
+            if (manifestExists && (Godot.FileAccess.FileExists(entry.ManifestUri + ".remap")
+                || (basePack && baseSignature is not null && ResourceLoader.Exists(entry.ManifestUri))))
+                throw new InvalidDataException(
+                    $"Manifest '{entry.ManifestUri}' already exists before mounting '{entry.PackFileName}'.{ExternalAssetPackPolicy.RebuildHint}");
+
             if (!ProjectSettings.LoadResourcePack(fullPath, replaceFiles: true))
                 throw new InvalidDataException(ExternalAssetPackPolicy.FormatLoadPackFailure(location, entry, fullPath));
 
-            bool manifestExists = ResourceLoader.Exists(entry.ManifestUri);
+            if (!manifestExists) continue; // A patch may omit its own manifest.
             ExternalAssetPackManifestSnapshot? snapshot = null;
-            if (manifestExists)
+            if (NativeContentDependencies.HasDomainResource(entry.ManifestUri))
             {
                 Resource? loaded = ResourceLoader.Load(
                     entry.ManifestUri,
                     cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-                if (loaded is PalAssetPackManifest manifest)
+                if (loaded is PalAssetPackManifest { HasValidRoot: true } manifest)
                 {
                     snapshot = new ExternalAssetPackManifestSnapshot(
                         manifest.PackKind ?? string.Empty,
@@ -145,13 +165,11 @@ public static class ExternalAssetPackMounter
             }
 
             ExternalAssetPackPolicy.ValidateManifest(entry, snapshot, manifestExists);
-            if (entry.Required)
+            if (basePack)
             {
                 baseSignature ??= snapshot!.PrepareSignature;
                 if (!string.Equals(baseSignature, snapshot!.PrepareSignature, StringComparison.Ordinal))
-                    throw new InvalidDataException(
-                        $"External asset pack '{entry.PackFileName}' has a mismatched PrepareSignature. " +
-                        $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate both packs together.");
+                    throw new InvalidDataException(ExternalAssetPackPolicy.SignatureMismatch(entry.PackFileName));
             }
         }
     }

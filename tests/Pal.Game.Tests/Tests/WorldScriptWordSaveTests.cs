@@ -9,7 +9,6 @@ using Pal.Core.Save;
 using Pal.Game.Cutscene;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -156,12 +155,17 @@ public class WorldScriptWordSaveTests
         return PlayerSaveJson.Decode(host.Main.SaveStorage.ReadSlot(1)!, fixture.SourceIdentity);
     }
 
-    internal static async Task LoadFromTitle(WorldBoundaryHost host)
+    internal static async Task OpenTitleMenu(WorldBoundaryHost host)
     {
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash, "title splash");
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu, "title menu");
+    }
+
+    internal static async Task LoadFromTitle(WorldBoundaryHost host)
+    {
+        await OpenTitleMenu(host);
         host.Tap(Key.Down);
         await host.WaitFor(() => host.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame, "load game");
         host.Tap(Key.Enter);

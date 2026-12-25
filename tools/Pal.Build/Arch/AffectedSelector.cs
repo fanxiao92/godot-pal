@@ -14,7 +14,7 @@ public static class AffectedSelector
 
     private static readonly Regex SlnProjectRegex = new(
         @"Project\(""\{[^""]+\}""\)\s*=\s*""[^""]+"",\s*""([^""]+\.csproj)""",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -64,16 +64,37 @@ public static class AffectedSelector
 
     public static IReadOnlyList<string> GetSolutionProjects(string repositoryRoot)
     {
-        var content = File.ReadAllText(Path.Combine(repositoryRoot, "GodotPal.sln"), Encoding.UTF8);
+        var slnPath = Path.Combine(repositoryRoot, "GodotPal.sln");
+        if (!RepoHygieneChecker.IsScanFile(repositoryRoot, slnPath))
+            throw new FileNotFoundException("Solution file not found: GodotPal.sln");
+
+        var content = File.ReadAllText(slnPath, Encoding.UTF8);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var projects = new SortedSet<string>(StringComparer.Ordinal);
         foreach (Match m in SlnProjectRegex.Matches(content))
         {
             var project = m.Groups[1].Value.Replace('\\', '/');
-            if (!projects.Add(project) || project.Split('/').Any(p => p is "" or "." or ".."))
+            if (seen.TryGetValue(project, out var existing) && existing != project)
+                throw new IOException("Ambiguous solution project casing.");
+            if (!seen.Add(project) || !projects.Add(project) || project.Split('/').Any(p => p is "" or "." or ".."))
                 throw new InvalidDataException("Invalid solution project path.");
         }
         if (projects.Count == 0) throw new InvalidDataException("Empty solution project graph.");
         return [.. projects];
+    }
+
+    public static string CheckedProjectPath(string root, string project)
+    {
+        // Validate the original segments before Path.GetFullPath can collapse traversal.
+        var parts = project.Split('/');
+        if (parts[0] is not ("src" or "tools" or "tests") || project.Any(char.IsControl) ||
+            parts.Any(p => p is "" or "." or ".." || p.Contains(':') || p.Contains('\\') || p.EndsWith('.') || p.EndsWith(' ')))
+            throw new IOException("Expected a repository-relative project path without traversal.");
+
+        var path = Path.Combine(root, project.Replace('/', Path.DirectorySeparatorChar));
+        if (!RepoHygieneChecker.IsScanFile(root, path))
+            throw new FileNotFoundException("Expected a regular repository project file.");
+        return path;
     }
 
     public static StaticProjectGraph GetStaticProjectGraph(string repositoryRoot)
@@ -84,7 +105,7 @@ public static class AffectedSelector
         var graph = new StaticProjectGraph(projects, forward, reverse);
         foreach (var project in projects)
         {
-            var fullPath = ResolvePathUnderRoot(repositoryRoot, project);
+            var fullPath = CheckedProjectPath(repositoryRoot, project);
             using var reader = XmlReader.Create(fullPath, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
             var xml = XDocument.Load(reader);
             if (xml.Root?.Name.LocalName != "Project") throw new InvalidDataException("Invalid solution project.");

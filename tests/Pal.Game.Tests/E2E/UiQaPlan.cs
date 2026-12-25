@@ -120,7 +120,7 @@ internal sealed class UiQaPlan
     private void VisitSystem()
     {
         Tap("Up", "Enter");
-        string[] labels = ["存档", "读档", "音乐", "音效", "总音量", "音乐音量", "音效音量", "返回标题", "退出游戏"];
+        string[] labels = ["存档", "读档", "音乐", "音效", "总音量", "音乐音量", "音效音量", "返回标题", "退出游戏", "移动模式"];
         for (int i = 0; i < labels.Length; i++)
         {
             if (Includes("system")) Frame($"UI-SYSTEM-{i + 1:000}", $"系统 · {labels[i]}", "SystemItems", i);

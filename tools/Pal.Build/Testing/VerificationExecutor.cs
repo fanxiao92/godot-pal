@@ -83,9 +83,9 @@ internal static class VerificationExecutor
                     step.FailedPhase = process.Phase;
                     step.ExitCode = process.ExitCode;
                 }
-                else if (ex is UnitBoundaryException boundary)
+                else if (ex is ProjectGuardrailException guardrail)
                 {
-                    step.FailedPhase = $"[boundary:{boundary.Code}]";
+                    step.FailedPhase = $"[guardrail:{guardrail.Code}]";
                 }
                 else if (ex is HygieneViolationException violation)
                 {
@@ -124,9 +124,9 @@ internal static class VerificationExecutor
         switch (id)
         {
             case "unit-boundary":
-                logger?.LogInformation("CI guard: verifying unit boundary");
-                if (arch) output.WriteLine("==> [check-arch 1/5] Unit boundary");
-                UnitBoundaryChecker.Verify(root, output: output);
+                logger?.LogInformation("CI guard: verifying project guardrails");
+                if (arch) output.WriteLine("==> [check-arch 1/5] Project guardrails");
+                ProjectGuardrailChecker.Verify(root, output: output);
                 break;
             case "repo-hygiene":
                 logger?.LogInformation("CI guard: verifying repo hygiene (--all-docs)");

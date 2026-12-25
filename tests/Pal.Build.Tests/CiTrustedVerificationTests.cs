@@ -742,7 +742,7 @@ public sealed class CiTrustedVerificationTests
             _listener.Stop();
             _listener.Close();
             try { _loop.Wait(TimeSpan.FromSeconds(2)); }
-            catch (AggregateException) { }
+            catch (AggregateException ex) { Assert.All(ex.InnerExceptions, inner => Assert.IsType<OperationCanceledException>(inner)); }
             _cts.Dispose();
         }
     }

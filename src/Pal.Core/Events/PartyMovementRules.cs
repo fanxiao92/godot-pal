@@ -34,11 +34,16 @@ internal static class PartyMovementRules
 
     internal static PartyMovementValues ShiftTrail(PartyMovementValues party, int x, int y, int direction)
     {
-        if (party.Trail.Count != 5) throw new InvalidDataException("Party movement requires five captured trail slots.");
         var trail = party.Trail.ToArray();
-        for (int i = 3; i >= 0; i--) trail[i + 1] = trail[i];
-        trail[0] = new(x, y, direction);
+        ShiftTrailSlots(trail, x, y, direction);
         return party with { Trail = Array.AsReadOnly(trail) };
+    }
+
+    internal static void ShiftTrailSlots(PartyTrailSlot[] trail, int x, int y, int direction)
+    {
+        if (trail.Length != 5) throw new InvalidDataException("Party movement requires five captured trail slots.");
+        Array.Copy(trail, 0, trail, 1, trail.Length - 1);
+        trail[0] = new(x, y, direction);
     }
 
     internal static PartyMovementValues Gestures(PartyMovementValues party, bool walking, StaticSceneRules? rules)

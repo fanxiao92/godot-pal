@@ -11,6 +11,7 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Audio;
 using Pal.Core.Cutscene;
+using Pal.Extract;
 using Pal.Game.Audio;
 using Pal.Game.Cutscene;
 using Pal.Game.Editor;
@@ -87,15 +88,17 @@ public class BoundedAudioAndCutsceneCacheTests
         AssertThat(manifest.BgmEvictionCount).IsEqual(3);
 
         // Load SFX 11..15 -> triggers 2 count-based evictions while keeping CachedSfxCount <= 3
+        long expectedQoaBytesPerSfx = QoaContainer.ComputeMonoEncodedByteLength(1000);
         for (int id = 11; id <= 15; id++)
         {
             AudioStreamWav? sfx = manifest.LoadSfxStream(id);
             AssertThat(sfx).IsNotNull();
+            AssertThat(sfx!.Format).IsEqual(AudioStreamWav.FormatEnum.Qoa);
             AssertThat(manifest.CachedSfxCount).IsLessEqual(manifest.MaxCachedSfxTracks);
         }
         AssertThat(manifest.CachedSfxCount).IsEqual(3);
         AssertThat(manifest.SfxEvictionCount).IsEqual(2);
-        AssertThat(manifest.CachedSfxBytes).IsEqual(3L * 1000 * 2);
+        AssertThat(manifest.CachedSfxBytes).IsEqual(3L * expectedQoaBytesPerSfx);
 
         // Replay evicted BGM 2 and evicted SFX 11 via PalAudioHost under --audio-driver Dummy
         var state = new AudioStateMachine();
@@ -121,22 +124,22 @@ public class BoundedAudioAndCutsceneCacheTests
         AssertThat(snap.RecentSfxEvents[0].StreamLoaded).IsTrue();
         AssertThat(snap.RecentSfxEvents[0].StreamUri).EndsWith("/Sfx/sfx_0011.res");
 
-        // Evicted tracks were reloaded from .res (evicting current LRU entries) with exact PCM preserved
+        // Evicted tracks were reloaded from .res (evicting current LRU entries) with exact payloads preserved
         AssertThat(manifest.BgmEvictionCount).IsEqual(bgmEvictionsBeforeReplay + 1);
         AssertThat(manifest.SfxEvictionCount).IsEqual(sfxEvictionsBeforeReplay + 1);
         AssertThat(manifest.CachedBgmCount).IsEqual(3);
         AssertThat(manifest.CachedSfxCount).IsEqual(3);
         AssertThat(manifest.LoadBgmStream(2)!.Data.SequenceEqual(audio.ExpectedBgmPcm[2])).IsTrue();
-        AssertThat(manifest.LoadSfxStream(11)!.Data.SequenceEqual(audio.ExpectedSfxPcm[11])).IsTrue();
+        AssertThat(manifest.LoadSfxStream(11)!.Data.SequenceEqual(audio.ExpectedSfxQoa[11])).IsTrue();
 
-        // Byte-budget enforcement on SFX (each SFX is 2000 bytes; cap at 4500 bytes -> max 2 cached)
+        // Byte-budget enforcement on SFX (each QOA SFX is 432 bytes; cap at 960 bytes -> max 2 cached)
         manifest.ClearTransientCache();
         AssertThat(manifest.CachedBgmCount).IsEqual(0);
         AssertThat(manifest.CachedSfxCount).IsEqual(0);
         AssertThat(manifest.CachedSfxBytes).IsEqual(0L);
 
         manifest.MaxCachedSfxTracks = 16;
-        manifest.MaxCachedSfxBytes = 4500;
+        manifest.MaxCachedSfxBytes = expectedQoaBytesPerSfx * 2 + 100;
         int evictionsBeforeByteTest = manifest.SfxEvictionCount;
         for (int id = 11; id <= 15; id++)
         {
@@ -149,7 +152,7 @@ public class BoundedAudioAndCutsceneCacheTests
 
         // Reloading evicted SFX 11 still succeeds with byte budget respected
         AudioStreamWav reloadedSfx11 = manifest.LoadSfxStream(11)!;
-        AssertThat(reloadedSfx11.Data.SequenceEqual(audio.ExpectedSfxPcm[11])).IsTrue();
+        AssertThat(reloadedSfx11.Data.SequenceEqual(audio.ExpectedSfxQoa[11])).IsTrue();
         AssertThat(manifest.CachedSfxBytes).IsLessEqual(manifest.MaxCachedSfxBytes);
     }
 
@@ -294,7 +297,7 @@ public class BoundedAudioAndCutsceneCacheTests
         public string ManifestUri => PrepareResult.ManifestUri;
         public PrepareAudioResult PrepareResult { get; }
         public Dictionary<int, byte[]> ExpectedBgmPcm { get; } = new();
-        public Dictionary<int, byte[]> ExpectedSfxPcm { get; } = new();
+        public Dictionary<int, byte[]> ExpectedSfxQoa { get; } = new();
 
         public SyntheticAudioBundleFixture(
             (int Id, int SampleRate, int SampleCount, int LoopBegin, int LoopEnd)[] bgmSpecs,
@@ -339,7 +342,7 @@ public class BoundedAudioAndCutsceneCacheTests
             foreach (var spec in sfxSpecs)
             {
                 (byte[] wav, byte[] pcm) = BuildSyntheticWav(spec.SampleRate, spec.SampleCount, 600.0 + spec.Id * 15.0);
-                ExpectedSfxPcm[spec.Id] = pcm;
+                ExpectedSfxQoa[spec.Id] = QoaEncoder.EncodeMono16Pcm(pcm, spec.SampleRate);
                 string rel = $"sfx/sfx_{spec.Id:D4}.wav";
                 File.WriteAllBytes(Path.Combine(inputDir, rel), wav);
                 sfxJson.Add(new

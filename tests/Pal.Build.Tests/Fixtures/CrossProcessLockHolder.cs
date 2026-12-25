@@ -77,14 +77,7 @@ public sealed class CrossProcessLockHolder : IDisposable
         if (!readyTask.Wait(TimeSpan.FromSeconds(15)) || !string.Equals(readyTask.Result?.Trim(), "READY", StringComparison.Ordinal))
         {
             var err = process.StandardError.ReadToEnd();
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Best effort cleanup.
-            }
+            TestCleanupHelper.TryKillProcessTree(process);
 
             throw new InvalidOperationException($"CrossProcessLockHolder failed to acquire '{lockPath}'. StdOut='{readyTask.Result}', StdErr='{err}'");
         }
@@ -191,32 +184,14 @@ public sealed class CrossProcessLockHolder : IDisposable
         }
         catch
         {
-            try
-            {
-                _process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Best effort.
-            }
+            TestCleanupHelper.TryKillProcessTree(_process);
         }
         finally
         {
             _process.Dispose();
             if (_wroteSidecar)
             {
-                var sidecar = _lockPath + ".owner.json";
-                try
-                {
-                    if (File.Exists(sidecar))
-                    {
-                        File.Delete(sidecar);
-                    }
-                }
-                catch
-                {
-                    // Best effort.
-                }
+                TestCleanupHelper.TryDeleteFile(_lockPath + ".owner.json");
             }
         }
     }

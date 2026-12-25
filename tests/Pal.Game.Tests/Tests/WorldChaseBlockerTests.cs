@@ -11,7 +11,6 @@ using Pal.Core.Save;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static Pal.Game.Tests.WorldScriptWordSaveTests;
 
 namespace Pal.Game.Tests;

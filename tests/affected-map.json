@@ -75,7 +75,8 @@
         "tools/Pal.Extract/EventArchive.cs", "tools/Pal.Extract/MkfArchive.cs", "tools/Pal.Extract/ObjectUnionTable.cs",
         "tools/Pal.Extract/OpcodeRegistry.cs", "tools/Pal.Extract/StrictJson.cs", "tools/Pal.Extract/Yj2Decoder.cs",
         "tools/Pal.Extract/ExportPaths.cs", "tools/Pal.Extract/ExportSupport.cs", "tools/Pal.Extract/WorldBundleExporter.cs",
-        "tools/Pal.Extract/CampaignDataExporter.cs", "tools/Pal.Extract/Win95AssetBaseline.cs"
+        "tools/Pal.Extract/CampaignDataExporter.cs", "tools/Pal.Extract/Win95AssetBaseline.cs",
+        "tools/Pal.Extract/QoaEncoder.cs"
       ],
       "action": "full", "modules": ["Extract"]
     },
@@ -280,6 +281,10 @@
       "action": "full", "targets": ["prepare", "game:*"]
     },
     {
+      "name": "linked-owned-fixture-directory", "paths": ["tests/Fixtures/OwnedFixtureDirectory.cs"],
+      "action": "full", "targets": ["build-unit", "extract-integration", "prepare"]
+    },
+    {
       "name": "linked-prepare-fixtures", "paths": ["tests/Fixtures/M1Bundle.cs", "tests/Fixtures/ProjectedStoryChainTables.cs"],
       "action": "full", "targets": ["prepare"]
     },
@@ -294,6 +299,11 @@
         "tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs", "tests/Pal.Extract.UnitTests/Fixtures/ApkTestFixture.cs"
       ],
       "action": "full", "targets": ["extract-unit", "extract-integration"]
+    },
+    {
+      "name": "linked-godot-binary-fixture",
+      "paths": ["tests/Pal.Extract.UnitTests/Fixtures/GodotBinaryFixture.cs"],
+      "action": "full", "targets": ["build-unit", "extract-unit", "extract-integration", "prepare"]
     }
   ]
 }

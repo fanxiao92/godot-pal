@@ -8,9 +8,28 @@ public sealed class FakeRepoFixture : IDisposable
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    public FakeRepoFixture(bool createMinimalRepo = true)
+    private readonly FixtureDirectory? _linkedFixture;
+
+    public FakeRepoFixture(bool createMinimalRepo = true) : this(createMinimalRepo, null) { }
+
+    internal static FakeRepoFixture CreateWithLinks()
     {
-        RootDir = Path.Combine(Path.GetTempPath(), $"pal-cli-test-{Guid.NewGuid():N}");
+        var directory = new FixtureDirectory();
+        try
+        {
+            return new FakeRepoFixture(true, directory);
+        }
+        catch
+        {
+            directory.Dispose();
+            throw;
+        }
+    }
+
+    private FakeRepoFixture(bool createMinimalRepo, FixtureDirectory? linkedFixture)
+    {
+        _linkedFixture = linkedFixture;
+        RootDir = linkedFixture?.Root ?? Path.Combine(Path.GetTempPath(), $"pal-cli-test-{Guid.NewGuid():N}");
         RepoDir = Path.Combine(RootDir, "repo");
         BinDir = Path.Combine(RootDir, "bin");
         CallsLogPath = Path.Combine(RootDir, "calls.log");
@@ -203,6 +222,12 @@ public sealed class FakeRepoFixture : IDisposable
         // Keep the real graph and rule names. Only stage project metadata, synthetic inputs and evaluated item lists.
         var solution = File.ReadAllText(Path.Combine(repo, "GodotPal.sln"));
         WriteFile(Path.Combine(RepoDir, "GodotPal.sln"), solution);
+        WriteFile(Path.Combine(RepoDir, ".editorconfig"), File.ReadAllText(Path.Combine(repo, ".editorconfig")));
+        foreach (var symbols in new[] { "BannedSymbols.PureDotNet.txt", "BannedSymbols.Cli.txt", "BannedSymbols.Game.txt" })
+        {
+            var relSymbols = $"tools/Pal.Analyzers/{symbols}";
+            WriteFile(Path.Combine(RepoDir, relSymbols.Replace('/', Path.DirectorySeparatorChar)), File.ReadAllText(Path.Combine(repo, relSymbols.Replace('/', Path.DirectorySeparatorChar))));
+        }
         foreach (var line in solution.Split('\n').Where(line => line.StartsWith("Project(") && line.Contains(".csproj\"")))
         {
             var relative = line.Split('"')[5].Replace('\\', '/');
@@ -335,18 +360,20 @@ public sealed class FakeRepoFixture : IDisposable
         File.WriteAllText(path, content, Utf8NoBom);
     }
 
+    internal void CreateDirectoryLink(string link, string target)
+    {
+        if (_linkedFixture is null) throw new InvalidOperationException("Use CreateWithLinks for link tests.");
+        _linkedFixture.CreateDirectoryLink(link, target);
+    }
+
     public void Dispose()
     {
-        try
+        if (_linkedFixture is not null)
         {
-            if (Directory.Exists(RootDir))
-            {
-                Directory.Delete(RootDir, recursive: true);
-            }
+            _linkedFixture.Dispose();
+            return;
         }
-        catch
-        {
-            // Best effort temp cleanup.
-        }
+
+        TestCleanupHelper.TryDeleteDirectory(RootDir);
     }
 }

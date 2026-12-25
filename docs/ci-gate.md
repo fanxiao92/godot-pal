@@ -1,6 +1,6 @@
 # PR 统一门禁：观察期接线与判据
 
-本分支的 PR 工作流已配置 `ci-gate` 严格汇总和 `ci-shadow` 影子报告，**并行观察，均不替代必需检查**。按 [ADR-0019](adr/0019-verification-plan-and-execution.md) 保留 `preflight` 和原有 `dotnet`、`prepare`、`game`，仍执行完整无版权 L3。两个汇总 Job 分别检出、构建、按 run/attempt 下载四个分项，不重跑测试，也不读取彼此的产物。严格汇总缺证即失败；影子成功只记 `preview`。本地合约和定向引擎结果不证明真实 Actions 终态、最新运行归属或保护迁移，不能授权合入或取代实机验收。
+本分支的 PR 工作流已配置 `ci-gate` 严格汇总和 `ci-shadow` 影子报告，**并行观察，均不替代必需检查**。按 [ADR-0021](adr/0021-verification-plan-and-execution.md) 保留 `preflight` 和原有 `dotnet`、`prepare`、`game`，仍执行完整无版权 L3。两个汇总 Job 分别检出、构建、按 run/attempt 下载四个分项，不重跑测试，也不读取彼此的产物。严格汇总缺证即失败；影子成功只记 `preview`。本地合约和定向引擎结果不证明真实 Actions 终态、最新运行归属或保护迁移，不能授权合入或取代实机验收。
 
 ## Pal.Build 接线
 

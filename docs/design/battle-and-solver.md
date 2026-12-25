@@ -39,7 +39,7 @@
 ### 两条互斥参数路由
 
 1. **捕获开局基线（+ 可选模板）**：传入 `--battle-presentation-setup <setup.json>` + `--battle-presentation-data <canonical-data.json>` + `--battle-presentation-plan <plan.json>`，保留导出的真实世界上下文。
-2. **原生模板（`authored-empty` 上下文）**：传入 `--battle-presentation-native-template <plan.json>`（可选 `--battle-presentation-native-world <res://...WorldManifest.tres>`），要求计划中显式声明 `nativeContext: "authored-empty"` 与 `template`，使用初始角色/装备/背包/金钱与空世界标记。依赖实时世界或场景上下文的脚本必须使用路由 1。
+2. **原生模板（`authored-empty` 上下文）**：传入 `--battle-presentation-native-template <plan.json>`（可选 `--battle-presentation-native-world <res://...WorldManifest.res>`），要求计划中显式声明 `nativeContext: "authored-empty"` 与 `template`，使用初始角色/装备/背包/金钱与空世界标记。依赖实时世界或场景上下文的脚本必须使用路由 1。
 
 ### 路径、计划与模板不变量
 

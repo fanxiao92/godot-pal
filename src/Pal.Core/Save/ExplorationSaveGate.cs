@@ -22,7 +22,13 @@ public sealed record ExplorationSaveActivity(
     BattleSession? Battle,
     TriggerScriptSession? Trigger,
     DialogueDisplaySession? Dialogue,
-    ExplorationMenuSession? Menu);
+    ExplorationMenuSession? Menu,
+    DynamicEventSession? Exploration = null)
+{
+    public void Deconstruct(out BattleSession? Battle, out TriggerScriptSession? Trigger,
+        out DialogueDisplaySession? Dialogue, out ExplorationMenuSession? Menu) =>
+        (Battle, Trigger, Dialogue, Menu, _) = this;
+}
 
 /// <summary>The locatable fail-closed rejection reason for one save attempt. <see cref="None"/>
 /// only ever pairs with a captured snapshot; every other value names exactly the blocking state
@@ -39,7 +45,7 @@ public enum ExplorationSaveRejection
     BattleActive,
     /// <summary>A trigger call is parked in a display, lost-reload (0x004E) or shop wait.</summary>
     TriggerActive,
-    /// <summary>A counted movement (0x0010) or scene-updating wait (0x0009) is mid-execution.</summary>
+    /// <summary>A player step, counted movement (0x0010) or scene-updating wait (0x0009) is mid-execution.</summary>
     MovementWaitPending,
     /// <summary>A presentation transition (0x0005 redraw / 0x0073 fade) is pending.</summary>
     TransitionPending,
@@ -127,6 +133,8 @@ public sealed class ExplorationSaveGate
             };
             return Reject(saveSlot, request.Boundary, rejection);
         }
+        if (activity.Exploration is { IsStepping: true })
+            return Reject(saveSlot, request.Boundary, ExplorationSaveRejection.MovementWaitPending);
         if (activity.Dialogue is { Current.Phase: not DialogueDisplayPhase.Completed })
             return Reject(saveSlot, request.Boundary, ExplorationSaveRejection.DialogueActive);
         if (activity.Menu is not { Mode: ExplorationMenuMode.SystemMenu })

@@ -531,11 +531,16 @@ public static class TestReportEngine
                     or "git-lfs-fsck" or "git-diff-index" or "git-grep-index" or "git-grep-checkout" or "git-ls-files"
                     or "git-status-reference" or "godot-import:src/Pal.Game" or "godot-import:tests/Pal.Game.Tests"
                     or "[hygiene:private-path]" or "[hygiene:lfs-storage]" or "[hygiene:lfs-checkout]"
+                    or "[guardrail:analyzer-suppression]" or "[guardrail:analyzer-wiring]" or "[guardrail:assembly-attribute]"
+                    or "[guardrail:build-side-effect]" or "[guardrail:compile-boundary]" or "[guardrail:editorconfig]"
+                    or "[guardrail:globalconfig]" or "[guardrail:implicit-import]" or "[guardrail:package-policy]"
+                    or "[guardrail:project-missing]" or "[guardrail:project-read]" or "[guardrail:project-reference]"
+                    or "[guardrail:project-sdk]" or "[guardrail:test-project]"
                     or "[boundary:selection]" or "[boundary:project-missing]" or "[boundary:project-reference]"
                     or "[boundary:test-project]" or "[boundary:pure-symbols]" or "[boundary:root-files]"
                     or "[boundary:project-read]" or "[boundary:build-target]" or "[boundary:project-shape]"
                     or "[boundary:source-selection]" or "[boundary:source-forbidden]" ? phase : null,
-                Error = error is "CheckProcessException" or "UnitBoundaryException" or "HygieneViolationException"
+                Error = error is "CheckProcessException" or "ProjectGuardrailException" or "UnitBoundaryException" or "HygieneViolationException"
                     or "InvalidOperationException" or "IOException" or "XmlException" or "OperationCanceledException" ? error : "未知",
                 ExitCode = TryGetInt(step, "exitCode"),
             }.DescribeFailure();

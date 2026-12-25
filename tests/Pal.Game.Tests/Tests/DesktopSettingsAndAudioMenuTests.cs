@@ -9,13 +9,16 @@ using Godot;
 using FileAccess = Godot.FileAccess;
 using Pal.Core.Audio;
 using Pal.Core.Events;
+using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Game.Audio;
+using Pal.Game.Rendering;
+using Pal.Game.Resources;
+using Pal.Game.UI;
 using Pal.Game.Cutscene;
 using Pal.Game.Tests.Synthetic;
 using Pal.Tests.Fixtures;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -217,7 +220,7 @@ public class DesktopSettingsAndAudioMenuTests
                 // Open Main Menu -> System -> SystemItems
                 await OpenSystemItems(host);
                 var menu = host.Main.Menu!;
-                AssertThat(menu.SystemItemCount).IsEqual(9);
+                AssertThat(menu.SystemItemCount).IsEqual(10);
 
                 // Toggle Music Mute (index 2)
                 await BrowseSystemRow(host, 2);
@@ -286,6 +289,327 @@ public class DesktopSettingsAndAudioMenuTests
             }
             CleanupUserDirectory(settingsDir);
             CleanupUserDirectory(saveRoot);
+        }
+    }
+
+    [TestCase]
+    public void World_boundary_host_releases_the_loaded_scene_when_the_saved_mode_disagrees()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var storage = new DesktopSettingsStorage(fixture.SettingsPath);
+        AssertThat(storage.Save(DesktopSettings.Default with { MovementMode = ExplorationMovementMode.Classic }).Published).IsTrue();
+        var tree = (SceneTree)Engine.GetMainLoop();
+        Main? loaded = null;
+        void Capture(Node node) { if (node is Main main) loaded = main; }
+        tree.NodeAdded += Capture;
+        try
+        {
+            AssertThrown(() => { using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth); })
+                .IsInstanceOf<InvalidOperationException>();
+        }
+        finally { tree.NodeAdded -= Capture; }
+        AssertThat(loaded is not null && !GodotObject.IsInstanceValid(loaded)).IsTrue();
+    }
+
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public void Synthetic_campaign_cleanup_attempts_both_owned_directories_and_reports_each_failure(
+        bool failCampaign, bool failSettings)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var attempted = new System.Collections.Generic.List<string>();
+        var failures = new System.Collections.Generic.List<Exception>();
+        Exception? reported = null;
+        try
+        {
+            fixture.DeleteOwnedDirectories(path =>
+            {
+                attempted.Add(path);
+                if (path == fixture.DiskRoot ? failCampaign : failSettings)
+                {
+                    var failure = new IOException("Simulated fixture cleanup failure");
+                    failures.Add(failure);
+                    throw failure;
+                }
+            });
+        }
+        catch (Exception error) { reported = error; }
+        AssertThat(attempted.SequenceEqual([fixture.DiskRoot,
+            ProjectSettings.GlobalizePath($"user://synthetic-{fixture.Guid}")])).IsTrue();
+        AssertThat(reported is AggregateException aggregate && aggregate.InnerExceptions.SequenceEqual(failures)).IsTrue();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Movement_settings_do_not_cross_synthetic_campaigns(bool smooth)
+    {
+        using var first = SyntheticCampaignFixture.Create().Build();
+        using var second = SyntheticCampaignFixture.Create().Build();
+        var previous = first.CreateConfiguration();
+        var config = second.CreateConfiguration();
+        AssertThat(previous.SettingsPath == config.SettingsPath).IsFalse();
+        if (previous.SettingsPath == DesktopSettingsStorage.DefaultPath || config.SettingsPath == DesktopSettingsStorage.DefaultPath)
+            throw new InvalidOperationException("Synthetic campaigns must not access the shared desktop settings.");
+        var selected = smooth ? ExplorationMovementMode.Smooth : ExplorationMovementMode.Classic;
+        var opposite = smooth ? ExplorationMovementMode.Classic : ExplorationMovementMode.Smooth;
+        var storage = new DesktopSettingsStorage(previous.SettingsPath);
+        AssertThat(storage.Save(DesktopSettings.Default with { MovementMode = opposite }).Published).IsTrue();
+        using var host = new WorldBoundaryHost(smooth
+            ? GameSceneConfiguration.Create(second.RootUri, titleMenu: false, settingsPath: config.SettingsPath)
+            : config);
+        await host.AwaitUpdates(1);
+        AssertThat(host.Main.Dynamic!.MovementMode).IsEqual(selected);
+        AssertThat(storage.Load().MovementMode).IsEqual(opposite);
+    }
+
+    private const string SettingsWithoutMovementPreference =
+        """{"pc":{"fullscreen":false},"common":{"masterVolume":0.625},"mobile":{"touchHudOpacity":60}}""";
+
+    [TestCase]
+    public void Movement_preference_storage_rejects_unpaired_surrogate_without_overwriting_settings()
+    {
+        using var run = new SettingsRun();
+        var fallback = new DesktopSettings(MasterVolume: 0.5, MovementMode: ExplorationMovementMode.Classic);
+        File.WriteAllText(run.Path, """{"pc":{"movementMode":"\uD800"}}""");
+        byte[] damaged = File.ReadAllBytes(run.Path);
+        AssertThat(damaged.AsSpan().IndexOf("\\uD800"u8) >= 0).IsTrue();
+        AssertThat(run.Storage.Load(fallback)).IsEqual(fallback);
+        AssertThat(run.Storage.TryLoad(out var settings, out var reason)).IsFalse();
+        AssertThat(reason).IsEqual("invalid-movementMode");
+        AssertThat(settings).IsEqual(DesktopSettings.Default);
+        AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(damaged)).IsTrue();
+
+        File.WriteAllText(run.Path, """{"pc":{"movementMode":"\u0073mooth"},"备注":"平滑"}""");
+        AssertThat(run.Storage.Load(fallback).MovementMode).IsEqual(ExplorationMovementMode.Smooth);
+        AssertThat(run.Storage.Save(fallback).Published).IsTrue();
+        AssertThat(run.Storage.Load()).IsEqual(fallback);
+        File.WriteAllText(run.Path, """{"masterVolume":0.25,"fullscreen":true}""");
+        AssertThat(run.Storage.Load(fallback)).IsEqual(new DesktopSettings(MasterVolume: 0.25, Fullscreen: true));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task First_launch_and_settings_without_a_movement_preference_start_a_smooth_step(bool upgrading)
+    {
+        using var run = new SettingsRun();
+        if (upgrading)
+            File.WriteAllText(run.Path, SettingsWithoutMovementPreference);
+        using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(run.Config.AssetRootUri,
+            titleMenu: false, saveDirectory: run.Config.SaveDirectory, settingsPath: run.Storage.SettingsPath));
+        var session = host.Main.Dynamic!;
+        await host.WaitFor(() => session.World.FrameNumber > 0, "free exploration");
+        AssertThat(session.MovementMode).IsEqual(ExplorationMovementMode.Smooth);
+        if (upgrading)
+        {
+            AssertThat(host.Main.DesktopSettings.MasterVolume).IsEqual(0.625);
+            AssertThat(host.Main.DesktopSettings.Mobile.TouchHudOpacity).IsEqual(60);
+        }
+        AssertThat(await FirstRightStepAndWaitForStop(host, tap: true)).IsEqual((true, 160, 112));
+        AssertThat((session.World.Leader.X, session.World.Leader.Y)).IsEqual(((short)176, (short)120));
+    }
+
+    [TestCase]
+    public async Task Smooth_switch_stands_on_the_last_classic_step_as_the_menu_closes()
+    {
+        using var run = new SettingsRun();
+        using var host = new WorldBoundaryHost(run.Config);
+        var main = host.Main;
+        var session = main.Dynamic!;
+        var world = session.World;
+        AssertThat(session.MovementMode).IsEqual(ExplorationMovementMode.Classic);
+        AssertThat(await host.FirstRightStep(tap: false, () => host.Tap(Key.Escape))).IsEqual((false, 176, 120));
+        await host.WaitFor(() => main.Menu!.Mode == ExplorationMenuMode.MainMenu, "menu immediately after stepping");
+        AssertThat(world.IsPartyWalking).IsTrue();
+        var leader = world.Leader;
+        var trail = world.PartyTrail.ToArray();
+        await Tap(host, Key.Up, Key.Enter, Key.Up, Key.Enter, Key.Escape);
+        (bool Walking, int Frame)? closed = null;
+        void Observe()
+        {
+            if (main.Menu!.Mode == ExplorationMenuMode.Closed)
+                closed ??= (world.IsPartyWalking, main.WorldRenderPlan!.LeaderFrameIndex);
+        }
+        main.UpdateCompleted += Observe;
+        try { await Tap(host, Key.Escape); }
+        finally { main.UpdateCompleted -= Observe; }
+        AssertThat(session.MovementMode).IsEqual(ExplorationMovementMode.Smooth);
+        AssertThat(closed!.Value).IsEqual((false, 9));
+        AssertThat(world.Leader).IsEqual(leader);
+        AssertThat(world.PartyTrail.SequenceEqual(trail)).IsTrue();
+    }
+
+    [TestCase]
+    public async Task Movement_switch_keeps_the_party_in_place_and_changes_the_next_step_in_both_directions()
+    {
+        using var run = new SettingsRun();
+        using var host = new WorldBoundaryHost(run.Config);
+        var session = host.Main.Dynamic!;
+        var world = session.World;
+        await host.WaitFor(() => world.FrameNumber > 0, "free exploration");
+        AssertThat(session.MovementMode).IsEqual(ExplorationMovementMode.Classic);
+        await Tap(host, Key.Escape, Key.Up, Key.Enter, Key.Up);
+        async Task Switch(ExplorationMovementMode mode)
+        {
+            var leader = world.Leader;
+            var trail = world.PartyTrail.ToArray();
+            var poses = world.PartyMemberPoses.ToArray();
+            await Tap(host, Key.Enter, Key.Escape, Key.Escape);
+            AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+            AssertThat(ReferenceEquals(host.Main.Dynamic, session)).IsTrue();
+            AssertThat(session.MovementMode).IsEqual(mode);
+            AssertThat((world.Leader.X, world.Leader.Y, world.Leader.Direction)).IsEqual((leader.X, leader.Y, leader.Direction));
+            AssertThat(world.PartyTrail.SequenceEqual(trail)).IsTrue();
+            AssertThat(world.PartyMemberPoses.SequenceEqual(poses)).IsTrue();
+        }
+        await Switch(ExplorationMovementMode.Smooth);
+        AssertThat(await FirstRightStepAndWaitForStop(host, tap: true)).IsEqual((true, 160, 112));
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
+        await Tap(host, Key.Escape, Key.Enter);
+        await Switch(ExplorationMovementMode.Classic);
+        AssertThat(await FirstRightStepAndWaitForStop(host, tap: false)).IsEqual((false, 192, 128));
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)192, (short)128));
+    }
+
+    [TestCase]
+    public async Task Audio_adjustment_does_not_suppress_a_held_direction_when_the_menu_closes()
+    {
+        using var run = new SettingsRun();
+        using var host = new WorldBoundaryHost(run.Config);
+        var world = host.Main.Dynamic!.World;
+        await host.WaitFor(() => world.FrameNumber > 0, "free exploration");
+        await Tap(host, Key.Escape, Key.Up, Key.Enter, Key.Down, Key.Down);
+        uint frame = world.FrameNumber;
+        host.Press(Key.Right);
+        await host.AwaitUpdates(1);
+        AssertThat(host.Main.DesktopSettings.MusicMuted).IsTrue();
+        await Tap(host, Key.Escape, Key.Escape);
+        await host.WaitFor(() => world.FrameNumber > frame, "first classic tick after closing the menu");
+        host.Release(Key.Right);
+        AssertThat(world.Leader.X).IsGreater((short)160);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Direction_held_while_switching_requires_release_even_after_echo(bool switchBack)
+    {
+        using var run = new SettingsRun();
+        using var host = new WorldBoundaryHost(run.Config);
+        var session = host.Main.Dynamic!;
+        var world = session.World;
+        await host.WaitFor(() => world.FrameNumber > 0, "free exploration");
+        await Tap(host, Key.Escape, Key.Up, Key.Enter, Key.Up);
+        if (switchBack) await Tap(host, Key.Enter);
+        host.Press(Key.Right);
+        await host.AwaitUpdates(1);
+        await Tap(host, Key.Escape, Key.Escape);
+        AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+        AssertThat(session.MovementMode).IsEqual(switchBack ? ExplorationMovementMode.Classic : ExplorationMovementMode.Smooth);
+        uint frame = world.FrameNumber;
+        host.SendRaw(Key.Right, pressed: true, echo: true);
+        host.SendRaw(Key.Right, pressed: true);
+        await host.WaitFor(() => world.FrameNumber - frame >= 3, "held key across world ticks");
+        AssertThat(session.IsStepping).IsFalse();
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)160, (short)112));
+        host.Release(Key.Right);
+        AssertThat(await FirstRightStepAndWaitForStop(host, tap: false)).IsEqual(switchBack ? (false, 176, 120) : (true, 160, 112));
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
+    }
+
+    private static async Task<(bool Stepping, int X, int Y)> FirstRightStepAndWaitForStop(WorldBoundaryHost host, bool tap)
+    {
+        var session = host.Main.Dynamic!;
+        uint frame = session.World.FrameNumber;
+        var first = await host.FirstRightStep(tap);
+        await host.WaitFor(() => session.World.FrameNumber - frame >= 3, "one step and stop");
+        AssertThat(session.IsStepping).IsFalse();
+        return first;
+    }
+
+    [TestCase]
+    public async Task Movement_preference_survives_two_older_slots_restart_and_new_game()
+    {
+        using var run = new SettingsRun();
+        File.WriteAllText(run.Path, SettingsWithoutMovementPreference);
+        using (var host = new WorldBoundaryHost(run.Config))
+        {
+            var main = host.Main;
+            await host.WaitFor(() => main.Dynamic!.World.FrameNumber > 0, "first exploration update");
+            AssertThat(main.Dynamic!.MovementMode).IsEqual(ExplorationMovementMode.Classic);
+            await WorldScriptWordSaveTests.SelectFirstSaveSlot(host);
+            await Tap(host, Key.Enter, Key.Down, Key.Enter);
+            AssertThat(main.SaveStorage!.SlotExists(1) && main.SaveStorage.SlotExists(2)).IsTrue();
+            await Tap(host, Key.Escape, Key.Up, Key.Enter);
+            AssertThat(main.MenuView!.SystemItemLines[9]).IsEqual("MOVEMENT: SMOOTH");
+            await Tap(host, Key.Down, Key.Down, Key.Enter, Key.Enter); // Load slot 2
+            AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+            AssertThat(main.CurrentRecoverySlot).IsEqual(2);
+            AssertThat(main.Dynamic!.MovementMode).IsEqual(ExplorationMovementMode.Smooth);
+            await Tap(host, Key.Escape, Key.Up, Key.Enter, Key.Down, Key.Enter, Key.Enter); // Load slot 1
+            AssertThat(main.CurrentRecoverySlot).IsEqual(1);
+            AssertThat(main.Dynamic!.MovementMode).IsEqual(ExplorationMovementMode.Smooth);
+            AssertThat(main.Menu!.SystemItemLabel(9)).IsEqual("MOVEMENT: SMOOTH");
+        }
+        using (var restarted = new WorldBoundaryHost(GameSceneConfiguration.Create(run.Config.AssetRootUri,
+            titleMenu: true, language: "zh-Hans", saveDirectory: run.Config.SaveDirectory, settingsPath: run.Storage.SettingsPath,
+            movementMode: ExplorationMovementMode.Classic)))
+        {
+            var main = restarted.Main;
+            await WorldScriptWordSaveTests.OpenTitleMenu(restarted);
+            restarted.Tap(Key.Enter);
+            await restarted.WaitFor(() => main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing && main.Dynamic!.World.FrameNumber > 0, "new game");
+            AssertThat(main.Dynamic!.MovementMode).IsEqual(ExplorationMovementMode.Smooth);
+            AssertThat(main.DesktopSettings.MasterVolume).IsEqual(0.625);
+            AssertThat(main.DesktopSettings.Mobile.TouchHudOpacity).IsEqual(60);
+            await Tap(restarted, Key.Escape, Key.Up, Key.Enter, Key.Up);
+            AssertThat(main.MenuView!.SystemItemLines[9]).IsEqual("移动模式: 平滑");
+            await Tap(restarted, Key.Enter);
+            AssertThat(main.MenuView.SystemItemLines[9]).IsEqual("移动模式: 经典");
+        }
+        using var classic = new WorldBoundaryHost(GameSceneConfiguration.Create(run.Config.AssetRootUri,
+            titleMenu: false, saveDirectory: run.Config.SaveDirectory, settingsPath: run.Storage.SettingsPath));
+        var newGame = classic.Main.Dynamic!;
+        AssertThat(newGame.MovementMode).IsEqual(ExplorationMovementMode.Classic);
+        await classic.WaitFor(() => newGame.World.FrameNumber > 0, "new game with classic preference");
+        await Tap(classic, Key.Escape, Key.Up, Key.Enter, Key.Down, Key.Enter, Key.Enter);
+        AssertThat(ReferenceEquals(newGame, classic.Main.Dynamic)).IsFalse();
+        AssertThat(classic.Main.CurrentRecoverySlot).IsEqual(1);
+        AssertThat(classic.Main.Dynamic!.MovementMode).IsEqual(ExplorationMovementMode.Classic);
+        AssertThat(await FirstRightStepAndWaitForStop(classic, tap: false)).IsEqual((false, 176, 120));
+    }
+
+    [TestCase]
+    public async Task System_rows_and_selected_bitmap_labels_fit_the_logical_viewport()
+    {
+        using var run = new SettingsRun();
+        using var host = new WorldBoundaryHost(run.Config);
+        await host.WaitFor(() => host.Main.Dynamic!.World.FrameNumber > 0, "first exploration update");
+        await Tap(host, Key.Escape, Key.Up, Key.Enter);
+        var view = host.Main.MenuView!;
+        var screen = new Rect2I(0, 0, 320, 200);
+        AssertThat(screen.Encloses(view.ActiveBoxPlans.Single().TotalRect)).IsTrue();
+        AssertThat(view.InteractiveItemRects.Count).IsEqual(10);
+        AssertThat(view.SystemItemLines[9]).IsEqual("MOVEMENT: CLASSIC");
+        var font = ResourceLoader.Load<PalDialogueFont>($"{run.Config.AssetRootUri}/Dialogue/Dialogue/Font.res",
+            cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+        int InkColumns(char character)
+        {
+            var glyph = font.GetGlyph(character);
+            return Enumerable.Range(0, glyph.Width).Count(x => Enumerable.Range(0, glyph.Height).Any(y => glyph.IsSet(x, y)));
+        }
+        for (int i = 0; i < 10; i++)
+        {
+            if (i > 0) await Tap(host, Key.Down);
+            var row = view.InteractiveItemRects[i].Rect;
+            AssertThat(view.ActiveBoxPlans.Single().BodyRect.Encloses(row)).IsTrue();
+            if (i > 0) AssertThat(view.InteractiveItemRects[i - 1].Rect.Intersects(row)).IsFalse();
+            AssertThat(host.Main.Menu!.SelectedSystemItem).IsEqual(i);
+            AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
+            int highlightedColumns = Enumerable.Range(row.Position.X, row.Size.X).Count(x =>
+                Enumerable.Range(row.Position.Y, row.Size.Y).Any(y =>
+                    view.TextBuffer.GetPixel(x, y).Index == PalMenuView.HighlightTextPaletteIndex));
+            // Count every inked column of the uncropped fixture glyphs, including the final label.
+            AssertThat(highlightedColumns).IsEqual(view.SystemItemLines[i].Sum(InkColumns));
         }
     }
 
@@ -378,7 +702,7 @@ public class DesktopSettingsAndAudioMenuTests
         await restarted.WaitFor(() => restarted.Main.Dynamic!.World.FrameNumber > 0, "restart exploration");
         AssertApplied(restarted.Main, blocked ? original : edited);
         logs.Clear();
-        await Tap(restarted, Key.Escape, Key.Up, Key.Enter, Key.Up);
+        await Tap(restarted, Key.Escape, Key.Up, Key.Enter, Key.Up, Key.Up);
         await AssertQuitRequest(restarted, logs);
     }
 

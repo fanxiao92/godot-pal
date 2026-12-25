@@ -41,9 +41,9 @@ public static class ExternalAssetPacker
         var sourceRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.SourceDir));
         var outRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.OutDir));
 
-        if (!Directory.Exists(sourceRoot))
+        if (!ExternalAssetPackInspector.IsPlainCachePath(sourceRoot, directory: true))
         {
-            throw new InvalidOperationException($"Source directory does not exist: {sourceRoot}");
+            throw new InvalidOperationException("Source directory links are not supported. Check that the source exists and is accessible.");
         }
 
         if (File.Exists(outRoot))

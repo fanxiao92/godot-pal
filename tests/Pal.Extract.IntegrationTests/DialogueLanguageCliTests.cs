@@ -180,6 +180,13 @@ public class DialogueLanguageCliTests
             var result = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", output]);
 
             Assert.True(result.ExitCode == 0, result.Stderr);
+            foreach (var (language, text) in new[] { ("zh-Hans", "劍"), ("en", "Sword") })
+            {
+                using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(output, language + ".json")));
+                var word = Assert.Single(document.RootElement.GetProperty("words").EnumerateArray());
+                Assert.Equal(10, word.GetProperty("id").GetInt32());
+                Assert.Equal(text, word.GetProperty("text").GetString());
+            }
             using var font = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "font.json")));
             var codepoints = font.RootElement.GetProperty("glyphs").EnumerateArray()
                 .Select(g => g.GetProperty("codepoint").GetInt32())
@@ -193,7 +200,7 @@ public class DialogueLanguageCliTests
             Assert.Contains('返', codepoints); // Desktop extension UI manifest ("返回标题")
 
             // Neither vocabulary supplies menu labels. All pages validate the entry list before drawing.
-            foreach (char ch in "状态装备物品仙术系统金钱等级体力真气经验武术灵力防御身法吉运俠劍".Distinct())
+            foreach (char ch in "状态装备物品仙术系统移动模式经典平滑金钱等级体力真气经验武术灵力防御身法吉运俠劍".Distinct())
             {
                 Assert.True(codepoints.Contains(ch), $"Missing menu or dialogue glyph U+{(int)ch:X4}");
                 var glyph = Assert.Single(font.RootElement.GetProperty("glyphs").EnumerateArray(),

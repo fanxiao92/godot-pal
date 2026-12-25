@@ -489,18 +489,18 @@ public class FullscreenAndKeyConsistencyTests
     {
         private const string FakeSha = "4444444444444444444444444444444444444444444444444444444444444444";
         public string RootUri { get; } = "res://Assets/RuntimeTests/KeyConsistency-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
+        public string ManifestUri => RootUri + "/World/WorldManifest.res";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.res";
         public string DialogueDirUri => RootUri + "/Dialogue/Dialogue";
-        public string CutsceneManifestUri => RootUri + "/Cutscenes/PalCutsceneManifest.tres";
+        public string CutsceneManifestUri => RootUri + "/Cutscenes/PalCutsceneManifest.res";
 
         public SyntheticKeyConsistencyFixture(int obj1Trigger, string commandsJson, int item151OnUseEntry = 1, int scene1OnEnter = 0)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
             byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
-            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
-            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.tres");
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.res");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.res");
 
             var map1 = SaveMap(1);
             int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11];
@@ -508,7 +508,7 @@ public class FullscreenAndKeyConsistencyTests
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in allSpriteIds)
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -518,7 +518,7 @@ public class FullscreenAndKeyConsistencyTests
                 new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1 },
                 new PalGlobalEventObject { OwnerId = 2, X = 224, Y = 160, State = 2, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 },
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
@@ -530,7 +530,7 @@ public class FullscreenAndKeyConsistencyTests
                 """;
             var archive = new PalEventArchive { FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = instructionCount, IndexText = indexText };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1Data = new PalSceneData
             {
@@ -540,7 +540,7 @@ public class FullscreenAndKeyConsistencyTests
             };
             scene1Data.Sprites.Add(sprites[10]);
             scene1Data.Sprites.Add(sprites[11]);
-            Save(scene1Data, "Scenes/Scene-1.tres");
+            Save(scene1Data, "Scenes/Scene-1.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -569,15 +569,15 @@ public class FullscreenAndKeyConsistencyTests
                 SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [36, 36, 36, 36, 36, 36],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "World/WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            Save(manifest, "World/WorldManifest.res");
 
             // Campaign data: 2-enemy team 1, 2 offensive spells (201, 202), and item 151 (onUse = L0001)
             var campaign = new PalCampaignData
@@ -624,7 +624,7 @@ public class FullscreenAndKeyConsistencyTests
             campaign.WordsZhHans[151] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
             campaign.WordsZhHans[202] = "天剑";
-            Save(campaign, "CampaignData/PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.res");
 
             // Synthetic dialogue directory (for ItemScript showMessage 1)
             string glyphSource = string.Concat(
@@ -639,13 +639,13 @@ public class FullscreenAndKeyConsistencyTests
                 if (!seenRunes.Add(rune.Value)) continue;
                 font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
             }
-            Save(font, "Dialogue/Dialogue/Font.tres");
+            Save(font, "Dialogue/Dialogue/Font.res");
 
             var lang = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
             var msgRange = new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1 };
             msgRange.Entries.Add(new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Text, Text = "测试对话" });
             lang.Messages.Add(msgRange);
-            Save(lang, "Dialogue/Dialogue/Language.zh-Hans.tres");
+            Save(lang, "Dialogue/Dialogue/Language.zh-Hans.res");
 
             for (int i = 0; i < 3; i++)
             {
@@ -654,7 +654,7 @@ public class FullscreenAndKeyConsistencyTests
                     Width = 8, Height = 8,
                     PaletteIndices = new byte[64],
                     Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
-                }, $"Dialogue/Dialogue/Prompt-{i:D2}.tres");
+                }, $"Dialogue/Dialogue/Prompt-{i:D2}.res");
             }
 
             var rixTrack = new PalRixTrack
@@ -683,7 +683,7 @@ public class FullscreenAndKeyConsistencyTests
                 Format = "rix",
             });
             audioManifest.BgmStreamUris[1] = RootUri + "/Audio/Bgm/bgm_0001.res";
-            Save(audioManifest, "Audio/PalAudioManifest.tres");
+            Save(audioManifest, "Audio/PalAudioManifest.res");
 
             // Synthetic cutscene manifest: 10-frame slow RNG 1 (1 byte 0x00 per frame) + FBP 2 for Title Menu
             const int rngFrames = 10;
@@ -726,7 +726,7 @@ public class FullscreenAndKeyConsistencyTests
             cutsceneManifest.RngFrameCounts[1] = rngFrames;
             cutsceneManifest.FbpImageUris[0] = RootUri + "/Cutscenes/Fbp-0.res";
             cutsceneManifest.FbpImageUris[2] = RootUri + "/Cutscenes/Fbp-2.res";
-            Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
+            Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.res");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
@@ -739,17 +739,14 @@ public class FullscreenAndKeyConsistencyTests
                 img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
                 tiles.Frames.Add(new PalFrame { Index = f, Width = 32, Height = 15, Indices = new byte[32 * 15], Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
-            var topFrames = new int[cells];
-            Array.Fill(topFrames, -1);
             var map = new PalMap
             {
                 MapId = mapId, Width = 64, Height = 128, HalfRows = 2, DecodedByteLength = 65536, CellOrder = "[y,x,h]",
-                Tiles = tiles, RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
-                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+                Tiles = tiles, RawCells = new int[cells],
             };
-            return Save(map, $"Maps/Map-{mapId}.tres");
+            return Save(map, $"Maps/Map-{mapId}.res");
         }
 
         private PalSprite SaveSprite(int spriteId, string rel)
@@ -769,7 +766,7 @@ public class FullscreenAndKeyConsistencyTests
             string uri = RootUri + "/" + rel;
             string full = ProjectSettings.GlobalizePath(uri);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            var err = ResourceSaver.Save(resource, uri);
+            var err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
             resource.SetPathCache(uri);
             return resource;

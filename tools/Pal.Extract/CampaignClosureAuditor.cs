@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -67,7 +66,10 @@ public sealed record CampaignClosureAvailability(
     Func<int, bool> HasItemIcon,
     Func<int, bool> HasStore,
     Func<int, bool>? HasUiSprite = null,
-    Func<int, bool>? HasDialogPromptSprite = null);
+    Func<int, bool>? HasDialogPromptSprite = null)
+{
+    internal Func<string, bool>? HasNativeResource { get; init; }
+}
 
 public sealed record CampaignClosureReport(
     int FormatVersion,
@@ -91,7 +93,7 @@ public sealed record CampaignClosureReport(
 /// 2. Fixed-structure archives (DATA 15, SSS 5, PAT 9, RNG 12): per-chunk Audited/Exempt verification;
 ///    fails closed on any undeclared non-empty chunk or missing audited chunk.
 /// 3. Large index-pool archives: 100% preparation closure on (explicit script/table refs ∪ engine-hardcoded baseline),
-///    compatible with .res/.tres native resources, with sanitized unreferencedNonEmptyCount statistics.
+///    checking compressed .res native resources, with sanitized unreferencedNonEmptyCount statistics.
 /// Emits zero copyrighted text, zero raw bytes, and zero private paths.
 /// </summary>
 public static partial class CampaignClosureAuditor
@@ -132,7 +134,7 @@ public static partial class CampaignClosureAuditor
         return AuditCore(
             rawDirectory,
             templatesDirectory,
-            _ => CreatePreparedAvailability(preparedDirectory));
+            violations => CreatePreparedAvailability(preparedDirectory, violations));
     }
 
     public static CampaignClosureReport AuditPacks(
@@ -141,7 +143,7 @@ public static partial class CampaignClosureAuditor
         string? templatesDirectory = null)
     {
         if (string.IsNullOrWhiteSpace(packsDirectory) || !Directory.Exists(packsDirectory))
-            throw new InvalidDataException("External asset packs directory does not exist.");
+            throw new InvalidDataException($"External asset packs directory does not exist.{ExternalAssetPackPolicy.RebuildHint}");
 
         return AuditCore(
             rawDirectory,
@@ -320,6 +322,20 @@ public static partial class CampaignClosureAuditor
                 && dataArchive.Chunks[Win95AssetBaseline.DataDialogPromptSpriteChunk].ByteLength > 0;
 
             CampaignClosureAvailability availability = createAvailability(structuralViolations);
+            // An empty DATA chunk removes its ID check, not the corresponding startup requirement.
+            if (!hasDataUiSprite && !availability.HasUiSprite!(Win95AssetBaseline.DataUiSpriteChunk))
+                structuralViolations.Add(MissingStartupResource("UiSprite/Sprites/9.res"));
+            if (!hasDataEffectSprite && !availability.HasBattleEffectSprite(Win95AssetBaseline.DataBattleEffectSpriteChunk))
+                structuralViolations.Add(MissingStartupResource("EffectSprite/Sprites/10.res"));
+            bool promptsPresent = true;
+            foreach (string relative in PromptFrames)
+            {
+                if (availability.HasNativeResource!(relative)) continue;
+                structuralViolations.Add(MissingStartupResource(relative));
+                promptsPresent = false;
+            }
+            // All frames are mandatory for startup, but DATA #12 is still only one counted ID.
+            availability = availability with { HasDialogPromptSprite = _ => promptsPresent };
 
             return AuditFromChunksCore(
                 eventObjectsRaw,
@@ -422,157 +438,383 @@ public static partial class CampaignClosureAuditor
             chunks);
     }
 
-    public static CampaignClosureAvailability CreatePreparedAvailability(string preparedDirectory)
+    private static void RejectPreparedDirectoryLinks(string preparedDirectory)
+    {
+        try
+        {
+            PathLinkGuard.RejectReparsePoints(Path.GetFullPath(preparedDirectory), "Prepared directory links are not supported.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException("Cannot inspect prepared directory attributes.");
+        }
+    }
+
+    // The formal input is the entire staging tree, not just the resources referenced by this campaign.
+    public static string? FindPreparedRemap(string preparedDirectory)
+    {
+        RejectPreparedDirectoryLinks(preparedDirectory);
+        string? file = ExternalAssetPackPolicy.FindPreparedRemap(preparedDirectory, directory =>
+            new DirectoryInfo(directory).EnumerateFileSystemInfos().Select(entry => (entry.FullName, entry.Name, entry.Attributes)));
+        return file is null ? null : Path.GetRelativePath(preparedDirectory, file).Replace(Path.DirectorySeparatorChar, '/');
+    }
+
+    public static CampaignClosureAvailability CreatePreparedAvailability(string preparedDirectory) =>
+        CreatePreparedAvailability(preparedDirectory, structuralViolations: null);
+
+    public static CampaignClosureAvailability CreatePreparedAvailability(
+        string preparedDirectory,
+        List<string>? structuralViolations)
     {
         if (string.IsNullOrWhiteSpace(preparedDirectory) || !Directory.Exists(preparedDirectory))
             throw new InvalidDataException("Prepared output directory does not exist.");
 
-        HashSet<int> availableMessages = LoadAvailableDialogueMessages(preparedDirectory);
-        HashSet<int> availableStores = LoadAvailableStores(preparedDirectory);
+        preparedDirectory = Path.GetFullPath(preparedDirectory);
+        if (structuralViolations is null)
+            RejectPreparedDirectoryLinks(preparedDirectory);
+        else if (FindPreparedRemap(preparedDirectory) is { } remap)
+            structuralViolations.Add(ExternalAssetPackPolicy.RemapViolation(remap));
 
-        return new CampaignClosureAvailability(
-            HasMap: id => HasMap(preparedDirectory, id),
-            HasSprite: id => HasWorldSprite(preparedDirectory, id),
-            HasPalette: id => HasPalette(preparedDirectory, id),
-            HasPortrait: id => HasPortrait(preparedDirectory, id),
-            HasDialogueMessage: id => availableMessages.Contains(id),
-            HasAudioBgm: id => HasAudioBgm(preparedDirectory, id),
-            HasAudioSfx: id => HasAudioSfx(preparedDirectory, id),
-            HasCutsceneRng: id => HasCutsceneRng(preparedDirectory, id),
-            HasCutsceneFbp: id => HasCutsceneFbp(preparedDirectory, id),
-            HasCutsceneMgo: id => HasCutsceneMgo(preparedDirectory, id),
-            HasBattleEnemySprite: id => HasBattleSprite(preparedDirectory, "EnemySprites", id),
-            HasBattleFighterSprite: id => HasFighterSprite(preparedDirectory, id),
-            HasBattleFireEffect: id => HasBattleSprite(preparedDirectory, "FireEffects", id),
-            HasBattleEffectSprite: id => HasBattleSprite(preparedDirectory, "EffectSprite", id),
-            HasItemIcon: id => HasBattleSprite(preparedDirectory, "ItemBitmaps", id),
-            HasStore: id => availableStores.Contains(id),
-            HasUiSprite: id => HasBattleSprite(preparedDirectory, "UiSprite", id),
-            HasDialogPromptSprite: _ => HasDialogPromptSprite(preparedDirectory));
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            MatchCasing = MatchCasing.CaseSensitive,
+            IgnoreInaccessible = false,
+        };
+        // Index only requested leaf directories. File.Exists would accept aliases on Windows.
+        var directories = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        HashSet<string> FilesIn(string directory)
+        {
+            if (directories.TryGetValue(directory, out var cached)) return cached;
+            var files = IndexDirectory(directory);
+            directories.Add(directory, files);
+            return files;
+        }
+
+        HashSet<string> IndexDirectory(string directory)
+        {
+            var files = new HashSet<string>(StringComparer.Ordinal);
+            try
+            {
+                var current = new DirectoryInfo(preparedDirectory);
+                foreach (string component in directory.Split('/'))
+                {
+                    RejectPreparedDirectoryLinks(current.FullName);
+                    var next = current.EnumerateDirectories(component, options).FirstOrDefault(d => d.Name == component);
+                    if (next is null) return files;
+                    current = next;
+                }
+                RejectPreparedDirectoryLinks(current.FullName);
+                foreach (var file in current.EnumerateFiles("*.res", options))
+                {
+                    // Partial queries ignore unrelated siblings; never index an ambiguous name.
+                    if (structuralViolations is not null) ExternalAssetPackPolicy.RequirePreparedEntryName(file.Name);
+                    else if (!ExternalAssetPackPolicy.IsPreparedEntryName(file.Name)) continue;
+                    files.Add($"{directory}/{file.Name}");
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidDataException("Cannot enumerate prepared resources.");
+            }
+            return files;
+        }
+
+        bool Exists(string relative) => FilesIn(relative[..relative.LastIndexOf('/')]).Contains(relative);
+        byte[] ReadAsset(string relative)
+        {
+            string path = Path.Combine(preparedDirectory, relative);
+            try
+            {
+                PathLinkGuard.RejectReparsePoints(path, "Prepared resource links are not supported.");
+                using var file = File.OpenRead(path);
+                long length = file.Length;
+                if (length > GodotBinaryResourceReader.MaxUncompressedBytes)
+                    throw new InvalidDataException($"{relative} exceeds the binary resource size limit.");
+                byte[] data = new byte[(int)length];
+                file.ReadExactly(data);
+                return data;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidDataException("Cannot read prepared resource.");
+            }
+        }
+
+        return CreateNativeAvailability(Exists, ReadAsset, FilesIn, structuralViolations);
     }
 
     public static CampaignClosureAvailability CreatePacksAvailability(
         string packsDirectory,
         List<string>? structuralViolations = null)
     {
-        if (string.IsNullOrWhiteSpace(packsDirectory) || !Directory.Exists(packsDirectory))
-            throw new InvalidDataException("External asset packs directory does not exist.");
-
+        const string prefix = ExternalAssetPackPolicy.CanonicalAssetRootUri + "/";
         var violations = structuralViolations ?? [];
-        string assetsPckPath = Path.Combine(packsDirectory, ExternalAssetPackPolicy.AssetsPackFileName);
-        string audioPckPath = Path.Combine(packsDirectory, ExternalAssetPackPolicy.AudioPackFileName);
-
-        if (!File.Exists(assetsPckPath))
-            throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AssetsPackFileName}'.");
-        if (!File.Exists(audioPckPath))
-            throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AudioPackFileName}'.");
-
-        var assetsEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var audioEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        HashSet<int> availableMessages = [];
-        HashSet<int> availableStores = [];
-
-        using (FileStream assetsFs = File.OpenRead(assetsPckPath))
+        string? baseSignature = null;
+        var entries = new Dictionary<string, (string Pack, GdpcManifest Manifest, GdpcEntry Entry)>(StringComparer.Ordinal);
+        var duplicates = new HashSet<string>(StringComparer.Ordinal);
+        try
         {
-            GdpcManifest manifest = ShellPackageAuditor.ReadGdpc(assetsFs);
-            ValidatePackEntriesAndManifest(
-                assetsFs,
-                manifest,
-                ExternalAssetPackPolicy.AssetsPackFileName,
-                ExternalAssetPackPolicy.AssetsPackKind,
-                assetsEntries,
-                violations);
+            if (string.IsNullOrWhiteSpace(packsDirectory) || !Directory.Exists(packsDirectory))
+                throw new InvalidDataException($"External asset packs directory does not exist.{ExternalAssetPackPolicy.RebuildHint}");
 
-            string langUri = $"{ExternalAssetPackPolicy.CanonicalAssetRootUri}/Dialogue/Dialogue/Language.zh-Hans.tres";
-            GdpcEntry? langEntry = manifest.Entries.FirstOrDefault(e => string.Equals(e.Path, langUri, StringComparison.OrdinalIgnoreCase));
-            if (langEntry is not null)
+            string root = Path.GetFullPath(packsDirectory);
+            string assetsPckPath = Path.Combine(root, ExternalAssetPackPolicy.AssetsPackFileName);
+            string audioPckPath = Path.Combine(root, ExternalAssetPackPolicy.AudioPackFileName);
+            if (!File.Exists(assetsPckPath))
+                throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AssetsPackFileName}'.{ExternalAssetPackPolicy.RebuildHint}");
+            if (!File.Exists(audioPckPath))
+                throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AudioPackFileName}'.{ExternalAssetPackPolicy.RebuildHint}");
+
+            IndexPack(audioPckPath, ExternalAssetPackPolicy.AudioPackKind);
+            IndexPack(assetsPckPath, ExternalAssetPackPolicy.AssetsPackKind);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw PackReadFailure();
+        }
+        return CreateNativeAvailability(entries.ContainsKey, ReadAsset, FilesIn, structuralViolations);
+
+        static InvalidDataException PackReadFailure() =>
+            new($"Cannot read external asset pack.{ExternalAssetPackPolicy.RebuildHint}");
+
+        static InvalidDataException DuplicateKey(string pack) =>
+            new($"{Path.GetFileName(pack)}: duplicate native resource key.{ExternalAssetPackPolicy.RebuildHint}");
+
+        void IndexPack(string path, string kind)
+        {
+            using var stream = File.OpenRead(path);
+            var manifest = ShellPackageAuditor.ReadGdpc(stream, out var nonCanonicalEntries);
+            string name = Path.GetFileName(path);
+            string? signature = ValidatePackEntriesAndManifest(stream, manifest, nonCanonicalEntries, name, kind, violations);
+            if (signature is not null)
             {
-                string langText = StrictUtf8.GetString(ShellPackageAuditor.ReadGdpcEntryBytes(assetsFs, manifest, langEntry));
-                availableMessages = ParseDialogueMessagesFromTres(langText);
+                baseSignature ??= signature;
+                if (baseSignature != signature) violations.Add(ExternalAssetPackPolicy.SignatureMismatch(name));
             }
-
-            string campaignUri = $"{ExternalAssetPackPolicy.CanonicalAssetRootUri}/CampaignData/PalCampaignData.tres";
-            GdpcEntry? campaignEntry = manifest.Entries.FirstOrDefault(e => string.Equals(e.Path, campaignUri, StringComparison.OrdinalIgnoreCase));
-            if (campaignEntry is not null)
+            foreach (var entry in manifest.Entries)
             {
-                string campaignText = StrictUtf8.GetString(ShellPackageAuditor.ReadGdpcEntryBytes(assetsFs, manifest, campaignEntry));
-                availableStores = ParseStoresFromTres(campaignText);
+                if (nonCanonicalEntries.Contains(entry) || !entry.Path.StartsWith(prefix, StringComparison.Ordinal)
+                    || !entry.Path.EndsWith(".res", StringComparison.Ordinal)) continue;
+                string relative = entry.Path[prefix.Length..];
+                if (relative.StartsWith("Audio/", StringComparison.Ordinal) != (kind == ExternalAssetPackPolicy.AudioPackKind)) continue;
+                if (entries.TryAdd(relative, (path, manifest, entry))) continue;
+                if (structuralViolations is not null) throw DuplicateKey(path);
+                duplicates.Add(relative);
             }
         }
 
-        using (FileStream audioFs = File.OpenRead(audioPckPath))
+        IEnumerable<string> FilesIn(string directory)
         {
-            GdpcManifest manifest = ShellPackageAuditor.ReadGdpc(audioFs);
-            ValidatePackEntriesAndManifest(
-                audioFs,
-                manifest,
-                ExternalAssetPackPolicy.AudioPackFileName,
-                ExternalAssetPackPolicy.AudioPackKind,
-                audioEntries,
-                violations);
+            string start = directory + "/";
+            return entries.Keys.Where(relative => relative.StartsWith(start, StringComparison.Ordinal)
+                && relative.LastIndexOf('/') == directory.Length);
         }
 
-        const string root = ExternalAssetPackPolicy.CanonicalAssetRootUri;
-        bool HasAnyAsset(params string[] relPaths) => relPaths.Any(rel => assetsEntries.Contains($"{root}/{rel}"));
-        bool HasAnyAudio(params string[] relPaths) => relPaths.Any(rel => audioEntries.Contains($"{root}/{rel}"));
-
-        return new CampaignClosureAvailability(
-            HasMap: id => HasAnyAsset($"World/Maps/Map-{id}.res", $"World/Maps/Map-{id}.tres"),
-            HasSprite: id => HasAnyAsset($"World/Sprites/Sprite-{id}.res", $"World/Sprites/Sprite-{id}.tres"),
-            HasPalette: id => HasAnyAsset($"World/Palettes/Palette-{id}.res", $"World/Palettes/Palette-{id}.tres"),
-            HasPortrait: id => HasAnyAsset($"Dialogue/Dialogue/Portrait-{id:D3}.res", $"Dialogue/Dialogue/Portrait-{id:D3}.tres"),
-            HasDialogueMessage: id => availableMessages.Contains(id),
-            HasAudioBgm: id => HasAnyAudio($"Audio/Bgm/bgm_{id:D4}.res", $"Audio/Bgm/bgm_{id:D4}.tres"),
-            HasAudioSfx: id => HasAnyAudio($"Audio/Sfx/sfx_{id:D4}.res", $"Audio/Sfx/sfx_{id:D4}.tres"),
-            HasCutsceneRng: id => HasAnyAsset($"Cutscenes/Rng/rng_{id:D4}.res", $"Cutscenes/Rng/rng_{id:D4}.tres"),
-            HasCutsceneFbp: id => HasAnyAsset($"Cutscenes/Fbp/fbp_{id:D4}.res", $"Cutscenes/Fbp/fbp_{id:D4}.tres"),
-            HasCutsceneMgo: id => HasAnyAsset($"Cutscenes/Sprites/mgo_{id:D4}.res", $"Cutscenes/Sprites/mgo_{id:D4}.tres"),
-            HasBattleEnemySprite: id => HasAnyAsset($"EnemySprites/Sprites/{id}.res", $"EnemySprites/Sprites/{id}.tres"),
-            HasBattleFighterSprite: id => HasAnyAsset($"FighterSprites/Sprites/{id}.res", $"FighterSprites/Sprites/{id}.tres"),
-            HasBattleFireEffect: id => HasAnyAsset($"FireEffects/Sprites/{id}.res", $"FireEffects/Sprites/{id}.tres"),
-            HasBattleEffectSprite: id => HasAnyAsset($"EffectSprite/Sprites/{id}.res", $"EffectSprite/Sprites/{id}.tres"),
-            HasItemIcon: id => HasAnyAsset($"ItemBitmaps/Sprites/{id}.res", $"ItemBitmaps/Sprites/{id}.tres"),
-            HasStore: id => availableStores.Contains(id),
-            HasUiSprite: id => HasAnyAsset($"UiSprite/Sprites/{id}.res", $"UiSprite/Sprites/{id}.tres"),
-            HasDialogPromptSprite: _ => HasAnyAsset("Dialogue/Dialogue/Prompt-00.res", "Dialogue/Dialogue/Prompt-00.tres"));
+        byte[] ReadAsset(string relative)
+        {
+            // Queries outlive indexing. Reopen only the owning pack and seek directly to the indexed entry.
+            var (pack, manifest, entry) = entries[relative];
+            if (duplicates.Contains(relative)) throw DuplicateKey(pack);
+            if (entry.Flags != 0) throw new InvalidDataException("Unsupported GDPC resource flags.");
+            try
+            {
+                using var stream = File.OpenRead(pack);
+                return ShellPackageAuditor.ReadGdpcEntryBytes(stream, manifest, entry, GodotBinaryResourceReader.MaxUncompressedBytes);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                throw PackReadFailure();
+            }
+        }
     }
 
-    private static void ValidatePackEntriesAndManifest(
+    private static readonly string[] PromptFrames =
+        ["Dialogue/Dialogue/Prompt-00.res", "Dialogue/Dialogue/Prompt-01.res", "Dialogue/Dialogue/Prompt-02.res"];
+
+    private static string MissingStartupResource(string relative) =>
+        $"Missing required RSCC resource '{relative}'.{ExternalAssetPackPolicy.RebuildHint}";
+
+    private static IReadOnlyList<string> WithOneRebuildHint(IReadOnlyList<string> violations)
+    {
+        const string hint = ExternalAssetPackPolicy.RebuildHint;
+        bool seen = false;
+        return violations.Select(message =>
+        {
+            if (!message.EndsWith(hint, StringComparison.Ordinal)) return message;
+            if (seen) return message[..^hint.Length];
+            seen = true;
+            return message;
+        }).ToArray();
+    }
+
+    private static CampaignClosureAvailability CreateNativeAvailability(
+        Func<string, bool> exists, Func<string, byte[]> readAsset, Func<string, IEnumerable<string>> filesIn,
+        List<string>? structuralViolations)
+    {
+        const string language = "Dialogue/Dialogue/Language.zh-Hans.res";
+        const string campaign = "CampaignData/PalCampaignData.res";
+        void ReadCompressed(string relative, Action<byte[]>? project = null)
+        {
+            try
+            {
+                byte[] bytes = readAsset(relative);
+                GodotBinaryResourceReader.ValidateRscc(bytes, validateBlocks: project is null);
+                project?.Invoke(bytes);
+            }
+            catch (InvalidDataException ex)
+            {
+                string hint = ex.Message.Contains(ExternalAssetPackPolicy.PrepareCommandHint, StringComparison.Ordinal)
+                    ? "" : ExternalAssetPackPolicy.RebuildHint;
+                throw new InvalidDataException($"Invalid RSCC resource '{relative}': {ex.Message}{hint}");
+            }
+        }
+
+        // Keep only the validation result (including failures), never a decompressed asset.
+        var probes = new Dictionary<string, Lazy<bool>>(StringComparer.Ordinal);
+        bool HasResource(string relative)
+        {
+            if (!exists(relative)) return false;
+            if (!probes.TryGetValue(relative, out var probe))
+            {
+                probe = new Lazy<bool>(() => { ReadCompressed(relative); return true; });
+                probes.Add(relative, probe);
+            }
+            return probe.Value;
+        }
+
+        // Any one direct compressed child is sufficient; unrelated files cannot veto it.
+        string? CheckSpriteDirectory(string directory)
+        {
+            string? invalid = null;
+            foreach (string relative in filesIn(directory))
+            {
+                try
+                {
+                    if (HasResource(relative)) return null;
+                }
+                catch (InvalidDataException)
+                {
+                    invalid ??= ExternalAssetPackPolicy.DiagnosticResourcePath(relative);
+                }
+            }
+            return invalid is null ? MissingStartupResource($"{directory}/*.res")
+                : $"{directory}/*.res: no usable RSCC; checked '{invalid}'.{ExternalAssetPackPolicy.RebuildHint}";
+        }
+
+        // A partial projection may still answer individual ID queries. A formal audit also
+        // needs the runtime entry points, independently of the referenced ID counts.
+        if (structuralViolations is not null)
+        {
+            const string prefix = ExternalAssetPackPolicy.CanonicalAssetRootUri + "/";
+            var required = ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris.Select(uri => uri[prefix.Length..])
+                .Append("World/GlobalEventObjects.res").Append("World/EventArchive.res")
+                .Append("Dialogue/Dialogue/Font.res").Append(language);
+            foreach (string relative in required)
+            {
+                if (relative is language or campaign ? exists(relative) : HasResource(relative)) continue;
+                structuralViolations.Add($"Missing required domain resource '{relative}'. Rebuild both " +
+                    $"{ExternalAssetPackPolicy.AssetsPackFileName} and {ExternalAssetPackPolicy.AudioPackFileName}.{ExternalAssetPackPolicy.RebuildHint}");
+            }
+            foreach (string directory in new[] { "FireEffects/Sprites", "FighterSprites/Sprites", "EnemySprites/Sprites", "ItemBitmaps/Sprites" })
+            {
+                if (CheckSpriteDirectory(directory) is { } violation)
+                    structuralViolations.Add(violation);
+            }
+        }
+
+        var messages = new Lazy<(int Start, int End)[]>(() =>
+        {
+            (int, int)[] ranges = [];
+            if (exists(language)) ReadCompressed(language, bytes =>
+            {
+                var dialogue = GodotBinaryResourceReader.ReadDialogueLanguage(bytes);
+                if (dialogue.Language != "zh-Hans")
+                    throw new InvalidDataException("Language.zh-Hans.res must contain zh-Hans dialogue.");
+                ranges = dialogue.MessageRanges.Select(range => (range.StartMessageId, range.EndMessageId)).ToArray();
+            });
+            return ranges;
+        });
+        var availableStores = new Lazy<HashSet<int>>(() =>
+        {
+            HashSet<int> ids = [];
+            if (exists(campaign)) ReadCompressed(campaign, bytes =>
+            {
+                foreach (var store in GodotBinaryResourceReader.ReadCampaignStores(bytes))
+                    ids.Add(store.StoreId);
+            });
+            return ids;
+        });
+        if (structuralViolations is not null)
+        {
+            _ = messages.Value;
+            _ = availableStores.Value;
+        }
+
+        return new CampaignClosureAvailability(
+            HasMap: id => HasResource($"World/Maps/Map-{id}.res"),
+            HasSprite: id => HasResource($"World/Sprites/Sprite-{id}.res"),
+            HasPalette: id => HasResource($"World/Palettes/Palette-{id}.res"),
+            HasPortrait: id => HasResource($"Dialogue/Dialogue/Portrait-{id:D3}.res"),
+            HasDialogueMessage: id => messages.Value.Any(range => id >= range.Start && id <= range.End),
+            HasAudioBgm: id => HasResource($"Audio/Bgm/bgm_{id:D4}.res"),
+            HasAudioSfx: id => HasResource($"Audio/Sfx/sfx_{id:D4}.res"),
+            HasCutsceneRng: id => HasResource($"Cutscenes/Rng/rng_{id:D4}.res"),
+            HasCutsceneFbp: id => HasResource($"Cutscenes/Fbp/fbp_{id:D4}.res"),
+            HasCutsceneMgo: id => HasResource($"Cutscenes/Sprites/mgo_{id:D4}.res"),
+            HasBattleEnemySprite: id => HasResource($"EnemySprites/Sprites/{id}.res"),
+            HasBattleFighterSprite: id => HasResource($"FighterSprites/Sprites/{id}.res"),
+            HasBattleFireEffect: id => HasResource($"FireEffects/Sprites/{id}.res"),
+            HasBattleEffectSprite: id => HasResource($"EffectSprite/Sprites/{id}.res"),
+            HasItemIcon: id => HasResource($"ItemBitmaps/Sprites/{id}.res"),
+            HasStore: id => availableStores.Value.Contains(id),
+            HasUiSprite: id => HasResource($"UiSprite/Sprites/{id}.res"),
+            HasDialogPromptSprite: _ => PromptFrames.All(HasResource))
+        {
+            HasNativeResource = HasResource,
+        };
+    }
+
+    private static string? ValidatePackEntriesAndManifest(
         Stream packStream,
         GdpcManifest manifest,
+        IReadOnlySet<GdpcEntry> nonCanonicalEntries,
         string packFileName,
         string expectedPackKind,
-        HashSet<string> entryPaths,
         List<string> violations)
     {
         foreach (GdpcEntry entry in manifest.Entries)
         {
-            entryPaths.Add(entry.Path);
+            bool nonCanonical = nonCanonicalEntries.Contains(entry);
+            if (ExternalAssetPackPolicy.BasePackEntryViolation(packFileName, entry.Path, nonCanonical) is { } violation)
+                violations.Add(violation);
             if (entry.Path.EndsWith(".import", StringComparison.OrdinalIgnoreCase)
                 || entry.Path.StartsWith("res://.godot/", StringComparison.OrdinalIgnoreCase))
             {
-                violations.Add($"{packFileName}: forbidden Godot import artifact '{entry.Path}'.");
+                string display = ExternalAssetPackPolicy.DiagnosticResourcePath(entry.Path, nonCanonical);
+                violations.Add($"{packFileName}: forbidden Godot import artifact '{display}'.");
             }
         }
 
         string manifestUri = ExternalAssetPackPolicy.GetManifestUri(packFileName);
-        GdpcEntry? manifestEntry = manifest.Entries.FirstOrDefault(
-            e => string.Equals(e.Path, manifestUri, StringComparison.OrdinalIgnoreCase));
-        if (manifestEntry is null)
+        GodotPackManifestData? data;
+        try
         {
-            violations.Add($"{packFileName}: missing native manifest '{manifestUri}'.");
-            return;
+            data = GodotBinaryResourceReader.ReadExternalPackManifest(packStream, manifest, nonCanonicalEntries, packFileName);
         }
-
-        string manifestText = StrictUtf8.GetString(ShellPackageAuditor.ReadGdpcEntryBytes(packStream, manifest, manifestEntry));
-        Match kindMatch = PackKindRegex().Match(manifestText);
-        string actualKind = kindMatch.Success ? kindMatch.Groups[1].Value : string.Empty;
-        if (!string.Equals(actualKind, expectedPackKind, StringComparison.OrdinalIgnoreCase))
-            violations.Add($"{packFileName}: manifest PackKind '{actualKind}' does not match expected '{expectedPackKind}'.");
-
-        Match sigMatch = PrepareSignatureRegex().Match(manifestText);
-        if (!sigMatch.Success || string.IsNullOrWhiteSpace(sigMatch.Groups[1].Value))
-            violations.Add($"{packFileName}: manifest PrepareSignature is missing or empty.");
+        catch (InvalidDataException error)
+        {
+            violations.Add(error.Message);
+            return null;
+        }
+        if (data is null)
+        {
+            violations.Add($"{packFileName}: missing native manifest '{manifestUri}'.{ExternalAssetPackPolicy.RebuildHint}");
+            return null;
+        }
+        if (!string.Equals(data.PackKind, expectedPackKind, StringComparison.OrdinalIgnoreCase))
+            violations.Add($"{packFileName}: manifest PackKind does not match expected '{expectedPackKind}'.{ExternalAssetPackPolicy.RebuildHint}");
+        return data.PrepareSignature;
     }
 
     public static CampaignClosureReport AuditFromChunks(
@@ -637,7 +879,7 @@ public static partial class CampaignClosureAuditor
         string? templatesDirectory,
         IReadOnlyList<ArchiveRegistrationStatus> archiveRegistry,
         IReadOnlyList<FixedArchiveAuditReport> fixedArchives,
-        IReadOnlyList<string> structuralViolations)
+        List<string> structuralViolations)
     {
         ArgumentNullException.ThrowIfNull(availability);
         isArchiveChunkPresentAndEmpty ??= (_, _) => false;
@@ -903,6 +1145,28 @@ public static partial class CampaignClosureAuditor
         requiredFireEffects.RemoveWhere(id => isArchiveChunkPresentAndEmpty("fire.mkf", id));
         requiredItemIcons.RemoveWhere(id => isArchiveChunkPresentAndEmpty("ball.mkf", id));
 
+        // These are companion files, not additional archive IDs. Only the full --scenes all
+        // preparation has a native resource index and exact PAT chunk lengths.
+        if (getArchiveChunkLengths is not null && availability.HasNativeResource is { } hasResource)
+        {
+            void Require(string relative)
+            {
+                if (!hasResource(relative)) structuralViolations.Add(MissingStartupResource(relative));
+            }
+            for (int scene = 1; scene <= totalSceneCount; scene++) Require($"World/Scenes/Scene-{scene}.res");
+            foreach (int id in requiredMaps) Require($"World/Tiles/Tiles-{id}.res");
+            if (getArchiveChunkLengths("pat.mkf") is { } lengths)
+            {
+                // All-scenes exports include non-empty ending palettes even without a quit opcode.
+                foreach (int id in requiredPalettes.Union(Win95AssetBaseline.EndingPaletteIds))
+                {
+                    if (id >= lengths.Count || lengths[id] == 0) continue;
+                    if (!requiredPalettes.Contains(id)) Require($"World/Palettes/Palette-{id}.res");
+                    if (lengths[id] == 1536) Require($"World/Palettes/Palette-{id}-night.res");
+                }
+            }
+        }
+
         var requiredUiSprite = new SortedSet<int>();
         if (hasDataUiSprite)
             requiredUiSprite.Add(Win95AssetBaseline.DataUiSpriteChunk);
@@ -1011,7 +1275,7 @@ public static partial class CampaignClosureAuditor
             archiveRegistry,
             fixedArchives,
             indexPoolStats,
-            structuralViolations);
+            WithOneRebuildHint(structuralViolations));
     }
 
     public static JsonObject ToJson(CampaignClosureReport report)
@@ -1125,6 +1389,8 @@ public static partial class CampaignClosureAuditor
             sb.AppendLine(FormattableString.Invariant(
                 $"  - {cat.Category,-20} {status,-7} found={cat.FoundCount}/{cat.RequiredCount} missing={cat.MissingCount}{sample}"));
         }
+        if (report.TotalMissing > 0 && !report.StructuralViolations.Any(v => v.Contains(ExternalAssetPackPolicy.PrepareCommandHint, StringComparison.Ordinal)))
+            sb.AppendLine($"  Run `{ExternalAssetPackPolicy.PrepareCommandHint}` to rebuild missing assets.");
         if (report.IndexPoolStats.Count > 0)
         {
             sb.AppendLine("  Index-pool sanitized stats:");
@@ -1261,169 +1527,6 @@ public static partial class CampaignClosureAuditor
         return new ClosureCategoryReport(category, required.Count, found, missing.Count, missing);
     }
 
-    private static bool HasMap(string root, int id) =>
-        File.Exists(Path.Combine(root, "World", "Maps", $"Map-{id}.res"))
-        || File.Exists(Path.Combine(root, "World", "Maps", $"Map-{id}.tres"))
-        || File.Exists(Path.Combine(root, "World", "maps", $"{id}", "map.json"));
-
-    private static bool HasWorldSprite(string root, int id) =>
-        File.Exists(Path.Combine(root, "World", "Sprites", $"Sprite-{id}.res"))
-        || File.Exists(Path.Combine(root, "World", "Sprites", $"Sprite-{id}.tres"))
-        || File.Exists(Path.Combine(root, "World", "sprites", $"{id}.json"));
-
-    private static bool HasPalette(string root, int id) =>
-        File.Exists(Path.Combine(root, "World", "Palettes", $"Palette-{id}.res"))
-        || File.Exists(Path.Combine(root, "World", "Palettes", $"Palette-{id}.tres"))
-        || File.Exists(Path.Combine(root, "World", "palettes", $"{id}.json"));
-
-    private static bool HasPortrait(string root, int id) =>
-        File.Exists(Path.Combine(root, "Dialogue", "Dialogue", $"Portrait-{id:D3}.res"))
-        || File.Exists(Path.Combine(root, "Dialogue", "Dialogue", $"Portrait-{id:D3}.tres"))
-        || File.Exists(Path.Combine(root, "Dialogue", "portraits", $"{id}.json"))
-        || File.Exists(Path.Combine(root, "Dialogue", "portraits", $"portrait-{id:D3}.json"));
-
-    private static bool HasAudioBgm(string root, int id) =>
-        File.Exists(Path.Combine(root, "Audio", "Bgm", $"bgm_{id:D4}.res"))
-        || File.Exists(Path.Combine(root, "Audio", "Bgm", $"bgm_{id:D4}.tres"))
-        || File.Exists(Path.Combine(root, "Audio", "bgm", $"bgm_{id:D4}.wav"));
-
-    private static bool HasAudioSfx(string root, int id) =>
-        File.Exists(Path.Combine(root, "Audio", "Sfx", $"sfx_{id:D4}.res"))
-        || File.Exists(Path.Combine(root, "Audio", "Sfx", $"sfx_{id:D4}.tres"))
-        || File.Exists(Path.Combine(root, "Audio", "sfx", $"sfx_{id:D4}.wav"));
-
-    private static bool HasCutsceneRng(string root, int id) =>
-        File.Exists(Path.Combine(root, "Cutscenes", "Rng", $"rng_{id:D4}.res"))
-        || File.Exists(Path.Combine(root, "Cutscenes", "Rng", $"rng_{id:D4}.tres"))
-        || File.Exists(Path.Combine(root, "Cutscenes", "rng", $"rng_{id:D4}.bin"));
-
-    private static bool HasCutsceneFbp(string root, int id) =>
-        File.Exists(Path.Combine(root, "Cutscenes", "Fbp", $"fbp_{id:D4}.res"))
-        || File.Exists(Path.Combine(root, "Cutscenes", "Fbp", $"fbp_{id:D4}.tres"))
-        || File.Exists(Path.Combine(root, "Cutscenes", "fbp", $"fbp_{id:D4}.bin"));
-
-    private static bool HasCutsceneMgo(string root, int id) =>
-        File.Exists(Path.Combine(root, "Cutscenes", "Sprites", $"mgo_{id:D4}.res"))
-        || File.Exists(Path.Combine(root, "Cutscenes", "Sprites", $"mgo_{id:D4}.tres"))
-        || File.Exists(Path.Combine(root, "Cutscenes", "sprites", $"mgo_{id:D4}.json"));
-
-    private static bool HasBattleSprite(string root, string domainDir, int id) =>
-        File.Exists(Path.Combine(root, domainDir, "Sprites", $"{id}.res"))
-        || File.Exists(Path.Combine(root, domainDir, "Sprites", $"{id}.tres"))
-        || File.Exists(Path.Combine(root, domainDir, "sprites", $"{id}.json"));
-
-    private static bool HasFighterSprite(string root, int id) =>
-        HasBattleSprite(root, "FighterSprites", id);
-
-    private static bool HasDialogPromptSprite(string root) =>
-        File.Exists(Path.Combine(root, "Dialogue", "Dialogue", "Prompt-00.res"))
-        || File.Exists(Path.Combine(root, "Dialogue", "Dialogue", "Prompt-00.tres"))
-        || File.Exists(Path.Combine(root, "Dialogue", "images", "prompt-00.json"))
-        || File.Exists(Path.Combine(root, "Dialogue", "images", "prompt-00.png"));
-
-    private static HashSet<int> LoadAvailableDialogueMessages(string root)
-    {
-        var ids = new HashSet<int>();
-        string tresPath = Path.Combine(root, "Dialogue", "Dialogue", "Language.zh-Hans.tres");
-        if (File.Exists(tresPath))
-            return ParseDialogueMessagesFromTres(File.ReadAllText(tresPath, StrictUtf8));
-
-        string jsonPath = Path.Combine(root, "Dialogue", "zh-Hans.json");
-        if (File.Exists(jsonPath))
-        {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(jsonPath));
-            if (doc.RootElement.TryGetProperty("messages", out JsonElement messages) && messages.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement item in messages.EnumerateArray())
-                {
-                    if (item.TryGetProperty("startMessageId", out JsonElement sEl)
-                        && item.TryGetProperty("endMessageId", out JsonElement eEl)
-                        && sEl.TryGetInt32(out int start) && eEl.TryGetInt32(out int end))
-                    {
-                        for (int m = start; m <= end; m++) ids.Add(m);
-                    }
-                }
-            }
-        }
-        return ids;
-    }
-
-    private static HashSet<int> ParseDialogueMessagesFromTres(string text)
-    {
-        var ids = new HashSet<int>();
-        int? pendingStart = null;
-        foreach (string rawLine in text.Split('\n'))
-        {
-            string line = rawLine.Trim();
-            if (line.StartsWith("[sub_resource", StringComparison.Ordinal) || line.StartsWith("[resource]", StringComparison.Ordinal))
-            {
-                pendingStart = null;
-                continue;
-            }
-            Match startMatch = StartMessageIdRegex().Match(line);
-            if (startMatch.Success && int.TryParse(startMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int s))
-            {
-                pendingStart = s;
-                continue;
-            }
-            Match endMatch = EndMessageIdRegex().Match(line);
-            if (endMatch.Success && pendingStart is int start && int.TryParse(endMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int e))
-            {
-                for (int m = start; m <= e; m++) ids.Add(m);
-                pendingStart = null;
-            }
-        }
-        return ids;
-    }
-
-    private static HashSet<int> LoadAvailableStores(string root)
-    {
-        var ids = new HashSet<int>();
-        string tresPath = Path.Combine(root, "CampaignData", "PalCampaignData.tres");
-        if (File.Exists(tresPath))
-            return ParseStoresFromTres(File.ReadAllText(tresPath, StrictUtf8));
-
-        string jsonPath = Path.Combine(root, "CampaignData", CampaignDataExporter.OutputFileName);
-        if (File.Exists(jsonPath))
-        {
-            using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(jsonPath));
-            if (doc.RootElement.TryGetProperty("stores", out JsonElement stores) && stores.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement item in stores.EnumerateArray())
-                {
-                    if (item.TryGetProperty("storeId", out JsonElement idEl) && idEl.TryGetInt32(out int id))
-                        ids.Add(id);
-                }
-            }
-        }
-        return ids;
-    }
-
-    private static HashSet<int> ParseStoresFromTres(string text)
-    {
-        var ids = new HashSet<int>();
-        foreach (Match m in StoreIdRegex().Matches(text))
-        {
-            if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id))
-                ids.Add(id);
-        }
-        if (!ids.Contains(0) && Regex.IsMatch(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)"""))
-        {
-            string storeExtId = Regex.Match(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)""").Groups[1].Value;
-            string[] blocks = text.Split("[sub_resource ", StringSplitOptions.RemoveEmptyEntries);
-            foreach (string block in blocks)
-            {
-                if (block.Contains($"ExtResource(\"{storeExtId}\")", StringComparison.Ordinal)
-                    && !StoreIdRegex().IsMatch(block))
-                {
-                    ids.Add(0);
-                    break;
-                }
-            }
-        }
-        return ids;
-    }
-
     private static bool IsArchiveChunkNonEmpty(
         Dictionary<string, MkfArchive> archives,
         string archiveName,
@@ -1441,21 +1544,6 @@ public static partial class CampaignClosureAuditor
     private static ushort Word(byte[] bytes, int offset) =>
         BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(offset));
 
-    [GeneratedRegex(@"^StartMessageId\s*=\s*(\d+)$")]
-    private static partial Regex StartMessageIdRegex();
-
-    [GeneratedRegex(@"^EndMessageId\s*=\s*(\d+)$")]
-    private static partial Regex EndMessageIdRegex();
-
-    [GeneratedRegex(@"\bStoreId\s*=\s*(\d+)\b")]
-    private static partial Regex StoreIdRegex();
-
     [GeneratedRegex(@"[A-Za-z]:[\\/][^\s""']+")]
     private static partial Regex PathFragmentRegex();
-
-    [GeneratedRegex(@"^\s*PackKind\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline)]
-    private static partial Regex PackKindRegex();
-
-    [GeneratedRegex(@"^\s*PrepareSignature\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline)]
-    private static partial Regex PrepareSignatureRegex();
 }

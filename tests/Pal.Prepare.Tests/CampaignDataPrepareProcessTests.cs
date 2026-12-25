@@ -7,7 +7,7 @@ using Xunit;
 namespace Pal.Prepare.Tests;
 
 // Process-level contracts for full-campaign data preparation (M10-A1):
-// verifies synthetic campaign JSON -> PalCampaignData.tres round-trip and verifies existing battle slices still load.
+// verifies synthetic campaign JSON -> PalCampaignData.res round-trip and verifies existing battle slices still load.
 [Collection("SharedGameProject")]
 public sealed class CampaignDataPrepareProcessTests : IDisposable
 {
@@ -19,7 +19,7 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
     private string Source => Path.Combine(Input, CampaignDataExporter.OutputFileName);
     private string Project => Path.Combine(repo, "src", "Pal.Game");
     private static string Godot => Environment.GetEnvironmentVariable("PAL_TEST_GODOT") ?? throw new InvalidOperationException("Set PAL_TEST_GODOT.");
-    private const string Marker = "PAL_PREPARE_CAMPAIGN_DATA:PalCampaignData.tres";
+    private const string Marker = "PAL_PREPARE_CAMPAIGN_DATA:PalCampaignData.res";
 
     public CampaignDataPrepareProcessTests()
     {
@@ -34,7 +34,7 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
     [Theory]
     [InlineData("wrapper")]
     [InlineData("editor")]
-    public async Task Synthetic_campaign_data_roundtrips_to_native_tres_with_six_roles_alchemy_and_words(string entry)
+    public async Task Synthetic_campaign_data_roundtrips_to_compressed_res_with_six_roles_alchemy_and_words(string entry)
     {
         byte[] before = File.ReadAllBytes(Source);
         var result = entry == "wrapper"
@@ -43,15 +43,28 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker, result.Text);
 
-        string destination = Path.Combine(output, "PalCampaignData.tres");
+        string destination = Path.Combine(output, "PalCampaignData.res");
         Assert.True(File.Exists(destination));
-        string tres = File.ReadAllText(destination);
-        Assert.Contains("script_class=\"PalCampaignData\"", tres);
-        Assert.Contains("Profile = \"faithful-campaign\"", tres);
-        Assert.Contains("RoleId = 5", tres);
-        Assert.Contains("AttackStrength = 222", tres);
-        Assert.Contains("CollectValue = 6", tres);
-        Assert.Contains("Gai Luojiao", tres);
+        byte[] bytes = File.ReadAllBytes(destination);
+        Assert.True(bytes.AsSpan().StartsWith("RSCC"u8));
+        var stores = GodotBinaryResourceReader.ReadCampaignStores(bytes);
+        Assert.Equal(0, stores[0].StoreId);
+        Assert.Equal(7, stores[0].Items[0]);
+        var campaign = GodotBinaryResourceReader.Read(bytes);
+        Assert.True(campaign.MainResource.TryGetString("Profile", out string profile));
+        Assert.Equal("faithful-campaign", profile);
+        Assert.True(campaign.MainResource.Properties["Roles"].TryGetArray(out var roles));
+        Assert.Equal(6, roles.Count);
+        var role = Assert.Single(campaign.InternalResources, r => r.TryGetInt32("RoleId", out int id) && id == 5);
+        Assert.True(role.TryGetInt32("AttackStrength", out int attack));
+        Assert.Equal(222, attack);
+        Assert.Contains(campaign.InternalResources, r => r.TryGetInt32("CollectValue", out int value) && value == 6);
+        foreach (var (field, expected) in new[] { ("WordsEn", "Gai Luojiao"), ("WordsZhHans", "盖罗娇") })
+        {
+            Assert.True(campaign.MainResource.Properties[field].TryGetDictionary(out var words));
+            var wordEntry = Assert.Single(words, pair => pair.Key.TryGetInt32(out int id) && id == 6);
+            Assert.Equal(expected, wordEntry.Value.Value);
+        }
         Assert.Single(Directory.GetFileSystemEntries(output));
         Assert.Equal(before, File.ReadAllBytes(Source));
     }

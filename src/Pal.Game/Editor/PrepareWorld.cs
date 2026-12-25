@@ -130,14 +130,13 @@ public partial class PrepareWorld : Node
         ResourceLoader.Load<Texture2D>(output + "/" + TexturePath(png), cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
         ?? throw new InvalidDataException(png + ": Godot Texture2D import missing");
 
-    private T Save<T>(T resource, string relative, bool compress = false) where T : Resource
+    private T Save<T>(T resource, string relative) where T : Resource
     {
         string uri = output + "/" + relative;
         string full = ProjectSettings.GlobalizePath(uri);
         Require(!File.Exists(full), "native resource already exists: " + relative);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-        ResourceSaver.SaverFlags flags = compress ? ResourceSaver.SaverFlags.Compress : ResourceSaver.SaverFlags.None;
-        Require(ResourceSaver.Save(resource, uri, flags) == Error.Ok, "could not save native resource: " + relative);
+        Require(ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save native resource: " + relative);
         resource.SetPathCache(uri);
         return resource;
     }
@@ -179,7 +178,7 @@ public partial class PrepareWorld : Node
         var nightPaletteUris = new Dictionary<int, string>();
         foreach (var (pid, pal) in bundle.Palettes)
         {
-            string rel = $"Palettes/Palette-{pid}.tres";
+            string rel = $"Palettes/Palette-{pid}.res";
             var res = Save(new PalPalette
             {
                 PaletteId = pid,
@@ -193,7 +192,7 @@ public partial class PrepareWorld : Node
 
             if (pal.GetProperty("hasNightColors").GetBoolean())
             {
-                string nightRel = $"Palettes/Palette-{pid}-night.tres";
+                string nightRel = $"Palettes/Palette-{pid}-night.res";
                 Save(new PalPalette
                 {
                     PaletteId = pid,
@@ -218,7 +217,7 @@ public partial class PrepareWorld : Node
                 MapId = mapId,
                 Source = PreparationJsonMetadata.FromJson(tilesEl.GetProperty("source")),
                 Frames = Frames(tilesEl),
-            }, tilesRel, compress: true);
+            }, tilesRel);
 
             var cells = mapEl.GetProperty("cells").EnumerateArray().ToArray();
             string mapRel = $"Maps/Map-{mapId}.res";
@@ -235,13 +234,8 @@ public partial class PrepareWorld : Node
                 PreviewMetadata = previewPng is not null ? PreparationJsonMetadata.FromJson(mapEl.GetProperty("preview")) : new Dictionary(),
                 Preview = null!,
                 Tiles = tiles,
-                RawCells = cells.Select(c => (long)c.GetProperty("raw").GetUInt32()).ToArray(),
-                BottomFrames = cells.Select(c => Int(c, "bottomFrame")).ToArray(),
-                TopFrames = cells.Select(c => c.GetProperty("topFrame").ValueKind == JsonValueKind.Null ? -1 : Int(c, "topFrame")).ToArray(),
-                BottomHeights = cells.Select(c => Int(c, "bottomHeight")).ToArray(),
-                TopHeights = cells.Select(c => Int(c, "topHeight")).ToArray(),
-                Blocked = cells.Select(c => (byte)(c.GetProperty("blocked").GetBoolean() ? 1 : 0)).ToArray(),
-            }, mapRel, compress: true);
+                RawCells = cells.Select(c => unchecked((int)c.GetProperty("raw").GetUInt32())).ToArray(),
+            }, mapRel);
             nativeMaps.Add(mapId, nativeMap);
             mapRecords.Add(new PalWorldMapRecord
             {
@@ -265,7 +259,7 @@ public partial class PrepareWorld : Node
                 FrameCount = Int(spriteEl, "frameCount"),
                 Source = PreparationJsonMetadata.FromJson(spriteEl.GetProperty("source")),
                 Frames = Frames(spriteEl),
-            }, rel, compress: true);
+            }, rel);
             nativeSprites.Add(spriteId, sprite);
             spriteUris[spriteId] = output + "/" + rel;
         }
@@ -302,7 +296,7 @@ public partial class PrepareWorld : Node
             FormatVersion = 1,
             SourceIdentity = bundleSha256,
             Objects = globalObjects,
-        }, "GlobalEventObjects.res", compress: true);
+        }, "GlobalEventObjects.res");
 
         // 5. EventArchive.res
         var eventArchive = new PalEventArchive
@@ -340,9 +334,9 @@ public partial class PrepareWorld : Node
                 Fields = PreparationJsonMetadata.FromJson(rec),
             });
         }
-        Save(eventArchive, "EventArchive.res", compress: true);
+        Save(eventArchive, "EventArchive.res");
 
-        // 6. Selected Scene-{id}.tres (NO .tscn files!)
+        // 6. Selected Scene-{id}.res (NO .tscn files!)
         var archiveSources = new Godot.Collections.Array<Dictionary>();
         foreach (var src in bundle.Manifest.GetProperty("sources").EnumerateArray())
             archiveSources.Add(PreparationJsonMetadata.FromJson(src));
@@ -426,7 +420,7 @@ public partial class PrepareWorld : Node
                         Sprite = obj.SpriteId != 0 ? nativeSprites[obj.SpriteId] : null!,
                     });
                 }
-                Save(sceneData, sceneRel, compress: true);
+                Save(sceneData, sceneRel);
             }
 
             sceneRecords.Add(new PalWorldSceneRecord
@@ -443,7 +437,7 @@ public partial class PrepareWorld : Node
             });
         }
 
-        // 7. WorldManifest.tres (written LAST as completion marker)
+        // 7. WorldManifest.res (written LAST as completion marker)
         var initialState = bundle.NewGameBaseline.GetProperty("initialState");
         var baseline = new PalWorldNewGameBaseline
         {
@@ -524,6 +518,6 @@ public partial class PrepareWorld : Node
             NewGameBaseline = baseline,
             ArchiveSources = archiveSources,
         };
-        Save(manifest, "WorldManifest.tres");
+        Save(manifest, "WorldManifest.res");
     }
 }

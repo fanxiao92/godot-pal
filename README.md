@@ -78,7 +78,7 @@ UI 截图只保存在本机。采集成功不代表验收通过；[人工确认�
 | `tools/Pal.Build` | 跨平台统一前端 CLI（测试编排、并发护栏锁、架构/卫生检查、Godot 管理、打包与巡检） |
 | `tools/Pal.Extract` | 纯 .NET 离线 MKF 解析、数据/事件转写、资产审计与能力/消费账本导出工具 |
 | `tools/Pal.BattleSolver.Cli` | 离线战斗求解命令行入口（详见 [tools/Pal.BattleSolver.Cli/README.md](tools/Pal.BattleSolver.Cli/README.md)） |
-| `tools/Pal.Analyzers` | Roslyn 编译期架构与日志护栏分析器（`PAL0001`–`PAL0015`） |
+| `tools/Pal.Analyzers` | Roslyn 编译期架构与日志护栏分析器（`PAL0001`–`PAL0017`） |
 | `tests/` | 分层测试工程（纯 .NET 单元/集成测试、离线准备测试与独立 GdUnit4 游戏测试 `Pal.Game.Tests`） |
 | `docs/` | 面向维护者的文档目录、验证指南、核心子系统设计与架构决策记录（ADR） |
 

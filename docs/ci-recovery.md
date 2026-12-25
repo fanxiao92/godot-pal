@@ -1,11 +1,11 @@
 # 主干回归、停合与选测恢复（#744）
 
-首期是维护者和代理共同执行的合入流程，不是平台强制冻结。调度与信任边界见 [ADR-0020](adr/0020-ci-impact-and-main-recovery.md)。命令不读写 GitHub，不修改保护、不授权合并，也不把仓库里的开关当作治理记录。本文不是故障通告或恢复批准；当前没有随代码分发的准入、冻结或解冻记录。
+首期是维护者和代理共同执行的合入流程，不是平台强制冻结。调度与信任边界见 [ADR-0022](adr/0022-ci-impact-and-main-recovery.md)。命令不读写 GitHub，不修改保护、不授权合并，也不把仓库里的开关当作治理记录。本文不是故障通告或恢复批准；当前没有随代码分发的准入、冻结或解冻记录。
 
 ## 主干调度与证据
 
 - `push` 到 `main` 使用独立并发组，不取消运行中的 A；同组仅保留一个等待名额，后到的 C 取代等待中的 B。PR 按编号、手动运行按 ref 单独分组。队列不是按提交排序的证明；对照实际 `main` HEAD 与最终受测 SHA。没有无条件夜跑，发布前另行完整验证。
-- 预检失败，`dotnet` 明确失败，两个引擎任务不启动。通过后保留 `dotnet`、`prepare`、`game` 三项并行完整检查。按 [ADR-0019](adr/0019-verification-plan-and-execution.md)，分项 `partial` 本身不是 L3。v2 `ci dotnet` 覆盖预检、账本、独立解决方案构建、五个单测及两个集成项目；Prepare 和 Game 各自执行专用资源 Lint。核对 `dotnet` 的 `verification.executed` 中 `solution-build` 状态及退出码，不再用额外的主干 YAML 步骤重复构建。构建 Pal.Build 或执行 Lint 都不能替代该检查。
+- 预检失败，`dotnet` 明确失败，两个引擎任务不启动。通过后保留 `dotnet`、`prepare`、`game` 三项并行完整检查。按 [ADR-0021](adr/0021-verification-plan-and-execution.md)，分项 `partial` 本身不是 L3。v2 `ci dotnet` 覆盖预检、账本、独立解决方案构建、五个单测及两个集成项目；Prepare 和 Game 各自执行专用资源 Lint。核对 `dotnet` 的 `verification.executed` 中 `solution-build` 状态及退出码，不再用额外的主干 YAML 步骤重复构建。构建 Pal.Build 或执行 Lint 都不能替代该检查。
 - 主干四个分项各自在首项执行前核对 `push` 事件的仓库、`refs/heads/main`、非删除及 `after`，校验 `GITHUB_WORKFLOW_REF`、`GITHUB_WORKFLOW_SHA`、干净检出和实际 HEAD。`ciBinding.identity` 绑定这次推送的受测提交、run/attempt 及四个固定分项计划的合并指纹，不借用 PR 的 base/head。Prepare、Game 在身份核对及资源 Lint 后各自受锁导入；仅 `workflow_dispatch` 独立预热，不产生主干凭据。
 - 同一次运行、attempt 和受测提交核对每个 Job、步骤、退出码、计划、`unverified`、集合及逐例 TRX。固定 CI 产物命名为 `ci-<job>-<run>-<attempt>`，下载根目录只含已确认的 `run-summary.json`、`trx/*.trx` 和失败时独立生成的 `failure.json`，下载后按[验证指南](testing.md)分目录交给 `report --from`。离线核对拒绝混批，按 `ci dotnet` 的 `verification.declaredRows` 列出逐项缺口；不能证明来源、Actions 终态、当前主干仍是受测提交或修复已覆盖，不得用来解除停合。`originalTrxSha256` 是执行时原件指纹，`trxSha256` 绑定可复核的脱敏副本。打包时核对原件前后指纹，原件计数、定义和 Game 行关联使用同一份 XML；写出的公开副本仍须独立回读并逐例比对。副本只保留会话计数、结论、耗时、安全用例标识等，不替代原始实跑或逐例身份验证。缺失、损坏、`trxOmitted`、身份不明或相互矛盾都不能放行。
 - `verification.executed[].rowEvidence` 按原件结果顺序保留运行、提交、步骤、`TestRun.id`、原件和公开 TRX 指纹。`results` 按 `testId` 和 `executionId` 配对定义的 `UnitTest.id` 和 `Execution.id`，保留安全类名、去参且含行号的名称（如 `Move:1`）及完整原始 `TestMethod.name` 属性的 UTF-8 SHA-256，不输出参数。缺失或歧义的行不能用次序、显示名或总数补齐。通用适配器可在同定义下给出不同执行，但每对 ID 都必须能独立关联，不能复用执行 ID。Game 还须按 `GameRegressionEvidence.LinkedRows` 对照原件索引、双向关联与参数定义摘要。

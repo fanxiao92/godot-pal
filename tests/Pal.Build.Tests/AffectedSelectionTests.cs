@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Pal.Build.Arch;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -279,14 +280,15 @@ public sealed class AffectedSelectionTests
         var cases = new (string Path, string Level, string[] Targets)[]
         {
             ("src/Pal.Core/Battle/BattleEngine.cs", "L3", FullTargets),
-            ("src/Pal.Core/Battle/BattleCommand.cs", "L2", ["core-unit", "extract-unit", "extract-integration", "solver-unit", "solver-integration", "prepare", "game:Smoke"]),
+            ("src/Pal.Core/Battle/BattleCommand.cs", "L2", ["build-unit", "core-unit", "extract-unit", "extract-integration", "solver-unit", "solver-integration", "prepare", "game:Smoke"]),
             ("src/Pal.BattleSolver/BattleSolver.cs", "L2", ["solver-unit", "solver-integration", "prepare", "game:Smoke"]),
             ("tools/Pal.BattleSolver.Cli/Program.cs", "L1", ["solver-unit", "solver-integration", "game:Smoke"]),
             ("tests/Fixtures/SolverBattleFixture.cs", "L3", FullTargets),
             ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", "L1", ["solver-unit", "game:Smoke"]),
             ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration", "game:Smoke"]),
-            ("tools/Pal.Extract/Program.cs", "L2", ["extract-unit", "extract-integration", "prepare", "game:Smoke"]),
+            ("tools/Pal.Extract/Program.cs", "L2", ["build-unit", "extract-unit", "extract-integration", "prepare", "solver-integration", "game:Smoke"]),
             ("tests/Fixtures/BattleContextTestFixture.cs", "L3", FullTargets),
+            ("tests/Fixtures/OwnedFixtureDirectory.cs", "L3", FullTargets),
             ("src/Pal.Game/Scripts/Profiles/PalExplorationProfile.cs", "L3", FullTargets),
             ("tests/Pal.Game.Tests/Tests/WorldMenuAndConfirmTests.cs", "L2", ["game:MultiScene", "game:Smoke"]),
             ("tests/Pal.Game.Tests/Tests/PalMapSceneTests.cs", "L3", FullTargets),
@@ -350,6 +352,147 @@ public sealed class AffectedSelectionTests
         Assert.Equal(0, forceAllRes.ExitCode);
         Assert.Equal("full", ParseMode(forceAllRes.StdOut));
         Assert.Equal(fullTargets, ParseSelectedTargets(forceAllRes.StdOut));
+    }
+
+    private static (string Source, string Destination) WriteSolutionInputs(FixtureDirectory fixture, string project)
+    {
+        var source = Path.Combine(fixture.Root, "source");
+        var destination = Directory.CreateDirectory(Path.Combine(fixture.Root, "destination")).FullName;
+        FakeRepoFixture.WriteFile(Path.Combine(source, "GodotPal.sln"),
+            $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"Listed\", \"{project}\", \"{{11111111-1111-1111-1111-111111111111}}\"\nEndProject\n");
+        FakeRepoFixture.WriteFile(Path.Combine(source, AffectedSelector.DefaultMapPath), "{}\n");
+        return (source, destination);
+    }
+
+    [Fact]
+    public void CopyAffectedInputs_CopiesOnlySolutionProjects()
+    {
+        using var fixture = new FixtureDirectory();
+        const string listed = "src/deep/nested/Listed.csproj";
+        const string unlisted = "tests/temporary/repo/nested/Unlisted.csproj";
+        var (source, destination) = WriteSolutionInputs(fixture, listed.Replace('/', '\\'));
+        FakeRepoFixture.WriteFile(Path.Combine(source, listed), "<Project />\n");
+        FakeRepoFixture.WriteFile(Path.Combine(source, unlisted), "<Project />\n");
+
+        CopyAffectedInputs(source, destination);
+
+        Assert.Equal("<Project />\n", File.ReadAllText(Path.Combine(destination, listed)));
+        Assert.False(File.Exists(Path.Combine(destination, unlisted)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("../Outside.csproj")]
+    [InlineData(@"nested\..\Listed.csproj")]
+    public void CopyAffectedInputs_RejectsAbsolutePathsAndTraversal(string? relativePath)
+    {
+        using var fixture = new FixtureDirectory();
+        var project = relativePath ?? Path.Combine(fixture.Root, "Outside.csproj");
+        var (source, destination) = WriteSolutionInputs(fixture, project);
+
+        Assert.Throws<InvalidDataException>(() => CopyAffectedInputs(source, destination));
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Game/Assets/Extra.csproj")]
+    [InlineData("src/pal.game/ASSETS/Extra.csproj")]
+    [InlineData("data/Extra.csproj")]
+    [InlineData("tests/pal-fixture-0123456789abcdef0123456789abcdef/Extra.csproj")]
+    [InlineData("tests/repo-hygiene-0123456789abcdef0123456789abcdef/Extra.csproj")]
+    public void CopyAffectedInputs_RejectsProtectedProjectsBeforeCopy(string project)
+    {
+        using var fixture = new FixtureDirectory();
+        var (source, destination) = WriteSolutionInputs(fixture, project);
+        FakeRepoFixture.WriteFile(Path.Combine(source, project), "<Project />\n");
+
+        var error = Assert.Throws<InvalidDataException>(() => CopyAffectedInputs(source, destination));
+        Assert.DoesNotContain(fixture.Root, error.ToString());
+        Assert.DoesNotContain("Extra.csproj", error.ToString());
+        Assert.False(Path.Exists(Path.GetDirectoryName(Path.Combine(destination, project))));
+    }
+
+    [Fact]
+    public void CopyAffectedInputs_RejectsMissingStagingProjectBeforeProbing()
+    {
+        using var fixture = new FixtureDirectory();
+        string project = OperatingSystem.IsWindows()
+            ? "tests/PAL-Fixture-0123456789ABCDEF0123456789ABCDEF/Extra.csproj"
+            : "tests/pal-fixture-0123456789abcdef0123456789abcdef/Extra.csproj";
+        var (source, destination) = WriteSolutionInputs(fixture, project);
+
+        Assert.Throws<InvalidDataException>(() => CopyAffectedInputs(source, destination));
+        Assert.False(Path.Exists(Path.GetDirectoryName(Path.Combine(destination, project))));
+    }
+
+    [Fact]
+    public void CopyAffectedInputs_RejectsLinkedProjectParent()
+    {
+        using var fixture = new FixtureDirectory();
+        var (source, destination) = WriteSolutionInputs(fixture, "src/linked/nested/Listed.csproj");
+        var target = Path.Combine(fixture.Root, "target");
+        FakeRepoFixture.WriteFile(Path.Combine(target, "nested", "Listed.csproj"), "<Project />\n");
+        fixture.CreateDirectoryLink(Path.Combine(source, "src", "linked"), target);
+
+        Assert.Throws<InvalidDataException>(() => CopyAffectedInputs(source, destination));
+    }
+
+    [Fact]
+    public void CopyAffectedInputs_FailsForMissingSolutionProject()
+    {
+        using var fixture = new FixtureDirectory();
+        var (source, destination) = WriteSolutionInputs(fixture, "src/Missing.csproj");
+        Directory.CreateDirectory(Path.Combine(source, "src"));
+
+        Assert.Throws<FileNotFoundException>(() => CopyAffectedInputs(source, destination));
+    }
+
+    private static void CopyAffectedInputs(string source, string destination)
+    {
+        RejectLink(source);
+        RejectLink(destination);
+        CopyFile("GodotPal.sln");
+        CopyFile(AffectedSelector.DefaultMapPath);
+        // Read the same solution snapshot as the CLI, never enumerate unrelated test fixtures.
+        foreach (var project in AffectedSelector.GetSolutionProjects(destination))
+        {
+            // Apply the CLI's protected-path policy before probing or creating any project directory.
+            try
+            {
+                _ = AffectedSelector.CheckedProjectPath(source, project);
+            }
+            catch (IOException ex) when (ex is not FileNotFoundException)
+            {
+                throw new InvalidDataException("Unsafe solution project path.");
+            }
+            CopyFile(project);
+        }
+
+        void CopyFile(string relativePath)
+        {
+            var parts = relativePath.Split('/');
+            var from = source;
+            var to = destination;
+            foreach (var part in parts[..^1])
+            {
+                from = Path.Combine(from, part);
+                RejectLink(from);
+                to = Path.Combine(to, part);
+                Directory.CreateDirectory(to);
+                RejectLink(to);
+            }
+
+            var file = Path.Combine(from, parts[^1]);
+            RejectLink(file);
+            File.Copy(file, Path.Combine(to, parts[^1]));
+        }
+
+        static void RejectLink(string path)
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidDataException("Solution inputs must not cross reparse points.");
+            }
+        }
     }
 
     [Theory]

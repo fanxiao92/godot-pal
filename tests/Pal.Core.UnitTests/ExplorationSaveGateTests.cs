@@ -94,6 +94,49 @@ public sealed class ExplorationSaveGateTests
     }
 
     [Fact]
+    public void Legacy_save_activity_deconstruction_returns_the_original_four_owners()
+    {
+        var fixture = new SaveFixture();
+        var activity = new ExplorationSaveActivity(null, fixture.CompletedTrigger, null, fixture.Menu);
+        var (battle, trigger, dialogue, menu) = activity;
+        Assert.Null(battle);
+        Assert.Same(fixture.CompletedTrigger, trigger);
+        Assert.Null(dialogue);
+        Assert.Same(fixture.Menu, menu);
+        Assert.Null(activity.Exploration);
+    }
+
+    [Fact]
+    public void Smooth_step_rejects_snapshot_until_landing_even_with_a_save_slot_request()
+    {
+        var fixture = new SaveFixture();
+        var rules = SceneSearchTests.Rules([]);
+        var world = DynamicEventWorld.ForHost(rules, DynamicEventSessionTests.DynamicFixture.Leader(), 1, 0, 0,
+            fixture.Roles, [2, 0, 5]);
+        var session = new DynamicEventSession(world, rules, new DynamicEventSessionTests.DynamicFixture().Load(),
+            SaveFixture.Language()) { MovementMode = ExplorationMovementMode.Smooth };
+        var gate = new ExplorationSaveGate(fixture.Roles, fixture.Inventory, fixture.Cash, world);
+        session.Press(ExplorationKey.EastPrimary);
+        session.Release(ExplorationKey.EastPrimary);
+        session.Update(0);
+        session.Update(50);
+        gate.NotifyProductionUpdateCommitted();
+        fixture.Menu.Open();
+        fixture.Menu.Press(ExplorationMenuKey.Down);
+        fixture.Menu.Press(ExplorationMenuKey.Confirm);
+        fixture.Menu.Press(ExplorationMenuKey.Confirm);
+        var activity = new ExplorationSaveActivity(null, null, null, fixture.Menu, session);
+        var rejected = gate.TryCapture(gate.CreateRequest(), activity, 1, 1, "synthetic");
+        Assert.Equal(ExplorationSaveRejection.MovementWaitPending, rejected.Rejection);
+        Assert.Null(rejected.Save);
+        session.Update(100);
+        gate.NotifyProductionUpdateCommitted();
+        var saved = gate.TryCapture(gate.CreateRequest(), activity, 1, 1, "synthetic").Save!;
+        Assert.Equal(new PlayerSaveLeader(336, 328, 3, 0, 1), saved.World.Leader);
+        Assert.Empty(saved.World.Objects);
+    }
+
+    [Fact]
     public void Stable_boundary_captures_the_committed_snapshot_once_without_advancing_any_owner()
     {
         var fixture = new SaveFixture();

@@ -51,10 +51,9 @@ public partial class Main
     {
         var input = selected.BattlePresentation!;
         var plan = BattlePresentationPlan.Deserialize(ReadPresentationFile(input.PlanPath));
-        NativeContentDependencies.ValidateUri(plan.PaletteUri);
-        NativeContentDependencies.ValidateUri(plan.BackgroundUri);
-        var paletteResource = ResourceLoader.Load<PalPalette>(plan.PaletteUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-            ?? throw new InvalidDataException("Battle presentation native palette is missing.");
+        NativeContentDependencies.ValidateDomainUri(plan.BackgroundUri);
+        var paletteResource = NativeContentDependencies.LoadDomainResource<PalPalette>(
+            plan.PaletteUri, "Battle presentation native palette is missing");
         if (paletteResource.Rgb.Length != 768 || paletteResource.SelectedLighting is not ("day" or "night"))
             throw new InvalidDataException("Battle presentation native palette is invalid.");
         var palette = Enumerable.Range(0, 256).Select(i => Color.Color8(paletteResource.Rgb[i * 3],
@@ -65,15 +64,14 @@ public partial class Main
             if (plan.NativeContext != "authored-empty" || plan.Template is null)
                 throw new InvalidDataException("Native presentation template requires explicit authored-empty context; world-dependent scripts require an exported setup basis.");
             // Read only the archive pointer and identity. No world, map, scene, or trigger is created.
-            presentationNativeMetadata = ResourceLoader.Load<PalWorldManifest>(metadataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                ?? throw new InvalidDataException("Native presentation metadata is missing.");
+            presentationNativeMetadata = NativeContentDependencies.LoadDomainResource<PalWorldManifest>(
+                metadataUri, "Native presentation metadata is missing");
             var metadata = presentationNativeMetadata;
             if (metadata.FormatVersion != 1 || metadata.BundleSha256.Length != 64
                 || metadata.BundleSha256.Any(letter => !char.IsAsciiHexDigit(letter)))
                 throw new InvalidDataException("Native presentation metadata identity is invalid.");
-            NativeContentDependencies.ValidateUri(metadata.EventArchiveUri);
-            var archive = ResourceLoader.Load<PalEventArchive>(metadata.EventArchiveUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                ?? throw new InvalidDataException("Native presentation event archive is missing.");
+            var archive = NativeContentDependencies.LoadDomainResource<PalEventArchive>(
+                metadata.EventArchiveUri, "Native presentation event archive is missing");
             if (archive.FormatVersion != 1 || archive.SourceIdentity != metadata.BundleSha256
                 || string.IsNullOrWhiteSpace(archive.IndexText) || archive.EventFiles.Count == 0)
                 throw new InvalidDataException("Native presentation event archive identity is invalid.");
@@ -126,9 +124,8 @@ public partial class Main
         var replay = plan.Validate(setup, data);
         presentationPlan = plan;
         presentationExpectedHash = replay.EventHash;
-        string backgroundUri = plan.BackgroundUri;
-        var background = ResourceLoader.Load<PalFbpImage>(backgroundUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-            ?? throw new InvalidDataException("Battle presentation native battlefield is missing.");
+        var background = NativeContentDependencies.LoadDomainResource<PalFbpImage>(
+            plan.BackgroundUri, "Battle presentation native battlefield is missing");
         if (background.FbpId != setup.Configuration.Battlefield)
             throw new InvalidDataException("Battle presentation native battlefield does not match setup.");
         var players = session.Current.Players.Select(player => player.RoleId).ToArray();
@@ -173,11 +170,9 @@ public partial class Main
         if (presentationNativeMetadata is { } metadata)
         {
             var bindings = night ? metadata.NightPaletteUris : metadata.PaletteUris;
-            if (bindings.TryGetValue(paletteId, out string uri))
-            {
-                NativeContentDependencies.ValidateUri(uri);
-                resource = ResourceLoader.Load<PalPalette>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-            }
+            if (bindings.TryGetValue(paletteId, out string? uri))
+                resource = NativeContentDependencies.LoadDomainResource<PalPalette>(
+                    uri, "Battle presentation script palette is not bound by the selected native input");
         }
         else resource = presentationPalette;
         if (resource is null || resource.PaletteId != paletteId || resource.Rgb.Length != 768

@@ -526,16 +526,22 @@ public sealed partial class PalMenuView : Node2D
                 // must pass strict bitmap glyph validation.
                 ValidateTexts(font, textsToValidate);
 
-                int height = Math.Min(184, systemItemLines.Length * 18 + 14);
-                EmitNineSlice(0, new Rect2I(40, 8, 240, height));
+                // Ten 16px glyph rows plus shadows need a 17px pitch. Size the tiled body
+                // from the sheet's actual borders, leaving room for the 6px box shadow.
+                var sheet = RequireUiSpriteSheet();
+                var corner = sheet.GetSlice(0);
+                int height = menu.HasExtendedSystemItems ? 192 : 64;
+                int rows = (height - corner.Height - sheet.GetSlice(6).Height) / sheet.GetSlice(3).Height;
+                int columns = (240 - corner.Width - sheet.GetSlice(2).Width) / sheet.GetSlice(1).Width;
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I(40, 2), rows, columns));
                 for (int i = 0; i < systemItemLines.Length; i++)
                 {
                     bool isSel = i == menu.SelectedSystemItem;
-                    int y = 16 + i * 18;
-                    interactiveItemRects.Add((i, new Rect2I(40, y, 240, 18)));
+                    int y = 12 + i * 17;
+                    interactiveItemRects.Add((i, new Rect2I(40, y, 240, 17)));
                     if (isSel)
-                        EmitCursor(PalUiSpriteSheet.CursorActive, 48, y + 4, slices);
-                    textBuffer.DrawText(font, systemItemLines[i], 60, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+                        EmitCursor(PalUiSpriteSheet.CursorActive, 48, y + (16 - sheet.GetSlice(PalUiSpriteSheet.CursorActive).Height) / 2, slices);
+                    textBuffer.DrawText(font, systemItemLines[i], 68, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
                 }
                 break;
             }

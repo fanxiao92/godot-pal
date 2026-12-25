@@ -14,7 +14,6 @@ using Pal.Game.Cutscene;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -329,10 +328,7 @@ public class WorldSaveMenuShopBoundaryTests
 
     private static async Task OpenTitleSlots(WorldBoundaryHost host)
     {
-        host.Tap(Key.Enter);
-        await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash, "title splash");
-        host.Tap(Key.Enter);
-        await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu, "title menu");
+        await WorldScriptWordSaveTests.OpenTitleMenu(host);
         host.Tap(Key.Down);
         await host.WaitFor(() => host.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame, "load game");
         host.Tap(Key.Enter);

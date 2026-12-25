@@ -1,6 +1,6 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0016`), `BannedApiAnalyzers` (`RS0030`), `tools/Pal.Build/Arch/UnitBoundaryChecker.cs`, `tools/Pal.Build/Arch/RepoHygieneChecker.cs`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0017`), `BannedApiAnalyzers` (`RS0030`), `tools/Pal.Build/Arch/ProjectGuardrailChecker.cs`, `tools/Pal.Build/Arch/RepoHygieneChecker.cs`, and CI — this file holds judgement-call rules that no linter enforces.
 
 > **Executable Gate First & `TODO(enforce)` Latch**: Prefer adding a compiler, analyzer, `BannedSymbols`, `RepoHygieneChecker`, or unit-test gate over adding prose rules here or in `AGENTS.md`. If a rule must land as temporary prose first, tag it with `<!-- TODO(enforce): <target-gate> -->`; `context-audit` tracks these tags and removes the prose only after the automated gate passes CI (Enforce-Before-Delete).
 

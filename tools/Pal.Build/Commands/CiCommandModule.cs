@@ -31,7 +31,7 @@ public sealed class CiCommandModule : IPalCommandModule
 
     private static void RegisterCiDotnet(Command ciCommand, PalCommandExecutor executor)
     {
-        var cmd = new Command("dotnet", "[CI Job 1] LFS pointer guard, unit boundary, repo hygiene, map self-check, ledger, solution build, unit (--coverage), and pure-.NET integration.");
+        var cmd = new Command("dotnet", "[CI Job 1] Project guardrails, repo hygiene (including LFS), map self-check, ledger, solution build, unit (--coverage), and pure-.NET integration.");
         cmd.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "ci dotnet",

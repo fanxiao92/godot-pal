@@ -9,7 +9,6 @@ using Pal.Core.Menu;
 using Pal.Game.Tests.Synthetic;
 using Step = (int X, int Y, int Direction, bool Walking);
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -187,6 +186,9 @@ public class WorldWindowRecoveryTests
                 host.Tap(Key.Enter);
                 await host.AwaitUpdates(1);
                 AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.SystemItems);
+                host.Tap(Key.Up);
+                await host.AwaitUpdates(1);
+                AssertThat(menu.SystemItemKind(menu.SelectedSystemItem)).IsEqual(ExplorationSystemItemKind.MovementMode);
                 host.Tap(Key.Up);
                 await host.AwaitUpdates(1);
                 AssertThat(menu.SystemItemKind(menu.SelectedSystemItem)).IsEqual(ExplorationSystemItemKind.QuitGame);

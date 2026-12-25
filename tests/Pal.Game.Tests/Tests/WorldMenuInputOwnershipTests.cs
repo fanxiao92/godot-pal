@@ -5,6 +5,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Core.Events;
+using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Game.Cutscene;
@@ -12,7 +14,6 @@ using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using Pal.Tests.Fixtures;
 using static GdUnit4.Assertions;
-using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -235,6 +236,54 @@ public class WorldMenuInputOwnershipTests
         await host.AwaitUpdates(1);
     }
 
+    [TestCase]
+    public async Task Smooth_auto_shop_uses_the_committed_background_through_cancel_to_menu()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithEventObjects(
+            new PalGlobalEventObject { OwnerId = 1, X = 224, Y = 160, State = 1, AutoEntry = 1 })
+            .WithCommandsJson("""
+                [
+                  {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0001","op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":0,"next":"L0002","source":{"index":1,"opcode":9,"operands":[3,0,0]}},
+                  {"label":"L0002","op":"showBuyMenu","storeId":1,"next":"L0003","source":{"index":2,"opcode":38,"operands":[1,0,0]}},
+                  {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
+                ]
+                """).Build();
+        using var host = new WorldBoundaryHost(fixture, ExplorationMovementMode.Smooth);
+        var main = host.Main;
+        var session = main.Dynamic!;
+        var world = session.World;
+        bool sent = false, sawIntermediate = false;
+        void Observe()
+        {
+            if (!sent && world.Objects[0].AutoEntry == 2 && !main.IsSceneTransitionFadeActive)
+            {
+                sent = true;
+                host.Tap(Key.Right);
+            }
+            sawIntermediate |= session.IsStepping && main.WorldRenderPlan!.CameraX is > 0 and < 16;
+        }
+        main.UpdateCompleted += Observe;
+        try { await host.WaitFor(() => main.Shop?.Mode == ExplorationShopMode.BuyList, "automatic shop took control"); }
+        finally { main.UpdateCompleted -= Observe; }
+        AssertThat(sawIntermediate).IsTrue();
+        void AssertBackground()
+        {
+            var plan = main.WorldRenderPlan!;
+            AssertThat((world.Leader.X, world.Leader.Y, session.IsStepping)).IsEqual(((short)160, (short)112, false));
+            AssertThat((plan.CameraX, plan.CameraY, plan.LeaderFrameIndex)).IsEqual((0, 0, 9));
+        }
+        AssertBackground();
+        await host.AwaitUpdates(1);
+        AssertThat(main.Shop!.Mode).IsEqual(ExplorationShopMode.BuyList);
+        AssertBackground();
+        await TapFrame(host, Key.Escape);
+        AssertThat(main.Shop.Mode).IsEqual(ExplorationShopMode.Closed);
+        AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+        AssertBackground();
+        host.AssertHealthy();
+    }
+
     [TestCase(false, false, Timeout = 20000)]
     [TestCase(true, false, Timeout = 20000)]
     [TestCase(true, true, Timeout = 20000)]
@@ -279,30 +328,111 @@ public class WorldMenuInputOwnershipTests
         host.AssertHealthy();
     }
 
+    private sealed record ShopCall(int Caller, Guid CallId, Guid? Source, TriggerScriptPhase Phase, TriggerShopRequest? Request)
+    {
+        public static ShopCall? Snapshot(TriggerScriptSession? script) => script is null ? null :
+            new(script.Caller, script.CallId, script.SourceRequestId, script.Phase, script.PendingShopRequest);
+    }
+
+    private sealed record BuyUpdate(uint WorldFrame, ShopCall? Original, ShopCall? Current, bool AutoPending,
+        ExplorationShopMode Shop, ExplorationMenuMode Menu, bool ShopView, bool MenuView, int Amount, uint Cash)
+    {
+        public bool Pending => AutoPending || Current?.Request is not null;
+    }
+
     internal static async Task CancelBuyList(WorldBoundaryHost host, bool auto, int item, int amount, uint cash)
     {
         var main = host.Main;
-        var frames = new List<(ExplorationShopMode Shop, ExplorationMenuMode Menu, bool Pending, int Amount, uint Cash)>();
-        void Capture() => frames.Add((main.Shop!.Mode, main.Menu!.Mode,
-            main.Dynamic!.PendingAutoShopRequest is not null || main.Dynamic.Trigger?.PendingShopRequest is not null,
-            main.WorldInventory!.GetAmount(item), main.WorldCash!.Cash));
+        var trigger = main.Dynamic!.Trigger;
+        var original = ShopCall.Snapshot(trigger);
+        uint shopFrame = main.Dynamic.World.FrameNumber;
+        int start = host.UpdateCount;
+        var frames = new List<BuyUpdate>();
+        int? boundary = null;
+        bool held = false;
+        void Release()
+        {
+            if (!held) return;
+            held = false;
+            host.Release(Key.Escape);
+        }
+        void Capture()
+        {
+            var session = main.Dynamic!;
+            var frame = new BuyUpdate(session.World.FrameNumber, ShopCall.Snapshot(trigger), ShopCall.Snapshot(session.Trigger),
+                session.PendingAutoShopRequest is not null, main.Shop!.Mode, main.Menu!.Mode,
+                main.ShopView is not null, main.MenuView is not null, main.WorldInventory!.GetAmount(item), main.WorldCash!.Cash);
+            if (frame.Pending || frame.Original?.Request is not null || frame.Shop != ExplorationShopMode.Closed
+                || frame.WorldFrame > shopFrame + 1)
+                boundary ??= frames.Count;
+            frames.Add(frame);
+            // AwaitUpdates(1) can span many updates. Release only after recording the press update.
+            Release();
+        }
 
         main.UpdateCompleted += Capture;
         try
         {
+            held = true;
             host.Press(Key.Escape);
-            await host.AwaitUpdates(1);
-            host.Release(Key.Escape);
-            await host.AwaitUpdates(1);
+            // Exercise a late observer without delaying either input edge or missing intervening updates.
+            await host.WaitFor(() => frames.Count >= 2 && (auto || frames.Count >= boundary + 2),
+                "press, release and (for touch) the update after the first request, reopen or next completed scan");
         }
-        finally { main.UpdateCompleted -= Capture; }
+        finally
+        {
+            main.UpdateCompleted -= Capture;
+            Release();
+        }
+
+        host.AssertHealthy();
+        AssertThat(frames.Count).IsEqual(host.UpdateCount - start);
+        int nextTouch = auto ? frames.Count : boundary!.Value;
+        AssertThat(nextTouch).IsGreaterEqual(2); // Both press and release belong to the cancellation.
+        if (!auto) AssertNextTouch(frames, nextTouch, shopFrame, original!);
 
         var menu = auto ? ExplorationMenuMode.MainMenu : ExplorationMenuMode.Closed;
-        AssertThat((frames[0].Menu, frames[1].Menu)).IsEqual((menu, menu));
-        foreach (var frame in frames)
-            AssertThat(frame).IsEqual((ExplorationShopMode.Closed, menu, false, amount, cash));
-        AssertThat(main.ShopView).IsNull();
-        AssertThat(main.MenuView is not null).IsEqual(auto);
-        host.AssertHealthy();
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var frame = frames[i];
+            bool reopened = i > nextTouch;
+            var shop = reopened ? ExplorationShopMode.BuyList : ExplorationShopMode.Closed;
+            AssertThat((frame.Shop, frame.Menu, frame.Pending, frame.Amount, frame.Cash))
+                .IsEqual((shop, menu, i >= nextTouch, amount, cash));
+            AssertThat((frame.ShopView, frame.MenuView)).IsEqual((reopened, auto));
+        }
+    }
+
+    private static void AssertNextTouch(List<BuyUpdate> frames, int nextTouch, uint shopFrame, ShopCall original)
+    {
+        // The retained entry can fire again only after a separate update finishes the interrupted pass.
+        int resumed = frames.FindIndex(frame => frame.WorldFrame != shopFrame);
+        AssertThat(resumed > 0 && resumed < nextTouch).IsTrue();
+        AssertThat(frames.Count).IsGreaterEqual(nextTouch + 2); // Request, then visible buy list.
+        var next = frames[nextTouch].Current;
+        AssertThat(next is { Phase: TriggerScriptPhase.WaitingForShop, Source: not null, Request: not null }).IsTrue();
+        AssertThat(next!.Caller).IsEqual(original.Caller);
+        AssertThat(next.CallId != original.CallId && next.Source != original.Source).IsTrue();
+        var request = next.Request!;
+        AssertThat(request.Id != original.Request!.Id).IsTrue();
+        AssertThat((request.IsBuy, request.StoreId, request.Position.SourceAddress))
+            .IsEqual((true, original.Request.StoreId, original.Request.Position.SourceAddress));
+
+        var completed = original with { Phase = TriggerScriptPhase.Completed, Request = null };
+        for (int i = 0; i < frames.Count; i++)
+        {
+            var frame = frames[i];
+            var current = i < resumed ? completed : i < nextTouch ? null : next;
+            uint worldFrame = i < resumed ? shopFrame : shopFrame + 1;
+            AssertThat((frame.WorldFrame, frame.AutoPending))
+                .OverrideFailureMessage($"Sample {i}: expected ({worldFrame}, False), got ({frame.WorldFrame}, {frame.AutoPending})")
+                .IsEqual((worldFrame, false));
+            AssertThat(frame.Original == completed)
+                .OverrideFailureMessage($"Sample {i}: expected original {completed}, got {frame.Original?.ToString() ?? "null"}")
+                .IsTrue();
+            AssertThat(frame.Current == current)
+                .OverrideFailureMessage($"Sample {i}: expected current {current?.ToString() ?? "null"}, got {frame.Current?.ToString() ?? "null"}")
+                .IsTrue();
+        }
     }
 }

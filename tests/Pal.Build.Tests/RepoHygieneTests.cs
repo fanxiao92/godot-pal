@@ -1,4 +1,5 @@
 using System.Text;
+using Pal.Build.Arch;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -6,28 +7,12 @@ namespace Pal.Build.Tests;
 
 public sealed class RepoHygieneTests : IDisposable
 {
-    private readonly string _root;
+    private FixtureDirectory _fixture = new();
+    private string _root => _fixture.Root;
 
-    public RepoHygieneTests()
-    {
-        _root = Path.Combine(Path.GetTempPath(), "repo-hygiene-tests-" + Guid.NewGuid().ToString("N"));
-        ResetFixture();
-    }
+    public RepoHygieneTests() => WriteFixture(initGit: true);
 
-    public void Dispose()
-    {
-        try
-        {
-            if (Directory.Exists(_root))
-            {
-                Directory.Delete(_root, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup.
-        }
-    }
+    public void Dispose() => _fixture.Dispose();
 
     private void Put(string relativePath, string content)
     {
@@ -35,14 +20,15 @@ public sealed class RepoHygieneTests : IDisposable
         FakeRepoFixture.WriteFile(full, content);
     }
 
-    private void ResetFixture()
+    private void ResetFixture(bool initGit = true)
     {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
+        _fixture.Dispose();
+        _fixture = new FixtureDirectory();
+        WriteFixture(initGit);
+    }
 
-        Directory.CreateDirectory(_root);
+    private void WriteFixture(bool initGit = true)
+    {
         Put("README.md", "# Root\n\nSee [Docs](docs/README.md) and [Arch](ARCHITECTURE.md#overview).\n");
         Put("AGENTS.md", "# Agents\n\nSee [Docs](docs/README.md).\n");
         Put("ARCHITECTURE.md", "# Architecture\n\n## Overview\n\nDetails.\n");
@@ -50,16 +36,21 @@ public sealed class RepoHygieneTests : IDisposable
         Put("docs/design/guide.md", "# Guide\n\n## Section One\n\nSee [self](#section-one).\n");
         Put("docs/archive/README.md", "# Archive Index\n");
         Put("docs/archive/design/old.md", "# Old Archived Doc\n");
+        if (initGit)
+        {
+            Git("init", "-q", "-b", "main");
+        }
     }
 
-    private ProcessRunResult RunHygiene(bool allDocs = true)
+    private ProcessRunResult RunHygiene(bool allDocs = true, string? repoRoot = null)
     {
+        repoRoot ??= _root;
         var args = new List<string>
         {
             "test",
             "check-hygiene",
             "--repo-root",
-            _root,
+            repoRoot,
             "--out",
             Path.Combine(_root, ".artifacts", $"hygiene-{Guid.NewGuid():N}"),
         };
@@ -72,6 +63,60 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     private static string Combined(ProcessRunResult result) => result.StdOut + "\n" + result.StdErr;
+
+    [Theory]
+    [InlineData("src/Assets/private-marker")]
+    [InlineData("tests/Pal.Other.Tests/private-marker")]
+    [InlineData("reference")]
+    [InlineData("reference/sdlpal")]
+    [InlineData("reference/sdlpal/private-marker")]
+    [InlineData("docs/design/private-marker")]
+    public async Task LinkedScanDirectories_FailWithoutReadingOrReportingTargets(string relative)
+    {
+        Put(".gitignore", "synthetic/\n");
+        Put("synthetic/private-marker/Leak.cs", "// Assets/" + "T3Real");
+        if (relative.StartsWith("docs/", StringComparison.Ordinal))
+            Put("README.md", "[linked](docs/design/private-marker/Leak.cs)");
+        _fixture.CreateDirectoryLink(Path.Combine(_root, relative.Replace('/', Path.DirectorySeparatorChar)),
+            Path.Combine(_root, "synthetic", "private-marker"));
+        await AssertLinkRejected();
+    }
+
+    [Fact]
+    public async Task TrackedSource_RejectsLinkedAncestorOutsideRecursiveScanRoots()
+    {
+        Put(".gitignore", "synthetic/\n");
+        Put(".github/private-marker/源.cs", "class Plain {}");
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", ".github"], _root).ExitCode);
+        await RepoHygieneChecker.VerifyAsync(_root);
+        var original = Path.Combine(_root, ".github", "private-marker");
+        var moved = Path.Combine(_root, "synthetic");
+        Directory.Move(original, moved);
+        _fixture.CreateDirectoryLink(original, moved);
+        await AssertLinkRejected();
+    }
+
+    private async Task AssertLinkRejected()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(_root));
+        Assert.Contains("[hygiene:linked-path]", error.Message);
+        Assert.DoesNotContain("private-marker", error.ToString());
+        Assert.DoesNotContain(_root, error.ToString());
+    }
+
+    [Fact]
+    public async Task OrdinarySourceAndReference_PassButMissingMarkdownTargetIsNotALink()
+    {
+        Put("src/Assets/binoculars/Plain.cs", "class Plain {}");
+        Put("reference/sdlpal/plain.c", "/* synthetic */");
+        Git("add", "reference/sdlpal/plain.c");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "Track synthetic reference file");
+        await RepoHygieneChecker.VerifyAsync(_root, allDocs: true);
+        Put("README.md", "[missing](docs/design/absent.md)");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(_root));
+        Assert.Contains("[hygiene:broken-link]", error.Message);
+    }
 
     private void Git(params string[] args)
     {
@@ -171,10 +216,12 @@ public sealed class RepoHygieneTests : IDisposable
 
         ResetFixture();
         Put("data/raw/README.md", "# Raw\n\nSee [Broken](../../README.md#nonexistent-heading).\n");
+        Git("add", "data/raw/README.md");
         Assert.Contains("[hygiene:broken-anchor]", Combined(RunHygiene()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("data/raw/README.md", "# Raw\n\nPath: C:/Users/alice/scoop/godot.exe\n");
+        Git("add", "data/raw/README.md");
         Assert.Contains("[hygiene:private-path]", Combined(RunHygiene()), StringComparison.Ordinal);
     }
 
@@ -268,17 +315,38 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     [Fact]
-    public void RetiredLiteralScan_ExcludesOnlyGeneratedDirectoriesInsideTheCheckout()
+    public void RetiredLiterals_RepoUnderArtifacts_ExcludesOnlyGeneratedPathsInsideRepo()
     {
-        var nested = Path.Combine(_root, ".artifacts", "checkout");
-        Put(".artifacts/checkout/README.md", "# Fixture\n");
-        var source = "class Sample { const string Value = \"--story-" + "profile\"; }\n";
-        Put(".artifacts/checkout/src/Example/obj/Generated.cs", source);
-        Put(".artifacts/checkout/src/Example/Source.cs", source);
-        var result = PalCliProcessRunner.RunCli(["test", "check-hygiene", "--repo-root", nested], nested);
+        var repo = Path.Combine(_root, ".artifacts", "repo");
+        const string retired = "// Assets/" + "T3Real\n";
+        foreach (var generated in new[] { "bin", "obj", ".godot", ".artifacts", "TestResults" })
+        {
+            Put($".artifacts/repo/src/{generated}/Generated.cs", retired);
+        }
+
+        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["init", "-q", "-b", "main"], repo).ExitCode);
+        Assert.Equal(0, RunHygiene(repoRoot: repo).ExitCode);
+
+        Put(".artifacts/repo/src/Leak.cs", retired);
+        var result = RunHygiene(repoRoot: repo);
+        Assert.Contains("[hygiene:retired-literal] src/Leak.cs", Combined(result), StringComparison.Ordinal);
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("[hygiene:retired-literal] src/Example/Source.cs", Combined(result));
-        Assert.DoesNotContain("Generated.cs", Combined(result));
+    }
+
+    [Fact]
+    public void RetiredLiterals_PrunesAssetLinksButStillChecksOrdinarySourceDirectories()
+    {
+        const string retired = "// Assets/" + "T3Real\n";
+        Put(".gitignore", "synthetic/\n");
+        Put("synthetic/Skipped.cfg", retired);
+        string target = Path.Combine(_root, "synthetic");
+        _fixture.CreateDirectoryLink(Path.Combine(_root, "src", "Pal.Game", "Assets"), target);
+
+        Assert.Equal(0, RunHygiene().ExitCode);
+        Put("src/Assets/binoculars/Leak.cs", retired);
+        var leak = RunHygiene();
+        Assert.Equal(1, leak.ExitCode);
+        Assert.Contains("[hygiene:retired-literal] src/Assets/binoculars/Leak.cs", Combined(leak), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -495,5 +563,121 @@ public sealed class RepoHygieneTests : IDisposable
         Assert.Equal(0, res.ExitCode);
         Assert.Contains("WARN [hygiene:agents-budget]", res.StdOut, StringComparison.Ordinal);
         Assert.Contains("PASS repo-hygiene", res.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RootEntries_NonGitOrBrokenGitRepository_FailsExplicitly()
+    {
+        // Non-Git directory must not pass silently.
+        ResetFixture(initGit: false);
+        var nonGit = RunHygiene();
+        Assert.NotEqual(0, nonGit.ExitCode);
+        Assert.Contains("[hygiene:root-entries]", Combined(nonGit), StringComparison.Ordinal);
+
+        // Corrupted .git pointer causing Git query failure must report [hygiene:root-entries].
+        ResetFixture(initGit: false);
+        Put(".git", "gitdir: ./nonexistent-git-dir\n");
+        var brokenGit = RunHygiene();
+        Assert.NotEqual(0, brokenGit.ExitCode);
+        Assert.Contains("[hygiene:root-entries]", Combined(brokenGit), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RootEntries_AllowlistedPassesAndUnauthorizedTrackedOrUnignoredRejected()
+    {
+        // Allowlisted root files and directories (both committed and untracked) pass.
+        Put(".editorconfig", "root = true\n");
+        Put(".gitignore", "/.artifacts/\n");
+        Put("src/placeholder.txt", "ok\n");
+        Put("tools/placeholder.txt", "ok\n");
+        Put(".packages/cached.txt", "ok\n");
+        Git("add", ".editorconfig", ".gitignore", "README.md", "AGENTS.md", "ARCHITECTURE.md", "docs", "src/placeholder.txt");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "Allowlisted baseline");
+        var baseline = RunHygiene();
+        Assert.True(baseline.ExitCode == 0, Combined(baseline));
+
+        // Unauthorized untracked root files are rejected.
+        foreach (var strayFile in new[] { "_pb2.py", "pal.ps1", "Directory.Build.targets", "临时脚本.py" })
+        {
+            ResetFixture();
+            Put(strayFile, "# stray\n");
+            var res = RunHygiene();
+            Assert.NotEqual(0, res.ExitCode);
+            Assert.Contains($"[hygiene:root-entries] Unexpected root file: {strayFile}", Combined(res), StringComparison.Ordinal);
+        }
+
+        // Unauthorized tracked root file is rejected even if listed in .gitignore (git add -f).
+        ResetFixture();
+        Put(".gitignore", "forced-stray.py\n");
+        Put("forced-stray.py", "# tracked despite gitignore\n");
+        Git("add", ".gitignore");
+        Git("add", "-f", "forced-stray.py");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "Tracked stray file");
+        var trackedFileRes = RunHygiene();
+        Assert.NotEqual(0, trackedFileRes.ExitCode);
+        Assert.Contains("[hygiene:root-entries] Unexpected root file: forced-stray.py", Combined(trackedFileRes), StringComparison.Ordinal);
+
+        // Unauthorized untracked root directory is rejected.
+        ResetFixture();
+        Put("scratch/helper.txt", "temp\n");
+        var untrackedDirRes = RunHygiene();
+        Assert.NotEqual(0, untrackedDirRes.ExitCode);
+        Assert.Contains("[hygiene:root-entries] Unexpected root directory: scratch", Combined(untrackedDirRes), StringComparison.Ordinal);
+
+        // Unauthorized tracked root directory is rejected.
+        ResetFixture();
+        Put("scratch/committed.txt", "committed\n");
+        Git("add", "scratch/committed.txt");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "Tracked stray dir");
+        var trackedDirRes = RunHygiene();
+        Assert.NotEqual(0, trackedDirRes.ExitCode);
+        Assert.Contains("[hygiene:root-entries] Unexpected root directory: scratch", Combined(trackedDirRes), StringComparison.Ordinal);
+
+        // Type spoofing: root file impersonating allowlisted directory, and root directory impersonating allowlisted file.
+        ResetFixture();
+        Put(".packages", "a file cannot impersonate an allowlisted directory\n");
+        var spoofFileRes = RunHygiene();
+        Assert.NotEqual(0, spoofFileRes.ExitCode);
+        Assert.Contains("[hygiene:root-entries] Unexpected root file: .packages", Combined(spoofFileRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("Makefile/nested.txt", "a directory cannot impersonate an allowlisted file\n");
+        var spoofDirRes = RunHygiene();
+        Assert.NotEqual(0, spoofDirRes.ExitCode);
+        Assert.Contains("[hygiene:root-entries] Unexpected root directory: Makefile", Combined(spoofDirRes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RootEntries_GitIgnoredLocalDirectoriesAndWorktree_Allowed()
+    {
+        Put(".gitignore", "/.artifacts/\nlocal-worktree/\n.worktrees/\nlocal-tools/*\nlocal-scratch.py\nlocal-notes.md\n");
+        Git("add", ".gitignore", "README.md", "AGENTS.md", "ARCHITECTURE.md", "docs");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "Baseline with gitignore");
+
+        // Ignored root directories (including a real nested git worktree and local tools) and files must pass.
+        var worktreePath = Path.Combine(_root, "local-worktree");
+        Git("worktree", "add", "-q", "-b", "wt-branch", worktreePath);
+        Put(".worktrees/scratch/notes.md", "# Local Worktree Notes\n\nSee [broken](missing.md) and C:/Users/alice/private.\n");
+        Put("local-tools/helper.ps1", "Write-Host 'local tool'\n");
+        Put("local-scratch.py", "# ignored local script\n");
+        Put("local-notes.md", "# Ignored Local Notes\n\nSee [broken](missing.md) and C:/Users/alice/private.\n");
+
+        var mainRepoRes = RunHygiene();
+        Assert.True(mainRepoRes.ExitCode == 0, Combined(mainRepoRes));
+
+        // Running check-hygiene directly against the Git worktree (where .git is a pointer file) also works.
+        Assert.True(File.Exists(Path.Combine(worktreePath, ".git")));
+        var worktreeRes = RunHygiene(repoRoot: worktreePath);
+        Assert.True(worktreeRes.ExitCode == 0, Combined(worktreeRes));
+
+        // An unignored stray root file inside the worktree is still caught.
+        FakeRepoFixture.WriteFile(Path.Combine(worktreePath, "_stray_in_wt.py"), "# stray\n");
+        var worktreeStrayRes = RunHygiene(repoRoot: worktreePath);
+        Assert.NotEqual(0, worktreeStrayRes.ExitCode);
+        Assert.Contains("[hygiene:root-entries] Unexpected root file: _stray_in_wt.py", Combined(worktreeStrayRes), StringComparison.Ordinal);
     }
 }

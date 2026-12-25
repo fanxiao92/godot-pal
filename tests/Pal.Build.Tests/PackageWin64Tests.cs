@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Pal.Build.Assets;
 using Pal.Build.Packaging;
 using Pal.Build.Tests.Fixtures;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Build.Tests;
@@ -74,7 +75,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
             {
                 if (mode == "fail-embedded-exit")
                 {
-                    Console.WriteLine("PAL_WORLD_MANIFEST_LOADED:res://Assets/World/WorldManifest.tres; scene=1; map=1; language=zh-CN");
+                    Console.WriteLine("PAL_WORLD_MANIFEST_LOADED:res://Assets/World/WorldManifest.res; scene=1; map=1; language=zh-CN");
                     Console.WriteLine("PAL_GAME_READY:Core ready");
                     return 1;
                 }
@@ -83,7 +84,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
                     Console.WriteLine("booted without marker");
                     return 0;
                 }
-                Console.WriteLine("PAL_WORLD_MANIFEST_LOADED:res://Assets/World/WorldManifest.tres; scene=1; map=1; language=zh-CN");
+                Console.WriteLine("PAL_WORLD_MANIFEST_LOADED:res://Assets/World/WorldManifest.res; scene=1; map=1; language=zh-CN");
                 Console.WriteLine("PAL_GAME_READY:Core ready");
                 return 0;
             }
@@ -171,17 +172,7 @@ public sealed class FakeConsoleExeFixture : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            if (Directory.Exists(_rootDir))
-            {
-                Directory.Delete(_rootDir, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup.
-        }
+        TestCleanupHelper.TryDeleteDirectory(_rootDir);
     }
 }
 
@@ -460,6 +451,12 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         {
             ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
             ["PAL_FAKE_SMOKE_MODE"] = "pass",
+            // Exercise the no-repository fallback even when the temp directory is inside a worktree.
+            ["GIT_DIR"] = null,
+            ["GIT_WORK_TREE"] = null,
+            ["GIT_COMMON_DIR"] = null,
+            ["GIT_INDEX_FILE"] = null,
+            ["GIT_CEILING_DIRECTORIES"] = fixture.RootDir,
         });
 
         var result = PalCliProcessRunner.RunCli(
@@ -497,7 +494,8 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         SetupFakeRepoProjects(fixture);
         var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
         var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
-        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(staging.Root);
 
         var templatesDir = CreateCompleteTemplatesDir(fixture);
         var fakeGodot = WriteFakePackagingGodot(fixture);
@@ -584,7 +582,8 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         using var fixture = new FakeRepoFixture();
         SetupFakeRepoProjects(fixture);
         WriteExportPresetsAndCommitGit(fixture);
-        var (rawDir, cacheDir, stagingDir) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, stagingDir) = CreateFullyStagedFixture(staging.Root);
         Directory.Delete(stagingDir, recursive: true);
 
         var templatesDir = CreateCompleteTemplatesDir(fixture);
@@ -654,7 +653,8 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
         File.AppendAllText(exportPresetsPath, "; uncommitted dirty line\n", Utf8NoBom);
         var dirtyBytes = File.ReadAllBytes(exportPresetsPath);
-        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(staging.Root);
 
         var templatesDir = CreateCompleteTemplatesDir(fixture);
         var fakeGodot = WriteFakePackagingGodot(fixture);
@@ -695,7 +695,8 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         SetupFakeRepoProjects(fixture);
         var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
         var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
-        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(staging.Root);
 
         var templatesDir = CreateCompleteTemplatesDir(fixture);
         var fakeGodot = WriteFakePackagingGodot(fixture);
@@ -739,7 +740,8 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         SetupFakeRepoProjects(fixture);
         var exportPresetsPath = WriteExportPresetsAndCommitGit(fixture);
         var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
-        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(fixture);
+        using var staging = new OwnedFixtureDirectory();
+        var (rawDir, cacheDir, _) = CreateFullyStagedFixture(staging.Root);
 
         var templatesDir = CreateCompleteTemplatesDir(fixture);
         var fakeGodot = WriteFakePackagingGodot(fixture);
@@ -788,6 +790,14 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
         Assert.False(PackagingHelper.HasFatalExportErrors(benignOnly));
 
+        const string benignWithSdkPathTeardown =
+            "Godot Engine v4.7.2.stable.mono\n" +
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/android_sdk_path\".\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1656)\n" +
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1656)\n";
+        Assert.False(PackagingHelper.HasFatalExportErrors(benignWithSdkPathTeardown));
+
         const string benignWithAnsi =
             "\x1B[31mERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\x1B[0m\n" +
             "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
@@ -805,6 +815,35 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         const string unhandledException =
             "Unhandled exception. System.InvalidOperationException: boom\n";
         Assert.True(PackagingHelper.HasFatalExportErrors(unhandledException));
+    }
+
+    [Fact]
+    public void Win64Packager_BuildWin64GodotEnv_ClearsAndroidSdkVarsAndTogglesDotnetBuildServers()
+    {
+        var isoEnv = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["APPDATA"] = @"C:\isolated\appdata",
+            ["XDG_DATA_HOME"] = "/isolated/data",
+        };
+
+        var importEnv = Win64Packager.BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: false);
+        Assert.Equal(@"C:\isolated\appdata", importEnv["APPDATA"]);
+        Assert.Equal("/isolated/data", importEnv["XDG_DATA_HOME"]);
+        Assert.Null(importEnv["ANDROID_HOME"]);
+        Assert.Null(importEnv["ANDROID_SDK_ROOT"]);
+        Assert.Null(importEnv["ANDROID_NDK_HOME"]);
+        Assert.Null(importEnv["ANDROID_NDK_ROOT"]);
+        Assert.False(importEnv.ContainsKey("DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"));
+
+        var exportEnv = Win64Packager.BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: true);
+        Assert.Equal(@"C:\isolated\appdata", exportEnv["APPDATA"]);
+        Assert.Null(exportEnv["ANDROID_HOME"]);
+        Assert.Null(exportEnv["ANDROID_SDK_ROOT"]);
+        Assert.Null(exportEnv["ANDROID_NDK_HOME"]);
+        Assert.Null(exportEnv["ANDROID_NDK_ROOT"]);
+        Assert.Equal("1", exportEnv["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"]);
+        Assert.Equal("1", exportEnv["MSBUILDDISABLENODEREUSE"]);
+        Assert.Equal("false", exportEnv["UseSharedCompilation"]);
     }
 
     private static string WriteExportPresetsAndCommitGit(FakeRepoFixture fixture)
@@ -837,10 +876,10 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         return exportPresetsPath;
     }
 
-    private static (string RawDir, string CacheDir, string StagingDir) CreateFullyStagedFixture(FakeRepoFixture fixture)
+    private static (string RawDir, string CacheDir, string StagingDir) CreateFullyStagedFixture(string root)
     {
-        var rawDir = Path.Combine(fixture.RootDir, "secret-raw-win64");
-        var cacheDir = Path.Combine(fixture.RootDir, "secret-cache-win64");
+        var rawDir = Path.Combine(root, "secret-raw-win64");
+        var cacheDir = Path.Combine(root, "secret-cache-win64");
         Directory.CreateDirectory(rawDir);
         foreach (var archive in ExternalAssetPackInspector.CoreRawArchives)
         {
@@ -854,7 +893,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         var rawHash = ExternalAssetPackInspector.GetRawDataHash(rawDir);
         var prepareSignature = $"raw:sha256-{rawHash}";
 
-        var stagingDir = Path.Combine(cacheDir, "staging", rawHash);
+        var stagingDir = ExternalAssetPackInspector.GetStagingDirectory(cacheDir, rawHash);
         var stampsDir = Path.Combine(stagingDir, ".stamps");
         Directory.CreateDirectory(stampsDir);
 
@@ -879,12 +918,12 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
                 if (Path.HasExtension(markerPath))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(markerPath)!);
-                    File.WriteAllText(markerPath, "[gd_resource]\n", Utf8NoBom);
+                    File.WriteAllBytes(markerPath, Pal.Extract.Tests.GodotBinaryFixture.CompressedResource());
                 }
                 else
                 {
                     Directory.CreateDirectory(markerPath);
-                    File.WriteAllText(Path.Combine(markerPath, "0.res"), "[gd_resource]\n", Utf8NoBom);
+                    File.WriteAllBytes(Path.Combine(markerPath, "0.res"), Pal.Extract.Tests.GodotBinaryFixture.CompressedResource());
                 }
             }
             else
@@ -967,7 +1006,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_MSBUILD_SERVER=%DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER%",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_NODEREUSE=%MSBUILDDISABLENODEREUSE%",
                 "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_SHARED=%UseSharedCompilation%",
-                "  if exist \"!PROJ_DIR!\\Assets\\World\\WorldManifest.tres\" (",
+                "  if exist \"!PROJ_DIR!\\Assets\\World\\WorldManifest.res\" (",
                 "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=1",
                 "  ) else (",
                 "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_ASSETS_EXISTS=0",
@@ -1024,7 +1063,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
                 "  printf 'EXPORT_MSBUILD_SERVER=%s\\n' \"${DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
                 "  printf 'EXPORT_NODEREUSE=%s\\n' \"${MSBUILDDISABLENODEREUSE:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
                 "  printf 'EXPORT_SHARED=%s\\n' \"${UseSharedCompilation:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
-                "  if [ -f \"$PROJ_DIR/Assets/World/WorldManifest.tres\" ]; then",
+                "  if [ -f \"$PROJ_DIR/Assets/World/WorldManifest.res\" ]; then",
                 "    printf 'EXPORT_ASSETS_EXISTS=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
                 "  else",
                 "    printf 'EXPORT_ASSETS_EXISTS=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",

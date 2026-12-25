@@ -25,36 +25,12 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
         RegisterCheckLedgerCommand(testCommand, executor);
         RegisterCheckArchCommand(testCommand, executor);
 
-        var boundaryProjectOption = new Option<string[]>("--project")
-        {
-            Description = "Unit project boundary scope (repeatable: core, cli-unit, solver).",
-            AllowMultipleArgumentsPerToken = true,
-        };
-
-        var checkBoundaryCommand = new Command("check-boundary", "Verify repository root allowlist and pure-.NET unit project boundaries.");
-        checkBoundaryCommand.Options.Add(boundaryProjectOption);
-        checkBoundaryCommand.SetAction((parseResult, ct) =>
-        {
-            var requestedProjects = parseResult.GetValue(boundaryProjectOption);
-            var projects = requestedProjects is { Length: > 0 } ? requestedProjects : null;
-            return executor.ExecuteAsync(
-                parseResult,
-                "test check-boundary",
-                (ctx, _) =>
-                {
-                    UnitBoundaryChecker.Verify(ctx.RepoRoot, projects, ctx.Io.StdOut);
-                    return Task.CompletedTask;
-                },
-                ct);
-        });
-        testCommand.Subcommands.Add(checkBoundaryCommand);
-
         var allDocsOption = new Option<bool>("--all-docs")
         {
             Description = "Scan all non-reference markdown files and enforce orphan document reachability.",
         };
 
-        var checkHygieneCommand = new Command("check-hygiene", "Verify repository hygiene guards (links, anchors, .uid pairing, privacy, assets, configs).");
+        var checkHygieneCommand = new Command("check-hygiene", "Verify repository hygiene guards (root entries, links, anchors, .uid pairing, privacy, assets, configs).");
         checkHygieneCommand.Options.Add(allDocsOption);
         checkHygieneCommand.SetAction((parseResult, ct) =>
         {
@@ -228,7 +204,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
 
     private static void RegisterCheckArchCommand(Command testCommand, PalCommandExecutor executor)
     {
-        var checkArchCommand = new Command("check-arch", "Run unit boundary, repo hygiene (--all-docs), affected-map self-check, capability ledger, and analyzer tests + solution build.");
+        var checkArchCommand = new Command("check-arch", "Run project guardrails, repo hygiene (--all-docs), affected-map self-check, capability ledger, and analyzer tests + solution build.");
         checkArchCommand.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "test check-arch",

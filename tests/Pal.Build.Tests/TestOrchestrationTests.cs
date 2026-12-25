@@ -88,12 +88,14 @@ public sealed class TestOrchestrationTests
     {
         using var fixture = new FakeRepoFixture();
         fixture.InitializeVerificationRepository();
-        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "_stray.py"), "# stray\n");
+        var solverProj = Path.Combine(fixture.RepoDir, "src", "Pal.BattleSolver", "Pal.BattleSolver.csproj");
+        FakeRepoFixture.WriteFile(solverProj,
+            File.ReadAllText(solverProj).Replace("../Pal.Core/Pal.Core.csproj", "../Pal.Game/Pal.Game.csproj", StringComparison.Ordinal));
         fixture.WriteFakeDotnet(1);
         var output = fixture.CreateArtifactDir();
         var result = PalCliProcessRunner.RunCli(["test", command, "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("[boundary:root-files]", result.StdErr);
+        Assert.Contains("[guardrail:project-reference]", result.StdErr);
         Assert.Empty(fixture.ReadCalls());
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var run = doc.RootElement.GetProperty("verification");
@@ -550,7 +552,7 @@ public sealed class TestOrchestrationTests
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = null }));
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("CI guard: verifying unit boundary", result.StdErr);
+        Assert.Contains("CI guard: verifying project guardrails", result.StdErr);
         Assert.Contains("CI guard: verifying repo hygiene", result.StdErr);
         Assert.Contains("CI guard: verifying affected map self-check", result.StdErr);
         Assert.Contains("CI guard: verifying capability ledger zero-drift", result.StdErr);
@@ -1316,14 +1318,14 @@ public sealed class TestOrchestrationTests
     [Fact]
     public void TestE2E_DynamicBudget_L1Anomaly_LayerCGate_AndLockOrder()
     {
-        using var fixture = new FakeRepoFixture();
+        using var fixture = FakeRepoFixture.CreateWithLinks();
         WriteFakeSmartDotnet(fixture);
         var godotExe = WriteFakeGodot(fixture);
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "e2e-gpu.runsettings"), E2ERunSettingsXml);
 
         var packDir = Path.Combine(fixture.RootDir, "packs");
-        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-assets.pck"), "res://Assets/Packs/pal-assets.manifest.tres", "assets", "raw:sha256-abcdef0123456789");
-        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-audio.pck"), "res://Assets/Packs/pal-audio.manifest.tres", "audio", "raw:sha256-abcdef0123456789");
+        SyntheticAssetPack.Write(packDir, "assets", "raw:sha256-abcdef0123456789");
+        SyntheticAssetPack.Write(packDir, "audio", "raw:sha256-abcdef0123456789");
 
         var yamlPath = Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "E2E", "Scenarios", "mini-budget.yaml");
         FakeRepoFixture.WriteFile(yamlPath, """
@@ -1681,40 +1683,5 @@ public sealed class TestOrchestrationTests
             """;
 
         fixture.WriteFakeExecutable("dotnet", winScript.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixScript + "\n");
-    }
-
-    private static void WriteMinimalGdpcPack(string packPath, string manifestUri, string packKind, string prepareSignature)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(packPath)!);
-        var manifestContent = $"[gd_resource type=\"Resource\" format=3]\n\n[resource]\nPackKind = \"{packKind}\"\nPrepareSignature = \"{prepareSignature}\"\n";
-        var manifestBytes = Encoding.UTF8.GetBytes(manifestContent);
-        var pathBytes = Encoding.UTF8.GetBytes(manifestUri);
-        var paddedPathLen = (pathBytes.Length + 3) & ~3;
-        var paddedPathBytes = new byte[paddedPathLen];
-        Buffer.BlockCopy(pathBytes, 0, paddedPathBytes, 0, pathBytes.Length);
-
-        // GDPC v2 header: 4(magic) + 4(ver) + 12(maj/min/pat) + 4(flags) + 8(file_base) + 64(reserved) = 96 bytes
-        // Directory: 4(file_count) + 4(path_len) + paddedPathLen + 8(offset) + 8(size) + 16(md5) + 4(flags)
-        var dirBytes = 4 + 4 + paddedPathLen + 8 + 8 + 16 + 4;
-        var fileBase = (ulong)(96 + dirBytes);
-
-        using var fs = new FileStream(packPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        using var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false);
-        bw.Write(Encoding.ASCII.GetBytes("GDPC"));
-        bw.Write((uint)2); // version
-        bw.Write((uint)4); // major
-        bw.Write((uint)7); // minor
-        bw.Write((uint)2); // patch
-        bw.Write((uint)0); // flags
-        bw.Write(fileBase); // file_base
-        bw.Write(new byte[64]); // reserved[16]
-        bw.Write((uint)1); // file_count
-        bw.Write((uint)paddedPathLen);
-        bw.Write(paddedPathBytes);
-        bw.Write((ulong)0); // entry offset relative to file_base
-        bw.Write((ulong)manifestBytes.Length);
-        bw.Write(new byte[16]); // md5
-        bw.Write((uint)0); // entry flags
-        bw.Write(manifestBytes);
     }
 }

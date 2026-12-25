@@ -22,7 +22,7 @@ using Pal.Game.UI;
 namespace Pal.Game;
 
 /// <summary>M10-A4 (#332) world-manifest campaign runtime host wiring:
-/// - PalCampaignData.tres loading (zero JSON/MKF) and 0x0034 storeZeroItems injection
+/// - PalCampaignData.res loading (zero JSON/MKF) and 0x0034 storeZeroItems injection
 /// - 0x0007 startBattle (PalStoryBattleView + BattleSession + settlement + hooks + resume)
 /// - 0x0026/0x0027 showBuyMenu/showSellMenu (both trigger &amp; auto scripts, ExplorationShopSession + PalShopView)
 /// - 0x004E requestReload (both trigger &amp; auto scripts, CurrentRecoverySlot restore or title/closable fallback).</summary>
@@ -188,7 +188,10 @@ public partial class Main
             magicTable: campaign?.CreateMagicTable(),
             enemyTemplates: campaign?.EnemyTemplates,
             battlefieldMagicEffectsResolver: campaign is null ? null : campaign.GetBattlefieldMagicEffects,
-            loggerFactory: ActiveLoggerFactory);
+            loggerFactory: ActiveLoggerFactory)
+        {
+            MovementMode = EffectiveMovementMode
+        };
 #if DEBUG
         if (configuration?.BattleExportDirectory is not null && campaign is not null)
             session.ScriptSessionCreated += trigger => ObserveBattleSetupExport(trigger, campaign, language);
