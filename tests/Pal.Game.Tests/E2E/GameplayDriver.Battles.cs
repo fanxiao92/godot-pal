@@ -150,31 +150,38 @@ public sealed partial class GameplayDriver
         SaveBattleArtifact(directory, "solve-report.json", JsonSerializer.Serialize(report));
         if (report.Conclusion != "found" || report.Replay is not { Passed: true })
             throw new InvalidOperationException($"Battle solver did not produce a verified plan: {report.Conclusion}.");
-        InvalidOperationException? roundFailure = null;
+        var roundFailure = new InvalidOperationException($"The real battle completed its round limit ({allowance.RoundLimit}) without a terminal result.");
+        bool reached = false;
         void ObserveRoundControl()
         {
-            if (roundFailure is not null || !ReferenceEquals(owner.PendingBattle, request)
+            if (reached || !ReferenceEquals(owner.PendingBattle, request)
                 || !ReferenceEquals(PresentedBattle, request.Session)
                 || BattleMenu != StoryBattlePresentation.RoundBoundary
                 || request.Session.Result is not null
                 || request.Session.PendingPause is not { Kind: "roundBoundary" }
                 || request.Session.Current.Round < allowance.RoundLimit) return;
-            roundFailure = new InvalidOperationException($"The real battle completed its round limit ({allowance.RoundLimit}) without a terminal result.");
-            // This mode is published only after the final action's feedback. Preserve the
-            // exact owned checkpoint for failure diagnostics and the caller's teardown.
+            // Only this owned post-feedback publication counts. The next update would acknowledge it.
+            reached = true;
+            runBudget.RecordRoundLimit(main, roundFailure);
+        }
+        void CheckRoundControl()
+        {
+            if (!reached) return;
+            runBudget.FlushBattleObservations();
+            // A standalone driver need not have a bound scene host.
             main.SetProcess(false);
+            throw roundFailure;
         }
         async Task AdvanceReplayAsync()
         {
-            if (roundFailure is not null) throw roundFailure;
             await AdvanceBattlePresentationAsync(deadline);
-            if (roundFailure is not null) throw roundFailure;
+            CheckRoundControl();
         }
         main.UpdateCompleted += ObserveRoundControl;
         try
         {
             ObserveRoundControl();
-            if (roundFailure is not null) throw roundFailure;
+            CheckRoundControl();
             var expected = ReplayBattlePlan(request, report, deadline);
             SaveBattleArtifact(directory, "expected-result.json", JsonSerializer.Serialize(expected));
             foreach (var round in report.Rounds)
@@ -190,7 +197,7 @@ public sealed partial class GameplayDriver
                     if (request.Session.Current.Round >= round.Round)
                         throw new InvalidOperationException("Real battle reached a different round before the planned command.");
                     await ReplayBattleCommandAsync(request.Session, command, deadline);
-                    if (roundFailure is not null) throw roundFailure;
+                    CheckRoundControl();
                 }
             while (request.Session.Result is null) await AdvanceReplayAsync();
             // The private result may be ready while the final feedback still owns the view.
@@ -214,15 +221,19 @@ public sealed partial class GameplayDriver
         }
         catch (Exception error)
         {
-            if (request.Session.Result is { } actual)
-                SaveBattleArtifact(directory, "actual-result.json", JsonSerializer.Serialize(actual));
-            SaveBattleArtifact(directory, "replay-failure.json", JsonSerializer.Serialize(new
+            try
             {
-                Diagnostic = error.Message,
-                Round = request.Session.Current.Round, Outcome = request.Session.Result?.Outcome,
-                EventHash = request.Session.Result?.EventHash, RoundLimit = allowance.RoundLimit,
-                PauseKind = request.Session.PendingPause?.Kind, PauseSequence = request.Session.PendingPause?.Sequence
-            }));
+                if (request.Session.Result is { } actual)
+                    SaveBattleArtifact(directory, "actual-result.json", JsonSerializer.Serialize(actual));
+                SaveBattleArtifact(directory, "replay-failure.json", JsonSerializer.Serialize(new
+                {
+                    Diagnostic = error.Message,
+                    Round = request.Session.Current.Round, Outcome = request.Session.Result?.Outcome,
+                    EventHash = request.Session.Result?.EventHash, RoundLimit = allowance.RoundLimit,
+                    PauseKind = request.Session.PendingPause?.Kind, PauseSequence = request.Session.PendingPause?.Sequence
+                }));
+            }
+            catch (Exception diagnostic) { error.Data["replay.diagnostics"] = diagnostic; }
             throw;
         }
         finally { main.UpdateCompleted -= ObserveRoundControl; }

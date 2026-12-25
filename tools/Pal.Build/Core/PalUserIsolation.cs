@@ -107,11 +107,35 @@ public static class PalUserIsolation
         throw new InvalidOperationException("Unsupported OS for default Godot export templates directory; pass --destination explicitly.");
     }
 
-    public static IReadOnlyDictionary<string, string> GetIsolatedUserEnv(
+    public static IReadOnlyDictionary<string, string> GetIsolatedUserEnv(string repositoryRoot, string? godotExe = null)
+        => BuildIsolatedUserEnv(repositoryRoot, godotExe, linkExportTemplates: false, null, out _);
+
+    public static async Task<IReadOnlyDictionary<string, string>> GetIsolatedUserEnvWithTemplatesAsync(
         string repositoryRoot,
-        string? godotExe = null,
-        bool linkExportTemplates = false,
-        string? explicitExportTemplatesDir = null)
+        string? godotExe,
+        string? explicitExportTemplatesDir,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var envMap = BuildIsolatedUserEnv(repositoryRoot, godotExe, linkExportTemplates: true,
+            explicitExportTemplatesDir, out var hostTemplatesDir);
+        if (!string.IsNullOrWhiteSpace(hostTemplatesDir) && Directory.Exists(hostTemplatesDir))
+        {
+            var tplLinkPath = OperatingSystem.IsWindows()
+                ? Path.Combine(envMap["APPDATA"], "Godot", "export_templates", PinnedGodotTemplateVersionDirName)
+                : Path.Combine(envMap["XDG_DATA_HOME"], "godot", "export_templates", PinnedGodotTemplateVersionDirName);
+            await SetDirectoryLinkAsync(tplLinkPath, hostTemplatesDir, cancellationToken).ConfigureAwait(false);
+        }
+
+        return envMap;
+    }
+
+    private static IReadOnlyDictionary<string, string> BuildIsolatedUserEnv(
+        string repositoryRoot,
+        string? godotExe,
+        bool linkExportTemplates,
+        string? explicitExportTemplatesDir,
+        out string? hostTemplatesDir)
     {
         var resolvedRoot = Path.GetFullPath(repositoryRoot);
 
@@ -122,7 +146,7 @@ public static class PalUserIsolation
 
         var pinnedGodot = ResolvePinnedGodot(godotExe);
 
-        string? hostTemplatesDir = null;
+        hostTemplatesDir = null;
         if (linkExportTemplates)
         {
             if (!string.IsNullOrWhiteSpace(explicitExportTemplatesDir))
@@ -155,15 +179,6 @@ public static class PalUserIsolation
             Directory.CreateDirectory(dir);
         }
 
-        // 3. Preserve read-only access to host-installed Godot export templates when requested.
-        if (linkExportTemplates && !string.IsNullOrWhiteSpace(hostTemplatesDir) && Directory.Exists(hostTemplatesDir))
-        {
-            var tplLinkPath = OperatingSystem.IsWindows()
-                ? Path.Combine(appDataDir, "Godot", "export_templates", PinnedGodotTemplateVersionDirName)
-                : Path.Combine(xdgDataDir, "godot", "export_templates", PinnedGodotTemplateVersionDirName);
-            SetDirectoryLink(tplLinkPath, hostTemplatesDir);
-        }
-
         var envMap = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["PAL_CACHE_DIR"] = pinnedCacheDir,
@@ -188,15 +203,8 @@ public static class PalUserIsolation
         return envMap;
     }
 
-    public static ScopedUserIsolation EnterScope(
-        string repositoryRoot,
-        string? godotExe = null,
-        bool linkExportTemplates = false,
-        string? explicitExportTemplatesDir = null)
-    {
-        var envMap = GetIsolatedUserEnv(repositoryRoot, godotExe, linkExportTemplates, explicitExportTemplatesDir);
-        return new ScopedUserIsolation(envMap);
-    }
+    public static ScopedUserIsolation EnterScope(string repositoryRoot, string? godotExe = null)
+        => new(GetIsolatedUserEnv(repositoryRoot, godotExe));
 
     public static void ApplyTo(ProcessStartInfo startInfo, IReadOnlyDictionary<string, string> envMap)
     {
@@ -206,8 +214,9 @@ public static class PalUserIsolation
         }
     }
 
-    public static void SetDirectoryLink(string linkPath, string targetPath)
+    public static async Task SetDirectoryLinkAsync(string linkPath, string targetPath, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var parentDir = Path.GetDirectoryName(linkPath);
         if (!string.IsNullOrWhiteSpace(parentDir))
         {
@@ -279,44 +288,16 @@ public static class PalUserIsolation
 
         if (OperatingSystem.IsWindows())
         {
-            CreateWindowsJunction(fullLink, fullTarget);
+            var result = await WindowsJunction.RunMkLinkAsync(fullLink, fullTarget, cancellationToken).ConfigureAwait(false);
+            if (result.ExitCode != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Failed to create NTFS junction '{fullLink}' -> '{fullTarget}' (exit {result.ExitCode}): {result.StdErr} {result.StdOut}".Trim());
+            }
         }
         else
         {
             Directory.CreateSymbolicLink(fullLink, fullTarget);
-        }
-    }
-
-    private static void CreateWindowsJunction(string linkPath, string targetPath)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("/d");
-        psi.ArgumentList.Add("/c");
-        psi.ArgumentList.Add("mklink");
-        psi.ArgumentList.Add("/J");
-        psi.ArgumentList.Add(linkPath);
-        psi.ArgumentList.Add(targetPath);
-
-        using var proc = new Process { StartInfo = psi };
-        if (!proc.Start())
-        {
-            throw new InvalidOperationException($"Failed to start cmd.exe to create NTFS junction '{linkPath}' -> '{targetPath}'.");
-        }
-
-        var stdout = proc.StandardOutput.ReadToEnd();
-        var stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit();
-        if (proc.ExitCode != 0)
-        {
-            throw new InvalidOperationException(
-                $"Failed to create NTFS junction '{linkPath}' -> '{targetPath}' (exit {proc.ExitCode}): {stderr} {stdout}".Trim());
         }
     }
 

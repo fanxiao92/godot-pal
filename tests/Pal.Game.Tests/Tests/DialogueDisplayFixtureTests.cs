@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
@@ -34,12 +36,14 @@ public class DialogueDisplayFixtureTests
         };
         return ISceneRunner.Load(display, true);
     }
+
     [TestCase(Timeout = 15000)]
     public async Task Native_language_resources_render_wait_for_input_and_recover_in_default_and_explicit_english()
     {
         using var runner = LoadDisplayRunner();
         var display = runner.Scene() as PalDialogueDisplay;
         AssertThat(display is not null).IsTrue();
+        using var updates = new DisplayUpdates(display!);
         var chinese = CreateLanguage("zh-Hans", "synthetic-fixture-zh", "A)");
         var english = CreateLanguage("en", "synthetic-fixture-en", "B(");
         var font = CreateFont();
@@ -54,33 +58,35 @@ public class DialogueDisplayFixtureTests
         surface.SetImage(CreateBackground());
         surface.SetPalette(palette);
         display!.ActivePaletteChanged += surface.SetPalette;
-        display.Start(chinese, font, portrait, prompts, palette, 61, 1, 59, 0, 79);
-        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
-        AssertThat(display.Current!.VisibleText).IsEqual("A");
-        AssertThat(display.Current.Color).IsEqual(79);
-        AssertThat(display.Current.PromptFrame).IsEqual(1);
-        for (int frame = 0; frame < 120 && display.Current!.PaletteRotation == 0; frame++)
-            await runner.SimulateFrames(1);
-        AssertThat(display.Current!.PaletteRotation >= 1 && display.Current.PaletteRotation <= 5).IsTrue();
-        AssertThat(surface.GetRenderedPixel(0, 0)).IsEqual(Colors.Green);
-        await WithPressedKey(runner, Key.Space, async () =>
+        try
         {
-            await WaitFor(runner, display, DialogueDisplayPhase.Completed);
-            AssertThat(surface.GetRenderedPixel(0, 0)).IsEqual(Colors.Red);
-            AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.Completed);
-            AssertThat(display.Current.ClearDisplay).IsTrue();
-            AssertThat(display.Current.PaletteRotation).IsEqual(0);
-        });
-        display.Start(english,
-            font, portrait, prompts, palette, 61, 1, 59, 0, 79);
-        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
-        AssertThat(display.Current!.VisibleText).IsEqual("B");
-        AssertThat(display.Current.PromptFrame).IsEqual(2);
-        await WithPressedKey(runner, Key.Escape, () =>
-        {
-            AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.Completed);
-            return Task.CompletedTask;
-        });
+            display.Start(chinese, font, portrait, prompts, palette, 61, 1, 59, 0, 79);
+            foreach (var frame in updates.Waiting()) await frame;
+            AssertThat(display.Current!.VisibleText).IsEqual("A");
+            AssertThat(display.Current.Color).IsEqual(79);
+            AssertThat(display.Current.PromptFrame).IsEqual(1);
+            foreach (var frame in updates.Until(s => s.PaletteRotation != 0)) await frame;
+            AssertThat(display.Current.PaletteRotation >= 1 && display.Current.PaletteRotation <= 5).IsTrue();
+            AssertThat(surface.GetRenderedPixel(0, 0)).IsEqual(Colors.Green);
+            using (new PressedKey(runner, Key.Space))
+            {
+                foreach (var frame in updates.Completed()) await frame;
+                AssertThat(surface.GetRenderedPixel(0, 0)).IsEqual(Colors.Red);
+                AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.Completed);
+                AssertThat(display.Current.ClearDisplay).IsTrue();
+                AssertThat(display.Current.PaletteRotation).IsEqual(0);
+            }
+            display.Start(english, font, portrait, prompts, palette, 61, 1, 59, 0, 79);
+            foreach (var frame in updates.Waiting()) await frame;
+            AssertThat(display.Current!.VisibleText).IsEqual("B");
+            AssertThat(display.Current.PromptFrame).IsEqual(2);
+            using (new PressedKey(runner, Key.Escape))
+            {
+                foreach (var frame in updates.Completed()) await frame;
+                AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.Completed);
+            }
+        }
+        finally { display.ActivePaletteChanged -= surface.SetPalette; }
     }
 
     [TestCase(Timeout = 15000)]
@@ -88,6 +94,7 @@ public class DialogueDisplayFixtureTests
     {
         using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
         var language = CreateLanguage("en", "synthetic-fixture-span", "$1AB");
         var font = CreateFont();
         var portrait = CreatePortrait();
@@ -98,9 +105,10 @@ public class DialogueDisplayFixtureTests
         AssertThrown(() => Start(0)).IsInstanceOf<System.IO.InvalidDataException>();
         AssertThat(display.Current).IsNull();
         Start(1);
-        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
+        foreach (var frame in updates.Waiting()) await frame;
         AssertThat(display.Current!.VisibleText).IsEqual("B");
-        await WithPressedKey(runner, Key.Enter, () => Task.CompletedTask);
+        using var enter = new PressedKey(runner, Key.Enter);
+        foreach (var frame in updates.Completed()) await frame;
     }
 
     [TestCase(Timeout = 15000)]
@@ -108,6 +116,7 @@ public class DialogueDisplayFixtureTests
     {
         using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
         display.Start(CreateLanguage("zh-Hans", "synthetic-fixture-title", "A\\B-@:", "B)"),
             CreateFont(),
             CreatePortrait(),
@@ -115,19 +124,19 @@ public class DialogueDisplayFixtureTests
             Enumerable.Repeat(Colors.White, 256).ToArray(), 61, 1, 59, 0, 0x4F);
         AssertThat(display.Current!.TitleText).IsEqual("AB:");
         AssertThat(display.Current.VisibleLines.Count).IsEqual(0);
-        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
+        foreach (var frame in updates.Waiting()) await frame;
         AssertThat(display.Current!.TitleText).IsEqual("AB:");
         AssertThat(display.Current.VisibleText).IsEqual("B");
         AssertThat(display.Current.VisibleLines.Count).IsEqual(1);
         AssertThat(display.Current.VisibleLines[0].LineIndex).IsEqual(0);
         AssertThat(display.Current.PromptFrame).IsEqual(1);
-        await WithPressedKey(runner, Key.Space, () =>
+        using (new PressedKey(runner, Key.Space))
         {
+            foreach (var frame in updates.Completed()) await frame;
             AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.Completed);
             AssertThat(display.Current.TitleText).IsEqual("");
             AssertThat(display.Current.VisibleLines.Count).IsEqual(0);
-            return Task.CompletedTask;
-        });
+        }
     }
 
     [TestCase(Key.Space, Timeout = 15000)]
@@ -136,27 +145,27 @@ public class DialogueDisplayFixtureTests
     {
         using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
         StartText(display, "A");
-        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
+        foreach (var frame in updates.Waiting()) await frame;
         bool observedFailure = false;
         try
         {
-            try
-            {
-                await WithPressedKey(runner, key, () =>
-                {
-                    AssertThat(Input.IsKeyPressed(key)).IsTrue();
-                    throw new InvalidOperationException("P2_EXPECTED_CHECK_FAILURE");
-                });
-            }
-            catch (InvalidOperationException exception) when (exception.Message == "P2_EXPECTED_CHECK_FAILURE")
-            {
-                observedFailure = true;
-            }
-            AssertThat(observedFailure).IsTrue();
-            AssertThat(Input.IsKeyPressed(key)).IsFalse();
+            using var pressed = new PressedKey(runner, key);
+            foreach (var frame in updates.Completed()) await frame;
+            AssertThat(Input.IsKeyPressed(key)).IsTrue();
+            AssertThrown(() => new PressedKey(runner, key)).IsInstanceOf<InvalidOperationException>();
+            AssertThat(Input.IsKeyPressed(key)).IsTrue();
+            throw new InvalidOperationException("P2_EXPECTED_CHECK_FAILURE");
         }
-        finally { Send(runner, key, false); }
+        catch (InvalidOperationException exception) when (exception.Message == "P2_EXPECTED_CHECK_FAILURE")
+        {
+            observedFailure = true;
+        }
+        AssertThat(observedFailure).IsTrue();
+        AssertThat(Input.IsKeyPressed(key)).IsFalse();
+        using var afterCompletion = updates.Next().GetEnumerator();
+        AssertThrown(() => afterCompletion.MoveNext()).IsInstanceOf<InvalidOperationException>();
     }
 
     [TestCase(Timeout = 15000)]
@@ -176,48 +185,96 @@ public class DialogueDisplayFixtureTests
     {
         using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
-        Send(runner, Key.Space, true);
-        try
-        {
-            StartText(display, "$99" + new string('A', 100));
-            DialogueDisplaySnapshot? first = null;
-            display.UpdateCompleted += () => first ??= display.Current;
-            for (int frame = 0; frame < 120 && first is null; frame++) await runner.SimulateFrames(1);
-            AssertThat(first is not null).IsTrue();
-            AssertThat(first!.Phase).IsEqual(DialogueDisplayPhase.Typing);
-            // Exact glyph deadlines belong to deterministic Core tests. This actual first
-            // update must remain typing even if external scheduling was late; 100*$99
-            // cannot naturally finish within the unchanged15s test liveness bound.
-            AssertThat(first.VisibleText.Length > 0 && first.VisibleText.Length < 100).IsTrue();
-        }
-        finally { Send(runner, Key.Space, false); }
+        using var updates = new DisplayUpdates(display);
+        using var held = new PressedKey(runner, Key.Space);
+        StartText(display, "$99" + new string('A', 100));
+        foreach (var frame in updates.Next()) await frame;
+        AssertThat(updates.Count).IsEqual(1);
+        AssertThat(Input.IsKeyPressed(Key.Space)).IsTrue();
+        var first = display.Current!;
+        AssertThat(first.Phase).IsEqual(DialogueDisplayPhase.Typing);
+        // Exact glyph deadlines belong to deterministic Core tests. 100*$99 cannot
+        // naturally finish within the unchanged 15s test liveness bound.
+        AssertThat(first.VisibleText.Length > 0 && first.VisibleText.Length < 100).IsTrue();
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task Fresh_short_tap_latches_skip_across_body_lines_without_consuming_the_wait()
+    public async Task Fresh_short_tap_latches_skip_across_body_lines_without_consuming_the_wait() =>
+        await CheckShortTap();
+
+    [TestCase(120, Timeout = 15000)]
+    [TestCase(121, Timeout = 15000)]
+    public async Task Short_tap_shares_the_frame_limit_even_when_the_display_publishes_no_updates(int waitingFrame) =>
+        await CheckShortTap(waitingFrame);
+
+    private static async Task CheckShortTap(int? waitingFrame = null)
     {
         using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
         StartText(display, "$12" + new string('A', 100), "BB");
-        DialogueDisplaySnapshot? firstLineCompleted = null, nextUpdate = null;
-        bool tapped = false;
-        display.UpdateCompleted += () =>
+        int delivered = 0;
+        ulong productionFrame = 0;
+        void AfterUpdate()
         {
-            if (!tapped) { tapped = true; Send(runner, Key.Space, true); Send(runner, Key.Space, false); }
-            else if (firstLineCompleted is not null) nextUpdate ??= display.Current;
-            else if (display.Current is { Phase: DialogueDisplayPhase.Typing, LineIndex: 1 }) firstLineCompleted = display.Current;
-        };
+            delivered++;
+            productionFrame = Engine.GetProcessFrames();
+        }
+        // A later subscriber must already have received update one when the tap is sent.
+        display.UpdateCompleted += AfterUpdate;
         try
         {
-            for (int frame = 0; frame < 120 && nextUpdate is null; frame++) await runner.SimulateFrames(1);
-            AssertThat(firstLineCompleted is not null && nextUpdate is not null).IsTrue();
-            AssertThat(firstLineCompleted!.VisibleLines[0].Runs[0].Text).IsEqual(new string('A', 100));
-            AssertThat(nextUpdate!.Phase).IsEqual(DialogueDisplayPhase.WaitingForAdvance);
-            AssertThat(nextUpdate.VisibleText).IsEqual("BB");
-            await runner.SimulateFrames(2);
-            AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.WaitingForAdvance);
+            var budget = new FrameBudget();
+            int frames = 0;
+            foreach (var frame in updates.Next(budget)) { await frame; frames++; }
+            int completedBeforeTap = delivered;
+            Tap(runner, Key.Space);
+            AssertThat(completedBeforeTap).IsEqual(1);
+            AssertThat(Engine.GetProcessFrames() > productionFrame).IsTrue();
+            foreach (var frame in updates.Until(s => s is { Phase: DialogueDisplayPhase.Typing, LineIndex: 1 }, budget))
+            {
+                await frame;
+                frames++;
+            }
+            int lineUpdate = delivered;
+            AssertThat(display.Current!.VisibleLines[0].Runs[0].Text).IsEqual(new string('A', 100));
+
+            // Only the boundary cases withhold the final update. Count real handoffs
+            // independently of both the observer's budget and UpdateCompleted.
+            if (waitingFrame.HasValue) display.SetSimulationPaused(true);
+            bool expired = false;
+            try
+            {
+                foreach (var frame in updates.Next(budget))
+                {
+                    await frame;
+                    if (++frames == waitingFrame - 1) display.SetSimulationPaused(false);
+                }
+            }
+            catch (TimeoutException) when (waitingFrame == 121) { expired = true; }
+            if (waitingFrame.HasValue) AssertThat(frames).IsEqual(120);
+            AssertThat(expired).IsEqual(waitingFrame == 121);
+            if (expired)
+            {
+                AssertThat(delivered).IsEqual(lineUpdate);
+                // Prove the excluded update really arrives on frame 121, outside the wait.
+                foreach (var frame in updates.Next()) { await frame; frames++; }
+                AssertThat(frames).IsEqual(121);
+            }
+            AssertThat(delivered).IsEqual(lineUpdate + 1);
+            AssertThat(display.Current.Phase).IsEqual(DialogueDisplayPhase.WaitingForAdvance);
+            AssertThat(display.Current.VisibleText).IsEqual("BB");
+            for (int i = 0; i < 2; i++)
+            {
+                foreach (var frame in updates.Next()) await frame;
+                AssertThat(display.Current.Phase).IsEqual(DialogueDisplayPhase.WaitingForAdvance);
+            }
+            // A pending advance would be consumed at the next palette tick.
+            int rotation = display.Current.PaletteRotation;
+            foreach (var frame in updates.Until(s => s.PaletteRotation != rotation || s.Phase == DialogueDisplayPhase.Completed)) await frame;
+            AssertThat(display.Current.Phase).IsEqual(DialogueDisplayPhase.WaitingForAdvance);
         }
-        finally { Send(runner, Key.Space, false); }
+        finally { display.UpdateCompleted -= AfterUpdate; }
     }
 
     [TestCase(Key.Up, Timeout = 15000)]
@@ -226,18 +283,12 @@ public class DialogueDisplayFixtureTests
     {
         using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
         StartText(display, "A");
-        DialogueDisplaySnapshot? updated = null;
-        display.UpdateCompleted += () => updated = display.Current;
-        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
-        Send(runner, key, true); Send(runner, key, false);
-        try
-        {
-            for (int frame = 0; frame < 120 && updated?.Phase != DialogueDisplayPhase.Completed; frame++) await runner.SimulateFrames(1);
-            AssertThat(updated is not null).IsTrue();
-            AssertThat(updated!.Phase).IsEqual(DialogueDisplayPhase.Completed);
-        }
-        finally { Send(runner, key, false); }
+        foreach (var frame in updates.Waiting()) await frame;
+        Tap(runner, key);
+        foreach (var frame in updates.Completed()) await frame;
+        AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.Completed);
     }
 
     [TestCase(Timeout = 15000)]
@@ -245,23 +296,105 @@ public class DialogueDisplayFixtureTests
     {
         using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
         StartText(display, "A");
-        DialogueDisplaySnapshot? updated = null;
-        display.UpdateCompleted += () => updated = display.Current;
-        await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
+        foreach (var frame in updates.Waiting()) await frame;
         foreach (var key in new[] { (Key.Shift, false, KeyLocation.Unspecified), (Key.Ctrl, false, KeyLocation.Right),
             (Key.Up, true, KeyLocation.Unspecified), (Key.Space, true, KeyLocation.Unspecified) })
         {
-            int rotation = updated!.PaletteRotation;
-            Send(runner, key.Item1, true, key.Item2, key.Item3); Send(runner, key.Item1, false, false, key.Item3);
-            for (int frame = 0; frame < 120 && updated.Phase == DialogueDisplayPhase.WaitingForAdvance
-                && updated.PaletteRotation == rotation; frame++) await runner.SimulateFrames(1);
-            AssertThat(updated.Phase).IsEqual(DialogueDisplayPhase.WaitingForAdvance);
-            AssertThat(updated.PaletteRotation != rotation).IsTrue();
+            int rotation = display.Current!.PaletteRotation;
+            Tap(runner, key.Item1, key.Item2, key.Item3);
+            foreach (var frame in updates.Until(s => s.Phase != DialogueDisplayPhase.WaitingForAdvance
+                || s.PaletteRotation != rotation)) await frame;
+            AssertThat(display.Current.Phase).IsEqual(DialogueDisplayPhase.WaitingForAdvance);
+            AssertThat(display.Current.PaletteRotation != rotation).IsTrue();
         }
-        Send(runner, Key.Ctrl, true, false, KeyLocation.Left); Send(runner, Key.Ctrl, false, false, KeyLocation.Left);
-        await WaitFor(runner, display, DialogueDisplayPhase.Completed);
-        AssertThat(updated!.Phase).IsEqual(DialogueDisplayPhase.Completed);
+        Tap(runner, Key.Ctrl, location: KeyLocation.Left);
+        foreach (var frame in updates.Completed()) await frame;
+        AssertThat(display.Current!.Phase).IsEqual(DialogueDisplayPhase.Completed);
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task Display_observation_returns_the_first_match_and_detaches_before_the_runner_exits()
+    {
+        using var runner = LoadDisplayRunner();
+        var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
+        StartText(display, "A");
+        var observed = new List<int>();
+        bool Match(DialogueDisplaySnapshot _)
+        {
+            observed.Add(updates.Count);
+            return updates.Count >= 2;
+        }
+        foreach (var frame in updates.Until(Match)) await frame;
+        AssertThat(observed.ToArray()).ContainsExactly(1, 2);
+        AssertThat(updates.Count).IsEqual(2);
+        updates.Dispose();
+        using var next = new DisplayUpdates(display);
+        foreach (var frame in next.Next()) await frame;
+        AssertThat(updates.Count).IsEqual(2);
+        AssertThat(next.Count).IsEqual(1);
+        display.SetProcess(false);
+        using var stopped = next.Next().GetEnumerator();
+        AssertThrown(() => stopped.MoveNext()).IsInstanceOf<InvalidOperationException>();
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task Only_the_active_display_enumerator_can_consume_an_update_and_release_ownership()
+    {
+        using var runner = LoadDisplayRunner();
+        var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
+        StartText(display, "A");
+        using var unstarted = updates.Next().GetEnumerator();
+        foreach (var frame in updates.Next()) await frame;
+        AssertThat(updates.Count).IsEqual(1);
+        foreach (var frame in updates.Next())
+        {
+            await frame;
+            AssertThat(updates.Count).IsEqual(2);
+            for (int i = 0; i < 2; i++)
+            {
+                using var competitor = updates.Next().GetEnumerator();
+                AssertThrown(() => competitor.MoveNext()).IsInstanceOf<InvalidOperationException>();
+            }
+            break;
+        }
+        // Break releases the owner without consuming the pending update.
+        AssertThat(unstarted.MoveNext()).IsFalse();
+        var failure = new InvalidOperationException("Expected predicate failure");
+        Exception? observed = null;
+        try
+        {
+            foreach (var frame in updates.Until(_ => throw failure)) await frame;
+        }
+        catch (InvalidOperationException error) { observed = error; }
+        AssertThat(ReferenceEquals(observed, failure)).IsTrue();
+        foreach (var frame in updates.Next()) await frame;
+        AssertThat(updates.Count).IsEqual(4);
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task Display_failure_reaches_the_observer_even_when_no_more_updates_are_published()
+    {
+        using var runner = LoadDisplayRunner();
+        var display = (PalDialogueDisplay)runner.Scene()!;
+        using var updates = new DisplayUpdates(display);
+        StartText(display, "A");
+        foreach (var frame in updates.Waiting()) await frame;
+        var failure = new InvalidOperationException("Expected palette consumer failure");
+        void RejectPalette(Color[] _) => throw failure;
+        display.ActivePaletteChanged += RejectPalette;
+        Exception? observed = null;
+        try
+        {
+            foreach (var frame in updates.Until(s => s.PaletteRotation != 0)) await frame;
+        }
+        catch (InvalidOperationException error) { observed = error; }
+        finally { display.ActivePaletteChanged -= RejectPalette; }
+        AssertThat(ReferenceEquals(observed, failure)).IsTrue();
+        AssertThat(display.IsProcessing()).IsFalse();
     }
 
     private static void StartText(PalDialogueDisplay display, params string[] lines)
@@ -276,30 +409,102 @@ public class DialogueDisplayFixtureTests
     private static void Send(ISceneRunner runner, Key key, bool pressed, bool echo = false, KeyLocation location = KeyLocation.Unspecified) =>
         SceneRunnerInput.Send(runner, key, pressed, echo, location);
 
-    private static async Task WaitFor(ISceneRunner runner, PalDialogueDisplay display, DialogueDisplayPhase phase)
+    private static void Tap(ISceneRunner runner, Key key, bool echo = false, KeyLocation location = KeyLocation.Unspecified)
     {
-        for (int frame = 0; frame < 120 && display.Current?.Phase != phase; frame++)
-            await runner.SimulateFrames(1);
-        AssertThat(display.Current?.Phase).IsEqual(phase);
+        try { Send(runner, key, true, echo, location); }
+        finally { Send(runner, key, false, false, location); }
     }
 
-    private static async Task WithPressedKey(ISceneRunner runner, Key key, Func<Task> checks)
+    private sealed class PressedKey : IDisposable
     {
-        try
+        private readonly ISceneRunner runner;
+        private readonly Key key;
+        private bool released;
+
+        public PressedKey(ISceneRunner runner, Key key)
         {
-            await Press(runner, key, true);
-            await checks();
+            if (Input.IsKeyPressed(key)) throw new InvalidOperationException($"Key {key} is already held.");
+            this.runner = runner;
+            this.key = key;
+            try { Send(runner, key, true); }
+            catch { Dispose(); throw; }
         }
-        finally { await Press(runner, key, false); }
+
+        public void Dispose()
+        {
+            if (released) return;
+            Send(runner, key, false);
+            released = true;
+        }
     }
 
-    private static async Task Press(ISceneRunner runner, Key key, bool pressed)
+    private sealed class FrameBudget
     {
-        if (pressed) runner.SimulateKeyPress(key);
-        else runner.SimulateKeyRelease(key);
-        var display = (PalDialogueDisplay)runner.Scene()!;
-        if (pressed) await WaitFor(runner, display, DialogueDisplayPhase.Completed);
-        else await runner.SimulateFrames(2);
+        public int Remaining = 120;
+    }
+
+    private sealed class DisplayUpdates : IDisposable
+    {
+        private readonly PalDialogueDisplay display;
+        private bool enumerating;
+        private Exception? failure;
+        private int observed;
+        private bool disposed;
+        public int Count { get; private set; }
+
+        public DisplayUpdates(PalDialogueDisplay display)
+        {
+            this.display = display;
+            display.UpdateCompleted += OnUpdated;
+            display.Failed += OnFailed;
+        }
+
+        private void OnUpdated() => Count++;
+        private void OnFailed(Exception error) => failure = error;
+
+        public IEnumerable<SignalAwaiter> Next(FrameBudget? budget = null) => Until(_ => true, budget);
+        public IEnumerable<SignalAwaiter> Waiting() => Until(s => s.Phase == DialogueDisplayPhase.WaitingForAdvance);
+        public IEnumerable<SignalAwaiter> Completed() => Until(s => s.Phase == DialogueDisplayPhase.Completed);
+
+        // Yield native signals directly to the test: the previous _Process has returned,
+        // and neither a predicate nor input can run in its production try/catch.
+        public IEnumerable<SignalAwaiter> Until(Func<DialogueDisplaySnapshot, bool> matches, FrameBudget? budget = null)
+        {
+            if (enumerating) throw new InvalidOperationException("Only one display wait may consume updates.");
+            enumerating = true;
+            try
+            {
+                budget ??= new FrameBudget();
+                while (true)
+                {
+                    ObjectDisposedException.ThrowIf(disposed, this);
+                    if (failure is not null) ExceptionDispatchInfo.Throw(failure);
+                    if (!GodotObject.IsInstanceValid(display) || !display.IsInsideTree() || display.IsQueuedForDeletion()
+                        || !display.IsProcessing() || display.Current is not { } current)
+                        throw new InvalidOperationException("Dialogue display stopped processing.");
+                    if (Count != observed)
+                    {
+                        if (++observed != Count) throw new InvalidOperationException("Missed a dialogue update.");
+                        if (matches(current)) yield break;
+                    }
+                    if (current.Phase == DialogueDisplayPhase.Completed)
+                        throw new InvalidOperationException("Dialogue completed before the requested update.");
+                    if (budget.Remaining == 0) throw new TimeoutException($"Dialogue did not reach the requested update; phase={current.Phase}, updates={Count}.");
+                    budget.Remaining--;
+                    var tree = display.GetTree();
+                    yield return tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                }
+            }
+            finally { enumerating = false; }
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            display.UpdateCompleted -= OnUpdated;
+            display.Failed -= OnFailed;
+        }
     }
 
     private static PalDialogueLanguage CreateLanguage(string lang, string identity, params string[] lines) =>

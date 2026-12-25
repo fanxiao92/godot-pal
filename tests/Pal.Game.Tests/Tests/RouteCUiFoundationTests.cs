@@ -36,8 +36,11 @@ public class RouteCUiFoundationTests
     public async Task Compositor_fullscreen_fbp_entry_routes_fbp_0_1_2_reuses_rg8_texture_and_rejects_invalid_fbp()
     {
         var compositor = new PalOffscreenCompositor();
+        var layers = FbpLayers(compositor);
+        using var mounted = CanvasDraw.Observe(layers);
         using var runner = ISceneRunner.Load(compositor, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(compositor.IsNodeReady()).IsTrue();
+        await mounted.WaitAsync(); // Initial draws cannot acknowledge a later FBP submission.
 
         AssertThat(compositor.ActiveFullScreenFbpId).IsNull();
         AssertThat(compositor.FullScreenFbpUploadCount).IsEqual(0);
@@ -56,12 +59,15 @@ public class RouteCUiFoundationTests
         AssertThat(compositor.ActiveFullScreenFbpId).IsEqual(1);
         AssertThat(compositor.FullScreenFbpUploadCount).IsEqual(2);
 
+        using var waved = CanvasDraw.Observe(layers);
         compositor.SetFullScreenFbpOverlay(fbp2, colorShift: 2, applyWave: true);
         AssertThat(compositor.ActiveFullScreenFbpId).IsEqual(2);
         AssertThat(compositor.FullScreenFbpUploadCount).IsEqual(3);
         AssertThat(compositor.FullScreenOverlayUsesWave).IsTrue();
         AssertThat(compositor.BackgroundColorShift).IsEqual(2);
+        await waved.WaitAsync();
 
+        using var cleared = CanvasDraw.Observe(layers);
         compositor.ClearFullScreenFbpOverlay();
         AssertThat(compositor.ActiveFullScreenFbpId).IsNull();
         AssertThat(compositor.FullScreenOverlayUsesWave).IsFalse();
@@ -71,7 +77,83 @@ public class RouteCUiFoundationTests
         AssertThrown(() => compositor.SetFullScreenFbpOverlay(badFbp))
             .IsInstanceOf<InvalidDataException>();
 
-        await runner.AwaitIdleFrame();
+        await cleared.WaitAsync();
+    }
+
+    private static CanvasItem[] FbpLayers(PalOffscreenCompositor compositor) =>
+    [
+        compositor.BgIndexViewport.GetNode<PalIndexedDrawLayer>("BgIndexLayer"),
+        compositor.CompositeIndexViewport.GetNode<PalIndexedDrawLayer>("ForegroundIndexLayer"),
+    ];
+
+    [TestCase(Timeout = 15000)]
+    public async Task Waved_fbp_background_draw_alone_cannot_acknowledge_the_submission()
+    {
+        var compositor = new PalOffscreenCompositor();
+        var layers = FbpLayers(compositor);
+        using var mounted = CanvasDraw.Observe(layers);
+        using var runner = ISceneRunner.Load(compositor, autoFree: true);
+        await mounted.WaitAsync();
+
+        var tree = compositor.GetTree();
+        var background = compositor.BgIndexViewport.GetNode<PalIndexedDrawLayer>("BgIndexLayer");
+        var foreground = compositor.CompositeIndexViewport.GetNode<PalIndexedDrawLayer>("ForegroundIndexLayer");
+        var fbp2 = CreateSyntheticFbp(fbpId: 2, fillIndex: 0x56);
+        bool bgDrawn = false, fgDrawn = false;
+        (bool Background, bool Foreground) handoff = default;
+        void OnBackgroundDraw() => bgDrawn = true;
+        void OnForegroundDraw() => fgDrawn = true;
+        void BeforeHandoff() => handoff = (bgDrawn, fgDrawn);
+        static (int Draw, int Exit) Connections(CanvasItem item) =>
+            (item.GetSignalConnectionList(CanvasItem.SignalName.Draw).Count,
+             item.GetSignalConnectionList(Node.SignalName.TreeExiting).Count);
+
+        background.Draw += OnBackgroundDraw;
+        foreground.Draw += OnForegroundDraw;
+        tree.ProcessFrame += BeforeHandoff;
+        try
+        {
+            var bgInitial = Connections(background);
+            var fgInitial = Connections(foreground);
+            void AssertConnections(CanvasDraw observation, bool armed)
+            {
+                int extra = armed ? 1 : 0;
+                AssertThat(observation.IsFrameConnected).IsEqual(armed);
+                AssertThat(Connections(background)).IsEqual((bgInitial.Draw + extra, bgInitial.Exit + extra));
+                AssertThat(Connections(foreground)).IsEqual((fgInitial.Draw + extra, fgInitial.Exit + extra));
+            }
+
+            foreground.Hide();
+            using var hidden = new CanvasDraw(500, layers);
+            AssertConnections(hidden, armed: true);
+            compositor.SetFullScreenFbpOverlay(fbp2, colorShift: 2, applyWave: true);
+            bool expired = false;
+            try { await hidden.WaitAsync(); }
+            catch (TimeoutException) { expired = true; }
+            AssertThat(expired).IsTrue();
+            AssertThat(handoff).IsEqual((true, false));
+            AssertThat(fgDrawn).IsFalse();
+            AssertConnections(hidden, armed: false);
+
+            // Showing the foreground queues its own draw; drain it before testing Clear.
+            using var shown = CanvasDraw.Observe(foreground);
+            foreground.Show();
+            await shown.WaitAsync();
+            bgDrawn = fgDrawn = false;
+            handoff = default;
+            using var fresh = CanvasDraw.Observe(layers);
+            AssertConnections(fresh, armed: true);
+            compositor.ClearFullScreenFbpOverlay();
+            await fresh.WaitAsync();
+            AssertThat(handoff).IsEqual((true, true));
+            AssertConnections(fresh, armed: false);
+        }
+        finally
+        {
+            tree.ProcessFrame -= BeforeHandoff;
+            foreground.Draw -= OnForegroundDraw;
+            background.Draw -= OnBackgroundDraw;
+        }
     }
 
     [TestCase(Timeout = 15000)]
@@ -130,8 +212,11 @@ public class RouteCUiFoundationTests
         var boxLayer = new PalUiBoxLayer();
         boxLayer.BindLutContext(lutContext);
         boxLayer.SetPlans([nineSlice0, singleLine]);
+        using var drawn = CanvasDraw.Observe(
+            boxLayer.GetNode<PalIndexedDrawLayer>("BoxShadowLayer"),
+            boxLayer.GetNode<PalIndexedDrawLayer>("BoxForegroundLayer"));
         using var runner = ISceneRunner.Load(boxLayer, autoFree: true);
-        await runner.AwaitIdleFrame();
+        await drawn.WaitAsync();
 
         AssertThat(boxLayer.ShadowCommandCount).IsEqual(26);
         AssertThat(boxLayer.ForegroundCommandCount).IsEqual(26);
@@ -200,7 +285,7 @@ public class RouteCUiFoundationTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task UiLutContext_requires_external_compositor_palette_and_supports_mono_tint_and_blink_without_mutating_palette_or_backup()
+    public void UiLutContext_requires_external_compositor_palette_and_supports_mono_tint_and_blink_without_mutating_palette_or_backup()
     {
         // 1. Null external palette fails closed (no local fallback LUT)
         AssertThrown(() => new PalUiLutContext(null!)).IsInstanceOf<ArgumentNullException>();
@@ -212,7 +297,7 @@ public class RouteCUiFoundationTests
         // 2. Bind to external PalOffscreenCompositor shared LUT
         var compositor = new PalOffscreenCompositor();
         using var runner = ISceneRunner.Load(compositor, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(compositor.IsNodeReady()).IsTrue();
 
         compositor.Palette.SetPalette(palette);
         using var lutContext = new PalUiLutContext(compositor.Palette);

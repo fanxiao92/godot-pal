@@ -11,12 +11,12 @@ public sealed class CapabilityLedgerDiagnosticsTests
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     [Fact]
-    public void CheckLedgerCli_ComparePath_EmitsRedactedPhaseDiagnosticsToStderr_WithoutPollutingStdout()
+    public async Task CheckLedgerCli_ComparePath_EmitsRedactedPhaseDiagnosticsToStderr_WithoutPollutingStdout()
     {
         using var fixture = FakeRepoFixture.CreateFakeLedgerRepo();
         var outDir = fixture.CreateArtifactDir("diag-compare");
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "check-ledger", "--repo-root", fixture.RepoDir, "--out", outDir, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -55,13 +55,13 @@ public sealed class CapabilityLedgerDiagnosticsTests
     }
 
     [Fact]
-    public void CheckLedgerCli_UpdateAndDriftFailure_ReportUpdateFailedCompareAndCleanupPhases()
+    public async Task CheckLedgerCli_UpdateAndDriftFailure_ReportUpdateFailedCompareAndCleanupPhases()
     {
         using var fixture = FakeRepoFixture.CreateFakeLedgerRepo();
         var isolatedLedger = Path.Combine(fixture.RootDir, "isolated-ledger.md");
         var updateOut = fixture.CreateArtifactDir("diag-update");
 
-        var updateRes = PalCliProcessRunner.RunCli(
+        var updateRes = await PalCliProcessRunner.RunCliAsync(
             ["test", "check-ledger", "--update", "--ledger-path", isolatedLedger, "--repo-root", fixture.RepoDir, "--out", updateOut, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -74,7 +74,7 @@ public sealed class CapabilityLedgerDiagnosticsTests
 
         File.AppendAllText(isolatedLedger, "\n<!-- drift -->\n", Utf8NoBom);
         var driftOut = fixture.CreateArtifactDir("diag-drift");
-        var driftRes = PalCliProcessRunner.RunCli(
+        var driftRes = await PalCliProcessRunner.RunCliAsync(
             ["test", "check-ledger", "--ledger-path", isolatedLedger, "--repo-root", fixture.RepoDir, "--out", driftOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());

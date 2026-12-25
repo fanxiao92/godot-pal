@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Xml;
@@ -81,7 +80,7 @@ public sealed class TestOrchestrationTests
         """;
 
     [Fact]
-    public void TestUnit_WithCoverage_ConvergesTrxAndCoberturaIntoRunSummary()
+    public async Task TestUnit_WithCoverage_ConvergesTrxAndCoberturaIntoRunSummary()
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
@@ -97,7 +96,7 @@ public sealed class TestOrchestrationTests
             ["PAL_FAKE_COV_SRC"] = covSource,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "core", "--filter", "FullyQualifiedName~Smoke", "--coverage", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -121,13 +120,13 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
-    public void TestUnit_MissingTrxOnExitZero_FailsClosedWithNoRetry()
+    public async Task TestUnit_MissingTrxOnExitZero_FailsClosedWithNoRetry()
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
         var outDir = fixture.CreateArtifactDir("unit-missing-trx");
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "extract", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -138,7 +137,7 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
-    public void TestUnit_FailingTrxOnExitZero_FailsClosedWithStatusFailed()
+    public async Task TestUnit_FailingTrxOnExitZero_FailsClosedWithStatusFailed()
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
@@ -151,7 +150,7 @@ public sealed class TestOrchestrationTests
             ["PAL_FAKE_TRX_SRC"] = trxSource,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "extract", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -163,7 +162,7 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
-    public void TestGame_RunsMandatoryLintFirst_ClearsAssetsPackDirByDefault_AndRespectsEngineLock()
+    public async Task TestGame_RunsMandatoryLintFirst_ClearsAssetsPackDirByDefault_AndRespectsEngineLock()
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
@@ -182,9 +181,11 @@ public sealed class TestOrchestrationTests
             ["PAL_ENGINE_LOCK_PATH"] = lockPath,
             ["PAL_ASSETS_PACK_DIR"] = Path.Combine(fixture.RootDir, "should-be-cleared"),
             ["PAL_FAKE_DUMP_ENV"] = "PAL_ASSETS_PACK_DIR",
+            ["PAL_GAME_TEST_BUILD_ASSEMBLY"] = Path.Combine(fixture.RootDir, "bin", "Debug", "Pal.Build.dll"),
+            ["PAL_FAKE_EXPECT_BUILD_ASSEMBLY"] = PalCliProcessRunner.CliDllPath,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "game", "--repo-root", fixture.RepoDir, "--category", "Smoke", "--godot-path", godotExe, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -199,26 +200,29 @@ public sealed class TestOrchestrationTests
         Assert.Contains("TestCategory!=RealAssets", testCall, StringComparison.Ordinal);
         Assert.Contains("TestCategory!=E2E", testCall, StringComparison.Ordinal);
         Assert.Contains("ENV:PAL_ASSETS_PACK_DIR=", calls);
+        Assert.Contains("ENV:current-build-assembly", calls);
 
         // Engine lock contention fails closed
-        using var holder = CrossProcessLockHolder.Start(lockPath, "other-game-run");
-        var contendedOut = fixture.CreateArtifactDir("game-contended");
-        var contended = PalCliProcessRunner.RunCli(
-            ["test", "game", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", contendedOut],
-            workingDirectory: fixture.RepoDir,
-            environmentOverrides: env);
+        await new CrossProcessLockHolder(lockPath, "other-game-run").RunAsync(async () =>
+        {
+            var contendedOut = fixture.CreateArtifactDir("game-contended");
+            var contended = await PalCliProcessRunner.RunCliAsync(
+                ["test", "game", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", contendedOut],
+                workingDirectory: fixture.RepoDir,
+                environmentOverrides: env);
 
-        Assert.Equal(1, contended.ExitCode);
-        Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(1, contended.ExitCode);
+            Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
+        });
     }
 
     [Fact]
-    public void TestE2E_WithoutGpu_FailsClosed()
+    public async Task TestE2E_WithoutGpu_FailsClosed()
     {
         using var fixture = new FakeRepoFixture();
         var outDir = fixture.CreateArtifactDir("e2e-no-gpu");
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "e2e", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -228,12 +232,12 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
-    public void TestE2E_FilterWithScenario_FailsClosed()
+    public async Task TestE2E_FilterWithScenario_FailsClosed()
     {
         using var fixture = new FakeRepoFixture();
         var outDir = fixture.CreateArtifactDir("e2e-filter-scenario");
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "sample", "--filter", "Foo", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -243,7 +247,7 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
-    public void TestE2E_DynamicBudget_L1Anomaly_LayerCGate_AndLockOrder()
+    public async Task TestE2E_DynamicBudget_L1Anomaly_LayerCGate_AndLockOrder()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         WriteFakeSmartDotnet(fixture);
@@ -301,7 +305,7 @@ public sealed class TestOrchestrationTests
 
         // 1. Happy path: dynamic TestSessionTimeout = max(900000, (120000 + 3600000 + 30000) + 30000 + 180000 + 15000 + 60000) = 4035000
         var passOut = fixture.CreateArtifactDir("e2e-pass");
-        var passRes = PalCliProcessRunner.RunCli(
+        var passRes = await PalCliProcessRunner.RunCliAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", passOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedValid));
@@ -313,7 +317,7 @@ public sealed class TestOrchestrationTests
 
         // 2. L1 anomaly fails closed even on exit 0
         var l1Out = fixture.CreateArtifactDir("e2e-l1");
-        var l1Res = PalCliProcessRunner.RunCli(
+        var l1Res = await PalCliProcessRunner.RunCliAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", l1Out],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedValid, "SCRIPT ERROR: NullReferenceException at WorldScene.cs:42"));
@@ -323,7 +327,7 @@ public sealed class TestOrchestrationTests
 
         // 3. Layer C fail-closed: private path
         var privOut = fixture.CreateArtifactDir("e2e-priv");
-        var privRes = PalCliProcessRunner.RunCli(
+        var privRes = await PalCliProcessRunner.RunCliAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", privOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedPrivatePath));
@@ -332,7 +336,7 @@ public sealed class TestOrchestrationTests
 
         // 4. Layer C fail-closed: bad formatVersion
         var verOut = fixture.CreateArtifactDir("e2e-badver");
-        var verRes = PalCliProcessRunner.RunCli(
+        var verRes = await PalCliProcessRunner.RunCliAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", verOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedBadVersion));
@@ -341,7 +345,7 @@ public sealed class TestOrchestrationTests
 
         // 5. Layer C fail-closed: zero required hit
         var missOut = fixture.CreateArtifactDir("e2e-missing-hit");
-        var missRes = PalCliProcessRunner.RunCli(
+        var missRes = await PalCliProcessRunner.RunCliAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", missOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedMissingHit));
@@ -349,18 +353,20 @@ public sealed class TestOrchestrationTests
         Assert.Contains("fbp#2", missRes.StdErr, StringComparison.Ordinal);
 
         // 6. Golden write lock contention when --update-golden
-        using var goldenHolder = CrossProcessLockHolder.Start(goldenLock, "other-golden-run");
-        var goldOut = fixture.CreateArtifactDir("e2e-golden-lock");
-        var goldRes = PalCliProcessRunner.RunCli(
-            ["test", "e2e", "--gpu", "--update-golden", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", goldOut],
-            workingDirectory: fixture.RepoDir,
-            environmentOverrides: BuildEnv(consumedValid));
-        Assert.Equal(1, goldRes.ExitCode);
-        Assert.Contains("golden frame write lock", goldRes.StdErr, StringComparison.OrdinalIgnoreCase);
+        await new CrossProcessLockHolder(goldenLock, "other-golden-run").RunAsync(async () =>
+        {
+            var goldOut = fixture.CreateArtifactDir("e2e-golden-lock");
+            var goldRes = await PalCliProcessRunner.RunCliAsync(
+                ["test", "e2e", "--gpu", "--update-golden", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", goldOut],
+                workingDirectory: fixture.RepoDir,
+                environmentOverrides: BuildEnv(consumedValid));
+            Assert.Equal(1, goldRes.ExitCode);
+            Assert.Contains("golden frame write lock", goldRes.StdErr, StringComparison.OrdinalIgnoreCase);
+        });
     }
 
     [Fact]
-    public void CiGame_EmitsJunitSummaryMdAndAppendsGithubStepSummary()
+    public async Task CiGame_EmitsJunitSummaryMdAndAppendsGithubStepSummary()
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
@@ -380,7 +386,7 @@ public sealed class TestOrchestrationTests
             ["GITHUB_STEP_SUMMARY"] = stepSummaryFile,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["ci", "game", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -399,33 +405,20 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
-    public void C1DemoPolicy_NdjsonProtocol_EmitsExpectedActions()
+    public async Task C1DemoPolicy_NdjsonProtocol_EmitsExpectedActions()
     {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? (OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"),
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = new UTF8Encoding(false),
-            StandardErrorEncoding = new UTF8Encoding(false),
-        };
-        psi.ArgumentList.Add(PalCliProcessRunner.CliDllPath);
-        psi.ArgumentList.Add("c1-demo-policy");
+        const string observations = """
+            {"stepIndex":0,"probe":{"dialogueActive":true}}
+            {"stepIndex":0,"probe":{"dialogueActive":false}}
+            {"stepIndex":1,"probe":{"dialogueActive":false}}
+            {"stepIndex":2,"probe":{"dialogueActive":false}}
+            """;
+        var result = await PalCliProcessRunner.RunCliAsync(["c1-demo-policy"], timeout: TimeSpan.FromSeconds(15),
+            standardInput: observations + Environment.NewLine);
+        Assert.True(result.Timings.TotalDuration <= TimeSpan.FromSeconds(15));
+        Assert.Equal(0, result.ExitCode);
 
-        using var proc = Process.Start(psi)!;
-        proc.StandardInput.WriteLine("""{"stepIndex":0,"probe":{"dialogueActive":true}}""");
-        proc.StandardInput.WriteLine("""{"stepIndex":0,"probe":{"dialogueActive":false}}""");
-        proc.StandardInput.WriteLine("""{"stepIndex":1,"probe":{"dialogueActive":false}}""");
-        proc.StandardInput.WriteLine("""{"stepIndex":2,"probe":{"dialogueActive":false}}""");
-        proc.StandardInput.Close();
-
-        var stdout = proc.StandardOutput.ReadToEnd();
-        Assert.True(proc.WaitForExit(15000));
-        Assert.Equal(0, proc.ExitCode);
-
-        var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var lines = result.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Assert.Equal(4, lines.Length);
         Assert.Contains("\"kind\":\"key_tap\"", lines[0], StringComparison.Ordinal);
         Assert.Contains("\"kind\":\"key_hold\"", lines[1], StringComparison.Ordinal);
@@ -434,7 +427,7 @@ public sealed class TestOrchestrationTests
     }
 
     [Fact]
-    public void TestIntegration_Prepare_RunsMandatoryLintAndAcquiresEngineLock()
+    public async Task TestIntegration_Prepare_RunsMandatoryLintAndAcquiresEngineLock()
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
@@ -450,7 +443,7 @@ public sealed class TestOrchestrationTests
             ["PAL_ENGINE_LOCK_PATH"] = lockPath,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "integration", "--repo-root", fixture.RepoDir, "--project", "prepare", "--godot-path", godotExe, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -462,15 +455,17 @@ public sealed class TestOrchestrationTests
         Assert.True(calls.ToList().IndexOf(buildCall) < calls.ToList().IndexOf(testCall));
         Assert.Contains("Pal.Prepare.Tests.csproj", testCall, StringComparison.Ordinal);
 
-        using var holder = CrossProcessLockHolder.Start(lockPath, "other-prepare-run");
-        var contendedOut = fixture.CreateArtifactDir("int-prepare-contended");
-        var contended = PalCliProcessRunner.RunCli(
-            ["test", "integration", "--repo-root", fixture.RepoDir, "--project", "prepare", "--godot-path", godotExe, "--out", contendedOut],
-            workingDirectory: fixture.RepoDir,
-            environmentOverrides: env);
+        await new CrossProcessLockHolder(lockPath, "other-prepare-run").RunAsync(async () =>
+        {
+            var contendedOut = fixture.CreateArtifactDir("int-prepare-contended");
+            var contended = await PalCliProcessRunner.RunCliAsync(
+                ["test", "integration", "--repo-root", fixture.RepoDir, "--project", "prepare", "--godot-path", godotExe, "--out", contendedOut],
+                workingDirectory: fixture.RepoDir,
+                environmentOverrides: env);
 
-        Assert.Equal(1, contended.ExitCode);
-        Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(1, contended.ExitCode);
+            Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
+        });
     }
 
     private static string WriteFakeGodot(FakeRepoFixture fixture)
@@ -497,6 +492,7 @@ public sealed class TestOrchestrationTests
               if defined PAL_FAKE_BUILD_EXIT exit /b %PAL_FAKE_BUILD_EXIT%
               exit /b 0
             )
+            if defined PAL_FAKE_EXPECT_BUILD_ASSEMBLY if "%PAL_GAME_TEST_BUILD_ASSEMBLY%"=="%PAL_FAKE_EXPECT_BUILD_ASSEMBLY%" >> "%PAL_TEST_CALLS_LOG%" echo ENV:current-build-assembly
             if defined PAL_FAKE_STDOUT_LINE echo %PAL_FAKE_STDOUT_LINE%
             set "RESDIR="
             :parse
@@ -536,6 +532,9 @@ public sealed class TestOrchestrationTests
             fi
             if [ "$1" = "build" ]; then
               exit "${PAL_FAKE_BUILD_EXIT:-0}"
+            fi
+            if [ -n "${PAL_FAKE_EXPECT_BUILD_ASSEMBLY:-}" ] && [ "${PAL_GAME_TEST_BUILD_ASSEMBLY:-}" = "$PAL_FAKE_EXPECT_BUILD_ASSEMBLY" ]; then
+              printf 'ENV:current-build-assembly\n' >> "$PAL_TEST_CALLS_LOG"
             fi
             if [ -n "${PAL_FAKE_STDOUT_LINE:-}" ]; then
               printf '%s\n' "$PAL_FAKE_STDOUT_LINE"

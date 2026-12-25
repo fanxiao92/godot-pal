@@ -7,7 +7,7 @@ namespace Pal.Build.Tests;
 public sealed class ResourceLintTests
 {
     [Fact]
-    public void Lint_DefaultDebug_InvokesRebuildWithMandatoryAnalyzersAndLintTargets()
+    public async Task Lint_DefaultDebug_InvokesRebuildWithMandatoryAnalyzersAndLintTargets()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
@@ -18,7 +18,7 @@ public sealed class ResourceLintTests
             ["RunAnalyzersDuringBuild"] = "false",
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -52,14 +52,14 @@ public sealed class ResourceLintTests
     }
 
     [Fact]
-    public void Lint_ReleaseConfiguration_PassesReleaseToDotnetBuild()
+    public async Task Lint_ReleaseConfiguration_PassesReleaseToDotnetBuild()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
         var outDir = fixture.CreateArtifactDir("lint-release");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--configuration", "Release", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -71,14 +71,14 @@ public sealed class ResourceLintTests
     }
 
     [Fact]
-    public void Lint_InvalidConfiguration_FailsBeforeInvokingDotnet()
+    public async Task Lint_InvalidConfiguration_FailsBeforeInvokingDotnet()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
         var outDir = fixture.CreateArtifactDir("lint-bad-config");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--configuration", "Bogus", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -94,14 +94,14 @@ public sealed class ResourceLintTests
     }
 
     [Fact]
-    public void Lint_NonZeroDotnetExit_FailsClosedAndPersistsErrorSummary()
+    public async Task Lint_NonZeroDotnetExit_FailsClosedAndPersistsErrorSummary()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 72);
         var outDir = fixture.CreateArtifactDir("lint-fail");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -118,14 +118,14 @@ public sealed class ResourceLintTests
     }
 
     [Fact]
-    public void TestLintGuard_StopsImmediatelyIfLintFails()
+    public async Task TestLintGuard_StopsImmediatelyIfLintFails()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 72);
         var outDir = fixture.CreateArtifactDir("lint-guard-fail");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["test", "lint-guard", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

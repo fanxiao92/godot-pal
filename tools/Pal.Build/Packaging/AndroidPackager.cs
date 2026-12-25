@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
@@ -46,14 +44,14 @@ public static partial class AndroidPackager
 
     private static readonly DateTimeOffset VersionCodeEpochUtc = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    [GeneratedRegex(@"^\[preset\.(\d+)\]\s*$", RegexOptions.CultureInvariant)]
-    private static partial Regex PresetHeaderRegex();
+    [GeneratedRegex(@"^\uFEFF?\s*\[([^\]]+)\]\s*(?:;.*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex SectionHeaderRegex();
 
-    [GeneratedRegex(@"^\[preset\.(\d+)\.options\]\s*$", RegexOptions.CultureInvariant)]
-    private static partial Regex PresetOptionsHeaderRegex();
+    [GeneratedRegex(@"^preset\.[0-9]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex PresetSectionRegex();
 
-    [GeneratedRegex(@"^name=""([^""]*)""\s*$", RegexOptions.CultureInvariant)]
-    private static partial Regex PresetNameRegex();
+    [GeneratedRegex("""^[^=]*=\s*(?<value>"(?:\\.|[^"\\])*"|[^";\s]+)\s*(?<comment>;[^\r\n]*)?\s*$""", RegexOptions.CultureInvariant)]
+    private static partial Regex PresetScalarRegex();
 
     public static AndroidSigningMode ParseSigningMode(string? signing)
     {
@@ -212,11 +210,8 @@ public static partial class AndroidPackager
             options.GodotPath,
             repoRoot,
             cancellationToken).ConfigureAwait(false);
-        var isoEnv = PalUserIsolation.GetIsolatedUserEnv(
-            repoRoot,
-            godotExe,
-            linkExportTemplates: true,
-            explicitExportTemplatesDir: templatesDir);
+        var isoEnv = await PalUserIsolation.GetIsolatedUserEnvWithTemplatesAsync(
+            repoRoot, godotExe, templatesDir, cancellationToken).ConfigureAwait(false);
 
         string? stagingBase = null;
         var createdEphemeralSln = false;
@@ -242,23 +237,25 @@ public static partial class AndroidPackager
             byte[]? preOverrideExportPresetsBytes = null;
             var exportPresetsOverridden = false;
             var unpackedAndroidBuildDir = false;
+            Exception? primary = null;
 
             try
             {
                 if (options.EmbedAssets)
                 {
                     logger.LogInformation("Android embedded package: entering atomic embedded-assets guard inside engine lock");
-                    embeddedGuard = EmbeddedAssetsGuard.Enter(repoRoot, AndroidPresetName);
+                    embeddedGuard = await EmbeddedAssetsGuard.EnterAsync(repoRoot, AndroidPresetName, logger, cancellationToken).ConfigureAwait(false);
 
                     logger.LogInformation("Android package step 2/6: running mandatory Release resource-loading compile lint");
                     await LintCommandModule.RunResourceLintAsync(repoRoot, "Release", cancellationToken, effectiveIo).ConfigureAwait(false);
                 }
                 else
                 {
-                    EmbeddedAssetsGuard.AssertExportPresetsClean(repoRoot, exportPresetsPath, "package android");
+                    await EmbeddedAssetsGuard.AssertExportPresetsCleanAsync(
+                        repoRoot, exportPresetsPath, cancellationToken, "package android").ConfigureAwait(false);
                 }
 
-                // Step 3: Snapshot export_presets.cfg, inject transient version overrides, and unpack android_source.zip.
+                // Step 3: Snapshot export_presets.cfg, disable device discovery and override versions temporarily, and unpack android_source.zip.
                 // Release signing credentials are NEVER written into export_presets.cfg; they are passed exclusively via env vars.
                 logger.LogInformation(
                     "Android package step 3/6: preparing temporary Gradle build source and preset overrides (Version={Version}, VersionCode={VersionCode}, Signing={Signing}, EmbedAssets={EmbedAssets})",
@@ -281,16 +278,15 @@ public static partial class AndroidPackager
                 // Step 4: Godot headless import warmup + Release build of Pal.Extract.
                 logger.LogInformation("Android package step 4/6: running Godot headless import and building Pal.Extract (Release)");
                 var exportEnv = BuildAndroidExportEnv(isoEnv, jdkHome, androidSdkRoot, releaseSigning);
-                await EnsureWindowsAdbServerWarmAsync(androidSdkRoot, logger, cancellationToken).ConfigureAwait(false);
 
-                var importRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var importRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     godotExe,
                     ["--headless", "--path", gameProjectDir, "--editor", "--import"],
                     repoRoot,
                     options.TimeoutSeconds,
                     exportEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (importRes.ExitCode != 0)
                 {
                     throw new InvalidOperationException(
@@ -298,14 +294,14 @@ public static partial class AndroidPackager
                 }
 
                 var buildTimeout = Math.Min(options.TimeoutSeconds, 300);
-                var extractBuildRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var extractBuildRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     "dotnet",
                     ["build", extractCsproj, "-c", "Release", "--disable-build-servers", "--nologo", "--verbosity", "quiet"],
                     repoRoot,
                     buildTimeout,
                     environmentOverrides: null,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (extractBuildRes.ExitCode != 0)
                 {
                     throw new InvalidOperationException(
@@ -326,14 +322,14 @@ public static partial class AndroidPackager
                     exportFlag,
                     apkFileName);
 
-                var exportRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var exportRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     godotExe,
                     ["--headless", "--path", gameProjectDir, exportFlag, AndroidPresetName, stagedApkPath],
                     repoRoot,
                     options.TimeoutSeconds,
                     exportEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
 
                 var exportRawCombined = exportRes.StdOut + "\n" + exportRes.StdErr;
                 if (exportRes.ExitCode != 0 || PackagingHelper.HasFatalExportErrors(exportRawCombined))
@@ -349,7 +345,17 @@ public static partial class AndroidPackager
                         $"Godot headless Android export completed without producing expected APK '{apkFileName}'.");
                 }
             }
+            catch (Exception error)
+            {
+                primary = error;
+                throw;
+            }
             finally
+            {
+                PackagingHelper.RestoreWorkspace(primary, RestoreAndroidWorkspace, logger);
+            }
+
+            void RestoreAndroidWorkspace()
             {
                 var restoreErrors = new List<Exception>();
 
@@ -361,8 +367,13 @@ public static partial class AndroidPackager
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        logger.LogWarning(ex, "Failed to restore pre-override src/Pal.Game/export_presets.cfg.");
-                        restoreErrors.Add(new IOException("Failed to restore pre-override src/Pal.Game/export_presets.cfg.", ex));
+                        const string message = "Failed to restore pre-override src/Pal.Game/export_presets.cfg.";
+                        if (primary is null)
+                        {
+                            PackagingHelper.WarnRestoreFailure(logger, message);
+                        }
+
+                        restoreErrors.Add(new IOException(message, ex));
                     }
                 }
 
@@ -374,7 +385,7 @@ public static partial class AndroidPackager
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        logger.LogWarning(ex, "Failed to delete temporary src/Pal.Game/android directory.");
+                        PackagingHelper.WarnRestoreFailure(logger, "Failed to delete temporary src/Pal.Game/android directory.");
                     }
                 }
 
@@ -408,7 +419,7 @@ public static partial class AndroidPackager
             }
 
             var auditMode = options.EmbedAssets ? "embedded" : "shell";
-            var auditRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+            var auditRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                 "dotnet",
                 [
                     "exec", extractDll,
@@ -421,7 +432,7 @@ public static partial class AndroidPackager
                 timeoutSeconds: 120,
                 environmentOverrides: null,
                 cancellationToken,
-                sanitize).ConfigureAwait(false);
+                sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
 
             if (!string.IsNullOrWhiteSpace(auditRes.StdOut))
             {
@@ -472,117 +483,149 @@ public static partial class AndroidPackager
         }
     }
 
+    private static IEnumerable<(string Name, int Start, int End)> PresetSections(IReadOnlyList<string> lines)
+    {
+        string? section = null;
+        var start = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var header = SectionHeaderRegex().Match(lines[i]);
+            if (!header.Success) continue;
+            if (section is not null) yield return (section, start, i);
+            section = header.Groups[1].Value.Trim();
+            start = i + 1;
+        }
+        if (section is not null) yield return (section, start, lines.Count);
+    }
+
+    // Godot 4.7 accepts both the platform mapping and legacy flags. A false flag does not
+    // revoke a mapping, and another Android preset can enable discovery during either launch.
+    private static string DisableAndroidDeviceDiscovery(
+        List<string> lines, IEnumerable<(string Name, int Start, int End)> sections)
+    {
+        const string androidPlatform = "Android";
+        string? target = null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (name, first, end) in sections)
+        {
+            if (name == "runnable_presets")
+            {
+                for (var i = first; i < end; i++)
+                {
+                    if (PresetKey(lines[i]) != androidPlatform) continue;
+                    var comment = PresetScalar(lines[i]).Groups["comment"];
+                    lines[i] = comment.Success ? lines[i][comment.Index..] : string.Empty;
+                }
+                continue;
+            }
+
+            if (!PresetSectionRegex().IsMatch(name)) continue;
+            if (!seen.Add(name)) throw AmbiguousPreset();
+            string? presetName = null;
+            string? platform = null;
+            for (var i = first; i < end; i++)
+            {
+                switch (PresetKey(lines[i]))
+                {
+                    case "name":
+                        if (presetName is not null) throw AmbiguousPreset();
+                        presetName = PresetScalar(lines[i]).Groups["value"].Value;
+                        break;
+                    case "platform":
+                        if (platform is not null) throw AmbiguousPreset();
+                        platform = PresetScalar(lines[i]).Groups["value"].Value;
+                        break;
+                }
+            }
+
+            var isAndroid = platform == $"\"{androidPlatform}\"";
+            if (presetName == $"\"{AndroidPresetName}\"")
+            {
+                if (target is not null || !isAndroid) throw AmbiguousPreset();
+                target = name;
+            }
+            if (!isAndroid) continue;
+            for (var i = first; i < end; i++)
+            {
+                if (PresetKey(lines[i]) == "runnable") lines[i] = ReplacePresetValue(lines[i], "false");
+            }
+        }
+
+        return target ?? throw new InvalidOperationException(
+            $"Export preset '{AndroidPresetName}' was not found in src/Pal.Game/export_presets.cfg.");
+    }
+
     internal static byte[] PatchAndroidPresetOptionsBytes(
         byte[] originalBytes,
         string versionName,
         int versionCode)
     {
         var text = PackagingHelper.Utf8NoBom.GetString(originalBytes);
-        var lineEnding = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
-        var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal);
-        var lines = normalized.Split('\n').ToList();
-
-        string? androidPresetIndex = null;
-        string? currentPresetIndex = null;
-
-        for (var i = 0; i < lines.Count; i++)
-        {
-            var headerMatch = PresetHeaderRegex().Match(lines[i]);
-            if (headerMatch.Success)
-            {
-                currentPresetIndex = headerMatch.Groups[1].Value;
-                continue;
-            }
-
-            if (lines[i].StartsWith('['))
-            {
-                currentPresetIndex = null;
-                continue;
-            }
-
-            if (currentPresetIndex is not null)
-            {
-                var nameMatch = PresetNameRegex().Match(lines[i]);
-                if (nameMatch.Success && string.Equals(nameMatch.Groups[1].Value, AndroidPresetName, StringComparison.Ordinal))
-                {
-                    androidPresetIndex = currentPresetIndex;
-                    break;
-                }
-            }
-        }
-
-        if (androidPresetIndex is null)
+        // Keep each line's terminator with it, including mixed LF/CRLF and an unterminated last line.
+        var lines = Regex.Split(text, @"(?<=\n)").ToList();
+        var sections = PresetSections(lines).ToArray();
+        var target = DisableAndroidDeviceDiscovery(lines, sections);
+        var options = sections.Where(s => s.Name == target + ".options").ToArray();
+        if (options.Length == 0)
         {
             throw new InvalidOperationException(
-                $"Export preset '{AndroidPresetName}' was not found in src/Pal.Game/export_presets.cfg.");
+                $"Export preset options section '[{target}.options]' was not found in src/Pal.Game/export_presets.cfg.");
         }
-
-        var optionsStart = -1;
-        var optionsEnd = lines.Count;
-        for (var i = 0; i < lines.Count; i++)
-        {
-            var optMatch = PresetOptionsHeaderRegex().Match(lines[i]);
-            if (optMatch.Success && string.Equals(optMatch.Groups[1].Value, androidPresetIndex, StringComparison.Ordinal))
-            {
-                optionsStart = i + 1;
-                for (var j = optionsStart; j < lines.Count; j++)
-                {
-                    if (lines[j].StartsWith('['))
-                    {
-                        optionsEnd = j;
-                        break;
-                    }
-                }
-
-                break;
-            }
-        }
-
-        if (optionsStart < 0)
-        {
-            throw new InvalidOperationException(
-                $"Export preset options section '[preset.{androidPresetIndex}.options]' was not found in src/Pal.Game/export_presets.cfg.");
-        }
+        if (options.Length > 1) throw AmbiguousPreset();
 
         var updates = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["version/code"] = versionCode.ToString(CultureInfo.InvariantCulture),
             ["version/name"] = $"\"{EscapeGodotConfigString(versionName)}\"",
         };
-
+        var (_, optionsStart, optionsEnd) = options[0];
         var applied = new HashSet<string>(StringComparer.Ordinal);
         for (var i = optionsStart; i < optionsEnd; i++)
         {
-            var eqIdx = lines[i].IndexOf('=');
-            if (eqIdx <= 0)
-            {
-                continue;
-            }
-
-            var key = lines[i][..eqIdx].Trim();
+            var key = PresetKey(lines[i]);
             if (updates.TryGetValue(key, out var newValue))
             {
-                lines[i] = $"{key}={newValue}";
+                lines[i] = ReplacePresetValue(lines[i], newValue);
                 applied.Add(key);
             }
         }
 
         var insertAt = optionsEnd;
-        while (insertAt > optionsStart && string.IsNullOrWhiteSpace(lines[insertAt - 1]))
-        {
-            insertAt--;
-        }
-
+        while (insertAt > optionsStart && string.IsNullOrWhiteSpace(lines[insertAt - 1])) insertAt--;
+        var newline = lines[optionsStart - 1].EndsWith("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         foreach (var (key, value) in updates)
         {
-            if (!applied.Contains(key))
-            {
-                lines.Insert(insertAt++, $"{key}={value}");
-            }
+            if (applied.Contains(key)) continue;
+            var entry = $"{key}={value}";
+            lines.Insert(insertAt, lines[insertAt - 1].EndsWith('\n') ? entry + newline : newline + entry);
+            insertAt++;
         }
 
-        return PackagingHelper.Utf8NoBom.GetBytes(string.Join(lineEnding, lines));
+        return PackagingHelper.Utf8NoBom.GetBytes(string.Concat(lines));
     }
+
+    private static string PresetKey(string line)
+    {
+        var equals = line.IndexOf('=');
+        if (equals < 1) return string.Empty;
+        var key = line[..equals].Trim();
+        return key.Length >= 2 && key[0] == '"' && key[^1] == '"' ? key[1..^1] : key;
+    }
+
+    private static Match PresetScalar(string line)
+    {
+        var match = PresetScalarRegex().Match(line);
+        return match.Success ? match : throw AmbiguousPreset();
+    }
+
+    private static string ReplacePresetValue(string line, string replacement)
+    {
+        var value = PresetScalar(line).Groups["value"];
+        return line[..value.Index] + replacement + line[(value.Index + value.Length)..];
+    }
+
+    private static InvalidOperationException AmbiguousPreset() => new(
+        "Cannot safely identify Android export preset settings in src/Pal.Game/export_presets.cfg.");
 
     private static string EscapeGodotConfigString(string value) =>
         value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
@@ -644,65 +687,6 @@ public static partial class AndroidPackager
                     UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                     UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             }
-        }
-    }
-
-    /// <summary>
-    /// On Windows, Godot's headless Android export plugin polls <c>adb devices</c> from a background
-    /// thread; if no adb daemon is running yet, <c>adb</c> forks a daemon that inherits Godot's
-    /// redirected stdout/stderr pipe handles and deadlocks Godot shutdown. Starting <c>adb</c>
-    /// up front with unredirected stdio keeps the daemon outside Godot's pipe tree.
-    /// </summary>
-    private static async Task EnsureWindowsAdbServerWarmAsync(
-        string androidSdkRoot,
-        ILogger logger,
-        CancellationToken cancellationToken)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        var adbPath = Path.Combine(androidSdkRoot, "platform-tools", "adb.exe");
-        if (!File.Exists(adbPath))
-        {
-            return;
-        }
-
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = adbPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardInput = false,
-                RedirectStandardOutput = false,
-                RedirectStandardError = false,
-            };
-            psi.ArgumentList.Add("start-server");
-
-            using var proc = Process.Start(psi);
-            if (proc is null)
-            {
-                return;
-            }
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
-            try
-            {
-                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                try { proc.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException) { }
-                logger.LogWarning("Best-effort Windows adb start-server warmup timed out after 15s; continuing.");
-            }
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
-        {
-            logger.LogWarning(ex, "Best-effort Windows adb start-server warmup failed; continuing.");
         }
     }
 

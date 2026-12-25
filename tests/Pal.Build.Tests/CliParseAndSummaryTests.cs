@@ -7,13 +7,13 @@ namespace Pal.Build.Tests;
 public sealed class CliParseAndSummaryTests
 {
     [Fact]
-    public void UnknownCommand_FailsClosed_WritesDiagnosticAndPersistsErrorRunSummary()
+    public async Task UnknownCommand_FailsClosed_WritesDiagnosticAndPersistsErrorRunSummary()
     {
         using var fixture = new FakeRepoFixture();
         var outDir = fixture.CreateArtifactDir("unknown-cmd");
         var env = fixture.CreateIsolatedEnv(prependFakeBinToPath: false);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["bogus-command", "--repo-root", fixture.RepoDir, "--out", outDir, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -40,13 +40,13 @@ public sealed class CliParseAndSummaryTests
     }
 
     [Fact]
-    public void InvalidOption_FailsClosed_AndPersistsErrorRunSummary()
+    public async Task InvalidOption_FailsClosed_AndPersistsErrorRunSummary()
     {
         using var fixture = new FakeRepoFixture();
         var outDir = fixture.CreateArtifactDir("invalid-opt");
         var env = fixture.CreateIsolatedEnv(prependFakeBinToPath: false);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--nonexistent-option", "value", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -63,13 +63,13 @@ public sealed class CliParseAndSummaryTests
     }
 
     [Fact]
-    public void HelpOption_ExitsZero_AndPrintsCommandsWithoutInvokingDotnet()
+    public async Task HelpOption_ExitsZero_AndPrintsCommandsWithoutInvokingDotnet()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 99);
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["--help"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

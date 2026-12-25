@@ -6,7 +6,6 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Audio;
@@ -32,7 +31,7 @@ namespace Pal.Game.Tests;
 public class BoundedAudioAndCutsceneCacheTests
 {
     [TestCase(Timeout = 20000)]
-    public async Task Audio_manifest_bounds_bgm_and_sfx_caches_with_lru_eviction_and_replays_evicted_tracks_cleanly()
+    public void Audio_manifest_bounds_bgm_and_sfx_caches_with_lru_eviction_and_replays_evicted_tracks_cleanly()
     {
         using var audio = new SyntheticAudioBundleFixture(
             bgmSpecs:
@@ -104,7 +103,7 @@ public class BoundedAudioAndCutsceneCacheTests
         var state = new AudioStateMachine();
         var host = new PalAudioHost(sfxPoolSize: 4);
         using var runner = ISceneRunner.Load(host, autoFree: true);
-        await runner.AwaitIdleFrame();
+        AssertThat(host.IsNodeReady()).IsTrue();
 
         host.Bind(state, manifest);
         int bgmEvictionsBeforeReplay = manifest.BgmEvictionCount;

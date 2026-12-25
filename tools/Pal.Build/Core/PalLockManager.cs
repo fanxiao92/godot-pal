@@ -798,33 +798,41 @@ public static partial class PalLockManager
             Directory.CreateDirectory(parent);
         }
 
-        var deadline = DateTime.UtcNow + timeout;
-        FileStream? coordStream = null;
-        while (coordStream is null)
+        var clock = Stopwatch.StartNew();
+        // Even a zero budget permits one nonblocking open. Only FileShare.None grants ownership.
+        do
         {
+            FileStream coordStream;
             try
             {
                 coordStream = new FileStream(coordPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
             catch (IOException)
             {
-                if (DateTime.UtcNow >= deadline)
-                {
-                    throw new InvalidOperationException($"Timed out waiting for GPU/Oracle lock pool coordinator ({coordPath}).");
-                }
+                var elapsed = clock.Elapsed;
+                if (elapsed >= timeout) break;
+                var remaining = timeout - elapsed;
 
-                Thread.Sleep(20);
+                // FileShare.None has no portable release notification. Back off only on contention;
+                // never treat elapsed time as evidence that the other process released the lock.
+                Thread.Sleep((int)Math.Min(20, Math.Ceiling(remaining.TotalMilliseconds)));
+                continue;
+            }
+
+            try
+            {
+                if (timeout > TimeSpan.Zero && clock.Elapsed >= timeout) break;
+                action();
+                return;
+            }
+            finally
+            {
+                try { coordStream.Dispose(); } catch (IOException) { }
             }
         }
+        while (clock.Elapsed < timeout);
 
-        try
-        {
-            action();
-        }
-        finally
-        {
-            try { coordStream.Dispose(); } catch (IOException) { }
-        }
+        throw new InvalidOperationException($"Timed out waiting for GPU/Oracle lock pool coordinator ({coordPath}).");
     }
 
     private static List<ActiveGpuSlotHolder> GetActiveGpuSlotHolders(int minSlotCount)

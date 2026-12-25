@@ -141,7 +141,7 @@ public sealed class CliLoggingHostTests : IDisposable
     }
 
     [Fact]
-    public void SubprocessCli_RoutesStructuredLogsStrictlyToStderr_KeepingStdoutClean()
+    public async Task SubprocessCli_RoutesStructuredLogsStrictlyToStderr_KeepingStdoutClean()
     {
         var readyDir = Path.Combine(_tempRoot, "templates-ready", GodotToolchain.PinnedTemplateVersionDirName);
         Directory.CreateDirectory(readyDir);
@@ -154,7 +154,7 @@ public sealed class CliLoggingHostTests : IDisposable
         var repoRoot = RepoRootResolver.Resolve(null);
         var outDir = Path.Combine(_tempRoot, "install-templates-artifacts");
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["godot", "install-templates", "--destination", readyDir, "--repo-root", repoRoot, "--out", outDir, "--json"],
             workingDirectory: repoRoot);
 

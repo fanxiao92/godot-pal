@@ -159,11 +159,42 @@ public class MainSceneTests
         }
     }
 
+    [TestCase(Timeout = 20000)]
+    public async Task FirstEastStep_releases_after_the_moving_callback_and_before_the_next_update()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var scene = new EmbeddedScene(Configured(fixture.CreateConfiguration()));
+        var samples = new List<(ExplorationState? State, bool Held, ulong Frame)>();
+        void Sample() => samples.Add((scene.Main.Exploration, Input.IsKeyPressed(Key.Right), Engine.GetProcessFrames()));
+
+        // Subscribe last so that a release from the step observer is visible to this sample.
+        var moving = scene.FirstEastStep();
+        scene.Main.UpdateCompleted += Sample;
+        try
+        {
+            var first = await moving;
+            int index = samples.FindIndex(s => ReferenceEquals(s.State, first));
+            AssertThat(index).IsGreaterEqual(0);
+            AssertThat(samples[index].Held).OverrideFailureMessage(
+                "Right must remain pressed throughout the first moving UpdateCompleted callback.").IsTrue();
+            AssertThat(Engine.GetProcessFrames() > samples[index].Frame).IsTrue();
+            AssertThat(Input.IsKeyPressed(Key.Right)).IsFalse();
+            await scene.WaitFor(() => samples.Count > index + 1, "update after releasing Right");
+            AssertThat(samples[index + 1].Held).IsFalse();
+            scene.AssertHealthy();
+        }
+        finally { scene.Main.UpdateCompleted -= Sample; }
+    }
+
     private static Main Configured(GameSceneConfiguration selection)
     {
         var main = new Main();
-        main.Configure(selection);
-        return main;
+        try
+        {
+            main.Configure(selection);
+            return main;
+        }
+        catch { main.Free(); throw; }
     }
 
     private static void RejectConfigure(Main main, GameSceneConfiguration selection)
@@ -176,16 +207,15 @@ public class MainSceneTests
 
     private sealed class EmbeddedScene : IDisposable
     {
-        private readonly ISceneRunner runner;
+        private readonly StartupSceneHost host;
         private readonly Window window = ((SceneTree)Engine.GetMainLoop()).Root;
         private readonly Vector2I minSize;
         private readonly Vector2I size;
         private readonly double timeScale;
         private readonly int physicsTicks;
         private readonly Control? focus;
-        private readonly HashSet<Key> keys = [];
         public Main Main { get; }
-        public List<string> Failures { get; } = [];
+        public IReadOnlyList<string> Failures => host.Failures;
         public List<ExplorationState> Updates { get; } = [];
 
         public EmbeddedScene(Main main)
@@ -194,103 +224,86 @@ public class MainSceneTests
             minSize = window.MinSize; size = window.Size;
             timeScale = Engine.TimeScale; physicsTicks = Engine.PhysicsTicksPerSecond;
             focus = window.GuiGetFocusOwner();
-            main.Failed += OnFailed;
             main.UpdateCompleted += OnUpdated;
-            try { runner = ISceneRunner.Load(main, autoFree: true); }
+            try { host = new StartupSceneHost(main); }
             catch
             {
-                main.Failed -= OnFailed;
                 main.UpdateCompleted -= OnUpdated;
-                runner?.Dispose();
-                if (GodotObject.IsInstanceValid(main)) main.Free();
                 RestoreGlobals();
                 throw;
             }
         }
 
-        private void OnFailed(string message) => Failures.Add(message);
         private void OnUpdated()
         {
             if (Main.Exploration is { } exploration)
                 Updates.Add(exploration);
         }
+
         public void AssertHealthy()
         {
             AssertThat(Main.Failure).IsNull();
             AssertThat(Failures.Count).IsEqual(0);
         }
-        public void Press(Key key)
-        {
-            keys.Add(key);
-            runner.SimulateKeyPress(key);
-        }
-        private void Release(Key key)
-        {
-            runner.SimulateKeyRelease(key);
-            keys.Remove(key);
-        }
-        public async Task WaitFor(Func<bool> predicate, string boundary)
-        {
-            ulong start = Time.GetTicksMsec();
-            while (!predicate())
-            {
-                if (Time.GetTicksMsec() - start > 5000)
-                    throw new TimeoutException("Required production boundary not observed: " + boundary + "; failure=" + Main.Failure);
-                await runner.AwaitIdleFrame();
-            }
-        }
+
+        public void Press(Key key) => host.Press(key);
+
+        public WorldUpdateHost.UpdateWait WaitFor(Func<bool> predicate, string boundary) =>
+            host.WaitFor(predicate, 5000, boundary);
+
         public async Task<ExplorationState> FirstEastStep()
         {
-            ExplorationState? first = null;
-            void Capture()
-            {
-                if (first is not null) return;
-                if (Main.Exploration is { } exp && (exp.Leader.X != 160 || exp.Leader.Y != 112))
-                {
-                    first = exp;
-                    Release(Key.Right);
-                }
-            }
-            Main.UpdateCompleted += Capture;
+            int initial = Updates.Count;
             try
             {
                 Press(Key.Right);
-                await WaitFor(() => first is not null || Main.Failure is not null, "first actual east update");
+                await host.Wait(() => Updates.Count > initial && (Updates[^1].Leader.X != 160 || Updates[^1].Leader.Y != 112),
+                    5000, "first actual east update");
                 AssertHealthy();
+                var first = Updates[^1];
                 AssertThat(first).IsNotNull();
-                return first!;
+                return first;
             }
-            finally { Main.UpdateCompleted -= Capture; Release(Key.Right); }
+            finally { host.Release(Key.Right); }
         }
+
         public async Task AssertStopped()
         {
             AssertThat(Main.ProcessMode).IsEqual(Node.ProcessModeEnum.Disabled);
             AssertThat(Main.IsProcessing()).IsFalse();
             AssertThat(Main.IsProcessingInput()).IsFalse();
             if (Main.Display is not null) AssertThat(Main.Display.CanProcess()).IsFalse();
-            int updates = Updates.Count, failures = Failures.Count;
+            int updates = Updates.Count, completions = host.UpdateCount, failures = Failures.Count;
             var state = Main.Exploration;
-            for (int i = 0; i < 3; i++) await runner.AwaitIdleFrame();
-            AssertThat(Updates.Count).IsEqual(updates);
-            AssertThat(Failures.Count).IsEqual(failures);
-            AssertThat(ReferenceEquals(Main.Exploration, state)).IsTrue();
+            // A disabled Main cannot signal. Bracket three full process passes, including when called mid-frame.
+            var tree = Main.GetTree();
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            for (int i = 0; i < 3; i++)
+            {
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                AssertThat(Main.IsProcessing()).IsFalse();
+                AssertThat(host.UpdateCount).IsEqual(completions);
+                AssertThat(Updates.Count).IsEqual(updates);
+                AssertThat(Failures.Count).IsEqual(failures);
+                AssertThat(ReferenceEquals(Main.Exploration, state)).IsTrue();
+            }
         }
+
         public void Dispose()
         {
             try
             {
-                foreach (Key key in keys.ToArray()) Release(key);
-                Main.Failed -= OnFailed;
                 Main.UpdateCompleted -= OnUpdated;
-                runner.Dispose();
+                host.Dispose();
                 AssertThat(GodotObject.IsInstanceValid(Main)).IsFalse();
             }
             finally
             {
-                if (GodotObject.IsInstanceValid(Main)) Main.Free();
-                RestoreGlobals();
+                try { if (GodotObject.IsInstanceValid(Main)) Main.Free(); }
+                finally { RestoreGlobals(); }
             }
         }
+
         private void RestoreGlobals()
         {
             window.MinSize = minSize; window.Size = size;

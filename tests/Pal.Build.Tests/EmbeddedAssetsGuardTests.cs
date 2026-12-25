@@ -40,12 +40,75 @@ public sealed class EmbeddedAssetsGuardTests
         """;
 
     [Fact]
-    public void Enter_DirtyExportPresetsInGitRepo_FailsClosedWithoutTouchingAssetsOrConfig()
+    public async Task EnterAsync_AlreadyCanceled_LeavesPresetsAndExistingAssetsUntouched()
+    {
+        using var fixture = new FakeRepoFixture();
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var preset = Path.Combine(game, "export_presets.cfg");
+        var sentinel = Path.Combine(game, "Assets", "keep.txt");
+        FakeRepoFixture.WriteFile(preset, DualPresetExportConfig);
+        FakeRepoFixture.WriteFile(sentinel, "keep");
+        var token = new CancellationToken(canceled: true);
+
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop", token));
+
+        Assert.Equal(token, error.CancellationToken);
+        Assert.Equal(DualPresetExportConfig, File.ReadAllText(preset));
+        Assert.Equal("keep", File.ReadAllText(sentinel));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnterAsync_GitFailureOmitsBothStreamsFromExceptionAndData(bool cancel)
+    {
+        using var fixture = new FakeRepoFixture();
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var preset = Path.Combine(game, "export_presets.cfg");
+        FakeRepoFixture.WriteFile(preset, DualPresetExportConfig);
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, ".git"));
+        await using var control = cancel
+            ? ProcessFixtureControl.WithLeaseReady(Path.Combine(fixture.RootDir, "status.lock"), expectInterruption: false)
+            : null;
+        var env = fixture.CreateIsolatedEnv(extra: control?.EnvironmentOverrides);
+        fixture.WriteDiagnosticTool("git", env, "probe-key.jks probe-user", "probe-pass", cancel ? null : 23);
+        using var scope = new ScopedEnvVars(env.Select(pair => (pair.Key, pair.Value)).ToArray());
+        using var stop = new CancellationTokenSource();
+        var pending = EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Android", stop.Token);
+        if (control is not null)
+        {
+            await control.WaitForReadyAsync();
+            stop.Cancel();
+        }
+        var error = await Record.ExceptionAsync(() => pending);
+        if (control is not null)
+        {
+            // Cancellation owns only the shell, not its controlled writer.
+            await control.VerifyAndReleaseInheritedWriterAsync(_ => { });
+            var canceled = Assert.IsAssignableFrom<OperationCanceledException>(error);
+            Assert.Equal(stop.Token, canceled.CancellationToken);
+            Assert.True(canceled.Message.Contains("process exit confirmed", StringComparison.Ordinal));
+            foreach (var key in new[] { "PartialStdOut", "PartialStdErr" })
+                Assert.True(canceled.Data[key] as string == "<git status output omitted>", "Unsafe or missing partial Git diagnostic.");
+        }
+        else
+        {
+            var failure = Assert.IsType<InvalidOperationException>(error);
+            Assert.True(failure.Message.Contains("git status exited 23", StringComparison.Ordinal));
+        }
+        Assert.False(error!.ToString().Contains("probe-", StringComparison.OrdinalIgnoreCase), "Git exception exposed signing data.");
+        Assert.Equal(DualPresetExportConfig, File.ReadAllText(preset));
+        Assert.False(Directory.Exists(Path.Combine(game, "Assets")));
+    }
+
+    [Fact]
+    public async Task EnterAsync_DirtyExportPresetsInGitRepo_FailsClosedWithoutTouchingAssetsOrConfig()
     {
         using var fixture = new FakeRepoFixture();
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
         FakeRepoFixture.WriteFile(exportPresetsPath, DualPresetExportConfig + "\n");
-        InitGitRepoAndCommit(fixture.RepoDir);
+        await fixture.InitGitRepoAndCommitAsync();
 
         // Introduce an uncommitted local modification to export_presets.cfg.
         var dirtyContent = DualPresetExportConfig + "\n; local uncommitted edit\n";
@@ -56,8 +119,8 @@ public sealed class EmbeddedAssetsGuardTests
         var (rawDir, cacheDir, _) = CreateFullyStagedFixture(staging.Root);
         using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", rawDir), ("PAL_CACHE_DIR", cacheDir));
 
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop"));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop"));
 
         Assert.Contains("export_presets.cfg", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("uncommitted", ex.Message, StringComparison.OrdinalIgnoreCase);
@@ -68,12 +131,12 @@ public sealed class EmbeddedAssetsGuardTests
     [Theory]
     [InlineData("missing-staging")]
     [InlineData("missing-closure-audit")]
-    public void Enter_MissingOrStaleStaging_FailsClosedWithAssetsStageHint(string scenario)
+    public async Task EnterAsync_MissingOrStaleStaging_FailsClosedWithAssetsStageHint(string scenario)
     {
         using var fixture = new FakeRepoFixture();
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
         FakeRepoFixture.WriteFile(exportPresetsPath, DualPresetExportConfig + "\n");
-        InitGitRepoAndCommit(fixture.RepoDir);
+        await fixture.InitGitRepoAndCommitAsync();
         var originalBytes = File.ReadAllBytes(exportPresetsPath);
 
         using var staging = new OwnedFixtureDirectory();
@@ -89,8 +152,8 @@ public sealed class EmbeddedAssetsGuardTests
 
         using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", rawDir), ("PAL_CACHE_DIR", cacheDir));
 
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-            EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop"));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop"));
 
         Assert.Contains("make assets-stage", ex.Message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
@@ -168,14 +231,14 @@ public sealed class EmbeddedAssetsGuardTests
     }
 
     [Fact]
-    public void ReadyCacheChecksFileLinkNamesButSkipsDirectoryLinks()
+    public async Task ReadyCacheChecksFileLinkNamesButSkipsDirectoryLinks()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
         using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
         string target = Path.Combine(fixture.RootDir, "sentinel");
         FakeRepoFixture.WriteFile(Path.Combine(target, "must-not-visit.remap"), "sentinel");
-        fixture.CreateDirectoryLink(Path.Combine(staging, "Audio", "dir.remap"), target);
+        await fixture.CreateDirectoryLinkAsync(Path.Combine(staging, "Audio", "dir.remap"), target);
         Directory.CreateDirectory(Path.Combine(staging, "Audio", "empty.remap"));
         Assert.True(ExternalAssetPackInspector.InspectStagingReadiness().IsReady);
         const string relative = "Audio/unused/deep/link.ReMaP";
@@ -208,7 +271,7 @@ public sealed class EmbeddedAssetsGuardTests
     [InlineData("World")]
     [InlineData("Dialogue/Dialogue")]
     [InlineData("FireEffects/Sprites")]
-    public void StagingWritePreflightRejectsLinkedPaths(string relative)
+    public async Task StagingWritePreflightRejectsLinkedPaths(string relative)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
@@ -219,7 +282,7 @@ public sealed class EmbeddedAssetsGuardTests
         string link = Path.GetFullPath(Path.Combine(relative == "staging" ? cache : staging, relative));
         string target = Path.Combine(fixture.RootDir, "private-target");
         Directory.Move(link, target);
-        fixture.CreateDirectoryLink(link, target);
+        await fixture.CreateDirectoryLinkAsync(link, target);
         var error = Assert.Throws<InvalidOperationException>(() =>
             ExternalAssetPackInspector.ValidateStagingPathsForWrite(staging, plan));
         Assert.Contains("Unsafe staging path", error.Message);
@@ -229,7 +292,7 @@ public sealed class EmbeddedAssetsGuardTests
     }
 
     [Fact]
-    public void StagingWritePreflightAllowsMissingAndUnrelatedPaths()
+    public async Task StagingWritePreflightAllowsMissingAndUnrelatedPaths()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
@@ -240,7 +303,7 @@ public sealed class EmbeddedAssetsGuardTests
         Assert.False(Directory.Exists(missing));
         ExternalAssetPackInspector.ValidateStagingPathsForWrite(staging, plan);
         string target = Directory.CreateDirectory(Path.Combine(fixture.RootDir, "unrelated")).FullName;
-        fixture.CreateDirectoryLink(Path.Combine(staging, "World", "unrelated"), target);
+        await fixture.CreateDirectoryLinkAsync(Path.Combine(staging, "World", "unrelated"), target);
         ExternalAssetPackInspector.ValidateStagingPathsForWrite(staging, plan);
         Assert.Empty(Directory.EnumerateFileSystemEntries(target));
     }
@@ -252,7 +315,7 @@ public sealed class EmbeddedAssetsGuardTests
     [InlineData("FireEffects/Sprites", false)]
     [InlineData(".stamps", false)]
     [InlineData("staging", false)]
-    public void MatchingStampsCannotAuthorizeLinkedCachePath(string relative, bool embed)
+    public async Task MatchingStampsCannotAuthorizeLinkedCachePath(string relative, bool embed)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
@@ -263,12 +326,12 @@ public sealed class EmbeddedAssetsGuardTests
         string link = Path.GetFullPath(Path.Combine(relative == "staging" ? cache : staging, relative));
         string target = Path.Combine(fixture.RootDir, "private-target");
         Directory.Move(link, target);
-        fixture.CreateDirectoryLink(link, target);
+        await fixture.CreateDirectoryLinkAsync(link, target);
         if (embed)
         {
-            var error = Record.Exception(() =>
+            var error = await Record.ExceptionAsync(async () =>
             {
-                using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+                using var guard = await EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop");
             });
             Assert.True(error is not null, "Embed accepted linked World");
             Assert.IsType<InvalidOperationException>(error);
@@ -293,7 +356,7 @@ public sealed class EmbeddedAssetsGuardTests
     [Theory]
     [InlineData("World")]
     [InlineData("Dialogue/Dialogue")]
-    public void MarkerCaseCannotAuthorizeEmbed(string relative)
+    public async Task MarkerCaseCannotAuthorizeEmbed(string relative)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
@@ -308,9 +371,9 @@ public sealed class EmbeddedAssetsGuardTests
         var readiness = ExternalAssetPackInspector.InspectStagingReadiness();
         Assert.False(readiness.IsReady, "Readiness accepted a mis-cased marker path");
         Assert.Equal(relative == "World" ? "world" : "dialogue", Assert.Single(readiness.MissingOrStaleSubdomains));
-        var error = Assert.Throws<InvalidOperationException>(() =>
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
-            using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+            using var guard = await EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop");
         });
         Assert.Contains("make assets-stage", error.Message);
         Assert.Equal(DualPresetExportConfig, File.ReadAllText(presets));
@@ -318,7 +381,7 @@ public sealed class EmbeddedAssetsGuardTests
     }
 
     [Fact]
-    public void MatchingAuditStampCannotAuthorizeBrokenWorldTrailer()
+    public async Task MatchingAuditStampCannotAuthorizeBrokenWorldTrailer()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
@@ -332,9 +395,9 @@ public sealed class EmbeddedAssetsGuardTests
         File.WriteAllBytes(marker, data);
 
         var readiness = ExternalAssetPackInspector.InspectStagingReadiness();
-        var error = Record.Exception(() =>
+        var error = await Record.ExceptionAsync(async () =>
         {
-            using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+            using var guard = await EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop");
         });
         Assert.False(readiness.IsReady && error is null, "Readiness and embed accepted a broken World trailer");
         Assert.False(readiness.IsReady);
@@ -349,7 +412,7 @@ public sealed class EmbeddedAssetsGuardTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void MatchingAuditStampCannotAuthorizeRemap(bool embed)
+    public async Task MatchingAuditStampCannotAuthorizeRemap(bool embed)
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         var presets = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
@@ -361,9 +424,9 @@ public sealed class EmbeddedAssetsGuardTests
         FakeRepoFixture.WriteFile(Path.Combine(staging, relative), "[remap]");
         if (embed)
         {
-            var error = Record.Exception(() =>
+            var error = await Record.ExceptionAsync(async () =>
             {
-                using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+                using var guard = await EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop");
             });
             Assert.True(error is InvalidOperationException, "Embed copied remap from audited cache");
             Assert.Contains(relative, error!.Message);
@@ -382,12 +445,12 @@ public sealed class EmbeddedAssetsGuardTests
     }
 
     [Fact]
-    public void Enter_HappyPath_Stages12DomainWhitelistStripsMetadataPatchesTargetPresetOnlyAndRestoresAtomically()
+    public async Task EnterAsync_HappyPath_Stages12DomainWhitelistStripsMetadataPatchesTargetPresetOnlyAndRestoresAtomically()
     {
         using var fixture = new FakeRepoFixture();
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
         FakeRepoFixture.WriteFile(exportPresetsPath, DualPresetExportConfig + "\n");
-        InitGitRepoAndCommit(fixture.RepoDir);
+        await fixture.InitGitRepoAndCommitAsync();
         var originalBytes = File.ReadAllBytes(exportPresetsPath);
 
         using var staging = new OwnedFixtureDirectory();
@@ -409,7 +472,7 @@ public sealed class EmbeddedAssetsGuardTests
         using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", rawDir), ("PAL_CACHE_DIR", cacheDir));
 
         var assetsDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets");
-        using (var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop"))
+        using (var guard = await EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop"))
         {
             Assert.Equal(Path.GetFullPath(assetsDir), guard.StagedAssetsDir);
             Assert.True(Directory.Exists(assetsDir));
@@ -460,12 +523,69 @@ public sealed class EmbeddedAssetsGuardTests
     }
 
     [Fact]
-    public void Dispose_OnExceptionInsideScope_AtomicallyRemovesAssetsAndRestoresExactExportPresetsBytes()
+    public async Task EnterAsync_WindowsRestoreFailure_DoesNotReplacePresetWriteError()
+    {
+        // Windows preserves the read-only attribute on copy and enforces FileShare.Delete on rename.
+        if (!OperatingSystem.IsWindows()) return;
+
+        using var fixture = new FakeRepoFixture();
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var preset = Path.Combine(game, "export_presets.cfg");
+        FakeRepoFixture.WriteFile(preset, DualPresetExportConfig);
+        var (raw, cache, staging) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        var source = Path.Combine(staging, "World", "readonly.res");
+        var copy = Path.Combine(game, "Assets", "World", "readonly.res");
+        FakeRepoFixture.WriteFile(source, "synthetic");
+        using var denyReplace = File.Open(preset, FileMode.Open, FileAccess.Read, FileShare.Read);
+        File.SetAttributes(source, FileAttributes.ReadOnly);
+        try
+        {
+            var error = await Record.ExceptionAsync(() => EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop"));
+
+            Assert.True(error is IOException or UnauthorizedAccessException);
+            Assert.Contains(nameof(PackagingHelper.WriteBytesAtomically), error.StackTrace);
+            Assert.True(File.Exists(copy));
+            var diagnostic = Assert.IsType<string>(error.Data["PackagingRestore"]);
+            Assert.Contains("Exception (0x", diagnostic);
+            Assert.DoesNotContain(fixture.RootDir, diagnostic);
+            Assert.Equal(DualPresetExportConfig, File.ReadAllText(preset));
+            Assert.Empty(Directory.EnumerateFiles(game, ".export_presets.cfg.tmp.*"));
+        }
+        finally
+        {
+            File.SetAttributes(source, FileAttributes.Normal);
+            if (File.Exists(copy)) File.SetAttributes(copy, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_RestoreFailure_StillRemovesStagedAssetsAndThrowsAggregate()
+    {
+        using var fixture = new FakeRepoFixture();
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var preset = Path.Combine(game, "export_presets.cfg");
+        FakeRepoFixture.WriteFile(preset, DualPresetExportConfig);
+        var (raw, cache, _) = CreateFullyStagedFixture(fixture.RootDir);
+        using var env = new ScopedEnvVars(("PAL_RAW_DATA_DIR", raw), ("PAL_CACHE_DIR", cache));
+        using var guard = await EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop");
+        File.Delete(preset);
+        Directory.CreateDirectory(preset);
+
+        var error = Assert.Throws<AggregateException>(guard.Dispose);
+
+        Assert.Contains("Failed to restore original", Assert.Single(error.InnerExceptions).Message);
+        Assert.False(Directory.Exists(guard.StagedAssetsDir));
+        Assert.Empty(Directory.EnumerateFiles(game, ".export_presets.cfg.tmp.*"));
+    }
+
+    [Fact]
+    public async Task Dispose_OnExceptionInsideScope_AtomicallyRemovesAssetsAndRestoresExactExportPresetsBytes()
     {
         using var fixture = new FakeRepoFixture();
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
         FakeRepoFixture.WriteFile(exportPresetsPath, DualPresetExportConfig + "\n");
-        InitGitRepoAndCommit(fixture.RepoDir);
+        await fixture.InitGitRepoAndCommitAsync();
         var originalBytes = File.ReadAllBytes(exportPresetsPath);
 
         using var staging = new OwnedFixtureDirectory();
@@ -474,33 +594,15 @@ public sealed class EmbeddedAssetsGuardTests
 
         var assetsDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets");
 
-        Assert.Throws<IOException>((Action)(() =>
+        await Assert.ThrowsAsync<IOException>(async () =>
         {
-            using var guard = EmbeddedAssetsGuard.Enter(fixture.RepoDir, "Windows Desktop");
+            using var guard = await EmbeddedAssetsGuard.EnterAsync(fixture.RepoDir, "Windows Desktop");
             Assert.True(Directory.Exists(assetsDir));
             throw new IOException("Simulated export crash");
-        }));
+        });
 
         Assert.False(Directory.Exists(assetsDir));
         Assert.Equal(originalBytes, File.ReadAllBytes(exportPresetsPath));
-    }
-
-    private static void InitGitRepoAndCommit(string repoDir)
-    {
-        RunGit(repoDir, "init");
-        RunGit(repoDir, "config", "user.email", "test@example.com");
-        RunGit(repoDir, "config", "user.name", "Test User");
-        RunGit(repoDir, "add", ".");
-        RunGit(repoDir, "commit", "-m", "initial");
-    }
-
-    private static void RunGit(string repoDir, params string[] args)
-    {
-        var res = PalCliProcessRunner.RunProcess("git", args, repoDir, timeout: TimeSpan.FromSeconds(30));
-        if (res.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({res.ExitCode}): {res.StdErr}");
-        }
     }
 
     private static (string RawDir, string CacheDir, string StagingDir) CreateFullyStagedFixture(string root)
@@ -587,7 +689,7 @@ public sealed class EmbeddedAssetsGuardTests
         return (rawDir, cacheDir, stagingDir);
     }
 
-    private sealed class ScopedEnvVars : IDisposable
+    internal sealed class ScopedEnvVars : IDisposable
     {
         private readonly (string Name, string? Previous)[] _saved;
 

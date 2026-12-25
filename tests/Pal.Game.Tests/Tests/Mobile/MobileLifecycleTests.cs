@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Core.Audio;
 using Pal.Core.Events;
 using Pal.Core.Input;
 using Pal.Core.Menu;
@@ -486,17 +487,43 @@ public sealed class MobileLifecycleTests
             AssertThat(host.Main.AudioSnapshot.MusicMuted).IsFalse();
             AssertThat(host.Main.AudioSnapshot.SoundMuted).IsFalse();
 
-            // 4b. Frame clock reset check: a 2-second audio fade suspended for 250ms must NOT jump ahead on resume
-            host.Main.AudioHost.StateMachine!.PlayMusic(1, loop: true, fadeSeconds: 2.0);
+            // 4b. Replaying the current track only changes Loop. Stop first so a real fade-in is in flight.
+            var audio = host.Main.AudioHost.StateMachine!;
+            audio.PlayMusic(0, loop: false, fadeSeconds: 0);
+            audio.PlayMusic(1, loop: true, fadeSeconds: 2.0);
             await host.AwaitUpdates(1);
+            AssertThat(host.Main.AudioSnapshot!.FadePhase).IsEqual(AudioFadePhase.FadingIn);
             double gainBeforeSuspend = host.Main.AudioSnapshot!.CurrentGain;
+            uint frozenFrame = host.Main.Dynamic!.World.FrameNumber;
+            void AssertFadeFrozen()
+            {
+                AssertThat(host.Main.IsAppPaused).IsTrue();
+                AssertThat(host.Main.IsLifecycleSuspended).IsTrue();
+                AssertThat(host.Main.IsSimulationHardPaused).IsTrue();
+                AssertThat(host.Main.Dynamic!.World.FrameNumber).IsEqual(frozenFrame);
+                AssertThat(AudioServer.IsBusMute(0)).IsTrue();
+                var snapshot = host.Main.AudioSnapshot!;
+                AssertThat(snapshot.LifecycleSuspended).IsTrue();
+                AssertThat(snapshot.BgmStreamPaused).IsTrue();
+                AssertThat(snapshot.FadePhase).IsEqual(AudioFadePhase.FadingIn);
+                AssertThat(snapshot.CurrentGain).IsEqualApprox(gainBeforeSuspend, 0.001);
+            }
+
             host.Main.Notification((int)Node.NotificationApplicationPaused);
-            await Task.Delay(250);
-            await host.AwaitUpdates(2);
-            AssertThat(host.Main.AudioSnapshot!.CurrentGain).IsEqualApprox(gainBeforeSuspend, 0.001);
+            await host.AssertFor(250, AssertFadeFrozen);
+            for (int i = 0; i < 2; i++)
+            {
+                await host.AwaitUpdates(1);
+                AssertFadeFrozen();
+            }
             host.Main.Notification((int)Node.NotificationApplicationResumed);
             await host.AwaitUpdates(1);
+            AssertThat(host.Main.IsSimulationHardPaused).IsFalse();
+            AssertThat(host.Main.AudioSnapshot!.LifecycleSuspended).IsFalse();
+            AssertThat(host.Main.AudioSnapshot!.BgmStreamPaused).IsFalse();
+            AssertThat(host.Main.AudioSnapshot!.FadePhase).IsEqual(AudioFadePhase.FadingIn);
             AssertThat(host.Main.AudioSnapshot!.CurrentGain - gainBeforeSuspend).IsLess(0.10);
+            await host.WaitFor(() => host.Main.AudioSnapshot!.CurrentGain > gainBeforeSuspend, "fade-in continues after resume");
 
             // Verify leader can move again after resume
             SceneRunnerInput.SendScreenTouch(host.Main, joyDown, pressed: true, index: 0);

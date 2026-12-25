@@ -13,7 +13,7 @@ public sealed class FixtureDirectoryTests
     }
 
     [Fact]
-    public void LinkedRepo_UsesOwnedTestDirectoryAndUnlinksBeforeDeleting()
+    public async Task LinkedRepo_UsesOwnedTestDirectoryAndUnlinksBeforeDeleting()
     {
         string root;
         using (var repo = FakeRepoFixture.CreateWithLinks())
@@ -21,7 +21,7 @@ public sealed class FixtureDirectoryTests
             root = repo.RootDir;
             Assert.Equal(Path.Combine(PalCliProcessRunner.FindRepositoryRoot(), "tests"), Path.GetDirectoryName(root));
             var link = Path.Combine(repo.RepoDir, "nested", "link");
-            repo.CreateDirectoryLink(link, repo.BinDir);
+            await repo.CreateDirectoryLinkAsync(link, repo.BinDir);
             var target = new DirectoryInfo(link).LinkTarget;
             Assert.NotNull(target);
             Assert.Equal(repo.BinDir, target);
@@ -30,13 +30,13 @@ public sealed class FixtureDirectoryTests
     }
 
     [Fact]
-    public void CreateDirectoryLink_RejectsCmdMetacharactersBeforeCreatingParents()
+    public async Task CreateDirectoryLink_RejectsCmdMetacharactersBeforeCreatingParents()
     {
         if (!OperatingSystem.IsWindows()) return;
         using var owner = new FixtureDirectory();
         var parent = Path.Combine(owner.Root, "private-marker(dev)");
         var target = owner.CreateDirectory("target");
-        Rejected(() => owner.CreateDirectoryLink(Path.Combine(parent, "link"), target));
+        await RejectedAsync(() => owner.CreateDirectoryLinkAsync(Path.Combine(parent, "link"), target));
         Assert.False(Path.Exists(parent));
     }
 
@@ -54,16 +54,16 @@ public sealed class FixtureDirectoryTests
     }
 
     [Fact]
-    public void CreateDirectoryLink_RejectsSiblingAndTraversalBeforeCreatingParents()
+    public async Task CreateDirectoryLink_RejectsSiblingAndTraversalBeforeCreatingParents()
     {
         using var owner = new FixtureDirectory();
         using var sibling = new FixtureDirectory();
         string parent = Path.Combine(sibling.Root, "private-marker");
         string target = Directory.CreateDirectory(Path.Combine(owner.Root, "target")).FullName;
         string escape = Path.Combine(owner.Root, "..", Path.GetFileName(sibling.Root), "private-marker", "link");
-        Rejected(() => owner.CreateDirectoryLink(escape, target));
-        Rejected(() => owner.CreateDirectoryLink(Path.Combine(parent, "link"), target));
-        Rejected(() => owner.CreateDirectoryLink(Path.Combine(owner.Root, "link"), sibling.Root));
+        await RejectedAsync(() => owner.CreateDirectoryLinkAsync(escape, target));
+        await RejectedAsync(() => owner.CreateDirectoryLinkAsync(Path.Combine(parent, "link"), target));
+        await RejectedAsync(() => owner.CreateDirectoryLinkAsync(Path.Combine(owner.Root, "link"), sibling.Root));
         Assert.False(Path.Exists(parent));
         Assert.False(Path.Exists(Path.Combine(owner.Root, "link")));
     }
@@ -73,14 +73,14 @@ public sealed class FixtureDirectoryTests
     [InlineData("parent")]
     [InlineData("link")]
     [InlineData("objects")]
-    public void Dispose_RejectsReplacedDirectoryOrLinkWithoutTouchingSentinels(string replace)
+    public async Task Dispose_RejectsReplacedDirectoryOrLinkWithoutTouchingSentinels(string replace)
     {
         using var donor = new FixtureDirectory();
         using var owner = new FixtureDirectory();
         string target = Directory.CreateDirectory(Path.Combine(owner.Root, "target")).FullName;
         string parent = Directory.CreateDirectory(Path.Combine(owner.Root, "parent")).FullName;
         string link = Path.Combine(parent, "link");
-        if (replace is "parent" or "link") owner.CreateDirectoryLink(link, target);
+        if (replace is "parent" or "link") await owner.CreateDirectoryLinkAsync(link, target);
         string original = replace switch
         {
             "root" => owner.Root,
@@ -94,7 +94,7 @@ public sealed class FixtureDirectoryTests
         Directory.Move(original, saved);
         try
         {
-            WithSubstituteLink(donor, original, () =>
+            await WithSubstituteLinkAsync(donor, original, () =>
             {
                 if (replace == "root")
                 {
@@ -104,6 +104,7 @@ public sealed class FixtureDirectoryTests
                     Assert.False(Path.Exists(Path.Combine(donor.Root, "target", "new.gd")));
                 }
                 Rejected(owner.Dispose);
+                return Task.CompletedTask;
             });
         }
         finally
@@ -114,32 +115,32 @@ public sealed class FixtureDirectoryTests
     }
 
     [Fact]
-    public void CreateDirectoryLink_RejectsReplacedParentBeforeCreatingChildren()
+    public async Task CreateDirectoryLink_RejectsReplacedParentBeforeCreatingChildren()
     {
         using var donor = new FixtureDirectory();
         using var owner = new FixtureDirectory();
         var parent = Path.Combine(owner.Root, "parent");
         var target = Directory.CreateDirectory(Path.Combine(owner.Root, "target")).FullName;
-        WithSubstituteLink(donor, parent, () =>
+        await WithSubstituteLinkAsync(donor, parent, async () =>
         {
-            Rejected(() => owner.CreateDirectoryLink(Path.Combine(parent, "child", "link"), target));
-            Rejected(() => owner.CreateDirectoryLink(Path.Combine(owner.Root, "link"), parent));
+            await RejectedAsync(() => owner.CreateDirectoryLinkAsync(Path.Combine(parent, "child", "link"), target));
+            await RejectedAsync(() => owner.CreateDirectoryLinkAsync(Path.Combine(owner.Root, "link"), parent));
         });
         Assert.False(Path.Exists(Path.Combine(donor.Root, "target", "child")));
     }
 
     // Move only a fresh fixture's junction/symlink; restore it for its own scoped unlink.
-    private static void WithSubstituteLink(FixtureDirectory donor, string destination, Action check)
+    private static async Task WithSubstituteLinkAsync(FixtureDirectory donor, string destination, Func<Task> check)
     {
         var target = Directory.CreateDirectory(Path.Combine(donor.Root, "target")).FullName;
         var marker = Path.Combine(target, "private-marker");
         File.WriteAllText(marker, "donor");
         var source = Path.Combine(donor.Root, "substitute");
-        donor.CreateDirectoryLink(source, target);
+        await donor.CreateDirectoryLinkAsync(source, target);
         Directory.Move(source, destination);
         try
         {
-            check();
+            await check();
             Assert.Equal("donor", File.ReadAllText(marker));
         }
         finally
@@ -187,7 +188,7 @@ public sealed class FixtureDirectoryTests
     }
 
     [Fact]
-    public void RunProcess_GitAddKeepsTheSentinelIndexIntact()
+    public async Task RunProcess_GitAddKeepsTheSentinelIndexIntact()
     {
         using var sentinel = new FixtureDirectory();
         using var target = new FixtureDirectory();
@@ -199,31 +200,31 @@ public sealed class FixtureDirectoryTests
             ["GIT_INDEX_FILE"] = null,
         };
 
-        string Git(FixtureDirectory repo, params string[] args)
+        async Task<string> GitAsync(FixtureDirectory repo, params string[] args)
         {
-            var result = PalCliProcessRunner.RunProcess("git", args, repo.Root, env);
+            var result = await PalCliProcessRunner.RunProcessAsync("git", args, repo.Root, env);
             Assert.Equal(0, result.ExitCode);
             return result.StdOut.TrimEnd('\r', '\n');
         }
 
         sentinel.WriteText("sentinel.txt", "sentinel");
-        Git(sentinel, "init", "-b", "main");
-        Git(sentinel, "add", "sentinel.txt");
-        Assert.Equal("sentinel.txt", Git(sentinel, "ls-files"));
+        await GitAsync(sentinel, "init", "-b", "main");
+        await GitAsync(sentinel, "add", "sentinel.txt");
+        Assert.Equal("sentinel.txt", await GitAsync(sentinel, "ls-files"));
         var before = sentinel.ReadBytes(".git/index");
 
         target.WriteText("target.txt", "target");
         env["GIT_INDEX_FILE"] = Path.Combine(sentinel.Root, ".git", "index");
-        Git(target, "init", "-b", "main");
+        await GitAsync(target, "init", "-b", "main");
         Assert.True(Directory.Exists(Path.Combine(target.Root, ".git", "objects")));
-        Git(target, "add", "target.txt");
+        await GitAsync(target, "add", "target.txt");
         Assert.True(before.AsSpan().SequenceEqual(sentinel.ReadBytes(".git/index")), "Synthetic sentinel index changed.");
 
         env["GIT_INDEX_FILE"] = null;
-        Assert.Equal("target.txt", Git(target, "ls-files"));
-        Assert.Equal("target", Git(target, "show", ":target.txt"));
-        Assert.Equal("sentinel", Git(sentinel, "show", ":sentinel.txt"));
-        var blob = Git(target, "rev-parse", ":target.txt");
+        Assert.Equal("target.txt", await GitAsync(target, "ls-files"));
+        Assert.Equal("target", await GitAsync(target, "show", ":target.txt"));
+        Assert.Equal("sentinel", await GitAsync(sentinel, "show", ":sentinel.txt"));
+        var blob = await GitAsync(target, "rev-parse", ":target.txt");
         var relative = Path.Combine(".git", "objects", blob[..2], blob[2..]);
         Assert.True(File.Exists(Path.Combine(target.Root, relative)));
         Assert.False(File.Exists(Path.Combine(sentinel.Root, relative)));
@@ -249,15 +250,15 @@ public sealed class FixtureDirectoryTests
     }
 
     [Fact]
-    public void Dispose_CleansOrdinaryGitObjects()
+    public async Task Dispose_CleansOrdinaryGitObjects()
     {
         string root;
         using (var owner = new FixtureDirectory())
         {
             root = owner.Root;
             File.WriteAllText(Path.Combine(root, "plain.txt"), "ordinary");
-            Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["init", "-b", "main"], root).ExitCode);
-            Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", "plain.txt"], root).ExitCode);
+            Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["init", "-b", "main"], root)).ExitCode);
+            Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["add", "plain.txt"], root)).ExitCode);
             var objects = Path.Combine(root, ".git", "objects");
             var file = Assert.Single(Directory.EnumerateFiles(objects, "*", SearchOption.AllDirectories));
             if (OperatingSystem.IsWindows()) File.SetAttributes(file, FileAttributes.ReadOnly);
@@ -266,20 +267,21 @@ public sealed class FixtureDirectoryTests
     }
 
     [Fact]
-    public void SharedFixture_RejectsWritesThroughReplacedOutputDirectory()
+    public async Task SharedFixture_RejectsWritesThroughReplacedOutputDirectory()
     {
         using var donor = new FixtureDirectory();
         using var owner = new FixtureDirectory();
         var output = owner.CreateDirectory("out");
         var saved = Path.Combine(owner.Root, "saved");
         Directory.Move(output, saved);
-        WithSubstituteLink(donor, output, () =>
+        await WithSubstituteLinkAsync(donor, output, () =>
         {
             Rejected(() => owner.WriteText("out/private-marker", "overwrite"));
             Rejected(() => owner.CreateDirectory("out/child"));
             Rejected(() => owner.RequireEmptyDirectory(output));
             Rejected(() => owner.ReadBytes("out/private-marker"));
             Rejected(owner.Dispose);
+            return Task.CompletedTask;
         });
         Assert.False(Path.Exists(Path.Combine(donor.Root, "target", "child")));
     }
@@ -287,6 +289,14 @@ public sealed class FixtureDirectoryTests
     private static void Rejected(Action action)
     {
         var error = Assert.Throws<AggregateException>(action);
+        Assert.IsType<IOException>(Assert.Single(error.InnerExceptions));
+        Assert.DoesNotContain("private-marker", error.ToString());
+        Assert.DoesNotContain(PalCliProcessRunner.FindRepositoryRoot(), error.Message);
+    }
+
+    private static async Task RejectedAsync(Func<Task> action)
+    {
+        var error = await Assert.ThrowsAsync<AggregateException>(action);
         Assert.IsType<IOException>(Assert.Single(error.InnerExceptions));
         Assert.DoesNotContain("private-marker", error.ToString());
         Assert.DoesNotContain(PalCliProcessRunner.FindRepositoryRoot(), error.Message);

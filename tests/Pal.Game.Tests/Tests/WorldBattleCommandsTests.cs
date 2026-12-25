@@ -435,20 +435,46 @@ public class WorldBattleCommandsTests
                 await host.Wait(() => !host.Main.WorldBattleActive);
             }
             int returned = host.Updates;
-            await host.Wait(() => host.Updates >= returned + 4);
-            AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(redEffect ? new PaletteRgb(125, 0, 0)
-                : visibleNight ? new PaletteRgb(7, 8, 9) : new PaletteRgb(126, 40, 80));
-            if (!redEffect) AssertThat(host.Main.Dynamic!.World.NightPalette).IsEqual(effect != "opening-day-flag");
             if (effect == "red-outer")
             {
-                var outerRed = host.Main.ActiveWorldTransition!;
-                AssertThat(ReferenceEquals(red, outerRed)).IsFalse();
-                AssertThat(outerRed.Spec.Kind).IsEqual(ScreenTransitionKind.FadeToRed);
-                AssertThat(outerRed.IsCompleted).IsFalse();
-                await host.Wait(() => outerRed.IsCompleted);
+                AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
+                var outerSpec = host.Main.Dynamic!.World.LastFadeToRedSpec!;
+                AssertThat(ReferenceEquals(red!.Spec, outerSpec)).IsFalse();
+                AssertThat(outerSpec.Kind).IsEqual(ScreenTransitionKind.FadeToRed);
+                AssertThat((outerSpec.StepCount, outerSpec.StepIntervalMs)).IsEqual((32, 75));
+                ScreenTransitionSession? outerRed = null;
+                int observed = 0;
+                await host.Wait(() =>
+                {
+                    observed++;
+                    AssertThat(host.Updates).IsEqual(returned + observed);
+                    var active = host.Main.ActiveWorldTransition!;
+                    if (observed == 1)
+                    {
+                        outerRed = active;
+                        AssertThat(ReferenceEquals(red, active)).IsFalse();
+                        AssertThat((active.CurrentStep, active.ElapsedMs)).IsEqual((0, 0));
+                    }
+                    else AssertThat(ReferenceEquals(outerRed, active)).IsTrue();
+                    AssertThat(ReferenceEquals(outerSpec, active.Spec)).IsTrue();
+                    AssertThat(ReferenceEquals(outerSpec, host.Main.Dynamic!.World.LastFadeToRedSpec)).IsTrue();
+                    var pending = host.Main.ActiveWorldTriggerScript?.PendingTransition;
+                    AssertThat(ReferenceEquals(outerSpec, pending?.ScreenTransition)).IsTrue();
+                    AssertOuterRedStep(active, compositor.Palette.ActivePalette);
+                    return observed == 4;
+                });
+                await host.Wait(() => outerRed!.IsCompleted);
                 AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(95, 0, 0));
+                AssertThat(compositor.Palette.ActivePalette[79]).IsEqual(new PaletteRgb(237, 40, 80));
             }
-            else if (red is not null) AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
+            else
+            {
+                await host.Wait(() => host.Updates >= returned + 4);
+                AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(redEffect ? new PaletteRgb(125, 0, 0)
+                    : visibleNight ? new PaletteRgb(7, 8, 9) : new PaletteRgb(126, 40, 80));
+                if (!redEffect) AssertThat(host.Main.Dynamic!.World.NightPalette).IsEqual(effect != "opening-day-flag");
+                if (red is not null) AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
+            }
             var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAutoBattle();
             for (int step = 0; step < 100 && offline.Result is null; step++)
@@ -461,6 +487,36 @@ public class WorldBattleCommandsTests
             host.AssertHealthy();
         }
         finally { Engine.MaxFps = previousMaxFps; }
+    }
+
+    private static void AssertOuterRedStep(ScreenTransitionSession fade, ReadOnlySpan<PaletteRgb> palette)
+    {
+        AssertThat(fade.IsCompleted).IsFalse();
+        AssertThat(fade.CurrentStep).IsEqual(fade.ElapsedMs / 75);
+        // Fixture index 42 reaches its final color at step 4, well before the 32-step fade completes.
+        byte expectedRed = fade.CurrentStep switch { 0 => 125, 1 => 117, 2 => 109, 3 => 101, _ => 95 };
+        AssertThat(palette[42]).IsEqual(new PaletteRgb(expectedRed, 0, 0));
+        AssertThat(palette[79]).IsEqual(new PaletteRgb(237, 40, 80));
+    }
+
+    [TestCase(16, 16, 16, 125)]
+    [TestCase(54, 0, 85, 117)]
+    [TestCase(50, 50, 50, 109)]
+    [TestCase(0, 0, 150, 109)]
+    [TestCase(75, 150, 75, 95)]
+    public void Outer_red_fade_four_updates_follow_elapsed_time(int secondMs, int thirdMs, int fourthMs, int expectedRed)
+    {
+        var handoff = new PaletteRgb[ScreenTransitionSession.PaletteSize];
+        handoff[42] = new PaletteRgb(125, 0, 0);
+        handoff[79] = new PaletteRgb(237, 40, 80);
+        var fade = ScreenTransitionSession.Start(ScreenTransitionSpec.FadeToRed(0, false), handoff);
+        AssertOuterRedStep(fade, fade.CurrentPalette);
+        foreach (int delta in new[] { secondMs, thirdMs, fourthMs })
+        {
+            fade.Advance(delta);
+            AssertOuterRedStep(fade, fade.CurrentPalette);
+        }
+        AssertThat((int)fade.CurrentPalette[42].R).IsEqual(expectedRed);
     }
 
     [TestCase(false, false, Timeout = 60000)]
@@ -839,35 +895,21 @@ public class WorldBattleCommandsTests
                 assetRootUri: fixture.RootUri, titleMenu: false, saveDirectory: saves, battleSeed: 1)
             .WithBattleExportDirectory(artifacts);
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
-        bool sampled = false;
-        BattleSetupExportReceipt? receipt = null;
-        BattleSetup? captured = null;
-        TriggerBattleRequest? acceptedRequest = null;
-        Exception? exportError = null;
-        void SampleOpening()
-        {
-            if (sampled || !host.Main.WorldBattleActive) return;
-            sampled = true;
-            receipt = host.Main.LastBattleSetupExport;
-            captured = host.Main.LastBattleSetup;
-            try
-            {
-                acceptedRequest = host.Main.Dynamic!.Trigger!.PendingBattle!;
-                _ = AcceptedBattleExportAssertions.Read(host.Main, acceptedRequest, artifacts);
-            }
-            catch (Exception error) { exportError = error; }
-        }
         int previousMaxFps = Engine.MaxFps;
-        host.Main.UpdateCompleted += SampleOpening;
         try
         {
             // Bound this fixture's render scheduling without changing the business clock.
             Engine.MaxFps = 60;
             AssertThat(Engine.MaxFps).IsEqual(60);
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            AssertThat(host.Main.WorldBattleActive).IsFalse();
             host.Tap(Key.Enter);
-            await host.Wait(() => sampled);
-            if (exportError is not null) throw exportError;
+            // Stop at the first active update, not the first update with a complete export.
+            await host.Wait(() => host.Main.WorldBattleActive);
+            var receipt = host.Main.LastBattleSetupExport;
+            var captured = host.Main.LastBattleSetup;
+            var acceptedRequest = host.Main.Dynamic!.Trigger!.PendingBattle!;
+            _ = AcceptedBattleExportAssertions.Read(host.Main, acceptedRequest, artifacts);
             AssertThat(receipt is not null && captured is not null).OverrideFailureMessage(
                 "The first battle update must expose its complete setup and separate fixed-data export.").IsTrue();
             string repository = FindRepositoryForExportTest();
@@ -920,7 +962,6 @@ public class WorldBattleCommandsTests
         finally
         {
             Engine.MaxFps = previousMaxFps;
-            host.Main.UpdateCompleted -= SampleOpening;
             CleanupNamespace(saves);
             AssertThat(Engine.MaxFps).IsEqual(previousMaxFps);
         }
@@ -1102,12 +1143,12 @@ public class WorldBattleCommandsTests
             async Task Direction(Key key, BattleHudCommand command)
             {
                 host.Tap(key);
-                await host.Wait(() => true);
+                await host.AwaitUpdates(1);
                 AssertThat(host.Main.WorldBattleView!.HudLayout!.Quadrants.Single(q => q.IsHighlighted).Command).IsEqual(command);
             }
             await Direction(Key.Right, BattleHudCommand.CooperativeMagic);
             host.Tap(Key.Enter);
-            await host.Wait(() => true);
+            await host.AwaitUpdates(1);
             AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.TargetMenu);
             AssertThat(host.Main.WorldBattleView!.HudLayout!.Quadrants.Single(q => q.IsHighlighted).Command)
                 .IsEqual(BattleHudCommand.CooperativeMagic);
@@ -1115,10 +1156,10 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
             await Direction(Key.Down, BattleHudCommand.Misc);
             host.Tap(Key.Enter);
-            await host.Wait(() => true);
+            await host.AwaitUpdates(1);
             AssertThat(host.Main.WorldBattleView!.CommandMenuLabel).IsEqual("Use");
             host.Tap(Key.Enter);
-            await host.Wait(() => true);
+            await host.AwaitUpdates(1);
             AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.ItemMenu);
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);

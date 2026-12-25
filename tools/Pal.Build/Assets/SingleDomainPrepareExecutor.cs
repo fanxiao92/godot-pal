@@ -1,8 +1,7 @@
-using System.Diagnostics;
-using System.Text;
 using System.Text.RegularExpressions;
 using Pal.Build.Cli;
 using Pal.Build.Core;
+using Pal.Core.Logging;
 
 namespace Pal.Build.Assets;
 
@@ -40,8 +39,6 @@ public static partial class SingleDomainPrepareExecutor
         "abc",
         "f",
     ];
-
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]", RegexOptions.Compiled)]
     private static partial Regex AnsiEscapeRegex();
@@ -177,6 +174,7 @@ public static partial class SingleDomainPrepareExecutor
                 $"Prepare-CutsceneVideos failed: found {found.Count} source AVI file(s) ({names}) but ffmpeg is unavailable. Install ffmpeg on PATH or pass --ffmpeg-path.");
         }
 
+        var sanitize = CreateDiagnosticSanitizer(request.RepoRoot, inputDir, outputRoot);
         Directory.CreateDirectory(outputRoot);
         var transcoded = 0;
         foreach (var item in found)
@@ -192,24 +190,22 @@ public static partial class SingleDomainPrepareExecutor
                 target,
             ];
 
-            var result = await RunCheckedProcessRawAsync(
-                ffmpeg,
-                ffmpegArgs,
-                workingDirectory: outputRoot,
-                timeoutSeconds: timeoutSeconds,
-                envMap: null,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            if (result.TimedOut)
+            CapturedProcessResult result;
+            try
             {
-                throw new InvalidOperationException(
-                    $"Prepare-CutsceneVideos failed: ffmpeg timed out after {timeoutSeconds}s transcoding {item.Name} (process tree killed).");
+                result = await ProcessRunner.RunCaptureWithTimeoutAsync(
+                    ffmpeg, ffmpegArgs, outputRoot, timeoutSeconds, environmentOverrides: null, cancellationToken,
+                    sanitizeDiagnostics: sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
+            }
+            catch (TimeoutException error)
+            {
+                throw new TimeoutException($"Prepare-CutsceneVideos failed transcoding {item.Name}: {error.Message}", error);
             }
 
             if (result.ExitCode != 0 || !File.Exists(target) || new FileInfo(target).Length <= 0)
             {
                 throw new InvalidOperationException(
-                    $"Prepare-CutsceneVideos failed: ffmpeg exit={result.ExitCode} transcoding {item.Name}: {result.StdErr.Trim()}");
+                    $"Prepare-CutsceneVideos failed: ffmpeg exit={result.ExitCode} transcoding {item.Name}: {sanitize(result.StdErr).Trim()}");
             }
 
             transcoded++;
@@ -272,6 +268,7 @@ public static partial class SingleDomainPrepareExecutor
 
         var inputRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.InputPath));
         var outputRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.OutputPath));
+        string? eventsRoot = null;
 
         try
         {
@@ -321,7 +318,6 @@ public static partial class SingleDomainPrepareExecutor
                 throw new InvalidOperationException("OutputPath must be new or empty; no overwrite is supported.");
             }
 
-            string? eventsRoot = null;
             if (!string.IsNullOrWhiteSpace(request.EventsPath))
             {
                 eventsRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.EventsPath));
@@ -345,6 +341,7 @@ public static partial class SingleDomainPrepareExecutor
                 AssertTreeNoLink(eventsRoot);
             }
 
+            var sanitize = CreateDiagnosticSanitizer(repoRoot, inputRoot, outputRoot, eventsRoot);
             using var engineLock = PalLockManager.AcquireEngineLock(repoRoot, $"prepare-{domain}");
             var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(
                 request.GodotPath,
@@ -365,7 +362,8 @@ public static partial class SingleDomainPrepareExecutor
                     requiredMarker: null,
                     envMap: null,
                     echoOutputOnMarker: false,
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    cancellationToken: cancellationToken,
+                    sanitizeDiagnostics: sanitize).ConfigureAwait(false);
             }
 
             // Re-verify link guards immediately before invoking Godot.
@@ -388,7 +386,8 @@ public static partial class SingleDomainPrepareExecutor
                 envMap: isolatedEnv,
                 echoOutputOnMarker: true,
                 cancellationToken: cancellationToken,
-                stdout: stdout).ConfigureAwait(false);
+                stdout: stdout,
+                sanitizeDiagnostics: sanitize).ConfigureAwait(false);
 
             // Re-verify link guards after Godot completes.
             AssertNoLink(inputRoot);
@@ -411,9 +410,10 @@ public static partial class SingleDomainPrepareExecutor
         {
             throw;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new PalCliExitException($"{spec.DisplayPrefix} failed: {ex.Message}", exitCode: 1);
+            var sanitize = CreateDiagnosticSanitizer(repoRoot, inputRoot, outputRoot, eventsRoot);
+            throw new PalCliExitException($"{spec.DisplayPrefix} failed: {sanitize(ex.Message)}", exitCode: 1);
         }
     }
 
@@ -475,6 +475,16 @@ public static partial class SingleDomainPrepareExecutor
         return args.ToArray();
     }
 
+    private static Func<string, string> CreateDiagnosticSanitizer(
+        string repoRoot, string inputRoot, string outputRoot, string? eventsRoot = null)
+    {
+        // Match explicit roots before a worktree/home ancestor can hide just their prefix.
+        var paths = new LogPathRedactor(externalAssetsRoot: inputRoot, caseInsensitive: OperatingSystem.IsWindows(),
+            additionalExternalAssetRoots: eventsRoot is null ? [outputRoot] : [outputRoot, eventsRoot]);
+        var environment = LogPathRedactor.CreateFromEnvironment(repoRoot);
+        return text => environment.RedactText(paths.RedactText(AnsiEscapeRegex().Replace(text, string.Empty)));
+    }
+
     internal static async Task<string> InvokeCheckedProcessAsync(
         string executable,
         string[] arguments,
@@ -484,34 +494,29 @@ public static partial class SingleDomainPrepareExecutor
         IReadOnlyDictionary<string, string>? envMap,
         bool echoOutputOnMarker,
         CancellationToken cancellationToken,
-        TextWriter? stdout = null)
+        TextWriter? stdout = null,
+        Func<string, string>? sanitizeDiagnostics = null)
     {
         var outWriter = stdout ?? TextWriter.Null;
-        var result = await RunCheckedProcessRawAsync(
+        var result = await ProcessRunner.RunCaptureWithTimeoutAsync(
             executable,
             arguments,
             workingDirectory,
             timeoutSeconds,
-            envMap,
-            cancellationToken).ConfigureAwait(false);
-
-        if (result.TimedOut)
-        {
-            throw new InvalidOperationException(
-                $"Preparation process timed out after {timeoutSeconds} seconds (process tree killed).");
-        }
+            envMap?.ToDictionary(pair => pair.Key, pair => (string?)pair.Value),
+            cancellationToken, sanitizeDiagnostics, killTreeOnTimeout: true).ConfigureAwait(false);
 
         var combined = result.StdOut + "\n" + result.StdErr;
         var plain = AnsiEscapeRegex().Replace(combined, string.Empty);
 
         if (result.ExitCode != 0 || FatalOutputRegex().IsMatch(plain))
         {
-            throw new InvalidOperationException($"Preparation process failed (exit {result.ExitCode}):\n{plain}");
+            throw new InvalidOperationException($"Preparation process failed (exit {result.ExitCode}):\n{sanitizeDiagnostics?.Invoke(plain) ?? plain}");
         }
 
         if (!string.IsNullOrEmpty(requiredMarker) && !plain.Contains(requiredMarker, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"Preparation process did not confirm {requiredMarker}\n{plain}");
+            throw new InvalidOperationException($"Preparation process did not confirm {requiredMarker}\n{sanitizeDiagnostics?.Invoke(plain) ?? plain}");
         }
 
         if (echoOutputOnMarker && !string.IsNullOrWhiteSpace(requiredMarker) && requiredMarker.StartsWith("PAL_", StringComparison.Ordinal))
@@ -520,100 +525,6 @@ public static partial class SingleDomainPrepareExecutor
         }
 
         return plain;
-    }
-
-    private sealed record RawProcessResult(int ExitCode, string StdOut, string StdErr, bool TimedOut);
-
-    private static async Task<RawProcessResult> RunCheckedProcessRawAsync(
-        string executable,
-        string[] arguments,
-        string workingDirectory,
-        int timeoutSeconds,
-        IReadOnlyDictionary<string, string>? envMap,
-        CancellationToken cancellationToken)
-    {
-        var resolved = ProcessRunner.ResolveExecutableOnPath(executable);
-        var psi = new ProcessStartInfo
-        {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Utf8NoBom,
-            StandardErrorEncoding = Utf8NoBom,
-        };
-
-        var ext = Path.GetExtension(resolved);
-        if (OperatingSystem.IsWindows()
-            && (string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase)))
-        {
-            psi.FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/s");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(resolved);
-            foreach (var arg in arguments)
-            {
-                psi.ArgumentList.Add(arg);
-            }
-        }
-        else
-        {
-            psi.FileName = resolved;
-            foreach (var arg in arguments)
-            {
-                psi.ArgumentList.Add(arg);
-            }
-        }
-
-        if (envMap is not null)
-        {
-            PalUserIsolation.ApplyTo(psi, envMap);
-        }
-
-        using var process = new Process { StartInfo = psi };
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start process '{executable}'.");
-        }
-
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-
-        try
-        {
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
-            {
-                // Best effort process tree kill.
-            }
-
-            try
-            {
-                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
-            {
-                // Ignore wait failure after kill.
-            }
-
-            return new RawProcessResult(-1, string.Empty, string.Empty, TimedOut: true);
-        }
-
-        var stdout = await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-        return new RawProcessResult(process.ExitCode, stdout, stderr, TimedOut: false);
     }
 
     internal static bool IsInside(string child, string parent)
@@ -635,7 +546,7 @@ public static partial class SingleDomainPrepareExecutor
                 var attrs = File.GetAttributes(cursor);
                 if ((attrs & FileAttributes.ReparsePoint) != 0)
                 {
-                    throw new InvalidOperationException($"Link/reparse point is not allowed: {cursor}");
+                    throw new InvalidOperationException("Link/reparse point is not allowed in the prepare path.");
                 }
             }
             catch (FileNotFoundException)

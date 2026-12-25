@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Pal.Extract;
 using Pal.TestFixtures;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Prepare.Tests;

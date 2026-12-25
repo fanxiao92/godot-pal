@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Exploration;
+using Pal.Core.Input;
 using Pal.Core.Menu;
 using Pal.Game.Tests.Synthetic;
 using Step = (int X, int Y, int Direction, bool Walking);
@@ -77,36 +78,24 @@ public class WorldWindowRecoveryTests
         var main = host.Main;
         var menu = main.Menu!;
         var changes = new List<int>();
-        ulong? firstEdge = null;
-        bool pastDeadline = false, done = false;
+        (int Update, ulong Ms)? firstEdge = null;
+        bool pastDeadline = false;
+        int? doneAt = null;
         void ObserveMenu()
         {
-            if (done || menu.Mode != ExplorationMenuMode.MainMenu) return;
+            if (doneAt.HasValue || menu.Mode != ExplorationMenuMode.MainMenu) return;
             if (changes.Count == 0 || changes[^1] != menu.SelectedEntry) changes.Add(menu.SelectedEntry);
             if (changes.Count == 1) return;
-            if (firstEdge is null)
+            ulong now = Time.GetTicksMsec();
+            if (firstEdge is not { } edge)
             {
-                firstEdge = Time.GetTicksMsec();
-                if (signal == "window")
-                {
-                    main.Notification((int)Node.NotificationWMWindowFocusOut);
-                    main.Notification((int)Node.NotificationWMWindowFocusIn);
-                }
-                if (signal == "application")
-                {
-                    main.Notification((int)Node.NotificationApplicationFocusOut);
-                    main.Notification((int)Node.NotificationApplicationFocusIn);
-                }
+                firstEdge = (host.UpdateCount, now);
                 return;
             }
-            // The previous completion must already be beyond the strict 200 ms deadline.
-            // Capture even a single stray repeat; do not infer inactivity from a late cursor read.
-            if (changes.Count > 2 || pastDeadline)
-            {
-                done = true;
-                host.Release(Key.Down);
-            }
-            pastDeadline = Time.GetTicksMsec() - firstEdge.Value > 200;
+            // Capture even a transient repeat. Otherwise require a completion strictly beyond
+            // 200 ms from the edge and one more update after that completion.
+            if (changes.Count > 2 || pastDeadline) doneAt = host.UpdateCount;
+            pastDeadline = now - edge.Ms > 200;
         }
         main.UpdateCompleted += ObserveMenu;
         try
@@ -117,7 +106,28 @@ public class WorldWindowRecoveryTests
             AssertThat(menu.Entries.Select(e => e.Page).ToArray()).ContainsExactly(
                 ExplorationMenuPage.Status, ExplorationMenuPage.Items, ExplorationMenuPage.System);
             host.Press(Key.Down);
-            await host.WaitFor(() => done, "first menu repeat or an update beyond its deadline");
+            ulong deadline = Time.GetTicksMsec() + 10000;
+            try
+            {
+                await host.WaitUntil(() => firstEdge.HasValue, "first menu edge", deadline);
+                AssertThat(host.UpdateCount).IsEqual(firstEdge!.Value.Update);
+                AssertThat(main.LogicalInput.HeldNavigation == LogicalKey.Down).IsTrue();
+                if (signal == "window")
+                {
+                    main.Notification((int)Node.NotificationWMWindowFocusOut);
+                    main.Notification((int)Node.NotificationWMWindowFocusIn);
+                }
+                if (signal == "application")
+                {
+                    main.Notification((int)Node.NotificationApplicationFocusOut);
+                    main.Notification((int)Node.NotificationApplicationFocusIn);
+                }
+                AssertThat(main.LogicalInput.HeldNavigation.HasValue).IsEqual(signal == "none");
+                await host.WaitUntil(() => doneAt.HasValue, "first menu repeat or an update beyond its deadline", deadline);
+                AssertThat(host.UpdateCount).IsEqual(doneAt!.Value);
+                AssertThat(Input.IsKeyPressed(Key.Down)).IsTrue();
+            }
+            finally { host.Release(Key.Down); }
         }
         finally { main.UpdateCompleted -= ObserveMenu; }
         AssertThat(changes.ToArray()).ContainsExactly(signal == "none" ? new[] { 0, 1, 2 } : new[] { 0, 1 });
@@ -228,23 +238,33 @@ public class WorldWindowRecoveryTests
         var main = host.Main;
         var world = main.Dynamic!.World;
         AssertThat(world.FrameNumber).IsEqual(0u);
-        var samples = new List<(uint Frame, Step Step, StaticScenePlan Plan)>();
+        var samples = new List<(uint Frame, Step Step, StaticScenePlan Plan, int Update, ulong ProcessFrame)>();
         void Capture()
         {
             if (samples.Count == count || world.FrameNumber == 0 ||
                 (samples.Count > 0 && samples[^1].Frame == world.FrameNumber)) return;
             var leader = world.Leader;
             samples.Add((world.FrameNumber, (leader.X, leader.Y, leader.Direction, main.Exploration!.IsWalking),
-                main.WorldRenderPlan!));
-            afterStep(samples.Count);
+                main.WorldRenderPlan!, host.UpdateCount, Engine.GetProcessFrames()));
         }
         main.UpdateCompleted += Capture;
-        try { await host.WaitFor(() => samples.Count == count, "continuous world steps and draw plans"); }
+        try
+        {
+            ulong deadline = Time.GetTicksMsec() + 10000;
+            for (int step = 1; step <= count; step++)
+            {
+                await host.WaitUntil(() => samples.Count >= step, "continuous world steps and draw plans", deadline);
+                var sample = samples[step - 1];
+                AssertThat(host.UpdateCount).IsEqual(sample.Update);
+                AssertThat(Engine.GetProcessFrames() > sample.ProcessFrame).IsTrue();
+                afterStep(step);
+            }
+        }
         finally { main.UpdateCompleted -= Capture; }
         host.AssertHealthy();
         for (int i = 0; i < samples.Count; i++)
         {
-            var (frame, step, plan) = samples[i];
+            var (frame, step, plan, _, _) = samples[i];
             AssertThat(frame).IsEqual((uint)i + 1);
             AssertThat((plan.CameraX + 160, plan.CameraY + 112)).IsEqual((step.X, step.Y));
             AssertThat(plan.Commands.Any(c => c.Source == SceneDrawSource.Leader)).IsTrue();

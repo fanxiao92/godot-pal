@@ -1,3 +1,4 @@
+using Pal.Build.Core;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -62,17 +63,17 @@ public sealed class MakefileSmokeTests
         }
     }
 
-    private static ProcessRunResult RunMake(params string[] args)
+    private static Task<ProcessRunResult> RunMakeAsync(params string[] args)
     {
-        return RunMakeWithOuterEnvironment(outerEnvironment: null, args);
+        return RunMakeWithOuterEnvironmentAsync(outerEnvironment: null, args);
     }
 
-    private static ProcessRunResult RunMakeWithOuterEnvironment(
+    private static Task<ProcessRunResult> RunMakeWithOuterEnvironmentAsync(
         IEnumerable<KeyValuePair<string, string?>>? outerEnvironment,
         params string[] args)
     {
         var repoRoot = PalCliProcessRunner.FindRepositoryRoot();
-        return PalCliProcessRunner.RunProcess(
+        return PalCliProcessRunner.RunProcessAsync(
             "make",
             args,
             repoRoot,
@@ -80,9 +81,9 @@ public sealed class MakefileSmokeTests
     }
 
     [Fact]
-    public void MakeHelp_ListsCoreTargetsAndVariables()
+    public async Task MakeHelp_ListsCoreTargetsAndVariables()
     {
-        var result = RunMake("help");
+        var result = await RunMakeAsync("help");
 
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("lint", result.StdOut, StringComparison.Ordinal);
@@ -135,39 +136,39 @@ public sealed class MakefileSmokeTests
     }
 
     [Fact]
-    public void MakeDryRun_AffectedAndArchTargets_ExpandPalCliCommandsCleanly()
+    public async Task MakeDryRun_AffectedAndArchTargets_ExpandPalCliCommandsCleanly()
     {
-        var affectedDefault = RunMake("-n", "affected");
+        var affectedDefault = await RunMakeAsync("-n", "affected");
         Assert.Equal(0, affectedDefault.ExitCode);
         Assert.Contains("dotnet run --project tools/Pal.Build/Pal.Build.csproj --configuration Debug -- test affected", affectedDefault.StdOut, StringComparison.Ordinal);
 
-        var affectedScoped = RunMake("-n", "affected", "BASE=origin/main", "ARGS=--explain");
+        var affectedScoped = await RunMakeAsync("-n", "affected", "BASE=origin/main", "ARGS=--explain");
         Assert.Equal(0, affectedScoped.ExitCode);
         Assert.Contains("--base \"origin/main\"", affectedScoped.StdOut, StringComparison.Ordinal);
         Assert.Contains("--explain", affectedScoped.StdOut, StringComparison.Ordinal);
 
-        var checkMap = RunMake("-n", "check-map");
+        var checkMap = await RunMakeAsync("-n", "check-map");
         Assert.Equal(0, checkMap.ExitCode);
         Assert.Contains("test check-map", checkMap.StdOut, StringComparison.Ordinal);
 
-        var checkArch = RunMake("-n", "check-arch");
+        var checkArch = await RunMakeAsync("-n", "check-arch");
         Assert.Equal(0, checkArch.ExitCode);
         Assert.Contains("test check-arch", checkArch.StdOut, StringComparison.Ordinal);
 
-        var checkLedger = RunMake("-n", "check-ledger", "ARGS=--update");
+        var checkLedger = await RunMakeAsync("-n", "check-ledger", "ARGS=--update");
         Assert.Equal(0, checkLedger.ExitCode);
         Assert.Contains("test check-ledger", checkLedger.StdOut, StringComparison.Ordinal);
         Assert.Contains("--update", checkLedger.StdOut, StringComparison.Ordinal);
 
-        var lintGuard = RunMake("-n", "lint-guard");
+        var lintGuard = await RunMakeAsync("-n", "lint-guard");
         Assert.Equal(0, lintGuard.ExitCode);
         Assert.Contains("test lint-guard", lintGuard.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void MakeDryRun_Lint_ExpandsMandatoryAnalyzersTargetsAndOverrides()
+    public async Task MakeDryRun_Lint_ExpandsMandatoryAnalyzersTargetsAndOverrides()
     {
-        var defaultResult = RunMake("-n", "lint");
+        var defaultResult = await RunMakeAsync("-n", "lint");
         Assert.Equal(0, defaultResult.ExitCode);
         Assert.Contains("dotnet build tests/Pal.Game.Tests/Pal.Game.Tests.csproj", defaultResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--configuration Debug", defaultResult.StdOut, StringComparison.Ordinal);
@@ -180,16 +181,16 @@ public sealed class MakefileSmokeTests
         Assert.Contains("-p:WarningsAsErrors=PAL0007", defaultResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tools/Pal.Build/Lint.targets", defaultResult.StdOut, StringComparison.Ordinal);
 
-        var releaseResult = RunMake("-n", "lint", "CONFIG=Release", "ARGS=--no-restore");
+        var releaseResult = await RunMakeAsync("-n", "lint", "CONFIG=Release", "ARGS=--no-restore");
         Assert.Equal(0, releaseResult.ExitCode);
         Assert.Contains("--configuration Release", releaseResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--no-restore", releaseResult.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void MakeDryRun_Unit_ExpandsAllPureUnitProjectsAndSupportsProjectFilterArgs()
+    public async Task MakeDryRun_Unit_ExpandsAllPureUnitProjectsAndSupportsProjectFilterArgs()
     {
-        var allResult = RunMake("-n", "unit");
+        var allResult = await RunMakeAsync("-n", "unit");
         Assert.Equal(0, allResult.ExitCode);
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", allResult.StdOut, StringComparison.Ordinal);
@@ -198,7 +199,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--settings tests/unit.runsettings", allResult.StdOut, StringComparison.Ordinal);
 
-        var scopedResult = RunMake("-n", "unit", "PROJECT=core", "FILTER=FullyQualifiedName~Smoke", "ARGS=--no-build");
+        var scopedResult = await RunMakeAsync("-n", "unit", "PROJECT=core", "FILTER=FullyQualifiedName~Smoke", "ARGS=--no-build");
         Assert.Equal(0, scopedResult.ExitCode);
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("Pal.Extract.UnitTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
@@ -207,14 +208,14 @@ public sealed class MakefileSmokeTests
     }
 
     [Fact]
-    public void MakeDryRun_Integration_ExpandsPureDotNetSubsetAndSupportsProjectFilterArgs()
+    public async Task MakeDryRun_Integration_ExpandsPureDotNetSubsetAndSupportsProjectFilterArgs()
     {
-        var allResult = RunMake("-n", "integration");
+        var allResult = await RunMakeAsync("-n", "integration");
         Assert.Equal(0, allResult.ExitCode);
         Assert.Contains("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj", allResult.StdOut, StringComparison.Ordinal);
 
-        var scopedResult = RunMake("-n", "integration", "PROJECT=build", "FILTER=FullyQualifiedName~Lint", "ARGS=--no-build");
+        var scopedResult = await RunMakeAsync("-n", "integration", "PROJECT=build", "FILTER=FullyQualifiedName~Lint", "ARGS=--no-build");
         Assert.Equal(0, scopedResult.ExitCode);
         Assert.Contains("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("Pal.Extract.IntegrationTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
@@ -223,7 +224,7 @@ public sealed class MakefileSmokeTests
     }
 
     [Fact]
-    public void MakeDryRun_OuterProjectAndMakeOverrides_DoNotPolluteDefaultUnitAndIntegrationTargets()
+    public async Task MakeDryRun_OuterProjectAndMakeOverrides_DoNotPolluteDefaultUnitAndIntegrationTargets()
     {
         KeyValuePair<string, string?>[] outerMakeEnv =
         [
@@ -239,7 +240,7 @@ public sealed class MakefileSmokeTests
             new("PAL_SMOKE_USER_ENV_PRESERVED", "keep-me"),
         ];
 
-        var defaultUnit = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "unit");
+        var defaultUnit = await RunMakeWithOuterEnvironmentAsync(outerMakeEnv, "-n", "unit");
         Assert.Equal(0, defaultUnit.ExitCode);
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
@@ -250,7 +251,7 @@ public sealed class MakefileSmokeTests
         Assert.DoesNotContain("OuterContamination", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("--outer-contaminated-arg", defaultUnit.StdOut, StringComparison.Ordinal);
 
-        var defaultIntegration = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "integration");
+        var defaultIntegration = await RunMakeWithOuterEnvironmentAsync(outerMakeEnv, "-n", "integration");
         Assert.Equal(0, defaultIntegration.ExitCode);
         Assert.Contains("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", defaultIntegration.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj", defaultIntegration.StdOut, StringComparison.Ordinal);
@@ -259,19 +260,19 @@ public sealed class MakefileSmokeTests
         Assert.DoesNotContain("OuterContamination", defaultIntegration.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("--outer-contaminated-arg", defaultIntegration.StdOut, StringComparison.Ordinal);
 
-        var explicitUnit = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "unit", "PROJECT=core", "FILTER=FullyQualifiedName~ExplicitUnit");
+        var explicitUnit = await RunMakeWithOuterEnvironmentAsync(outerMakeEnv, "-n", "unit", "PROJECT=core", "FILTER=FullyQualifiedName~ExplicitUnit");
         Assert.Equal(0, explicitUnit.ExitCode);
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", explicitUnit.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", explicitUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("--filter \"FullyQualifiedName~ExplicitUnit\"", explicitUnit.StdOut, StringComparison.Ordinal);
 
-        var explicitIntegration = RunMakeWithOuterEnvironment(outerMakeEnv, "-n", "integration", "PROJECT=build", "FILTER=FullyQualifiedName~ExplicitInt");
+        var explicitIntegration = await RunMakeWithOuterEnvironmentAsync(outerMakeEnv, "-n", "integration", "PROJECT=build", "FILTER=FullyQualifiedName~ExplicitInt");
         Assert.Equal(0, explicitIntegration.ExitCode);
         Assert.Contains("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", explicitIntegration.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", explicitIntegration.StdOut, StringComparison.Ordinal);
         Assert.Contains("--filter \"FullyQualifiedName~ExplicitInt\"", explicitIntegration.StdOut, StringComparison.Ordinal);
 
-        var psi = PalCliProcessRunner.CreateProcessStartInfo(
+        var psi = ProcessRunner.CreateStartInfo(
             "make",
             ["-n", "unit"],
             PalCliProcessRunner.FindRepositoryRoot(),
@@ -288,169 +289,169 @@ public sealed class MakefileSmokeTests
     }
 
     [Fact]
-    public void MakeDryRun_GodotTargets_ExpandPalCliSubcommandsAndOptionalVariables()
+    public async Task MakeDryRun_GodotTargets_ExpandPalCliSubcommandsAndOptionalVariables()
     {
-        var installDefault = RunMake("-n", "godot-install");
+        var installDefault = await RunMakeAsync("-n", "godot-install");
         Assert.Equal(0, installDefault.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", installDefault.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- godot install --platform auto", installDefault.StdOut, StringComparison.Ordinal);
 
-        var installCustom = RunMake("-n", "godot-install", "PLATFORM=linux", "DESTINATION=/tmp/godot", "ARGS=--json");
+        var installCustom = await RunMakeAsync("-n", "godot-install", "PLATFORM=linux", "DESTINATION=/tmp/godot", "ARGS=--json");
         Assert.Equal(0, installCustom.ExitCode);
         Assert.Contains("-- godot install --platform linux", installCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--destination \"/tmp/godot\"", installCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--json", installCustom.StdOut, StringComparison.Ordinal);
 
-        var templatesCustom = RunMake("-n", "godot-install-templates", "DESTINATION=/tmp/tpl");
+        var templatesCustom = await RunMakeAsync("-n", "godot-install-templates", "DESTINATION=/tmp/tpl");
         Assert.Equal(0, templatesCustom.ExitCode);
         Assert.Contains("-- godot install-templates", templatesCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--destination \"/tmp/tpl\"", templatesCustom.StdOut, StringComparison.Ordinal);
 
-        var locateCustom = RunMake("-n", "godot-locate", "GODOT_PATH=/tmp/godot-bin");
+        var locateCustom = await RunMakeAsync("-n", "godot-locate", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, locateCustom.ExitCode);
         Assert.Contains("-- godot locate", locateCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", locateCustom.StdOut, StringComparison.Ordinal);
 
-        var importCustom = RunMake("-n", "godot-import", "GODOT_PATH=/tmp/godot-bin");
+        var importCustom = await RunMakeAsync("-n", "godot-import", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, importCustom.ExitCode);
         Assert.Contains("-- godot import", importCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", importCustom.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void MakeDryRun_TestOrchestrationAndCiAndReportTargets_ExpandCleanly()
+    public async Task MakeDryRun_TestOrchestrationAndCiAndReportTargets_ExpandCleanly()
     {
-        var intPrepare = RunMake("-n", "integration", "PROJECT=prepare", "GODOT_PATH=/tmp/godot-bin");
+        var intPrepare = await RunMakeAsync("-n", "integration", "PROJECT=prepare", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, intPrepare.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", intPrepare.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- test integration --project prepare", intPrepare.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", intPrepare.StdOut, StringComparison.Ordinal);
 
-        var gameRun = RunMake("-n", "game", "CATEGORY=Smoke", "FILTER=World", "GODOT_PATH=/tmp/godot-bin");
+        var gameRun = await RunMakeAsync("-n", "game", "CATEGORY=Smoke", "FILTER=World", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, gameRun.ExitCode);
         Assert.Contains("-- test game", gameRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--category \"Smoke\"", gameRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--filter \"World\"", gameRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", gameRun.StdOut, StringComparison.Ordinal);
 
-        var e2eRun = RunMake("-n", "e2e", "SCENARIO=world-new-game-cross-scene", "PHASE=0");
+        var e2eRun = await RunMakeAsync("-n", "e2e", "SCENARIO=world-new-game-cross-scene", "PHASE=0");
         Assert.Equal(0, e2eRun.ExitCode);
         Assert.Contains("-- test e2e --gpu", e2eRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--scenario \"world-new-game-cross-scene\"", e2eRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--phase \"0\"", e2eRun.StdOut, StringComparison.Ordinal);
 
-        var fullRun = RunMake("-n", "full");
+        var fullRun = await RunMakeAsync("-n", "full");
         Assert.Equal(0, fullRun.ExitCode);
         Assert.Contains("-- test full", fullRun.StdOut, StringComparison.Ordinal);
 
-        var reportRun = RunMake("-n", "report", "FROM=.artifacts/pal/run1", "FORMAT=summary", "OUT=report.md");
+        var reportRun = await RunMakeAsync("-n", "report", "FROM=.artifacts/pal/run1", "FORMAT=summary", "OUT=report.md");
         Assert.Equal(0, reportRun.ExitCode);
         Assert.Contains("-- report", reportRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--from \".artifacts/pal/run1\"", reportRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--format \"summary\"", reportRun.StdOut, StringComparison.Ordinal);
         Assert.Contains("--out \"report.md\"", reportRun.StdOut, StringComparison.Ordinal);
 
-        var ciDotnet = RunMake("-n", "ci-dotnet");
+        var ciDotnet = await RunMakeAsync("-n", "ci-dotnet");
         Assert.Equal(0, ciDotnet.ExitCode);
         Assert.Contains("-- ci dotnet", ciDotnet.StdOut, StringComparison.Ordinal);
 
-        var ciPrepare = RunMake("-n", "ci-prepare", "GODOT_PATH=/tmp/godot-bin");
+        var ciPrepare = await RunMakeAsync("-n", "ci-prepare", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, ciPrepare.ExitCode);
         Assert.Contains("-- ci prepare", ciPrepare.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", ciPrepare.StdOut, StringComparison.Ordinal);
 
-        var ciGame = RunMake("-n", "ci-game", "GODOT_PATH=/tmp/godot-bin");
+        var ciGame = await RunMakeAsync("-n", "ci-game", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, ciGame.ExitCode);
         Assert.Contains("-- ci game", ciGame.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", ciGame.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void MakeDryRun_HelperTargets_ExpandPalCliSubcommandsAndPassthroughArgs()
+    public async Task MakeDryRun_HelperTargets_ExpandPalCliSubcommandsAndPassthroughArgs()
     {
-        var inspectRes = RunMake("-n", "inspect", "ARGS=--scene 4");
+        var inspectRes = await RunMakeAsync("-n", "inspect", "ARGS=--scene 4");
         Assert.Equal(0, inspectRes.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", inspectRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- inspect --scene 4", inspectRes.StdOut, StringComparison.Ordinal);
 
-        var solverRes = RunMake("-n", "solve-battle", "ARGS=--input setup.json");
+        var solverRes = await RunMakeAsync("-n", "solve-battle", "ARGS=--input setup.json");
         Assert.Equal(0, solverRes.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", solverRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- solve-battle --input setup.json", solverRes.StdOut, StringComparison.Ordinal);
 
-        var oracleDefault = RunMake("-n", "oracle");
+        var oracleDefault = await RunMakeAsync("-n", "oracle");
         Assert.Equal(0, oracleDefault.ExitCode);
         Assert.Contains("-- oracle status", oracleDefault.StdOut, StringComparison.Ordinal);
 
-        var oracleCustom = RunMake("-n", "oracle", "ORACLE_ACTION=compose-review", "ARGS=--bundle-manifest m.json");
+        var oracleCustom = await RunMakeAsync("-n", "oracle", "ORACLE_ACTION=compose-review", "ARGS=--bundle-manifest m.json");
         Assert.Equal(0, oracleCustom.ExitCode);
         Assert.Contains("-- oracle compose-review --bundle-manifest m.json", oracleCustom.StdOut, StringComparison.Ordinal);
 
-        var syncRes = RunMake("-n", "sync-skills");
+        var syncRes = await RunMakeAsync("-n", "sync-skills");
         Assert.Equal(0, syncRes.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", syncRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- sync-skills", syncRes.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void MakeDryRun_AssetsTargets_ExpandPalCliSubcommandsAndOptionalVariables()
+    public async Task MakeDryRun_AssetsTargets_ExpandPalCliSubcommandsAndOptionalVariables()
     {
-        var stageDefault = RunMake("-n", "assets-stage");
+        var stageDefault = await RunMakeAsync("-n", "assets-stage");
         Assert.Equal(0, stageDefault.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", stageDefault.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- assets stage", stageDefault.StdOut, StringComparison.Ordinal);
 
-        var stageCustom = RunMake("-n", "assets-stage", "GODOT_PATH=/tmp/godot-bin", "ARGS=--json");
+        var stageCustom = await RunMakeAsync("-n", "assets-stage", "GODOT_PATH=/tmp/godot-bin", "ARGS=--json");
         Assert.Equal(0, stageCustom.ExitCode);
         Assert.Contains("-- assets stage", stageCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", stageCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--json", stageCustom.StdOut, StringComparison.Ordinal);
 
-        var prepareDefault = RunMake("-n", "assets-prepare");
+        var prepareDefault = await RunMakeAsync("-n", "assets-prepare");
         Assert.Equal(0, prepareDefault.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", prepareDefault.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- assets prepare", prepareDefault.StdOut, StringComparison.Ordinal);
 
-        var prepareCustom = RunMake("-n", "assets-prepare", "GODOT_PATH=/tmp/godot-bin", "ARGS=--domain audio");
+        var prepareCustom = await RunMakeAsync("-n", "assets-prepare", "GODOT_PATH=/tmp/godot-bin", "ARGS=--domain audio");
         Assert.Equal(0, prepareCustom.ExitCode);
         Assert.Contains("-- assets prepare", prepareCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", prepareCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--domain audio", prepareCustom.StdOut, StringComparison.Ordinal);
 
-        var packCustom = RunMake("-n", "assets-pack", "ONLY=audio", "OUT_DIR=/tmp/pcks", "GODOT_PATH=/tmp/godot-bin");
+        var packCustom = await RunMakeAsync("-n", "assets-pack", "ONLY=audio", "OUT_DIR=/tmp/pcks", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, packCustom.ExitCode);
         Assert.Contains("-- assets pack --only audio", packCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--out-dir \"/tmp/pcks\"", packCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", packCustom.StdOut, StringComparison.Ordinal);
 
-        var statusCustom = RunMake("-n", "assets-status", "ASSETS_PCK_DIR=/tmp/pcks", "ARGS=--json");
+        var statusCustom = await RunMakeAsync("-n", "assets-status", "ASSETS_PCK_DIR=/tmp/pcks", "ARGS=--json");
         Assert.Equal(0, statusCustom.ExitCode);
         Assert.Contains("-- assets status", statusCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--assets-pck-dir \"/tmp/pcks\"", statusCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--json", statusCustom.StdOut, StringComparison.Ordinal);
 
-        var auditCustom = RunMake("-n", "assets-audit", "ASSETS_PCK_DIR=/tmp/pcks", "ARGS=--json");
+        var auditCustom = await RunMakeAsync("-n", "assets-audit", "ASSETS_PCK_DIR=/tmp/pcks", "ARGS=--json");
         Assert.Equal(0, auditCustom.ExitCode);
         Assert.Contains("-- assets audit", auditCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--assets-pck-dir \"/tmp/pcks\"", auditCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--json", auditCustom.StdOut, StringComparison.Ordinal);
 
-        var inspectCustom = RunMake("-n", "assets-inspect", "ARGS=--json");
+        var inspectCustom = await RunMakeAsync("-n", "assets-inspect", "ARGS=--json");
         Assert.Equal(0, inspectCustom.ExitCode);
         Assert.Contains("-- assets inspect", inspectCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--json", inspectCustom.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void MakeDryRun_PackageWin64_ExpandsPalCliCommandAndOptionalVariables()
+    public async Task MakeDryRun_PackageWin64_ExpandsPalCliCommandAndOptionalVariables()
     {
-        var defaultRes = RunMake("-n", "package-win64");
+        var defaultRes = await RunMakeAsync("-n", "package-win64");
         Assert.Equal(0, defaultRes.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", defaultRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- package win64", defaultRes.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("--prepare-assets", defaultRes.StdOut, StringComparison.Ordinal);
 
-        var customRes = RunMake(
+        var customRes = await RunMakeAsync(
             "-n",
             "package-win64",
             "VERSION=v1.2.3",
@@ -468,9 +469,9 @@ public sealed class MakefileSmokeTests
     }
 
     [Fact]
-    public void MakeDryRun_AndroidDoctor_ExpandsPalCliCommandAndOptionalVariables()
+    public async Task MakeDryRun_AndroidDoctor_ExpandsPalCliCommandAndOptionalVariables()
     {
-        var defaultRes = RunMake("-n", "android-doctor");
+        var defaultRes = await RunMakeAsync("-n", "android-doctor");
         Assert.Equal(0, defaultRes.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", defaultRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- android doctor", defaultRes.StdOut, StringComparison.Ordinal);
@@ -478,7 +479,7 @@ public sealed class MakefileSmokeTests
         Assert.DoesNotContain("--android-sdk", defaultRes.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("--templates-dir", defaultRes.StdOut, StringComparison.Ordinal);
 
-        var customRes = RunMake(
+        var customRes = await RunMakeAsync(
             "-n",
             "android-doctor",
             "JDK_HOME=/tmp/jdk-17",
@@ -494,9 +495,9 @@ public sealed class MakefileSmokeTests
     }
 
     [Fact]
-    public void MakeDryRun_PackageAndroid_ExpandsPalCliCommandAndOptionalVariables()
+    public async Task MakeDryRun_PackageAndroid_ExpandsPalCliCommandAndOptionalVariables()
     {
-        var defaultRes = RunMake("-n", "package-android");
+        var defaultRes = await RunMakeAsync("-n", "package-android");
         Assert.Equal(0, defaultRes.ExitCode);
         Assert.Contains("tools/Pal.Build/Pal.Build.csproj", defaultRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- package android", defaultRes.StdOut, StringComparison.Ordinal);
@@ -504,7 +505,7 @@ public sealed class MakefileSmokeTests
         Assert.DoesNotContain("--embed-assets", defaultRes.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("--version-code", defaultRes.StdOut, StringComparison.Ordinal);
 
-        var customRes = RunMake(
+        var customRes = await RunMakeAsync(
             "-n",
             "package-android",
             "VERSION=v1.2.3",

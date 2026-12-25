@@ -159,14 +159,21 @@ public class WorldCommittedTerrainTests
                 last = world.FrameNumber;
                 var leader = world.Leader;
                 steps.Add((last - start, leader.X, leader.Y, leader.Direction, session.Current.IsWalking));
-                // WaitFor can resume after several world ticks. Release on the first, even against a wall.
-                if (steps.Count == 1) host.Release(key);
             }
             main.UpdateCompleted += Capture;
             try
             {
                 host.Press(key);
-                await host.WaitFor(() => steps.Count == 2, reason);
+                ulong deadline = Time.GetTicksMsec() + 10000;
+                try
+                {
+                    // A blocked step still consumes the held direction.
+                    await host.WaitUntil(() => steps.Count > 0, reason, deadline);
+                    AssertThat(steps.Count).IsEqual(1);
+                    AssertThat(Input.IsKeyPressed(key)).IsTrue();
+                }
+                finally { host.Release(key); }
+                await host.WaitUntil(() => steps.Count == 2, reason, deadline);
             }
             finally { main.UpdateCompleted -= Capture; }
 

@@ -69,13 +69,15 @@ public static partial class Win64Packager
     {
         try
         {
-            var res = await PackagingHelper.RunCaptureWithTimeoutAsync(
+            // Android resolves the default version before signing validation; Git inherits the signing environment.
+            var res = await ProcessRunner.RunCaptureWithTimeoutAsync(
                 "git",
                 ["rev-parse", "--short", "HEAD"],
                 repoRoot,
                 timeoutSeconds: 15,
                 environmentOverrides: null,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                sanitizeDiagnostics: static _ => "<git rev-parse output omitted>", killTreeOnTimeout: true).ConfigureAwait(false);
             var sha = res.StdOut.Trim();
             if (res.ExitCode == 0 && !string.IsNullOrWhiteSpace(sha) && SafeVersionRegex().IsMatch(sha))
             {
@@ -142,6 +144,7 @@ public static partial class Win64Packager
 
             using var engineLock = PalLockManager.AcquireEngineLock(repoRoot, "package-win64");
             EmbeddedAssetsGuard? embeddedGuard = null;
+            Exception? primary = null;
 
             string topDirName;
             string zipFileName;
@@ -154,7 +157,7 @@ public static partial class Win64Packager
                 if (options.EmbedAssets)
                 {
                     logger.LogInformation("Win64 embedded package: entering atomic embedded-assets guard inside engine lock");
-                    embeddedGuard = EmbeddedAssetsGuard.Enter(repoRoot, "Windows Desktop");
+                    embeddedGuard = await EmbeddedAssetsGuard.EnterAsync(repoRoot, "Windows Desktop", logger, cancellationToken).ConfigureAwait(false);
 
                     // Step 1: Mandatory Release resource-loading compile lint (after fail-closed guard checks)
                     logger.LogInformation("Win64 package step 1/7: running mandatory Release resource-loading compile lint");
@@ -184,24 +187,21 @@ public static partial class Win64Packager
                     repoRoot,
                     cancellationToken).ConfigureAwait(false);
                 var templatesDir = AssertExportTemplatesReady(options.TemplatesDir, godotExe);
-                isoEnv = PalUserIsolation.GetIsolatedUserEnv(
-                    repoRoot,
-                    godotExe,
-                    linkExportTemplates: true,
-                    explicitExportTemplatesDir: templatesDir);
+                isoEnv = await PalUserIsolation.GetIsolatedUserEnvWithTemplatesAsync(
+                    repoRoot, godotExe, templatesDir, cancellationToken).ConfigureAwait(false);
                 var importEnv = BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: false);
                 logger.LogInformation("Godot toolchain ready: GodotVersion={GodotVersion}, TemplateVersion={TemplateVersion}", GodotToolchain.PinnedGodotVersion, GodotToolchain.PinnedTemplateVersionDirName);
 
                 // Step 4: Godot headless import warmup + Release builds of Pal.Game and Pal.Extract
                 logger.LogInformation("Win64 package step 4/7: running Godot headless import and Release dotnet builds");
-                var importRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var importRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     godotExe,
                     ["--headless", "--path", gameProjectDir, "--editor", "--import"],
                     repoRoot,
                     options.TimeoutSeconds,
                     importEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (importRes.ExitCode != 0)
                 {
                     throw new InvalidOperationException(
@@ -209,28 +209,28 @@ public static partial class Win64Packager
                 }
 
                 var buildTimeout = Math.Min(options.TimeoutSeconds, 300);
-                var gameBuildRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var gameBuildRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     "dotnet",
                     ["build", gameCsproj, "-c", "Release", "--disable-build-servers", "--nologo"],
                     repoRoot,
                     buildTimeout,
                     environmentOverrides: null,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (gameBuildRes.ExitCode != 0)
                 {
                     throw new InvalidOperationException(
                         $"dotnet build Pal.Game.csproj (Release) failed (exit {gameBuildRes.ExitCode}):\n{sanitize(gameBuildRes.StdOut)}\n{sanitize(gameBuildRes.StdErr)}");
                 }
 
-                var extractBuildRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var extractBuildRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     "dotnet",
                     ["build", extractCsproj, "-c", "Release", "--disable-build-servers", "--nologo", "--verbosity", "quiet"],
                     repoRoot,
                     buildTimeout,
                     environmentOverrides: null,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (extractBuildRes.ExitCode != 0)
                 {
                     throw new InvalidOperationException(
@@ -261,7 +261,7 @@ public static partial class Win64Packager
 
                 var exportEnv = BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: true);
 
-                var exportRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var exportRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     godotExe,
                     ["--headless", "--path", gameProjectDir, "--export-release", "Windows Desktop", exportExePath],
                     repoRoot,
@@ -269,6 +269,7 @@ public static partial class Win64Packager
                     exportEnv,
                     cancellationToken,
                     sanitize,
+                    killTreeOnTimeout: true,
                     onSlowProcess: OperatingSystem.IsWindows()
                         ? (pid, elapsed) => logger.LogWarning(
                             "Win64 export still waiting after {ElapsedSeconds:F1}s. Launcher PID={LauncherPid}. Host candidates (name and PID only, ownership unknown): {Candidates}",
@@ -283,9 +284,17 @@ public static partial class Win64Packager
                         $"Godot headless export failed (exit {exportRes.ExitCode}):\n{sanitizedCombined}");
                 }
             }
+            catch (Exception error)
+            {
+                primary = error;
+                throw;
+            }
             finally
             {
-                embeddedGuard?.Dispose();
+                if (embeddedGuard is not null)
+                {
+                    PackagingHelper.RestoreWorkspace(primary, embeddedGuard.Dispose, logger);
+                }
             }
 
             var extractDll = Path.Combine(repoRoot, "tools", "Pal.Extract", "bin", "Release", "net10.0", "Pal.Extract.dll");
@@ -326,14 +335,14 @@ public static partial class Win64Packager
                 auditArgs.Add("embedded");
             }
 
-            var auditRes = await PackagingHelper.RunCaptureWithTimeoutAsync(
+            var auditRes = await ProcessRunner.RunCaptureWithTimeoutAsync(
                 "dotnet",
                 auditArgs,
                 repoRoot,
                 timeoutSeconds: 120,
                 environmentOverrides: null,
                 cancellationToken,
-                sanitize).ConfigureAwait(false);
+                sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(auditRes.StdOut))
             {
                 effectiveIo.StdOut.WriteLine(auditRes.StdOut.TrimEnd());
@@ -379,14 +388,14 @@ public static partial class Win64Packager
 
                 // Embedded Smoke 1: Direct boot without any external .pck packs -> exit 0 + PAL_WORLD_MANIFEST_LOADED + PAL_GAME_READY
                 logger.LogInformation("Win64 embedded smoke 1/2: Pal.Game.console.exe --headless --quit-after 4 (expect exit 0 + direct boot markers)");
-                var embeddedSmoke1 = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var embeddedSmoke1 = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     consoleExe,
                     ["--headless", "--quit-after", "4"],
                     smokeTopDir,
                     timeoutSeconds: 60,
                     smokeEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 var embeddedCombined = embeddedSmoke1.StdOut + "\n" + embeddedSmoke1.StdErr;
                 if (embeddedSmoke1.ExitCode != 0
                     || !embeddedCombined.Contains("PAL_WORLD_MANIFEST_LOADED:", StringComparison.Ordinal)
@@ -400,14 +409,14 @@ public static partial class Win64Packager
 
                 // Embedded Smoke 2: Version check -> exit 0 + exact pinned Godot version string
                 logger.LogInformation("Win64 embedded smoke 2/2: Pal.Game.console.exe --version (expect exit 0 + pinned Godot version)");
-                var embeddedSmoke2 = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var embeddedSmoke2 = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     consoleExe,
                     ["--version"],
                     smokeTopDir,
                     timeoutSeconds: 30,
                     smokeEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 var embeddedSmoke2Version = (embeddedSmoke2.StdOut + "\n" + embeddedSmoke2.StdErr).Trim();
                 if (embeddedSmoke2.ExitCode != 0 || !string.Equals(embeddedSmoke2Version, GodotToolchain.PinnedGodotVersion, StringComparison.Ordinal))
                 {
@@ -426,14 +435,14 @@ public static partial class Win64Packager
 
                 // Smoke 1: Default no-arg headless -> exit 1 + missing-assets stderr
                 logger.LogInformation("Win64 smoke 1/3: Pal.Game.console.exe --headless (expect exit 1 + missing-assets stderr)");
-                var smoke1 = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var smoke1 = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     consoleExe,
                     ["--headless"],
                     smokeTopDir,
                     timeoutSeconds: 60,
                     smokeEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (smoke1.ExitCode != 1)
                 {
                     throw new InvalidOperationException(
@@ -451,14 +460,14 @@ public static partial class Win64Packager
 
                 // Smoke 2: Invalid user CLI flag -> exit 1 + flag-specific diagnostic (not missing-assets)
                 logger.LogInformation("Win64 smoke 2/3: Pal.Game.console.exe --headless -- --unknown-smoke-flag (expect exit 1 + diagnostic stderr)");
-                var smoke2 = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var smoke2 = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     consoleExe,
                     ["--headless", "--", "--unknown-smoke-flag"],
                     smokeTopDir,
                     timeoutSeconds: 60,
                     smokeEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 if (smoke2.ExitCode != 1)
                 {
                     throw new InvalidOperationException(
@@ -478,14 +487,14 @@ public static partial class Win64Packager
 
                 // Smoke 3: Version check -> exit 0 + exact pinned Godot version string
                 logger.LogInformation("Win64 smoke 3/3: Pal.Game.console.exe --version (expect exit 0 + pinned Godot version)");
-                var smoke3 = await PackagingHelper.RunCaptureWithTimeoutAsync(
+                var smoke3 = await ProcessRunner.RunCaptureWithTimeoutAsync(
                     consoleExe,
                     ["--version"],
                     smokeTopDir,
                     timeoutSeconds: 30,
                     smokeEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize, killTreeOnTimeout: true).ConfigureAwait(false);
                 var smoke3Version = (smoke3.StdOut + "\n" + smoke3.StdErr).Trim();
                 if (smoke3.ExitCode != 0 || !string.Equals(smoke3Version, GodotToolchain.PinnedGodotVersion, StringComparison.Ordinal))
                 {

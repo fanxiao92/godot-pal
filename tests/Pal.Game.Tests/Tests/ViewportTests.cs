@@ -1,4 +1,3 @@
-using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using static GdUnit4.Assertions;
@@ -10,7 +9,7 @@ namespace Pal.Game.Tests;
 public class ViewportTests
 {
     [TestCase(Timeout = 15000)]
-    public async Task LogicalViewportKeeps320By200AtIntegerScaleWithBlackMargins()
+    public void LogicalViewportKeeps320By200AtIntegerScaleWithBlackMargins()
     {
         using var fixture = new NativeMapFixture();
         var (scene, _) = PalMapSceneTests.LoadPlan(fixture, 160, 112);
@@ -19,8 +18,9 @@ public class ViewportTests
         var oldSize = window.Size;
         try
         {
+            // Headless Window applies the logical viewport transform in the size setter.
             window.Size = new Vector2I(901, 701);
-            await runner.SimulateFrames(3);
+            AssertThat(window.Size).IsEqual(new Vector2I(901, 701));
             AssertThat(window.GetVisibleRect().Size).IsEqual(new Vector2(320, 200));
             AssertThat(window.ContentScaleMode).IsEqual(Window.ContentScaleModeEnum.Viewport);
             AssertThat(window.ContentScaleAspect).IsEqual(Window.ContentScaleAspectEnum.Keep);
@@ -30,7 +30,7 @@ public class ViewportTests
             AssertThat(transform.Y).IsEqual(new Vector2(0, 2));
             AssertThat(transform.Origin).IsEqual(new Vector2(131, 151)); // 640x400 centered, odd pixel on left/top.
             window.Size = new Vector2I(1000, 400);
-            await runner.SimulateFrames(3);
+            AssertThat(window.Size).IsEqual(new Vector2I(1000, 400));
             AssertThat(window.GetVisibleRect().Size).IsEqual(new Vector2(320, 200));
             AssertThat(window.GetFinalTransform().Origin).IsEqual(new Vector2(180, 0));
             AssertThat(window.GetFinalTransform().X).IsEqual(new Vector2(2, 0));

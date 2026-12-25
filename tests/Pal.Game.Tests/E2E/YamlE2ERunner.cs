@@ -7,7 +7,6 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Godot;
-using GdUnit4;
 using Pal.Core.Battle;
 using Pal.Core.Cutscene;
 using Pal.Core.Dialogue;
@@ -70,6 +69,7 @@ public static class YamlE2ERunner
         var runBudget = doc.CreateRunBudget(phaseIndex, Time.GetTicksMsec());
         ulong deadline = runBudget.WallclockDeadline;
         var sessions = doc.ResolveSessionsForPhase(phaseIndex);
+        Exception? primary = null;
 
         try
         {
@@ -87,6 +87,7 @@ public static class YamlE2ERunner
         }
         catch (Exception ex)
         {
+            primary = ex;
             result.Status = "failed";
             result.ProbePassed = false;
             result.Error = $"{ex.GetType().Name}: {ex.Message}";
@@ -96,8 +97,12 @@ public static class YamlE2ERunner
         {
             sw.Stop();
             result.DurationSec = Math.Round(sw.Elapsed.TotalSeconds, 2);
-            SaveScenarioResult(artifactsDir, doc.Name, phaseIndex, result);
-            GoldenComparator.BuildContactSheet(artifactsDir);
+            try
+            {
+                SaveScenarioResult(artifactsDir, doc.Name, phaseIndex, result);
+                GoldenComparator.BuildContactSheet(artifactsDir);
+            }
+            catch (Exception cleanup) when (primary is not null) { primary.Data["scenario.diagnostics"] = cleanup; }
         }
 
         if (result.Status != "passed")
@@ -126,16 +131,7 @@ public static class YamlE2ERunner
             : null;
         var config = BuildConfiguration(session);
         var main = new Main();
-        int updates = 0;
-        int endingSignals = 0;
         PalStoryBattleView? activeBattleView = null;
-        var failures = new List<string>();
-        void OnFailed(string msg) => failures.Add(msg);
-        void OnUpdateCompleted() => updates++;
-        void OnEndingCompleted() => endingSignals++;
-        main.Failed += OnFailed;
-        main.UpdateCompleted += OnUpdateCompleted;
-        main.EndingCompleted += OnEndingCompleted;
         main.StoryBattleViewFactory = () =>
         {
             activeBattleView = new PalStoryBattleView();
@@ -150,21 +146,18 @@ public static class YamlE2ERunner
         var origMinSize = window.MinSize;
         var origSize = window.Size;
         var origFocus = window.GuiGetFocusOwner();
-        var heldKeys = new HashSet<Key>();
-
-        ISceneRunner? runner = null;
+        StartupSceneHost? host = null;
+        Exception? primary = null;
         try
         {
-            var container = new Node();
-            container.AddChild(main);
-            runner = ISceneRunner.Load(container, autoFree: true);
+            host = new StartupSceneHost(main, useContainer: true);
             result.VerificationSessions[verificationIndex] = E2EVerificationOrigin.Capture(main, session.Name);
 
             void AssertHealthy()
             {
-                if (failures.Count > 0 || main.Failure is not null)
+                if (host.Failures.Count > 0 || main.Failure is not null)
                 {
-                    string msg = $"Main failed in '{doc.Name}/{session.Name}': {main.Failure ?? failures[0]}";
+                    string msg = $"Main failed in '{doc.Name}/{session.Name}': {main.Failure ?? host.Failures[0]}";
                     result.L1Passed = false;
                     result.L1Anomalies.Add(msg);
                     throw new InvalidOperationException(msg);
@@ -179,41 +172,27 @@ public static class YamlE2ERunner
                 runBudget.Check(Time.GetTicksMsec());
             }
 
-            Func<Task> idleFrame = runner.AwaitIdleFrame;
+            AssertHealthy(); // Ready may already have accepted a battle, even in an empty session.
+            async Task NextUpdate() => await host.NextUpdate(AssertHealthy);
             async Task AwaitFrame()
             {
-                AssertHealthy();
-                await AwaitWorldFrameAsync(main, idleFrame);
+                await AwaitWorldFrameAsync(main, NextUpdate);
                 AssertHealthy();
             }
 
             void SendKey(Key key, bool pressed)
             {
-                if (pressed)
-                {
-                    runner.SimulateKeyPress(key);
-                    heldKeys.Add(key);
-                }
-                else
-                {
-                    runner.SimulateKeyRelease(key);
-                    heldKeys.Remove(key);
-                }
+                if (pressed) AssertHealthy();
+                host.SendRaw(key, pressed);
             }
 
-            async Task TapKey(Key key)
-            {
-                SendKey(key, true);
-                await AwaitFrame();
-                SendKey(key, false);
-                await AwaitFrame();
-            }
+            Task TapKey(Key key) => TapKeyAsync(host, key, AssertHealthy, AwaitFrame);
 
             var driver = new GameplayDriver(
                     main,
-                    runner,
-                    () => updates,
-                    () => endingSignals,
+                    host.Runner,
+                    () => host.UpdateCount,
+                    () => host.EndingSignals,
                     AssertHealthy,
                     AwaitFrame,
                     TapKey,
@@ -228,7 +207,7 @@ public static class YamlE2ERunner
                     defaultSaveNamespace: session.SaveNamespace,
                     defaultCheckpointDir: doc.CheckpointDir,
                     scenarioResult: result,
-                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main.GetViewport(), runner, dl,
+                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main.GetViewport(), () => host.UpdateCount, AssertHealthy, dl,
                         uiQa == null ? null : () => UiQaAudit.IsCapturePhase(main)))
             {
                 UiQa = uiQa,
@@ -245,6 +224,7 @@ public static class YamlE2ERunner
                     deadline,
                     maxSteps: Math.Max(1, effectiveSteps.Count + 4));
                 runBudget.EnsureSessionCompleted(Time.GetTicksMsec());
+                host.AssertHealthy();
                 return;
             }
 
@@ -269,7 +249,7 @@ public static class YamlE2ERunner
                         ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(100, step.TimeoutMs));
                         while (true)
                         {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                             if (snap.Evaluate(step.Condition ?? "", out var diag))
                             {
                                 result.Assertions.Add($"[wait] {diag}");
@@ -300,7 +280,7 @@ public static class YamlE2ERunner
                             {
                                 while (true)
                                 {
-                                    var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                                    var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                                     if (snap.Evaluate(step.Condition, out var diag))
                                     {
                                         result.Assertions.Add($"[key_hold:{key}] {diag}");
@@ -313,8 +293,8 @@ public static class YamlE2ERunner
                             }
                             else if (step.HoldUpdates > 0)
                             {
-                                int targetUpdates = updates + step.HoldUpdates;
-                                while (updates < targetUpdates)
+                                int targetUpdates = host.UpdateCount + step.HoldUpdates;
+                                while (host.UpdateCount < targetUpdates)
                                 {
                                     if (Time.GetTicksMsec() > stepDeadline)
                                         throw new TimeoutException($"key_hold({key}) timed out waiting for {step.HoldUpdates} updates.");
@@ -328,11 +308,8 @@ public static class YamlE2ERunner
                                     await AwaitFrame();
                             }
                         }
-                        finally
-                        {
-                            SendKey(key, false);
-                            await AwaitFrame();
-                        }
+                        finally { SendKey(key, false); }
+                        await AwaitFrame();
                         break;
                     }
                     case "advance_dialogue":
@@ -341,7 +318,7 @@ public static class YamlE2ERunner
                         int ticks = 0;
                         while (true)
                         {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                             if (snap.Evaluate(step.Condition ?? "dialogue.active == false", out var diag))
                             {
                                 result.Assertions.Add($"[advance_dialogue] {diag}");
@@ -370,7 +347,7 @@ public static class YamlE2ERunner
                     }
                     case "assert":
                     {
-                        var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                        var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                         var checks = step.Assertions.Count > 0 ? step.Assertions : (string.IsNullOrWhiteSpace(step.Condition) ? new List<string>() : new List<string> { step.Condition });
                         foreach (var expr in checks)
                         {
@@ -386,10 +363,10 @@ public static class YamlE2ERunner
                     }
                     case "probe_dump":
                     {
-                        var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                        var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                         string probeDir = Path.Combine(artifactsDir, "probes", doc.Name);
                         Directory.CreateDirectory(probeDir);
-                        string dumpName = string.IsNullOrWhiteSpace(step.Name) ? $"probe-{updates}" : step.Name;
+                        string dumpName = string.IsNullOrWhiteSpace(step.Name) ? $"probe-{host.UpdateCount}" : step.Name;
                         File.WriteAllText(
                             Path.Combine(probeDir, dumpName + ".json"),
                             JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }) + "\n",
@@ -415,7 +392,7 @@ public static class YamlE2ERunner
                         ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
                         while (true)
                         {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                             if (!snap.WorldConfirmActive)
                             {
                                 result.Assertions.Add($"[world_confirm] confirmed={step.ConfirmYes}");
@@ -444,7 +421,7 @@ public static class YamlE2ERunner
                         }
                         while (true)
                         {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                             if (!snap.ShopActive)
                             {
                                 result.Assertions.Add($"[shop_interact] op={shopOp} closed");
@@ -464,7 +441,7 @@ public static class YamlE2ERunner
                             : step.Condition!;
                         while (true)
                         {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                             if (snap.Evaluate(cond, out var diag))
                             {
                                 result.Assertions.Add($"[skip_cutscene] {diag}");
@@ -480,7 +457,7 @@ public static class YamlE2ERunner
                     {
                         string chkDir = ResolveCheckpointDir(artifactsDir, step.CheckpointDir);
                         string segName = string.IsNullOrWhiteSpace(step.CheckpointName) ? session.Name : step.CheckpointName!;
-                        var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                        var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                         var meta = SegmentCheckpointStore.ExportFromLiveSlot(main, chkDir, segName, step.Slot, snap);
                         result.Assertions.Add($"[export_checkpoint] segment={segName} scene={meta.SceneId} sha256={meta.SaveSha256[..12]}");
                         break;
@@ -508,7 +485,7 @@ public static class YamlE2ERunner
                         }
                         int settle = Math.Max(0, step.SettleFrames);
                         for (int i = 0; i < settle; i++) await AwaitFrame();
-                        var image = await CaptureNextFramePostDrawAsync(main.GetViewport(), runner, deadline);
+                        var image = await CaptureNextFramePostDrawAsync(main.GetViewport(), () => host.UpdateCount, AssertHealthy, deadline);
                         double tol = step.TolerancePercent ?? doc.TolerancePercent;
                         bool requireGolden = step.RequireGolden ?? doc.RequireGolden;
                         var cmp = GoldenComparator.CompareOrUpdate(
@@ -519,7 +496,7 @@ public static class YamlE2ERunner
                         cmp.Verification = E2EVerificationOrigin.Capture(main, session.Name);
                         result.Frames.Add(cmp);
                         // Also dump probe state alongside capture for 1:1 traceability
-                        var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                        var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                         string probeDir = Path.Combine(artifactsDir, "probes", doc.Name);
                         Directory.CreateDirectory(probeDir);
                         string probeFullPath = Path.Combine(probeDir, frameName + ".json");
@@ -690,7 +667,7 @@ public static class YamlE2ERunner
                         string cond = string.IsNullOrWhiteSpace(step.Condition) ? "ending.completed == true" : step.Condition;
                         while (true)
                         {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            var snap = ProbeSnapshot.Capture(main, host.UpdateCount, host.EndingSignals);
                             if (snap.Evaluate(cond, out var diag))
                             {
                                 result.Assertions.Add($"[advance_ending] {diag}");
@@ -710,79 +687,151 @@ public static class YamlE2ERunner
                 }
             }
             runBudget.EnsureSessionCompleted(Time.GetTicksMsec());
+            host.AssertHealthy();
+        }
+        catch (Exception error)
+        {
+            primary = error;
+            runBudget.DetachAfterFailure(error);
+            throw;
         }
         finally
         {
-            if (GodotObject.IsInstanceValid(main))
-                result.VerificationSessions[verificationIndex] = E2EVerificationOrigin.Capture(main, session.Name);
-            main.Failed -= OnFailed;
-            main.UpdateCompleted -= OnUpdateCompleted;
-            main.EndingCompleted -= OnEndingCompleted;
-            if (runner is not null)
+            try { FinishSession(); }
+            catch (Exception cleanup) when (primary is not null) { primary.Data["session.cleanup"] = cleanup; }
+        }
+
+        void FinishSession()
+        {
+            try
             {
-                foreach (var key in heldKeys.ToArray())
-                    runner.SimulateKeyRelease(key);
+                if (GodotObject.IsInstanceValid(main))
+                    result.VerificationSessions[verificationIndex] = E2EVerificationOrigin.Capture(main, session.Name);
             }
-            budgetBinding.Dispose();
-            runner?.Dispose();
-            if (GodotObject.IsInstanceValid(main)) main.Free();
-            window.MinSize = origMinSize;
-            window.Size = origSize;
-            if (GodotObject.IsInstanceValid(origFocus)) origFocus!.GrabFocus();
-            if (session.CleanupSaveAfter && !string.IsNullOrWhiteSpace(session.SaveNamespace))
-                CleanupSaveNamespace(session.SaveNamespace);
+            finally
+            {
+                try
+                {
+                    try { budgetBinding.Dispose(); }
+                    finally { host?.Dispose(); }
+                }
+                finally
+                {
+                    if (GodotObject.IsInstanceValid(main)) main.Free();
+                    window.MinSize = origMinSize;
+                    window.Size = origSize;
+                    if (GodotObject.IsInstanceValid(origFocus)) origFocus!.GrabFocus();
+                    if (session.CleanupSaveAfter && !string.IsNullOrWhiteSpace(session.SaveNamespace))
+                        CleanupSaveNamespace(session.SaveNamespace);
+                }
+            }
         }
     }
 
-    internal static async Task AwaitWorldFrameAsync(Main main, Func<Task> idleFrame)
+    internal static async Task TapKeyAsync(StartupSceneHost host, Key key, Action checkSession, Func<Task> awaitFrame)
+    {
+        checkSession();
+        try
+        {
+            host.Press(key);
+            await awaitFrame();
+        }
+        catch (Exception failure)
+        {
+            try { host.Release(key); }
+            catch (Exception cleanup) { failure.Data["tap.release"] = cleanup; }
+            throw;
+        }
+        host.Release(key);
+        await awaitFrame();
+    }
+
+    internal static async Task AwaitWorldFrameAsync(Main main, Func<Task> nextUpdate)
     {
         // Touch/search waits for Main's FramePostDraw callback. Process frames can continue
         // without drawing; allow a normal draw first and never start the script ourselves.
         var pending = main.Dynamic is { Trigger: null } session ? session.PendingTrigger : null;
-        await idleFrame();
+        await nextUpdate();
         if (pending != null && main.Dynamic is { Trigger: null } current && ReferenceEquals(current.PendingTrigger, pending))
             RenderingServer.ForceDraw(swapBuffers: false, frameStep: 0);
     }
 
-    internal static async Task<Image> CaptureNextFramePostDrawAsync(Viewport viewport, ISceneRunner runner, ulong deadline,
-        Func<bool>? ready = null)
+    internal static Task<Image> CaptureNextFramePostDrawAsync(Viewport viewport, Func<int> getUpdates,
+        Action assertHealthy, ulong deadline, Func<bool>? ready = null) =>
+        AwaitPostDrawAsync(viewport.GetTree(), getUpdates, assertHealthy, deadline, ready,
+            handler => RenderingServer.FramePostDraw += handler.Invoke,
+            handler => RenderingServer.FramePostDraw -= handler.Invoke,
+            () => RenderingServer.ForceDraw(swapBuffers: false, frameStep: 0),
+            () => viewport.GetTexture().GetImage());
+
+    // The signal owns readback, not continuation: ForceDraw can deliver it synchronously.
+    internal static async Task<Image> AwaitPostDrawAsync(SceneTree tree, Func<int> getUpdates,
+        Action assertHealthy, ulong deadline, Func<bool>? ready, Action<Action> subscribe,
+        Action<Action> unsubscribe, Action forceDraw, Func<Image> readImage, Func<ulong>? ticks = null)
     {
+        bool Expired() => (ticks?.Invoke() ?? Time.GetTicksMsec()) > deadline;
+        int initialUpdate = getUpdates();
+        var completion = new TaskCompletionSource<Image>();
         Image? captured = null;
         Exception? captureError = null;
+        bool drawRequested = false;
         void OnPostDraw()
         {
             if (captured is not null || captureError is not null) return;
             try
             {
-                if (ready == null || ready()) captured = viewport.GetTexture().GetImage();
+                if (Expired()) return;
+                drawRequested = false;
+                if (getUpdates() > initialUpdate && (ready == null || ready()) && !Expired())
+                    captured = readImage() ?? throw new InvalidDataException("FramePostDraw returned a null image.");
             }
             catch (Exception ex) { captureError = ex; }
         }
-        RenderingServer.FramePostDraw += OnPostDraw;
-        try
+
+        void CheckHandoff()
         {
-            // Submit deferred CanvasItem redraws before requesting a GPU frame. Natural drawing
-            // may pause while process frames continue; capture must not depend on window focus.
-            await runner.AwaitIdleFrame();
-            if (Time.GetTicksMsec() > deadline)
-                throw new TimeoutException("Timed out waiting for RenderingServer.FramePostDraw screenshot.");
-            if (captured is null && captureError is null)
-                RenderingServer.ForceDraw(swapBuffers: false, frameStep: 0);
-            while (captured is null && captureError is null)
-            {
-                if (Time.GetTicksMsec() > deadline)
-                    throw new TimeoutException("Timed out waiting for RenderingServer.FramePostDraw screenshot.");
-                await runner.AwaitIdleFrame();
-                if (ready != null && captured == null && captureError == null && ready())
-                    RenderingServer.ForceDraw(swapBuffers: false, frameStep: 0);
-            }
+            // Main failure wins. A readback fault already observed on time precedes a late
+            // handoff, but even a successful image must be delivered within the deadline.
+            assertHealthy();
             if (captureError is not null)
                 throw new InvalidOperationException("FramePostDraw screenshot readback failed.", captureError);
-            return captured!;
+            if (Expired())
+                throw new TimeoutException("Timed out waiting for RenderingServer.FramePostDraw screenshot.");
+        }
+
+        void OnProcessFrame()
+        {
+            if (completion.Task.IsCompleted) return;
+            try
+            {
+                CheckHandoff();
+                // Give deferred canvas commands one update and an automatic draw first. Never
+                // request a second draw while the first is outstanding or the UI phase is wrong.
+                if (captured is null && !drawRequested && getUpdates() > initialUpdate
+                    && (ready == null || ready()) && !Expired())
+                {
+                    drawRequested = true;
+                    forceDraw();
+                    // A production post-draw handler can start a trigger and fail during ForceDraw.
+                    CheckHandoff();
+                }
+                if (captured is not null) completion.SetResult(captured);
+            }
+            catch (Exception error) { completion.TrySetException(error); }
+        }
+
+        CheckHandoff();
+        Action handler = OnPostDraw;
+        subscribe(handler);
+        try
+        {
+            tree.ProcessFrame += OnProcessFrame;
+            return await completion.Task;
         }
         finally
         {
-            RenderingServer.FramePostDraw -= OnPostDraw;
+            tree.ProcessFrame -= OnProcessFrame;
+            unsubscribe(handler);
         }
     }
 
