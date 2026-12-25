@@ -15,6 +15,15 @@ public static class PalCliProcessRunner
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
+    private static readonly string[] HostActionsEnvVars =
+    [
+        "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV",
+        "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_BASE_REF", "GITHUB_HEAD_REF",
+        "GITHUB_WORKSPACE", "GITHUB_JOB", "GITHUB_REF", "GITHUB_SHA",
+        "GITHUB_WORKFLOW_REF", "GITHUB_WORKFLOW_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+        "GITHUB_REPOSITORY",
+    ];
+
     private static readonly string[] GitRepositoryRedirects =
     [
         "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
@@ -84,12 +93,15 @@ public static class PalCliProcessRunner
             }
         }
 
-        // Direct Git setup and probes bypass the CLI fixture environment. Apply defaults first
-        // so explicit per-test overrides still win, then strip Git repository redirects last
-        // (matching CreateProcessStartInfo) so WorkingDirectory is never hijacked by GIT_DIR / GIT_INDEX_FILE.
-        var effectiveOverrides = (string.Equals(fileName, "git", StringComparison.OrdinalIgnoreCase)
-                ? FakeRepoFixture.CreateGitEnvironment(workingDirectory).Concat(environmentOverrides ?? [])
-                : environmentOverrides ?? [])
+        // Direct Git setup and probes bypass the CLI fixture environment. Strip inherited host
+        // Actions variables and apply Git defaults first so explicit per-test overrides still win,
+        // then strip Git repository redirects last (matching CreateProcessStartInfo) so
+        // WorkingDirectory is never hijacked by GIT_DIR / GIT_INDEX_FILE.
+        var effectiveOverrides = HostActionsEnvVars.Select(static key => new KeyValuePair<string, string?>(key, null))
+            .Concat(string.Equals(fileName, "git", StringComparison.OrdinalIgnoreCase)
+                ? FakeRepoFixture.CreateGitEnvironment(workingDirectory)
+                : [])
+            .Concat(environmentOverrides ?? [])
             .Concat(GitRepositoryRedirects.Select(static key => new KeyValuePair<string, string?>(key, null)));
 
         var result = await ProcessRunner.RunCaptureAsync(fileName, arguments, workingDirectory,
@@ -122,8 +134,7 @@ public static class PalCliProcessRunner
         }
 
         // A fixture has its own Git history and can only publish to explicitly supplied test channels.
-        foreach (var key in new[] { "GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH",
-                     "GITHUB_HEAD_REF", "GITHUB_WORKSPACE", "GITHUB_JOB" })
+        foreach (var key in HostActionsEnvVars)
             psi.Environment.Remove(key);
         if (environmentOverrides is not null)
         {
