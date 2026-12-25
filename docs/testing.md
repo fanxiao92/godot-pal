@@ -10,7 +10,7 @@
 
 | 验证层级 / 门禁 | 常用入口 | 运行依赖 | 证明什么 |
 | --- | --- | --- | --- |
-| **静态与架构护栏** | `make check-arch` / `make lint` | 纯 .NET | 依赖拓扑、仓库卫生（断链/私有路径/UID 配对）、`affected-map.json` 自检、能力/消费账本零漂移、Roslyn 分析器与资源 Lint |
+| **静态与架构护栏** | `make check-arch` / `make lint` | 纯 .NET | 全仓工程元检查与护栏防拆除（`ProjectGuardrailChecker`）、仓库卫生（Git 根目录白名单/断链/私有路径/UID 配对）、`affected-map.json` 自检、能力/消费账本零漂移、Roslyn 编译期护栏（`RS0030` + `PAL0001`–`PAL0017`）与资源 Lint |
 | **增量选测** | `make affected` | 按命中层 | 根据 `git diff`、`.csproj` 反向依赖闭包与 `tests/affected-map.json` 选择最小受影响测试集合 |
 | **纯 .NET 单元测试** | `make unit` / `make ci-dotnet` | 纯 .NET | `Pal.Core`、`Pal.BattleSolver`、`Pal.Extract`、`Pal.Build`、`Pal.Analyzers` 纯逻辑与 CLI 集成行为（含覆盖率与守卫） |
 | **无版权引擎测试** | `make ci-prepare` / `make ci-game`（或 `make game`） | 固定版 Godot headless | 基于 `SyntheticCampaignFixture` 走完 11 必选域离线导入与完整 GdUnit4 游戏测试套件，无需任何真实版权素材 |
