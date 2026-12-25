@@ -5,7 +5,7 @@ using static Pal.Core.Audio.QoaContainer;
 namespace Pal.Extract;
 
 /// <summary>Deterministic integer encoder for mono 16-bit QOA sound effects.</summary>
-#if TOOLS
+#if GODOT
 internal static class QoaEncoder // Editor-only source link; do not export a second public type.
 #else
 public static class QoaEncoder
