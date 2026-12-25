@@ -85,14 +85,15 @@ public static class PalCliProcessRunner
         }
 
         // Direct Git setup and probes bypass the CLI fixture environment. Apply defaults first
-        // so explicit per-test overrides still win.
-        if (string.Equals(fileName, "git", StringComparison.OrdinalIgnoreCase))
-        {
-            environmentOverrides = FakeRepoFixture.CreateGitEnvironment(workingDirectory).Concat(environmentOverrides ?? []);
-        }
+        // so explicit per-test overrides still win, then strip Git repository redirects last
+        // (matching CreateProcessStartInfo) so WorkingDirectory is never hijacked by GIT_DIR / GIT_INDEX_FILE.
+        var effectiveOverrides = (string.Equals(fileName, "git", StringComparison.OrdinalIgnoreCase)
+                ? FakeRepoFixture.CreateGitEnvironment(workingDirectory).Concat(environmentOverrides ?? [])
+                : environmentOverrides ?? [])
+            .Concat(GitRepositoryRedirects.Select(static key => new KeyValuePair<string, string?>(key, null)));
 
         var result = await ProcessRunner.RunCaptureAsync(fileName, arguments, workingDirectory,
-            environmentOverrides: environmentOverrides, onPhase: RecordPhase,
+            environmentOverrides: effectiveOverrides, onPhase: RecordPhase,
             timeout: timeout ?? DefaultTimeout, standardInput: standardInput, killTreeOnTimeout: true);
         return new ProcessRunResult(result.ExitCode, result.StdOut, result.StdErr,
             new ProcessRunTimings(exit, total - exit, total));

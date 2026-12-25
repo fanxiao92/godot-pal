@@ -324,12 +324,13 @@ public sealed class RepoHygieneTests : IAsyncLifetime
     [InlineData("bin", "tools/Pal.Build", "Probe.cs", "Win32_Process", "process-privacy")]
     [InlineData("obj", "tests", "Link.cs", "CreateSymbolicLink(); Directory.Delete();", "unsafe-symlink-delete")]
     [InlineData(".godot", "src", "Bad.csproj", "reference/sdlpal", "reference-readonly")]
-    [InlineData("Assets", "tests/Pal.Game.Tests", "Bad.tscn", "[ext_resource type=\"Script\" path=\"res://Tests/Bad.cs\" id=\"1\"]", "observer-mount")]
+    [InlineData(".godot", "tests/Pal.Game.Tests", "Bad.tscn", "[ext_resource type=\"Script\" path=\"res://Tests/Bad.cs\" id=\"1\"]", "observer-mount")]
     public async Task RepoIsolation_ExcludesDirectorySegmentsOnlyInsideRepository(
         string segment, string scanDir, string file, string content, string rule)
     {
         var repo = Path.Combine(_root, segment, "repo");
         FakeRepoFixture.WriteFile(Path.Combine(repo, scanDir, segment, file), content);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["init", "-q", "-b", "main"], repo)).ExitCode);
         await RepoHygieneChecker.VerifyAsync(repo);
 
         FakeRepoFixture.WriteFile(Path.Combine(repo, scanDir, file), content);
