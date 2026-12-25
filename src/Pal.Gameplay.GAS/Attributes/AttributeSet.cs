@@ -5,28 +5,57 @@ namespace Pal.Gameplay.GAS;
 /// <see cref="AttributeSetDefinition"/>. Maintains IEEE-754 <see cref="double"/> separation between
 /// <c>BaseValue</c> and derived <c>CurrentValue</c>, deterministic three-operation modifier aggregation
 /// (<c>Add</c>, additive percentage <c>Multiply</c>, priority/handle <c>Override</c>), static and
-/// dynamic upper-bound clamping with topological propagation, and provenance tracking.
+/// dynamic upper-bound clamping with topological propagation, provenance tracking, synchronous
+/// zero-noise change notifications, nested <see cref="BeginBatch"/> folding, and bounded FIFO
+/// reentrancy draining.
 /// </summary>
 public sealed class AttributeSet : IReadOnlyAttributeSet
 {
     private readonly IAttributeClampPolicy? _clampPolicy;
     private readonly GrantHandleGenerator _handleGenerator;
+    private readonly IAttributeDispatchCoordinator _dispatchCoordinator;
     private readonly double[] _baseValues;
     private readonly double[] _currentValues;
     private readonly List<ActiveAttributeModifier>[] _modifiersByAttribute;
     private readonly Dictionary<GrantHandle, ModifierSlot> _activeModifiersByHandle = [];
     private readonly HashSet<GrantHandle> _revokedHandles = [];
 
+    private readonly List<SubscriberEntry> _subscribers = [];
+    private Action<AttributeChangedEvent>[] _subscriberSnapshot = [];
+    private bool _subscriberSnapshotDirty;
+    private ulong _nextSubscriptionId;
+
+    private BatchAttributeSnapshot[]? _batchSnapshots;
+    private int _batchTouchedCount;
+    private int _batchDepth;
+
     public AttributeSet(
         AttributeSetDefinition definition,
         IAttributeClampPolicy? clampPolicy = null,
-        GrantHandleGenerator? handleGenerator = null)
+        GrantHandleGenerator? handleGenerator = null,
+        int maxReentrancyRounds = GasReentrancyLimitExceededException.DefaultMaxRounds)
+        : this(
+            ValidateDefinition(definition),
+            clampPolicy,
+            handleGenerator ?? new GrantHandleGenerator(),
+            new StandaloneAttributeDispatchCoordinator(maxReentrancyRounds))
+    {
+    }
+
+    internal AttributeSet(
+        AttributeSetDefinition definition,
+        IAttributeClampPolicy? clampPolicy,
+        GrantHandleGenerator handleGenerator,
+        IAttributeDispatchCoordinator dispatchCoordinator)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(handleGenerator);
+        ArgumentNullException.ThrowIfNull(dispatchCoordinator);
 
         Definition = definition;
         _clampPolicy = clampPolicy;
-        _handleGenerator = handleGenerator ?? new GrantHandleGenerator();
+        _handleGenerator = handleGenerator;
+        _dispatchCoordinator = dispatchCoordinator;
 
         var count = definition.Count;
         _baseValues = new double[count];
@@ -40,9 +69,81 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         InitializeValues();
     }
 
+    public event Action<AttributeChangedEvent>? AttributeChanged
+    {
+        add
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            _nextSubscriptionId++;
+            _subscribers.Add(new SubscriberEntry(_nextSubscriptionId, value));
+            _subscriberSnapshotDirty = true;
+        }
+        remove
+        {
+            if (value is null)
+            {
+                return;
+            }
+
+            for (var i = _subscribers.Count - 1; i >= 0; i--)
+            {
+                if (_subscribers[i].Handler == value)
+                {
+                    _subscribers.RemoveAt(i);
+                    _subscriberSnapshotDirty = true;
+                    break;
+                }
+            }
+        }
+    }
+
     public AttributeSetDefinition Definition { get; }
 
     public int ActiveModifierCount => _activeModifiersByHandle.Count;
+
+    public IDisposable Subscribe(Action<AttributeChangedEvent> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+
+        _nextSubscriptionId++;
+        var id = _nextSubscriptionId;
+        _subscribers.Add(new SubscriberEntry(id, handler));
+        _subscriberSnapshotDirty = true;
+        return new SubscriptionScope(this, id);
+    }
+
+    public IDisposable BeginBatch()
+    {
+        _batchDepth++;
+        return new BatchScope(this);
+    }
+
+    internal void EnterExternalBatch()
+    {
+        _batchDepth++;
+    }
+
+    internal void ExitExternalBatch(List<AttributeDispatchItem> destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+
+        if (_batchDepth == 0)
+        {
+            return;
+        }
+
+        _batchDepth--;
+        if (_batchDepth > 0)
+        {
+            return;
+        }
+
+        CollectPendingBatchDispatchItems(destination);
+    }
 
     public bool Contains(string attributeId)
         => Definition.Contains(attributeId);
@@ -206,6 +307,21 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
     }
 
     public GasResult SetBaseValue(string attributeId, double value)
+        => SetBaseValueCore(attributeId, value, triggerSource: null);
+
+    public GasResult SetBaseValue(string attributeId, double value, GrantSource triggerSource)
+    {
+        if (!triggerSource.IsValid)
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidSource,
+                "GrantSource must have a valid non-whitespace id.");
+        }
+
+        return SetBaseValueCore(attributeId, value, triggerSource);
+    }
+
+    private GasResult SetBaseValueCore(string attributeId, double value, GrantSource? triggerSource)
     {
         if (!Definition.TryGetIndex(attributeId, out var index))
         {
@@ -222,31 +338,47 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         }
 
         var normalized = AttributeDefinition.NormalizeZero(value);
+        var oldRootBase = _baseValues[index];
+        var oldRootCurrent = _currentValues[index];
+        List<AttributeChangeCandidate>? changes = null;
+
         if (_clampPolicy is null)
         {
             _baseValues[index] = normalized;
-            RecalculateFromSingleIndex(index);
-            return GasResult.Success();
+            RecalculateFromSingleIndex(
+                index,
+                oldRootBase,
+                oldRootCurrent,
+                AttributeChangeReason.BaseValueChanged,
+                ref changes);
         }
-
-        var savedBase = (double[])_baseValues.Clone();
-        var savedCurrent = (double[])_currentValues.Clone();
-        var committed = false;
-        try
+        else
         {
-            _baseValues[index] = normalized;
-            RecalculateFromSingleIndex(index);
-            committed = true;
-        }
-        finally
-        {
-            if (!committed)
+            var savedBase = (double[])_baseValues.Clone();
+            var savedCurrent = (double[])_currentValues.Clone();
+            var committed = false;
+            try
             {
-                Array.Copy(savedBase, _baseValues, savedBase.Length);
-                Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                _baseValues[index] = normalized;
+                RecalculateFromSingleIndex(
+                    index,
+                    oldRootBase,
+                    oldRootCurrent,
+                    AttributeChangeReason.BaseValueChanged,
+                    ref changes);
+                committed = true;
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    Array.Copy(savedBase, _baseValues, savedBase.Length);
+                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                }
             }
         }
 
+        PublishChanges(changes, triggerSource);
         return GasResult.Success();
     }
 
@@ -334,35 +466,51 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                     $"GrantHandle {handle} does not belong to an active modifier in this AttributeSet.");
         }
 
+        var oldRootBase = _baseValues[slot.AttributeIndex];
+        var oldRootCurrent = _currentValues[slot.AttributeIndex];
+        List<AttributeChangeCandidate>? changes = null;
+
         if (_clampPolicy is null)
         {
             RemoveModifierFromTables(handle, slot);
             _revokedHandles.Add(handle);
-            RecalculateFromSingleIndex(slot.AttributeIndex);
-            return GasResult.Success();
+            RecalculateFromSingleIndex(
+                slot.AttributeIndex,
+                oldRootBase,
+                oldRootCurrent,
+                AttributeChangeReason.ModifierRevoked,
+                ref changes);
         }
-
-        var savedBase = (double[])_baseValues.Clone();
-        var savedCurrent = (double[])_currentValues.Clone();
-        var committed = false;
-        try
+        else
         {
-            RemoveModifierFromTables(handle, slot);
-            _revokedHandles.Add(handle);
-            RecalculateFromSingleIndex(slot.AttributeIndex);
-            committed = true;
-        }
-        finally
-        {
-            if (!committed)
+            var savedBase = (double[])_baseValues.Clone();
+            var savedCurrent = (double[])_currentValues.Clone();
+            var committed = false;
+            try
             {
-                _revokedHandles.Remove(handle);
-                InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
-                Array.Copy(savedBase, _baseValues, savedBase.Length);
-                Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                RemoveModifierFromTables(handle, slot);
+                _revokedHandles.Add(handle);
+                RecalculateFromSingleIndex(
+                    slot.AttributeIndex,
+                    oldRootBase,
+                    oldRootCurrent,
+                    AttributeChangeReason.ModifierRevoked,
+                    ref changes);
+                committed = true;
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    _revokedHandles.Remove(handle);
+                    InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
+                    Array.Copy(savedBase, _baseValues, savedBase.Length);
+                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                }
             }
         }
 
+        PublishChanges(changes, slot.ActiveModifier.Source);
         return GasResult.Success();
     }
 
@@ -394,6 +542,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 
         var revokedHandles = new GrantHandle[toRevoke.Count];
         var dirty = new bool[Definition.Count];
+        var isDirect = new bool[Definition.Count];
+        List<AttributeChangeCandidate>? changes = null;
 
         if (_clampPolicy is null)
         {
@@ -405,46 +555,50 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 RemoveModifierFromTables(handle, slot);
                 _revokedHandles.Add(handle);
                 dirty[slot.AttributeIndex] = true;
+                isDirect[slot.AttributeIndex] = true;
             }
 
-            RecalculateDirtyAttributes(dirty);
-            return AttributeRevocationResult.Success(revokedHandles);
+            RecalculateDirtyAttributes(dirty, isDirect, AttributeChangeReason.SourceRevoked, ref changes);
         }
-
-        var savedBase = (double[])_baseValues.Clone();
-        var savedCurrent = (double[])_currentValues.Clone();
-        var committed = false;
-        try
+        else
         {
-            for (var i = 0; i < toRevoke.Count; i++)
-            {
-                var slot = toRevoke[i];
-                var handle = slot.ActiveModifier.Handle;
-                revokedHandles[i] = handle;
-                RemoveModifierFromTables(handle, slot);
-                _revokedHandles.Add(handle);
-                dirty[slot.AttributeIndex] = true;
-            }
-
-            RecalculateDirtyAttributes(dirty);
-            committed = true;
-        }
-        finally
-        {
-            if (!committed)
+            var savedBase = (double[])_baseValues.Clone();
+            var savedCurrent = (double[])_currentValues.Clone();
+            var committed = false;
+            try
             {
                 for (var i = 0; i < toRevoke.Count; i++)
                 {
                     var slot = toRevoke[i];
-                    _revokedHandles.Remove(slot.ActiveModifier.Handle);
-                    InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
+                    var handle = slot.ActiveModifier.Handle;
+                    revokedHandles[i] = handle;
+                    RemoveModifierFromTables(handle, slot);
+                    _revokedHandles.Add(handle);
+                    dirty[slot.AttributeIndex] = true;
+                    isDirect[slot.AttributeIndex] = true;
                 }
 
-                Array.Copy(savedBase, _baseValues, savedBase.Length);
-                Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                RecalculateDirtyAttributes(dirty, isDirect, AttributeChangeReason.SourceRevoked, ref changes);
+                committed = true;
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    for (var i = 0; i < toRevoke.Count; i++)
+                    {
+                        var slot = toRevoke[i];
+                        _revokedHandles.Remove(slot.ActiveModifier.Handle);
+                        InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
+                    }
+
+                    Array.Copy(savedBase, _baseValues, savedBase.Length);
+                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                }
             }
         }
 
+        PublishChanges(changes, source);
         return AttributeRevocationResult.Success(revokedHandles);
     }
 
@@ -459,33 +613,48 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         var canonicalModifier = new AttributeModifier(canonicalId, operation, magnitude, priority);
         var handle = _handleGenerator.Next();
         var active = new ActiveAttributeModifier(handle, source, canonicalModifier);
+        var oldRootBase = _baseValues[attributeIndex];
+        var oldRootCurrent = _currentValues[attributeIndex];
+        List<AttributeChangeCandidate>? changes = null;
 
         if (_clampPolicy is null)
         {
             InsertModifierIntoTables(attributeIndex, active);
-            RecalculateFromSingleIndex(attributeIndex);
-            return GrantResult.Success(handle);
+            RecalculateFromSingleIndex(
+                attributeIndex,
+                oldRootBase,
+                oldRootCurrent,
+                AttributeChangeReason.ModifierAdded,
+                ref changes);
         }
-
-        var savedBase = (double[])_baseValues.Clone();
-        var savedCurrent = (double[])_currentValues.Clone();
-        var committed = false;
-        try
+        else
         {
-            InsertModifierIntoTables(attributeIndex, active);
-            RecalculateFromSingleIndex(attributeIndex);
-            committed = true;
-        }
-        finally
-        {
-            if (!committed)
+            var savedBase = (double[])_baseValues.Clone();
+            var savedCurrent = (double[])_currentValues.Clone();
+            var committed = false;
+            try
             {
-                RemoveModifierFromTables(handle, new ModifierSlot(attributeIndex, active));
-                Array.Copy(savedBase, _baseValues, savedBase.Length);
-                Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                InsertModifierIntoTables(attributeIndex, active);
+                RecalculateFromSingleIndex(
+                    attributeIndex,
+                    oldRootBase,
+                    oldRootCurrent,
+                    AttributeChangeReason.ModifierAdded,
+                    ref changes);
+                committed = true;
+            }
+            finally
+            {
+                if (!committed)
+                {
+                    RemoveModifierFromTables(handle, new ModifierSlot(attributeIndex, active));
+                    Array.Copy(savedBase, _baseValues, savedBase.Length);
+                    Array.Copy(savedCurrent, _currentValues, savedCurrent.Length);
+                }
             }
         }
 
+        PublishChanges(changes, source);
         return GrantResult.Success(handle);
     }
 
@@ -508,20 +677,40 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         }
     }
 
-    private void RecalculateFromSingleIndex(int rootIndex)
+    private void RecalculateFromSingleIndex(
+        int rootIndex,
+        double oldRootBase,
+        double oldRootCurrent,
+        AttributeChangeReason primaryReason,
+        ref List<AttributeChangeCandidate>? changes)
     {
         if (Definition.GetDirectDependentIndices(rootIndex).IsEmpty)
         {
             RecalculateSingleIndex(rootIndex);
+            if (_baseValues[rootIndex] != oldRootBase || _currentValues[rootIndex] != oldRootCurrent)
+            {
+                changes ??= new List<AttributeChangeCandidate>(1);
+                changes.Add(new AttributeChangeCandidate(rootIndex, oldRootBase, oldRootCurrent, primaryReason));
+            }
+
             return;
         }
 
         var dirty = new bool[Definition.Count];
+        var isDirect = new bool[Definition.Count];
         dirty[rootIndex] = true;
-        RecalculateDirtyAttributes(dirty);
+        isDirect[rootIndex] = true;
+        RecalculateDirtyAttributes(dirty, isDirect, primaryReason, ref changes, rootIndex, oldRootBase, oldRootCurrent);
     }
 
-    private void RecalculateDirtyAttributes(bool[] dirty)
+    private void RecalculateDirtyAttributes(
+        bool[] dirty,
+        bool[] isDirect,
+        AttributeChangeReason primaryReason,
+        ref List<AttributeChangeCandidate>? changes,
+        int overrideOldIndex = -1,
+        double overrideOldBase = 0.0,
+        double overrideOldCurrent = 0.0)
     {
         var topo = Definition.GetTopologicalOrderIndices();
         for (var i = 0; i < topo.Length; i++)
@@ -532,7 +721,17 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 continue;
             }
 
+            var oldBase = index == overrideOldIndex ? overrideOldBase : _baseValues[index];
+            var oldCurrent = index == overrideOldIndex ? overrideOldCurrent : _currentValues[index];
             var currentChanged = RecalculateSingleIndex(index);
+
+            if (_baseValues[index] != oldBase || _currentValues[index] != oldCurrent)
+            {
+                var reason = isDirect[index] ? primaryReason : AttributeChangeReason.DynamicBoundChanged;
+                changes ??= [];
+                changes.Add(new AttributeChangeCandidate(index, oldBase, oldCurrent, reason));
+            }
+
             if (!currentChanged)
             {
                 continue;
@@ -710,5 +909,231 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         }
     }
 
+    private void PublishChanges(List<AttributeChangeCandidate>? changes, GrantSource? triggerSource)
+    {
+        if (changes is null || changes.Count == 0)
+        {
+            return;
+        }
+
+        if (_batchDepth > 0)
+        {
+            for (var i = 0; i < changes.Count; i++)
+            {
+                var candidate = changes[i];
+                RecordBatchTouch(candidate.Index, candidate.OldBaseValue, candidate.OldCurrentValue, triggerSource);
+            }
+
+            return;
+        }
+
+        var items = new AttributeDispatchItem[changes.Count];
+        for (var i = 0; i < changes.Count; i++)
+        {
+            var candidate = changes[i];
+            var attributeId = Definition.GetDefinitionByIndex(candidate.Index).AttributeId;
+            var changedEvent = new AttributeChangedEvent(
+                attributeId,
+                candidate.OldBaseValue,
+                _baseValues[candidate.Index],
+                candidate.OldCurrentValue,
+                _currentValues[candidate.Index],
+                triggerSource,
+                candidate.Reason);
+            items[i] = new AttributeDispatchItem(attributeId, () => DeliverEvent(changedEvent));
+        }
+
+        _dispatchCoordinator.EnqueueAndDrain(items);
+    }
+
+    private void ExitBatchScope()
+    {
+        if (_batchDepth == 0)
+        {
+            return;
+        }
+
+        _batchDepth--;
+        if (_batchDepth > 0)
+        {
+            return;
+        }
+
+        if (_batchTouchedCount == 0)
+        {
+            return;
+        }
+
+        var items = new List<AttributeDispatchItem>(_batchTouchedCount);
+        CollectPendingBatchDispatchItems(items);
+        if (items.Count > 0)
+        {
+            _dispatchCoordinator.EnqueueAndDrain(items.ToArray());
+        }
+    }
+
+    private void CollectPendingBatchDispatchItems(List<AttributeDispatchItem> destination)
+    {
+        if (_batchTouchedCount == 0 || _batchSnapshots is null)
+        {
+            return;
+        }
+
+        var snapshots = _batchSnapshots;
+        _batchTouchedCount = 0;
+
+        for (var index = 0; index < snapshots.Length; index++)
+        {
+            if (!snapshots[index].IsTouched)
+            {
+                continue;
+            }
+
+            var snapshot = snapshots[index];
+            snapshots[index] = default;
+
+            var finalBase = _baseValues[index];
+            var finalCurrent = _currentValues[index];
+            if (snapshot.InitialBaseValue == finalBase && snapshot.InitialCurrentValue == finalCurrent)
+            {
+                continue;
+            }
+
+            var attributeId = Definition.GetDefinitionByIndex(index).AttributeId;
+            var triggerSource = snapshot.HasMultipleSources ? (GrantSource?)null : snapshot.SingleSource;
+            var changedEvent = new AttributeChangedEvent(
+                attributeId,
+                snapshot.InitialBaseValue,
+                finalBase,
+                snapshot.InitialCurrentValue,
+                finalCurrent,
+                triggerSource,
+                AttributeChangeReason.BatchCommitted);
+            destination.Add(new AttributeDispatchItem(attributeId, () => DeliverEvent(changedEvent)));
+        }
+    }
+
+    private void RecordBatchTouch(int index, double oldBaseValue, double oldCurrentValue, GrantSource? source)
+    {
+        _batchSnapshots ??= new BatchAttributeSnapshot[Definition.Count];
+        ref var snapshot = ref _batchSnapshots[index];
+
+        if (!snapshot.IsTouched)
+        {
+            snapshot.IsTouched = true;
+            snapshot.InitialBaseValue = oldBaseValue;
+            snapshot.InitialCurrentValue = oldCurrentValue;
+            snapshot.SingleSource = source;
+            snapshot.HasMultipleSources = false;
+            _batchTouchedCount++;
+            return;
+        }
+
+        if (!snapshot.HasMultipleSources && snapshot.SingleSource != source)
+        {
+            snapshot.HasMultipleSources = true;
+            snapshot.SingleSource = null;
+        }
+    }
+
+    private void DeliverEvent(AttributeChangedEvent changedEvent)
+    {
+        if (_subscriberSnapshotDirty)
+        {
+            _subscriberSnapshot = _subscribers.Count == 0
+                ? []
+                : _subscribers.Select(static s => s.Handler).ToArray();
+            _subscriberSnapshotDirty = false;
+        }
+
+        var handlers = _subscriberSnapshot;
+        for (var i = 0; i < handlers.Length; i++)
+        {
+            handlers[i](changedEvent);
+        }
+    }
+
+    private void UnsubscribeById(ulong subscriptionId)
+    {
+        for (var i = 0; i < _subscribers.Count; i++)
+        {
+            if (_subscribers[i].Id == subscriptionId)
+            {
+                _subscribers.RemoveAt(i);
+                _subscriberSnapshotDirty = true;
+                break;
+            }
+        }
+    }
+
+    private static AttributeSetDefinition ValidateDefinition(AttributeSetDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        return definition;
+    }
+
     private readonly record struct ModifierSlot(int AttributeIndex, ActiveAttributeModifier ActiveModifier);
+
+    private readonly record struct AttributeChangeCandidate(
+        int Index,
+        double OldBaseValue,
+        double OldCurrentValue,
+        AttributeChangeReason Reason);
+
+    private struct BatchAttributeSnapshot
+    {
+        public bool IsTouched;
+        public double InitialBaseValue;
+        public double InitialCurrentValue;
+        public GrantSource? SingleSource;
+        public bool HasMultipleSources;
+    }
+
+    private readonly record struct SubscriberEntry(ulong Id, Action<AttributeChangedEvent> Handler);
+
+    private sealed class BatchScope : IDisposable
+    {
+        private AttributeSet? _owner;
+
+        public BatchScope(AttributeSet owner)
+        {
+            _owner = owner;
+        }
+
+        public void Dispose()
+        {
+            var owner = _owner;
+            if (owner is null)
+            {
+                return;
+            }
+
+            _owner = null;
+            owner.ExitBatchScope();
+        }
+    }
+
+    private sealed class SubscriptionScope : IDisposable
+    {
+        private AttributeSet? _owner;
+        private readonly ulong _subscriptionId;
+
+        public SubscriptionScope(AttributeSet owner, ulong subscriptionId)
+        {
+            _owner = owner;
+            _subscriptionId = subscriptionId;
+        }
+
+        public void Dispose()
+        {
+            var owner = _owner;
+            if (owner is null)
+            {
+                return;
+            }
+
+            _owner = null;
+            owner.UnsubscribeById(_subscriptionId);
+        }
+    }
 }
