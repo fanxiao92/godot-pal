@@ -8,6 +8,7 @@ using Pal.Build.Assets;
 using Pal.Build.Cli;
 using Pal.Build.Core;
 using Pal.Build.Tests.Fixtures;
+using Pal.Extract.Tests;
 using Xunit;
 
 namespace Pal.Build.Tests;
@@ -114,7 +115,7 @@ public sealed class AssetsPipelineAndStatusTests
     [InlineData("assets", true)]
     [InlineData("audio", true)]
     public void BasePackRejectsRemapAfterManifest(string kind, bool resolver) =>
-        AssertRejectedBaseEntry(kind, resolver, $"res://Assets/Packs/pal-{kind}.manifest.tres.ReMaP");
+        AssertRejectedBaseEntry(kind, resolver, $"res://Assets/Packs/pal-{kind}.manifest.res.ReMaP");
 
     [Theory]
     [InlineData("assets", false)]
@@ -166,16 +167,82 @@ public sealed class AssetsPipelineAndStatusTests
         return message;
     }
 
+    [Theory]
+    [InlineData("assets", false)]
+    [InlineData("audio", true)]
+    public void UnusedTextAfterManifestInvalidatesTheEntireBasePack(string kind, bool resolver) =>
+        AssertRejectedBaseEntry(kind, resolver, "res://Assets/unused/nested/entry.TrEs");
+
+    [Theory]
+    [InlineData("legacy")]
+    [InlineData("mixed")]
+    [InlineData("text")]
+    [InlineData("rsrc")]
+    [InlineData("fake-rscc")]
+    [InlineData("wrong-script")]
+    [InlineData("wrong-root")]
+    [InlineData("empty")]
+    [InlineData("signature")]
+    [InlineData("flags")]
+    [InlineData("bounds")]
+    [InlineData("duplicate")]
+    [InlineData("rooted-duplicate")]
+    [InlineData("patch-legacy")]
+    [InlineData("patch-mixed")]
+    [InlineData("patch-case")]
+    [InlineData("patch-kind")]
+    public void StatusAndConfigRejectInvalidPackManifests(string defect)
+    {
+        using var fixture = FakeRepoFixture.CreateWithLinks();
+        string dir = fixture.RepoDir;
+        string bad = defect.StartsWith("patch-", StringComparison.Ordinal) ? "patch-01" : "audio";
+        SyntheticAssetPack.Write(dir, "assets", "sig");
+        if (bad != "audio") SyntheticAssetPack.Write(dir, "audio", "sig");
+        SyntheticAssetPack.Write(dir, bad, "sig", entries =>
+        {
+            var original = entries[0];
+            var legacy = new SyntheticAssetPack.Entry(original.Path[..^3] + "TrEs", "[gd_resource]"u8.ToArray());
+            entries[0] = defect switch
+            {
+                "legacy" or "patch-legacy" => legacy,
+                "text" => original with { Data = "[gd_resource]"u8.ToArray() },
+                "rsrc" => original with { Data = GodotBinaryFixture.PackManifest("audio", "sig", compressed: false) },
+                "fake-rscc" => original with { Data = "RSCCinvalidRSCC"u8.ToArray() },
+                "wrong-script" => original with { Data = GodotBinaryFixture.Dialogue() },
+                "wrong-root" => original with { Data = GodotBinaryFixture.PackManifest("audio", "sig", root: "res://wrong") },
+                "empty" => original with { Data = GodotBinaryFixture.PackManifest("audio", " ") },
+                "signature" => original with { Data = GodotBinaryFixture.PackManifest("audio", "secret-signature") },
+                "flags" => original with { Flags = 2 },
+                "bounds" => original with { Offset = ulong.MaxValue },
+                "patch-case" => original with { Path = original.Path.ToLowerInvariant() },
+                "patch-kind" => original with { Data = GodotBinaryFixture.PackManifest("audio", "sig") },
+                _ => original,
+            };
+            if (defect is "mixed" or "patch-mixed") entries.Add(legacy);
+            if (defect == "duplicate") entries.Add(original);
+            if (defect == "rooted-duplicate") entries.Add(original with { Path = "/" + original.Path[6..] });
+        });
+        var status = Assert.Throws<InvalidOperationException>(() => ExternalAssetPackInspector.ValidatePackDirectory(dir, "test", true));
+        var config = Assert.Throws<InvalidOperationException>(() => ResolvePacks(fixture, dir));
+        Assert.Equal(status.Message, config.Message);
+        Assert.Contains($"pal-{bad}.pck", status.Message);
+        Assert.Equal(2, status.Message.Split("make assets-pack").Length);
+        Assert.DoesNotContain("secret-signature", status.Message);
+        Assert.DoesNotContain(dir, status.Message);
+    }
+
     [Fact]
     public void PatchRemapDoesNotInvalidateStatusOrConfig()
     {
         using var fixture = FakeRepoFixture.CreateWithLinks();
         string dir = fixture.RepoDir;
-        foreach (string name in new[] { "assets", "audio", "patch-01" })
-            SyntheticAssetPack.Write(dir, name, "sig", entries =>
-            {
-                if (name == "patch-01") entries.Add(new("res://Assets/World/WorldManifest.res.remap", []));
-            });
+        foreach (string name in new[] { "assets", "audio" }) SyntheticAssetPack.Write(dir, name, "sig");
+        SyntheticAssetPack.Write(dir, "patch-01", "independent", entries =>
+        {
+            entries.Add(new("res://Assets/World/WorldManifest.res.remap", []));
+            entries.Add(new("res://Assets/World/patch.tres", []));
+        });
+        SyntheticAssetPack.Write(dir, "patch-02", "unused", entries => entries.RemoveAt(0));
         Assert.Contains("pal-patch-01.pck", ExternalAssetPackInspector.ValidatePackDirectory(dir, "test", true).Packs);
         Assert.Contains("pal-patch-01.pck", ResolvePacks(fixture, dir).Packs);
     }
@@ -197,8 +264,8 @@ public sealed class AssetsPipelineAndStatusTests
                 entries[i] = new(entries[i].Path.Replace(".res", ".tres"), "[gd_resource type=\"Resource\" format=3]"u8.ToArray());
         });
 
-        string marker = legacy == "assets" ? "World/WorldManifest.res" : "Audio/PalAudioManifest.res";
-        string expected = MarkerError(legacy, marker);
+        string marker = legacy == "assets" ? "CampaignData/PalCampaignData.tres" : "Audio/PalAudioManifest.tres";
+        string expected = $"pal-{legacy}.pck: forbidden text resource 'res://Assets/{marker}'. Re-run `make assets-pack`.";
         if (resolver)
         {
             var error = Record.Exception(() => ResolvePacks(fixture, dir));
@@ -312,7 +379,7 @@ public sealed class AssetsPipelineAndStatusTests
         }
         Assert.False(status.ExitCode == 0 && error is null, "Status and config accepted a noncanonical manifest");
         Assert.Equal(1, status.ExitCode);
-        const string missing = "missing native manifest 'res://Assets/Packs/pal-assets.manifest.tres'";
+        const string missing = "missing native manifest 'res://Assets/Packs/pal-assets.manifest.res'";
         Assert.Contains(missing, status.StdErr);
         Assert.Contains(missing, Assert.IsType<InvalidOperationException>(error).Message);
     }
@@ -324,7 +391,7 @@ public sealed class AssetsPipelineAndStatusTests
         SyntheticAssetPack.Write(fixture.RepoDir, "assets", "sig", entries => entries.Clear());
         SyntheticAssetPack.Write(fixture.RepoDir, "audio", "sig");
         var error = Assert.Throws<InvalidOperationException>(() => ResolvePacks(fixture, fixture.RepoDir));
-        Assert.Contains("missing native manifest 'res://Assets/Packs/pal-assets.manifest.tres'", error.Message);
+        Assert.Contains("missing native manifest 'res://Assets/Packs/pal-assets.manifest.res'", error.Message);
         Assert.Contains("will not fall back", error.Message);
     }
 

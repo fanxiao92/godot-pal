@@ -12,6 +12,21 @@ internal static class GodotBinaryFixture
         BuildRsrcBytes("Resource", null, [], [], [("", "Resource", [])], includeRsrcMagic: false),
         compressionMode: 2, blockSize: 64);
 
+    public static byte[] PackManifest(string kind, string signature, bool compressed = true, string? root = null)
+    {
+        const string type = "PalAssetPackManifest";
+        var fields = new List<(string, byte[])>
+        {
+            ("script", VariantObject(3, 0)),
+            ("PackKind", VariantString(kind)),
+            ("PrepareSignature", VariantString(signature)),
+        };
+        if (root is not null) fields.Add(("AssetRoot", VariantString(root)));
+        byte[] data = BuildRsrcBytes("Resource", type, ["script", "PackKind", "PrepareSignature", "AssetRoot"],
+            [Script(type)], [("", "Resource", fields.ToArray())], includeRsrcMagic: !compressed);
+        return compressed ? WrapRscc(data, 2, 4096) : data;
+    }
+
     public static byte[] Dialogue(string language = "zh-Hans")
     {
         byte[] rsrcBody = BuildRsrcBytes(

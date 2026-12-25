@@ -76,12 +76,6 @@ public static partial class ExternalAssetPackInspector
         "m.msg", "word.dat", "abc.mkf", "f.mkf", "fbp.mkf", "fire.mkf", "ball.mkf", "rng.mkf",
     ];
 
-    [GeneratedRegex(@"(?m)^\s*PackKind\s*=\s*""([^""]*)""\s*$", RegexOptions.Compiled)]
-    private static partial Regex PackKindRegex();
-
-    [GeneratedRegex(@"(?m)^\s*PrepareSignature\s*=\s*""([^""]*)""\s*$", RegexOptions.Compiled)]
-    private static partial Regex PrepareSignatureRegex();
-
     [GeneratedRegex(@"raw:sha256-([0-9a-fA-F]+)", RegexOptions.Compiled)]
     private static partial Regex RawSha256Regex();
 
@@ -588,210 +582,45 @@ public static partial class ExternalAssetPackInspector
     public static ExternalPackManifestInfo ReadPackManifest(string packPath, string manifestUri)
     {
         var packName = Path.GetFileName(packPath);
-        const uint maxFileCount = 1_000_000;
-        const ulong maxManifestBytes = 16UL * 1024 * 1024;
-
+        if (manifestUri != ExternalAssetPackPolicy.GetManifestUri(packName))
+            throw new InvalidOperationException($"{packName}: noncanonical manifest URI.{ExternalAssetPackPolicy.RebuildHint}");
         using var fs = new FileStream(packPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
-
-        var fileLen = fs.Length;
-        var fileLenU64 = (ulong)fileLen;
-        if (fileLen < 24)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' is truncated or invalid (not a valid GDPC .pck file). Re-run `make assets-pack` to regenerate compatible asset packs.");
-        }
-
-        var magicBytes = br.ReadBytes(4);
-        if (magicBytes.Length != 4)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' is truncated while reading GDPC header. Re-run `make assets-pack`.");
-        }
-
-        var magic = Encoding.ASCII.GetString(magicBytes);
-        if (!string.Equals(magic, "GDPC", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has invalid GDPC magic '{magic}'. Re-run `make assets-pack` to regenerate compatible asset packs.");
-        }
-
-        var gdpcVersion = br.ReadUInt32();
-        if (gdpcVersion is not (2u or 3u or 4u))
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has unsupported GDPC container format version {gdpcVersion}. Re-run `make assets-pack` to regenerate compatible asset packs.");
-        }
-
-        var minHeaderAndCount = gdpcVersion >= 3u ? 108L : 100L;
-        if (fileLen < minHeaderAndCount)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' is truncated (length {fileLen} < minimum GDPC v{gdpcVersion} header size {minHeaderAndCount}). Re-run `make assets-pack`.");
-        }
-
-        _ = br.ReadUInt32(); // major
-        _ = br.ReadUInt32(); // minor
-        _ = br.ReadUInt32(); // patch
-        var packFlags = br.ReadUInt32();
-        if ((packFlags & 1u) != 0)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has an encrypted directory, which is unsupported. Re-run `make assets-pack`.");
-        }
-
-        var fileBaseU64 = br.ReadUInt64();
-        if (fileBaseU64 > fileLenU64)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has an out-of-range file_base ({fileBaseU64} > {fileLenU64}). Re-run `make assets-pack`.");
-        }
-
-        var dirOffsetU64 = gdpcVersion >= 3u ? br.ReadUInt64() : 0UL;
-        fs.Seek(16 * 4, SeekOrigin.Current); // reserved[16]
-
-        if (gdpcVersion >= 3u)
-        {
-            if (dirOffsetU64 >= fileLenU64 || (fileLenU64 - dirOffsetU64) < 4UL)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' has an out-of-range directory offset ({dirOffsetU64}). Re-run `make assets-pack`.");
-            }
-
-            fs.Seek(checked((long)dirOffsetU64), SeekOrigin.Begin);
-        }
-        else if ((fileLen - fs.Position) < 4)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' is truncated before directory file count. Re-run `make assets-pack`.");
-        }
-
-        var fileCount = br.ReadUInt32();
-        if (fileCount > maxFileCount)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has an unreasonable directory entry count ({fileCount} > {maxFileCount}). Re-run `make assets-pack`.");
-        }
-
-        bool basePack = ExternalAssetPackPolicy.IsBasePackFileName(packName);
+        GdpcManifest directory;
         var markers = new Dictionary<string, GdpcEntry?>(StringComparer.Ordinal);
-        ExternalPackManifestInfo? manifest = null;
-        for (uint i = 0; i < fileCount; i++)
+        GodotPackManifestData? manifest;
+        try
         {
-            if ((fileLen - fs.Position) < 4)
+            directory = ShellPackageAuditor.ReadGdpc(fs, out var nonCanonicalEntries);
+            foreach (var entry in directory.Entries)
             {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated in directory entry {i} (path length). Re-run `make assets-pack`.");
+                bool nonCanonical = nonCanonicalEntries.Contains(entry);
+                if (ExternalAssetPackPolicy.BasePackEntryViolation(packName, entry.Path, nonCanonical) is { } violation)
+                    throw new InvalidOperationException(violation);
+                if (!ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris.Contains(entry.Path, StringComparer.Ordinal)) continue;
+                // A duplicate or repaired path cannot establish marker ownership.
+                if (nonCanonical || !markers.TryAdd(entry.Path, entry)) markers[entry.Path] = null;
             }
-
-            var pathLenU32 = br.ReadUInt32();
-            if (pathLenU32 == 0 || pathLenU32 > 65536u)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' has corrupt directory entry path length ({pathLenU32}).");
-            }
-
-            var pathLen = (int)pathLenU32;
-            if ((fileLen - fs.Position) < (pathLen + 36L))
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated in directory entry {i}. Re-run `make assets-pack`.");
-            }
-
-            var pathBytes = br.ReadBytes(pathLen);
-            if (pathBytes.Length != pathLen)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated while reading path in directory entry {i}.");
-            }
-
-            var storedPath = Encoding.UTF8.GetString(pathBytes).TrimEnd('\0');
-            var rawPath = storedPath.Replace('\\', '/');
-            var normPath = rawPath.StartsWith("res://", StringComparison.Ordinal) ? rawPath : "res://" + rawPath.TrimStart('/');
-            var entryOffsetU64 = br.ReadUInt64();
-            var entrySizeU64 = br.ReadUInt64();
-            var md5Bytes = br.ReadBytes(16);
-            if (md5Bytes.Length != 16)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated while reading MD5 in directory entry {i}.");
-            }
-
-            var entryFlags = br.ReadUInt32();
-
-            bool nonCanonical = storedPath.StartsWith('/') || storedPath.Contains('\\');
-            if (ExternalAssetPackPolicy.BasePackEntryViolation(packName, normPath, nonCanonical) is { } violation)
-                throw new InvalidOperationException(violation);
-
-            if (basePack && ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris.Contains(normPath, StringComparer.Ordinal))
-            {
-                // GDPC may omit res://. Never repair rooted paths or backslashes into a marker.
-                // A duplicate stays invalid even if a later entry would otherwise be usable.
-                if (nonCanonical || markers.ContainsKey(normPath))
-                    markers[normPath] = null;
-                else
-                    markers.Add(normPath, new GdpcEntry(normPath, entryOffsetU64, entrySizeU64, entryFlags));
-            }
-
-            if (manifest is null && !nonCanonical && string.Equals(normPath, manifestUri,
-                basePack ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
-            {
-                if ((entryFlags & 1u) != 0)
-                {
-                    throw new InvalidOperationException(
-                        $"External asset pack '{packName}' has an encrypted manifest '{manifestUri}', which is unsupported.");
-                }
-
-                if (entryOffsetU64 > (fileLenU64 - fileBaseU64))
-                {
-                    throw new InvalidOperationException(
-                        $"External asset pack '{packName}' has corrupt manifest offset for '{manifestUri}'.");
-                }
-
-                var absOffset = checked((long)(fileBaseU64 + entryOffsetU64));
-                var remainingFromOffset = (ulong)(fileLen - absOffset);
-                if (entrySizeU64 > remainingFromOffset || entrySizeU64 > maxManifestBytes)
-                {
-                    throw new InvalidOperationException(
-                        $"External asset pack '{packName}' has corrupt manifest bounds for '{manifestUri}'.");
-                }
-
-                var manifestLen = (int)entrySizeU64;
-                long nextEntry = fs.Position;
-                fs.Seek(absOffset, SeekOrigin.Begin);
-                var manifestBytes = br.ReadBytes(manifestLen);
-                if (manifestBytes.Length != manifestLen)
-                {
-                    throw new InvalidOperationException(
-                        $"External asset pack '{packName}' is truncated while reading manifest '{manifestUri}'.");
-                }
-
-                var manifestText = Encoding.UTF8.GetString(manifestBytes);
-                var packKindMatch = PackKindRegex().Match(manifestText);
-                var packKind = packKindMatch.Success ? packKindMatch.Groups[1].Value : string.Empty;
-                var prepSigMatch = PrepareSignatureRegex().Match(manifestText);
-                var prepSig = prepSigMatch.Success ? prepSigMatch.Groups[1].Value : string.Empty;
-
-                manifest = new ExternalPackManifestInfo(true, packKind, prepSig, (int)fileCount);
-                if (!basePack) return manifest;
-                // The packer writes the manifest first. Check every remaining base-pack name.
-                fs.Position = nextEntry;
-            }
+            manifest = GodotBinaryResourceReader.ReadExternalPackManifest(fs, directory, nonCanonicalEntries, packName);
         }
-
-        if (manifest is null) return new ExternalPackManifestInfo(false, string.Empty, string.Empty, (int)fileCount);
+        catch (InvalidDataException error)
+        {
+            string hint = error.Message.Contains(ExternalAssetPackPolicy.PrepareCommandHint, StringComparison.Ordinal)
+                ? string.Empty : ExternalAssetPackPolicy.RebuildHint;
+            throw new InvalidOperationException(error.Message + hint);
+        }
+        if (manifest is null) return new ExternalPackManifestInfo(false, string.Empty, string.Empty, directory.Entries.Count);
 
         // Keep the caller's top-level manifest diagnostics. A raw signature alone cannot
         // distinguish a pack rebuilt with ONLY from one still using text resources.
         bool audio = packName.Equals(ExternalAudioPackFileName, StringComparison.OrdinalIgnoreCase);
         string kind = audio ? ExternalAssetPackPolicy.AudioPackKind : ExternalAssetPackPolicy.AssetsPackKind;
-        if (manifest.PackKind.Equals(kind, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(manifest.PrepareSignature))
+        if (ExternalAssetPackPolicy.IsBasePackFileName(packName) && manifest.PackKind.Equals(kind, StringComparison.OrdinalIgnoreCase))
         {
             const string audioPrefix = CanonicalAssetRootUri + "/" + ExternalAssetPackPolicy.AudioDomainName + "/";
             foreach (string uri in ExternalAssetPackPolicy.EmbeddedCoreAssetMarkerUris)
             {
                 if (uri.StartsWith(audioPrefix, StringComparison.Ordinal) != audio) continue;
-                if (!markers.TryGetValue(uri, out var entry) || entry is null || !IsValidCoreMarker(fs, fileBaseU64, entry))
+                if (!markers.TryGetValue(uri, out var entry) || entry is null || !IsValidCoreMarker(fs, directory.FileBase, entry))
                 {
                     string canonicalPack = audio ? ExternalAudioPackFileName : ExternalAssetsPackFileName;
                     throw new InvalidOperationException(
@@ -799,7 +628,7 @@ public static partial class ExternalAssetPackInspector
                 }
             }
         }
-        return manifest;
+        return new ExternalPackManifestInfo(true, manifest.PackKind, manifest.PrepareSignature, directory.Entries.Count);
     }
 
     private static bool IsValidCoreMarker(Stream stream, ulong fileBase, GdpcEntry entry)
@@ -834,76 +663,36 @@ public static partial class ExternalAssetPackInspector
                 $"External asset pack directory from {sourceLabel} does not exist.{noFallback} {hint}");
         }
 
-        var topFiles = Directory.EnumerateFiles(packDir).Select(p => new FileInfo(p)).ToList();
-        var assetsFile = topFiles.FirstOrDefault(f => string.Equals(f.Name, ExternalAssetsPackFileName, StringComparison.OrdinalIgnoreCase));
-        var audioFile = topFiles.FirstOrDefault(f => string.Equals(f.Name, ExternalAudioPackFileName, StringComparison.OrdinalIgnoreCase));
-
-        var missing = new List<string>();
-        if (assetsFile is null) missing.Add(ExternalAssetsPackFileName);
-        if (audioFile is null) missing.Add(ExternalAudioPackFileName);
-        if (missing.Count > 0)
+        var topFiles = Directory.EnumerateFiles(packDir).Select(path => Path.GetFileName(path)).ToArray();
+        string[] required = [ExternalAssetsPackFileName, ExternalAudioPackFileName];
+        var missing = required.Except(topFiles, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (missing.Length > 0)
         {
             throw new InvalidOperationException(
                 $"Missing required external asset pack(s) in {sourceLabel}: {string.Join(", ", missing)}.{noFallback} {hint}");
         }
 
-        var checks = new List<(FileInfo File, string ManifestUri, bool Required, string ExpectedKind)>
-        {
-            (assetsFile!, $"{ExternalPackManifestUriPrefix}/pal-assets.manifest.tres", true, "assets"),
-            (audioFile!, $"{ExternalPackManifestUriPrefix}/pal-audio.manifest.tres", true, "audio"),
-        };
-
-        var patchFiles = topFiles
-            .Where(f => f.Name.Length > ExternalPatchPackPrefix.Length + 4
-                && f.Name.StartsWith(ExternalPatchPackPrefix, StringComparison.OrdinalIgnoreCase)
-                && f.Name.EndsWith(".pck", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f.Name.ToLowerInvariant(), StringComparer.Ordinal)
-            .ThenBy(f => f.Name, StringComparer.Ordinal);
-
-        foreach (var pf in patchFiles)
-        {
-            var stem = Path.GetFileNameWithoutExtension(pf.Name);
-            checks.Add((pf, $"{ExternalPackManifestUriPrefix}/{stem}.manifest.tres", false, "patch"));
-        }
-
+        var plan = ExternalAssetPackPolicy.BuildMountPlan(
+            new ExternalAssetPackLocation(ExternalAssetPackSource.WorktreeLocalDirectory, packDir), true, topFiles);
         var prepareSignature = string.Empty;
-        var validatedNames = new List<string>();
-        foreach (var (packFile, manifestUri, required, expectedKind) in checks)
+        foreach (var entry in plan.Packs)
         {
-            var manifest = ReadPackManifest(packFile.FullName, manifestUri);
-            if (!manifest.Found)
+            var manifest = ReadPackManifest(Path.Combine(packDir, entry.PackFileName), entry.ManifestUri);
+            var snapshot = manifest.Found ? new ExternalAssetPackManifestSnapshot(manifest.PackKind, manifest.PrepareSignature) : null;
+            try
             {
-                if (required)
-                {
-                    throw new InvalidOperationException(
-                        $"Required external asset pack '{packFile.Name}' is missing native manifest '{manifestUri}'.{noFallback} Re-run `make assets-pack` to regenerate compatible asset packs.");
-                }
-
-                validatedNames.Add(packFile.Name);
-                continue;
+                ExternalAssetPackPolicy.ValidateManifest(entry, snapshot, manifest.Found);
             }
-
-            if (!string.Equals(manifest.PackKind, expectedKind, StringComparison.OrdinalIgnoreCase))
+            catch (InvalidDataException error)
             {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packFile.Name}' has mismatched PackKind '{manifest.PackKind}' (expected '{expectedKind}').{noFallback} Re-run `make assets-pack` to regenerate compatible asset packs.");
+                throw new InvalidOperationException(error.Message + noFallback);
             }
-
-            if (string.IsNullOrWhiteSpace(manifest.PrepareSignature))
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packFile.Name}' has an empty PrepareSignature in '{manifestUri}'.{noFallback} Re-run `make assets-pack` to regenerate compatible asset packs.");
-            }
-
-            if (string.Equals(expectedKind, "assets", StringComparison.Ordinal))
-            {
+            if (entry.ExpectedPackKind == ExternalAssetPackPolicy.AssetsPackKind)
                 prepareSignature = manifest.PrepareSignature;
-            }
-
-            validatedNames.Add(packFile.Name);
+            else if (entry.ExpectedPackKind == ExternalAssetPackPolicy.AudioPackKind && prepareSignature != manifest.PrepareSignature)
+                throw new InvalidOperationException(ExternalAssetPackPolicy.SignatureMismatch(entry.PackFileName));
         }
-
-        return (packDir, validatedNames.ToArray(), prepareSignature);
+        return (packDir, plan.Packs.Select(entry => entry.PackFileName).ToArray(), prepareSignature);
     }
 
     public static ExternalAssetPackConfig ResolveExternalAssetPackConfig(

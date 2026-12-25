@@ -395,7 +395,9 @@ public sealed class EmbeddedAssetsGuardTests
 
         // Plant metadata and stray files in stagingDir root and inside a domain subdir.
         FakeRepoFixture.WriteFile(Path.Combine(stagingDir, ".gdignore"), string.Empty);
-        FakeRepoFixture.WriteFile(Path.Combine(stagingDir, "Packs", "pal-assets.manifest.tres"), "pack");
+        Directory.CreateDirectory(Path.Combine(stagingDir, "Packs"));
+        File.WriteAllBytes(Path.Combine(stagingDir, "Packs", "pal-assets.manifest.res"),
+            Pal.Extract.Tests.GodotBinaryFixture.PackManifest("assets", "sig"));
         FakeRepoFixture.WriteFile(Path.Combine(stagingDir, ".godot", "uid_cache.bin"), "cache");
         FakeRepoFixture.WriteFile(Path.Combine(stagingDir, "StrayDir", "leak.txt"), "stray");
         FakeRepoFixture.WriteFile(Path.Combine(stagingDir, "stray-root.txt"), "stray");

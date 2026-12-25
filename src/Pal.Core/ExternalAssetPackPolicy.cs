@@ -197,12 +197,15 @@ public static class ExternalAssetPackPolicy
         string stem = trimmed.EndsWith(PackExtension, StringComparison.OrdinalIgnoreCase)
             ? trimmed[..^PackExtension.Length]
             : trimmed;
-        return $"{ManifestDirectoryUri}/{stem}.manifest.tres";
+        if (IsBasePackFileName(trimmed)) stem = stem.ToLowerInvariant();
+        return $"{ManifestDirectoryUri}/{stem}.manifest.res";
     }
 
     public static bool IsBasePackFileName(string packFileName) =>
         string.Equals(packFileName, AssetsPackFileName, StringComparison.OrdinalIgnoreCase)
         || string.Equals(packFileName, AudioPackFileName, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsTextResource(string path) => path.EndsWith(".tres", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsResourceRemap(string path) => path.EndsWith(".remap", StringComparison.OrdinalIgnoreCase);
 
@@ -249,8 +252,9 @@ public static class ExternalAssetPackPolicy
         const string omitted = "<omitted>";
         const int maxDisplayLength = 256;
         if (wasRooted || path.Length > maxDisplayLength) return omitted;
-        string relative = path.StartsWith(CanonicalAssetRootUri + "/", StringComparison.Ordinal)
-            ? path[(CanonicalAssetRootUri.Length + 1)..] : path;
+        const string resPrefix = "res://";
+        string relative = path.StartsWith(resPrefix, StringComparison.Ordinal)
+            ? path[resPrefix.Length..] : path;
         if (relative.Contains(':') || relative.Contains('\\') || relative.Contains(PrepareCommandHint, StringComparison.Ordinal)
             || relative.Contains("make assets-stage", StringComparison.Ordinal))
             return omitted;
@@ -278,6 +282,8 @@ public static class ExternalAssetPackPolicy
     {
         if (!IsBasePackFileName(packFileName)) return null;
         if (IsResourceRemap(path)) return $"{packFileName}: {RemapViolation(path, wasRooted)}";
+        if (IsTextResource(path))
+            return $"{packFileName}: forbidden text resource '{DiagnosticResourcePath(path, wasRooted)}'.{RebuildHint}";
 
         const string prefix = CanonicalAssetRootUri + "/";
         if (!path.StartsWith(prefix, StringComparison.Ordinal)) return null;
@@ -290,15 +296,75 @@ public static class ExternalAssetPackPolicy
         return foreign ? $"{packFileName}: resource '{DiagnosticResourcePath(path, wasRooted)}' belongs to the other base pack.{RebuildHint}" : null;
     }
 
-    // Inspect the individual pack before Godot merges it into res://, never the merged filesystem.
     public static void ValidateBasePackDirectory(Stream stream, string packFileName)
     {
-        if (!IsBasePackFileName(packFileName)) return;
-        GdpcDirectoryReader.Read(stream, (path, _, _, _, nonCanonical) =>
+        if (IsBasePackFileName(packFileName)) InspectPackDirectory(stream, packFileName);
+    }
+
+    // Inspect the individual pack before Godot merges it into res://. Only the manifest needs a payload probe.
+    public static bool InspectPackDirectory(Stream stream, string packFileName)
+    {
+        var index = new PackManifestIndex(packFileName);
+        var header = GdpcDirectoryReader.Read(stream, (path, offset, size, flags, nonCanonical) =>
         {
             if (BasePackEntryViolation(packFileName, path, nonCanonical) is { } violation)
                 throw new InvalidDataException(violation);
+            index.Visit(path, offset, size, flags, nonCanonical);
         });
+        return index.SeekManifest(stream, header.FileBase) is not null;
+    }
+
+    // Shared by the streaming mount preflight and the offline GDPC readers. Patch content can be
+    // remapped, but the patch's own optional manifest may not be hidden behind an old name or alias.
+    internal sealed class PackManifestIndex
+    {
+        private const ulong MaxManifestBytes = 16 * 1024 * 1024;
+        private readonly string packFileName;
+        private readonly string uri;
+        private readonly bool patch;
+        private readonly string legacy;
+        private readonly string remap;
+        private bool seen;
+        private (ulong Offset, ulong Size, uint Flags)? entry;
+
+        internal PackManifestIndex(string packFileName)
+        {
+            this.packFileName = packFileName;
+            uri = GetManifestUri(packFileName);
+            patch = IsPatchPackFileName(packFileName);
+            legacy = uri[..^".res".Length] + ".tres";
+            remap = uri + ".remap";
+        }
+
+        internal void Visit(string path, ulong offset, ulong size, uint flags, bool nonCanonical)
+        {
+            if (patch && (path.Equals(legacy, StringComparison.OrdinalIgnoreCase)
+                || path.Equals(remap, StringComparison.OrdinalIgnoreCase)
+                || ((nonCanonical || path != uri) && path.Equals(uri, StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidDataException($"{packFileName}: expected optional native manifest at '{uri}' only.{RebuildHint}");
+            if (path != uri) return;
+            if (seen) throw new InvalidDataException($"{packFileName}: duplicate native manifest '{uri}'.{RebuildHint}");
+            seen = true;
+            if (!nonCanonical) entry = (offset, size, flags);
+        }
+
+        internal int? SeekManifest(Stream stream, ulong fileBase)
+        {
+            if (entry is not { } item) return null;
+            ulong length = (ulong)stream.Length;
+            if (item.Flags != 0 || item.Size is < 4 or > MaxManifestBytes || fileBase > length
+                || item.Offset > length - fileBase || item.Size > length - fileBase - item.Offset)
+                throw InvalidManifest();
+            stream.Position = (long)(fileBase + item.Offset);
+            Span<byte> magic = stackalloc byte[4];
+            stream.ReadExactly(magic);
+            if (!magic.SequenceEqual("RSCC"u8)) throw InvalidManifest();
+            stream.Position -= magic.Length;
+            return (int)item.Size;
+        }
+
+        internal InvalidDataException InvalidManifest() => new(
+            $"{packFileName}: invalid RSCC PalAssetPackManifest '{uri}' (check script, PackKind, PrepareSignature and AssetRoot).{RebuildHint}");
     }
 
     /// <summary>Returns true when <paramref name="packFileName"/> matches <c>pal-patch-*.pck</c>
@@ -455,7 +521,7 @@ public static class ExternalAssetPackPolicy
         return new ExternalAssetPackPlan(location, packs);
     }
 
-    /// <summary>Validates a mounted pack's native <c>.tres</c> manifest. Required base packs must
+    /// <summary>Validates a mounted pack's native <c>.res</c> manifest. Supplied base packs must
     /// provide a valid manifest with matching <c>PackKind</c> and non-empty <c>PrepareSignature</c>;
     /// optional patch packs are validated whenever they ship a manifest resource.</summary>
     public static void ValidateManifest(
@@ -467,7 +533,7 @@ public static class ExternalAssetPackPolicy
 
         if (!manifestResourceExists)
         {
-            if (!entry.Required)
+            if (!entry.Required && !IsBasePackFileName(entry.PackFileName))
                 return;
 
             throw new InvalidDataException(
@@ -486,7 +552,7 @@ public static class ExternalAssetPackPolicy
             && !string.Equals(manifest.PackKind, entry.ExpectedPackKind, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
-                $"External asset pack '{entry.PackFileName}' has mismatched PackKind '{manifest.PackKind}' (expected '{entry.ExpectedPackKind}'). " +
+                $"External asset pack '{entry.PackFileName}' has mismatched PackKind (expected '{entry.ExpectedPackKind}'). " +
                 $"Re-run `{PrepareCommandHint}` to regenerate compatible asset packs.");
         }
 
@@ -497,6 +563,9 @@ public static class ExternalAssetPackPolicy
                 $"Re-run `{PrepareCommandHint}` to regenerate compatible asset packs.");
         }
     }
+
+    public static string SignatureMismatch(string packFileName) =>
+        $"External asset pack '{packFileName}' has a mismatched PrepareSignature.{RebuildHint}";
 
     public static string FormatLoadPackFailure(
         ExternalAssetPackLocation location,

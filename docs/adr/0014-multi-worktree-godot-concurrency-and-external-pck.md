@@ -31,7 +31,7 @@ date: 2026-12-07
 ### 2. 每 worktree 独立只读全量 `.pck` 直接挂载
 
 - **统一三层 `.pck` 发现**：`make e2e`（`Pal.Build test e2e --gpu`）、`GameStartup` 与实料测试统一采用 `ExternalAssetPackPolicy` 三层优先级：`--assets-pck-dir <dir>` → `PAL_ASSETS_PACK_DIR` → 默认目录（导出端为可执行文件同级目录，开发/测试端为 `<worktree>/.artifacts/asset-packs`）。
-- **零散文件缓存依赖**：前门与运行器直接校验 GDPC 容器与 `res://Assets/Packs/pal-{assets,audio}.manifest.tres` 原生清单，经 Godot 原生 `ProjectSettings.LoadResourcePack(..., replaceFiles: true)` 挂载只读双 `.pck`，彻底移除散文件缓存回退与 worktree 目录链接写依赖。
+- **零散文件缓存依赖**：前门与运行器直接校验 GDPC 容器与 `res://Assets/Packs/pal-{assets,audio}.manifest.res` 原生清单（清单格式由 [ADR-0019](0019-compressed-external-pack-manifests.md) 更新），经 Godot 原生 `ProjectSettings.LoadResourcePack(..., replaceFiles: true)` 挂载只读双 `.pck`，彻底移除散文件缓存回退与 worktree 目录链接写依赖。
 - **严格 fail-closed**：目标目录不存在、缺任一必需基础包、或清单/签名不合法时，前门与运行器双端立刻 fail-closed 并输出 `make assets-pack` 修复指引，绝不静默回退。
 
 ### 3. 分级全局护栏锁与固定加锁序
