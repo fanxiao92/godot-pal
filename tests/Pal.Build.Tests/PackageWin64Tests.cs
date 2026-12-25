@@ -797,6 +797,35 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         Assert.True(PackagingHelper.HasFatalExportErrors(unhandledException));
     }
 
+    [Fact]
+    public void Win64Packager_BuildWin64GodotEnv_ClearsAndroidSdkVarsAndTogglesDotnetBuildServers()
+    {
+        var isoEnv = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["APPDATA"] = @"C:\isolated\appdata",
+            ["XDG_DATA_HOME"] = "/isolated/data",
+        };
+
+        var importEnv = Win64Packager.BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: false);
+        Assert.Equal(@"C:\isolated\appdata", importEnv["APPDATA"]);
+        Assert.Equal("/isolated/data", importEnv["XDG_DATA_HOME"]);
+        Assert.Null(importEnv["ANDROID_HOME"]);
+        Assert.Null(importEnv["ANDROID_SDK_ROOT"]);
+        Assert.Null(importEnv["ANDROID_NDK_HOME"]);
+        Assert.Null(importEnv["ANDROID_NDK_ROOT"]);
+        Assert.False(importEnv.ContainsKey("DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"));
+
+        var exportEnv = Win64Packager.BuildWin64GodotEnv(isoEnv, disableDotnetBuildServers: true);
+        Assert.Equal(@"C:\isolated\appdata", exportEnv["APPDATA"]);
+        Assert.Null(exportEnv["ANDROID_HOME"]);
+        Assert.Null(exportEnv["ANDROID_SDK_ROOT"]);
+        Assert.Null(exportEnv["ANDROID_NDK_HOME"]);
+        Assert.Null(exportEnv["ANDROID_NDK_ROOT"]);
+        Assert.Equal("1", exportEnv["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"]);
+        Assert.Equal("1", exportEnv["MSBUILDDISABLENODEREUSE"]);
+        Assert.Equal("false", exportEnv["UseSharedCompilation"]);
+    }
+
     private static string WriteExportPresetsAndCommitGit(FakeRepoFixture fixture)
     {
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
