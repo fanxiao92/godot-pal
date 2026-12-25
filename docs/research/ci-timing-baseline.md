@@ -81,7 +81,16 @@ Core、Analyzers、Extract、BattleSolver 的六份 TRX 共 3625 行（包含上
 - 另一次用临时夹具核对单属性无参、单属性带参和双属性 4 行。无参和单属性带参均只输出裸方法名；双属性按声明给出 `:0`、`:1`，即使 TRX 定义顺序相反也不改编号。该次 `testScope.filtered=true`，不计入项目用例。夹具移出后重新构建，正常 Game 测试程序集在 85 个公开套件中读出 1133 个不同声明键，其中 768 个参数行、单属性带参 0 个、未解析 0 个。**这是声明数，不是全套通过数。**
 - 前三次 Battle 范围及临时夹具的真实 TRX 另经本地 .NET 夹具回放，核对了脱敏前后指纹、双 ID、方法名摘要和 [Blame 通知关联](../ci-gate.md)。这不是 Actions 上传或真实合并门禁验收。
 
-本分支尚无可用于验收的真实 PR、主干调度或同一干净提交下的完整过滤对照样本。上面的历史普通业务 P50 956 秒、P90 1036 秒只作基线；不能由它推断改造后是否达到首阶段 P50 ≤ 480 秒或最终 P50 ≤ 300 秒且 P90 ≤ 480 秒。新预检距 60 秒的差值也未知。
+- **干净提交无版权 Game 完整参照与逐集合对照（`28fae069`，#741）**：在同一干净提交 `28fae069f69d3185b9740a3e5736c49746edba0a` 经 `Makefile` 串行运行无版权 headless 套件（本地独立目录 `.artifacts/737-game-clean-v2/`）：
+  - `full`（`--export-manifest`）：`passed`（退出 `0`，`issues: []`），1133/1133 通过（85 个公开套件，含 768 条参数化行），耗时 `1127.46s`。
+  - `SETS=Smoke`（`COMPARE_FULL=.../full`）：`passed`（退出 `0`，`issues: []`），`Smoke` `matched`（92/92，含 56 参数行，缺 0 / 多 0），耗时 `126.56s`。
+  - `SETS=Menu`（`COMPARE_FULL=.../full`）：`passed`（退出 `0`，`issues: []`），`Menu` `matched`（198/198，含 130 参数行，缺 0 / 多 0），耗时 `240.13s`。
+  - `SETS="Menu Mobile"`（`COMPARE_FULL=.../full`）：`passed`（退出 `0`，`issues: []`），`Menu` `matched`（198/198）、`Mobile` `matched`（38/38），交集 20 条去重后实跑 216/216（含 130 参数行），耗时 `278.68s`；`make report FROM=.../union FORMAT=summary` 正确回放为 `FILTERED`。
+- **真实 GitHub Actions 高风险 PR 实测（Draft PR #783，#738/#742/#743）**：
+  - [`51806923051`](https://github.com/fanxiao92/godot-pal/actions/runs/51806923051)（`28fae069` / attempt 1）：`queue=3s`，`l0=46s`（`gap=-14s`），`wall=1105s`，`runnerMinutes=30.83`。`preflight`/`dotnet`/`prepare`/`game`/`ci-shadow` 均通过，`ci-gate`（`elapsed=1133s`，`runner=26s`）正确拦截 `dotnet/collection-match/build-unit: InvalidEvidence`（复现定位为 `Pal.Build.Tests` 无 `coverlet.collector` 却触发 `--collect:XPlat Code Coverage` 导致两条 VSTest `Warning` 通知）。
+  - [`51811589411`](https://github.com/fanxiao92/godot-pal/actions/runs/51811589411)（`23c0a9db` / attempt 1，受测合并提交 `1088c37312da364a8e4f61ad0f502e3261e8da14`）：`queue=3s`，`l0=52s`（`gap=-8s`），`wall=1112s`，`runnerMinutes=28.85`。全部 6 个 Job 通过：`preflight`（49s）、`prepare`（153s，95/95）、`dotnet`（407s，4285/4285）、`game`（1059s，1192/1192）、`ci-gate`（`elapsed=1148s`，`runner=34s`，5572/5572 逐行核验通过）、`ci-shadow`（`elapsed=1142s`，`runner=29s`，`status: compared`，`bound: true`，`gaps: []`，`unverifiedRoots: 0`，5572/5572 匹配、0 未解析行）。
+
+本分支尚无普通业务或纯文档分组的改造后实测样本，也尚未开展主干合并后的 `push main` A/B/C 队列、红灯停合/恢复及默认分支 `ci-trusted-verify.yml` 实机 `workflow_run` 演练。上面的历史普通业务 P50 956 秒、P90 1036 秒只作基线；不能由高风险样本推断改造后是否达到首阶段 P50 ≤ 480 秒或最终 P50 ≤ 300 秒且 P90 ≤ 480 秒。
 
 - 沿用上文分组和最近秩分位数。另开 UTC 窗口，逐条关联 PR、run/attempt、base/head/受测 SHA、最终必需检查及结论。按原始业务风险分组，意外全量回退留在原组。排队计入墙钟；非必需 `ci-shadow`、`ci-gate` 分列完成时间和执行成本，均计入该 PR 的 Runner 总量。PR 和 `push main` 预热现在包含在 Prepare/Game 检查内，不能再加一次独立步骤耗时。失败、取消、部分重跑分别统计。
 - 分母分别为全部未知影响决策、全部应报告运行、全部异常跳过或零例反例；分子依次为保守回退、给出可解释报告、错误放行。目标依次 100%、100%、0 次错误放行。按模块列未决漏测 Issue 和审查范围，目标 0；没有台账或分母为零时写“无证据”，不能填达标。另查同提交标签升级、旧结果失效和无人工降级通道。
