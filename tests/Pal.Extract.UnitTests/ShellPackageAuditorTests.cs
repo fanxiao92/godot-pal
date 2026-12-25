@@ -220,12 +220,16 @@ public sealed class ShellPackageAuditorTests
     private static readonly string[] CompleteEmbeddedPckPaths =
     [
         .. CleanPckPaths,
-        "res://Assets/Dialogue/Dialogue/Font.tres",
-        "res://Assets/World/WorldManifest.tres",
-        "res://Assets/Audio/PalAudioManifest.tres",
+        "res://Assets/Dialogue/Dialogue/Font.res",
+        "res://Assets/Dialogue/Dialogue/Language.zh-Hans.res",
+        "res://Assets/Dialogue/Dialogue/Prompt-00.res",
+        "res://Assets/Dialogue/Dialogue/Prompt-01.res",
+        "res://Assets/Dialogue/Dialogue/Prompt-02.res",
+        "res://Assets/World/WorldManifest.res",
+        "res://Assets/Audio/PalAudioManifest.res",
         "res://Assets/Audio/Bgm/bgm_01.ogg",
-        "res://Assets/Cutscenes/PalCutsceneManifest.tres",
-        "res://Assets/CampaignData/PalCampaignData.tres",
+        "res://Assets/Cutscenes/PalCutsceneManifest.res",
+        "res://Assets/CampaignData/PalCampaignData.res",
         "res://Assets/UiSprite/Sprites/9.res",
         "res://Assets/EffectSprite/Sprites/10.res",
         "res://Assets/FireEffects/Sprites/0.res",
@@ -253,7 +257,7 @@ public sealed class ShellPackageAuditorTests
         Assert.Contains("Mode: embedded", manifestText);
         Assert.Contains("Status: PASSED", manifestText);
         Assert.Contains("MaxAllowedBytes: unbounded", manifestText);
-        Assert.Contains("res://Assets/World/WorldManifest.tres", manifestText);
+        Assert.Contains("res://Assets/World/WorldManifest.res", manifestText);
         Assert.DoesNotContain(":\\", manifestText);
 
         // Also verify oversized pckByteLength (>= 10 MB) does not trigger the shell 10 MB cap violation.
@@ -264,10 +268,80 @@ public sealed class ShellPackageAuditorTests
         Assert.DoesNotContain(largeResult.Violations, v => v.Contains("10 MB", StringComparison.OrdinalIgnoreCase));
     }
 
+    private static ShellPackageAuditResult AuditEmbedded(string[] paths)
+    {
+        using var pck = BuildGdpcStream(formatVersion: 3, paths);
+        using var zip = BuildZipStream(TopDir, EmbeddedExportFiles, pckBytes: pck.ToArray());
+        return ShellPackageAuditor.Audit(EmbeddedExportFiles, pck, pck.Length, zip, TopDir, Win64PackageAuditMode.Embedded);
+    }
+
     [Theory]
-    [InlineData("res://Assets/World/WorldManifest.tres")]
-    [InlineData("res://Assets/CampaignData/PalCampaignData.tres")]
-    [InlineData("res://Assets/Audio/PalAudioManifest.tres")]
+    [InlineData("Language.zh-Hans")]
+    [InlineData("Prompt-00")]
+    [InlineData("Prompt-01")]
+    [InlineData("Prompt-02")]
+    public void EmbeddedDialogueRequiresEachStartupResource(string name)
+    {
+        string missing = $"res://Assets/Dialogue/Dialogue/{name}.res";
+        string[] others = CompleteEmbeddedPckPaths.Where(path => path != missing).ToArray();
+        Assert.True(AuditEmbedded([.. others, missing[6..] + ".remap"]).Passed);
+        var result = AuditEmbedded(others);
+        Assert.False(result.Passed, "Win64 accepted missing startup dialogue");
+        Assert.Equal($"Embedded Pal.Game.pck is missing required core modern asset: '{missing}'", Assert.Single(result.Violations));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EmbeddedCannotRepairWorldPath(bool rooted)
+    {
+        const string world = "Assets/World/WorldManifest.res";
+        string[] others = CompleteEmbeddedPckPaths.Where(path => path != "res://" + world).ToArray();
+        Assert.True(AuditEmbedded([.. others, world]).Passed);
+        string alias = rooted ? "/" + world : world.Replace('/', '\\');
+        var result = AuditEmbedded([.. others, alias]);
+        Assert.False(result.Passed, "Win64 repaired a noncanonical World path");
+        Assert.Equal($"Embedded Pal.Game.pck is missing required core modern asset: 'res://{world}'", Assert.Single(result.Violations));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EmbeddedResourceCaseAliases(bool remap)
+    {
+        var other = CompleteEmbeddedPckPaths.Where(path => !path.EndsWith(".res", StringComparison.Ordinal));
+        var resources = CompleteEmbeddedPckPaths.Where(path => path.EndsWith(".res", StringComparison.Ordinal)).ToArray();
+        var canonical = resources.Select(path => remap ? path + ".remap" : path);
+        var aliases = resources.Select(path => path[..^4] + (remap ? ".res.REMAP" : ".RES"));
+        Assert.True(AuditEmbedded([.. other, .. canonical, .. aliases]).Passed);
+        Assert.True(AuditEmbedded([.. other, .. aliases, .. canonical]).Passed, "Win64 lost canonical resources after case aliases");
+        var invalid = AuditEmbedded([.. other, .. aliases]);
+        Assert.False(invalid.Passed);
+        Assert.Equal(resources.Length, invalid.Violations.Count);
+        Assert.All(invalid.Violations, violation => Assert.Contains("missing required core modern asset", violation));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EmbeddedSpriteRequiresDirectChild(bool remap)
+    {
+        ShellPackageAuditResult Audit(string prefix) => AuditEmbedded(CompleteEmbeddedPckPaths.Select(path =>
+            path.EndsWith("/Sprites/0.res", StringComparison.Ordinal)
+                ? path[..^5] + prefix + "0.res" + (remap ? ".remap" : "") : path).ToArray());
+
+        Assert.True(Audit("").Passed);
+        var nested = Audit("nested/");
+        Assert.False(nested.Passed, "Win64 accepted nested sprite entries");
+        Assert.Equal(4, nested.Violations.Count);
+        foreach (string domain in new[] { "FireEffects", "FighterSprites", "EnemySprites", "ItemBitmaps" })
+            Assert.Contains(nested.Violations, message => message.Contains($"res://Assets/{domain}/Sprites/", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("res://Assets/World/WorldManifest.res")]
+    [InlineData("res://Assets/CampaignData/PalCampaignData.res")]
+    [InlineData("res://Assets/Audio/PalAudioManifest.res")]
     [InlineData("res://Assets/UiSprite/Sprites/9.res")]
     [InlineData("res://Assets/FireEffects/Sprites/0.res")]
     public void Embedded_package_missing_core_modern_asset_fails_closed(string missingPath)

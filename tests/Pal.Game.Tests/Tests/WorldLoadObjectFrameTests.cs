@@ -45,7 +45,7 @@ public class WorldLoadObjectFrameTests
             sprite.Frames.Add(new PalFrame { Index = i, SourceOffset = image!.SourceOffset, Width = image.Width,
                 Height = image.Height, Indices = image.Pixels, Alpha = image.Alpha });
         }
-        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.tres")).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.res", ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://script-frame-{fixture.Guid}"));
         var main = host.Main;
         await host.AwaitUpdates(1);
@@ -82,7 +82,7 @@ public class WorldLoadObjectFrameTests
         // A prepared tail alias is addressable without extending the automatic animation cycle.
         var sprite = SyntheticIndexedFrame.CreateSprite(11, scenario == "tail alias" ? 2 : nominal, createRgbaTexture: true);
         sprite.FrameCount = nominal;
-        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.tres")).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.res", ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         string saves = $"user://world-load-frame-{Guid.NewGuid():N}";
         try
         {

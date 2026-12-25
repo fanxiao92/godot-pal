@@ -285,8 +285,8 @@ public class WorldNestedAutoWaitTests
         movie.FrameCount = manifest.RngFrameCounts[0] = 2;
         movie.FrameOffsets = [0, 4, 8];
         movie.FrameBytecodeBlob = [0x06, 1, 2, 0, 0x06, 3, 4, 0];
-        AssertThat(ResourceSaver.Save(movie, uri)).IsEqual(Error.Ok);
-        AssertThat(ResourceSaver.Save(manifest, fixture.CutsceneManifestUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(movie, uri);
+        SyntheticCampaignFixture.RewriteDomainResource(manifest, fixture.CutsceneManifestUri);
     }
 
     internal static async Task Run(SyntheticCampaignFixture fixture, Func<WorldBoundaryHost, Task> check)

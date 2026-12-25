@@ -326,7 +326,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
         var font = new PalDialogueFont { SourceIdentity = "m10-b4-synthetic-font" };
         foreach (Rune rune in "HeloWrd0123456789 ".EnumerateRunes())
             font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
-        SaveResource(font, $"{dialogueDirUri}/Font.tres");
+        SaveResource(font, $"{dialogueDirUri}/Font.res");
 
         var language = new PalDialogueLanguage
         {
@@ -341,7 +341,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
         var clearOnlyRange = new PalDialogueMessageRange { StartMessageId = 2, EndMessageId = 3 };
         clearOnlyRange.Entries.Add(new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Clear });
         language.Messages.Add(clearOnlyRange);
-        SaveResource(language, $"{dialogueDirUri}/Language.zh-Hans.tres");
+        SaveResource(language, $"{dialogueDirUri}/Language.zh-Hans.res");
 
         var prompts = new PalDialogueIndexedImage[3];
         for (int i = 0; i < 3; i++)
@@ -353,7 +353,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
                 PaletteIndices = new byte[64],
                 Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
             };
-            SaveResource(prompts[i], $"{dialogueDirUri}/Prompt-{i:D2}.tres");
+            SaveResource(prompts[i], $"{dialogueDirUri}/Prompt-{i:D2}.res");
         }
 
         var portrait = new PalDialogueIndexedImage
@@ -363,14 +363,14 @@ public class Rg8PaletteAndDialogueLifecycleTests
             PaletteIndices = new byte[64],
             Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
         };
-        SaveResource(portrait, $"{dialogueDirUri}/Portrait-001.tres");
+        SaveResource(portrait, $"{dialogueDirUri}/Portrait-001.res");
 
         return (language, font, portrait, prompts);
     }
 
     private static void SaveResource(Resource resource, string uri)
     {
-        Error err = ResourceSaver.Save(resource, uri);
+        Error err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
         if (err != Error.Ok)
             throw new IOException($"Failed to save synthetic resource {uri}: {err}");
     }

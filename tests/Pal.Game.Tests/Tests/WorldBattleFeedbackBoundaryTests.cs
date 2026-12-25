@@ -385,7 +385,7 @@ public class WorldBattleFeedbackBoundaryTests
         var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         data.Roles[0].LevelUpMagicLevels = [2];
         data.Roles[0].LevelUpMagicIds = [300];
-        AssertThat(ResourceSaver.Save(data, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(data, fixture.CampaignDataUri);
         using var logs = new FakeLoggerFactory();
         using var host = Start(fixture, language, logs);
         var main = host.Main;

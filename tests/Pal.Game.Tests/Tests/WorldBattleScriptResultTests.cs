@@ -279,7 +279,7 @@ public class WorldBattleScriptResultTests
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(^4), 14 * RixSequencer.TickRateHz);
         AssertThat(RixSequencer.Validate(bytes).PatternByteLength).IsEqual(4);
         track.RixBytes = bytes;
-        AssertThat(ResourceSaver.Save(track, uri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(track, uri);
         var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         AssertThat(data.ObjectVariant).IsEqual("win95");
         AssertThat(data.SourceSha256).IsEqual(fixture.SourceIdentity);

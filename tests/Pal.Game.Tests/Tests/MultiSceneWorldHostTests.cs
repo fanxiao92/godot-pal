@@ -49,21 +49,154 @@ public class MultiSceneWorldHostTests
             AssertThat(ResourceLoader.HasCached(uri)).OverrideFailureMessage(
                 "Native world authoring must preserve external paths without registering ResourceCache entries.").IsFalse();
         }
-        string sceneUri = fixture.RootUri + "/Scenes/Scene-1.tres";
-        string sceneText = Godot.FileAccess.GetFileAsString(sceneUri);
-        foreach (string relative in new[] { "Maps/Map-1.tres", "Palettes/Palette-0.tres", "Sprites/Sprite-10.tres", "Sprites/Sprite-11.tres" })
-            AssertThat(sceneText).Contains("path=\"" + fixture.RootUri + "/" + relative + "\"");
-        AssertThat(Godot.FileAccess.GetFileAsString(fixture.RootUri + "/Maps/Map-1.tres"))
-            .Contains("path=\"" + fixture.RootUri + "/Tiles/Tiles-1.tres\"");
+        string sceneUri = fixture.RootUri + "/Scenes/Scene-1.res";
+        var dependencies = NativeContentDependencies.Dependencies(sceneUri).ToArray();
+        foreach (string relative in new[] { "Maps/Map-1.res", "Palettes/Palette-0.res", "Sprites/Sprite-10.res", "Sprites/Sprite-11.res" })
+            AssertThat(dependencies.Contains(fixture.RootUri + "/" + relative)).IsTrue();
+        AssertThat(NativeContentDependencies.Dependencies(fixture.RootUri + "/Maps/Map-1.res")
+            .Contains(fixture.RootUri + "/Tiles/Tiles-1.res")).IsTrue();
         var scene = ResourceLoader.Load<PalSceneData>(sceneUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         AssertThat((scene.SceneId, scene.MapId, scene.WEventObjectIndex, scene.NextEventObjectIndex)).IsEqual((1, 1, 0, 2));
         AssertThat((scene.Map.MapId, scene.Map.Width, scene.Map.Height, scene.Map.RawCells.Length)).IsEqual((1, 64, 128, 16384));
-        AssertThat(scene.Map.Tiles.ResourcePath).IsEqual(fixture.RootUri + "/Tiles/Tiles-1.tres");
+        AssertThat(scene.Map.Tiles.ResourcePath).IsEqual(fixture.RootUri + "/Tiles/Tiles-1.res");
         AssertThat(scene.Map.Tiles.Frames.Count).IsEqual(2);
         AssertThat(scene.Sprites.Select(sprite => sprite.SpriteId).ToArray()).ContainsExactly(10, 11);
         AssertThat((scene.Sprites[0].Frames[0].Width, scene.Sprites[0].Frames[0].Height)).IsEqual((16, 24));
         AssertThat((scene.Palette.Rgb[1], scene.Palette.Rgb[2])).IsEqual(((byte)40, (byte)80));
         AssertThat(saved.All(item => !ResourceLoader.HasCached(item.Uri))).IsTrue();
+    }
+
+    [TestCase("Palettes/Palette-0", "Scenes/Scene-1", 0)]
+    [TestCase("Tiles/Tiles-1", "Maps/Map-1", 0)]
+    [TestCase("Tiles/Tiles-2", "Maps/Map-2", 2)]
+    public void LegacyWorldDependencyIsRejectedBeforeSceneLoad(string target, string owner, int overrideMap)
+    {
+        // Reproduce a partial overlay: keep both files and the new manifest, but serialize
+        // the actual scene/map reference to the legacy file under the same bundle identity.
+        using var fixture = new SyntheticNativeWorldFixture(1, 0, 9, 0, 12, 14, 4, 16, BuildFullLoopCommandsJson(),
+            onSaved: (resource, uri) =>
+            {
+                if (!uri.EndsWith("/" + target + ".res", StringComparison.Ordinal)) return;
+                string legacy = uri[..^4] + ".tres";
+                AssertThat(ResourceSaver.Save(resource, legacy)).IsEqual(Error.Ok);
+                resource.SetPathCache(legacy);
+            });
+        string legacyUri = fixture.RootUri + "/" + target + ".tres";
+        AssertThat(ResourceLoader.Exists(fixture.RootUri + "/" + target + ".res")).IsTrue();
+        AssertThat(NativeContentDependencies.Dependencies(fixture.RootUri + "/" + owner + ".res").Contains(legacyUri)).IsTrue();
+        string? failure = null;
+        if (overrideMap == 0)
+        {
+            using var host = new WorldHost(GameSceneConfiguration.Create(assetRootUri: fixture.AssetRootUri, titleMenu: false));
+            failure = host.Main.Failure;
+        }
+        else
+        {
+            var manifest = Profiles.NativeWorldManifest.Load(fixture.ManifestUri);
+            using var initial = ActiveSceneScope.Load(manifest, 1, null);
+            AssertThat(initial.MapId).IsEqual(1);
+            try { using var replacement = ActiveSceneScope.Load(manifest, 1, overrideMap); }
+            catch (InvalidDataException error) { failure = error.Message; }
+        }
+        AssertThat(failure != null).OverrideFailureMessage("Accepted legacy dependency: " + target).IsTrue();
+        if (overrideMap == 0) AssertThat(failure!).Contains("Startup failed");
+        AssertThat(failure!).Contains(legacyUri);
+        AssertThat(failure!.Split("make assets-pack").Length).IsEqual(2);
+    }
+
+    [TestCase("Maps/Map-2")]
+    [TestCase("Tiles/Tiles-2")]
+    public void MissingOverrideMapResourceReportsRebuildBeforeSwap(string target)
+    {
+        using var fixture = new SyntheticNativeWorldFixture(1, 0, 9, 0, 12, 14, 4, 16, BuildFullLoopCommandsJson());
+        var manifest = Profiles.NativeWorldManifest.Load(fixture.ManifestUri);
+        using var initial = ActiveSceneScope.Load(manifest, 1, null);
+        string uri = fixture.RootUri + "/" + target + ".res";
+        File.Delete(ProjectSettings.GlobalizePath(uri));
+        string? failure = null;
+        try { using var replacement = ActiveSceneScope.Load(manifest, 1, 2); }
+        catch (InvalidDataException error) { failure = error.Message; }
+        AssertThat(initial.MapId).IsEqual(1);
+        AssertThat(initial.IsDisposed).IsFalse();
+        AssertThat(failure!).Contains(uri);
+        AssertThat(failure!.Split("make assets-pack").Length == 2)
+            .OverrideFailureMessage("Missing override rebuild hint: " + target).IsTrue();
+    }
+
+    [TestCase(false, "Scenes/Scene-3", Timeout = 25000)]
+    [TestCase(false, "Maps/Map-2", Timeout = 25000)]
+    [TestCase(false, "Tiles/Tiles-2", Timeout = 25000)]
+    [TestCase(true, "Maps/Map-2", Timeout = 25000)]
+    [TestCase(true, "Tiles/Tiles-2", Timeout = 25000)]
+    public async Task LiveTransitionRejectsMissingResourceBeforeSwap(bool reload, string target)
+    {
+        const string reloadCommands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"changeSceneMap","sceneId":65535,"mapNum":2,"next":"L0002","source":{"index":1,"opcode":153,"operands":[65535,2,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticNativeWorldFixture(0, 0, 0, 0, 0, 0, 1, 0,
+            reload ? reloadCommands : BuildSaveLoadCommandsJson());
+        string saveRoot = "user://missing-transition-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var host = new WorldBoundaryHost(GameSceneConfiguration.Create(assetRootUri: fixture.AssetRootUri,
+                titleMenu: false, language: "en", saveDirectory: saveRoot, battleSeed: 1));
+            var main = host.Main;
+            await host.WaitFor(() => host.UpdateCount > 1 && !main.Dynamic!.World.EnteringScene, "scene 1 ready");
+            var initial = main.ActiveScene!;
+            AssertThat(initial.MapId).IsEqual(1);
+            string uri = fixture.RootUri + "/" + target + ".res";
+            File.Delete(ProjectSettings.GlobalizePath(uri));
+            host.Tap(Key.Enter);
+            await host.WaitFor(() => main.ActiveScene?.MapId == 2, "map 2 committed", expectFailure: true);
+            AssertThat(main.Failure!).Contains(uri);
+            AssertThat(main.Failure!.Split("make assets-pack").Length).IsEqual(2);
+            AssertThat(main.WorldMapReloads).IsEqual(0);
+            AssertThat(main.WorldSceneSwitches).IsEqual(0);
+            AssertThat(main.ActiveScene).IsNull();
+            AssertThat(initial.IsDisposed).IsTrue();
+        }
+        finally { CleanupNamespace(saveRoot); }
+    }
+
+    [TestCase("Maps/Map-2", Timeout = 60000)]
+    [TestCase("Tiles/Tiles-2", Timeout = 60000)]
+    public async Task MissingLoadCandidateKeepsLiveScopeAndClosableTerminal(string target)
+    {
+        using var fixture = new SyntheticNativeWorldFixture(0, 0, 0, 0, 0, 0, 1, 5, BuildSaveLoadCommandsJson());
+        string saveRoot = "user://missing-load-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var host = new WorldHost(GameSceneConfiguration.Create(assetRootUri: fixture.AssetRootUri,
+                titleMenu: false, language: "en", saveDirectory: saveRoot, battleSeed: 1));
+            var main = host.Main;
+            await host.Wait(() => host.Updates > 1 && !main.Dynamic!.World.EnteringScene);
+            host.Tap(Key.Enter);
+            await host.Wait(() => main.ActiveScene!.MapId == 2 && !main.Dynamic!.World.EnteringScene);
+            await SaveSlotViaMenu(host, slot: 1);
+            host.Tap(Key.Enter);
+            await host.Wait(() => main.ActiveScene!.MapId == 1 && !main.Dynamic!.World.EnteringScene);
+            var current = main.ActiveScene!;
+            var session = main.Dynamic;
+            string uri = fixture.RootUri + "/" + target + ".res";
+            File.Delete(ProjectSettings.GlobalizePath(uri));
+            await LoadSlotViaMenu(host, slot: 1);
+            await host.Wait(() => main.WorldLoadFailureTerminal);
+            AssertThat(main.WorldLoadFailure!).Contains(uri);
+            AssertThat(main.WorldLoadFailure!.Split("make assets-pack").Length).IsEqual(2);
+            AssertThat(ReferenceEquals(main.ActiveScene, current)).IsTrue();
+            AssertThat(ReferenceEquals(main.Dynamic, session)).IsTrue();
+            AssertThat(current.IsDisposed).IsFalse();
+            AssertThat(main.CurrentRecoverySlot).IsEqual(1);
+            host.Tap(Key.Escape);
+            await host.Wait(() => !main.WorldLoadFailureTerminal);
+            AssertThat(main.WorldLoadFailure).IsNull();
+            host.AssertHealthy();
+        }
+        finally { CleanupNamespace(saveRoot); }
     }
 
     [TestCase]
@@ -76,7 +209,7 @@ public class MultiSceneWorldHostTests
             saveDirectory: "user://m8-saves",
             battleSeed: 42);
         AssertThat(valid.AssetRootUri).IsEqual("res://Assets/TestWorld");
-        AssertThat(valid.WorldManifest).IsEqual("res://Assets/TestWorld/World/WorldManifest.tres");
+        AssertThat(valid.WorldManifest).IsEqual("res://Assets/TestWorld/World/WorldManifest.res");
         AssertThat(valid.Language).IsEqual("en");
         AssertThat(valid.BattleSeed).IsEqual(42UL);
 
@@ -1339,13 +1472,13 @@ public class MultiSceneWorldHostTests
     }
 
     /// <summary>Creates a GUID-isolated synthetic 3-scene native world under res://Assets/RuntimeTests/
-    /// matching PrepareWorld's exact PalWorldManifest.tres schema (zero MKF, zero offline JSON).</summary>
+    /// matching PrepareWorld's exact PalWorldManifest.res schema (zero MKF, zero offline JSON).</summary>
     internal sealed class SyntheticNativeWorldFixture : IDisposable
     {
         private const string FakeSha = "1111111111111111111111111111111111111111111111111111111111111111";
         public string AssetRootUri { get; } = "res://Assets/RuntimeTests/World-" + Guid.NewGuid().ToString("N");
         public string RootUri => AssetRootUri + "/World";
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string ManifestUri => RootUri + "/WorldManifest.res";
         private readonly Action<Resource, string>? onSaved;
 
         public SyntheticNativeWorldFixture(
@@ -1363,8 +1496,8 @@ public class MultiSceneWorldHostTests
             // 1. Palettes (day + night)
             byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
             byte[] nightRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 2) & 255), (byte)15, (byte)40 }).ToArray();
-            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
-            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = nightRgb }, "Palettes/Palette-0-night.tres");
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.res");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = nightRgb }, "Palettes/Palette-0-night.res");
 
             // 2. Maps 1 and 2
             var map1 = SaveMap(1);
@@ -1376,7 +1509,7 @@ public class MultiSceneWorldHostTests
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in allSpriteIds)
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -1393,9 +1526,9 @@ public class MultiSceneWorldHostTests
                 MakeGlobalObj(3, 192, 144, state: 1, triggerMode: 1, triggerEntry: 0, spriteId: 10),
                 MakeGlobalObj(4, 144, 120, state: 1, triggerMode: 1, triggerEntry: obj4Trigger, spriteId: 12),
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
-            // 5. EventArchive.tres (native events, ZERO offline JSON)
+            // 5. EventArchive.res (native events, ZERO offline JSON)
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
             string indexText = $$"""
@@ -1412,14 +1545,14 @@ public class MultiSceneWorldHostTests
                 IndexText = indexText,
             };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
-            // 6. Scene-1.tres, Scene-2.tres, Scene-3.tres
+            // 6. Scene-1.res, Scene-2.res, Scene-3.res
             SaveScene(1, map1, palDay, scene1OnEnter, scene1OnTeleport, 0, 2, [10, 11], sprites);
             SaveScene(2, map1, palDay, scene2OnEnter, scene2OnTeleport, 2, 3, [10], sprites);
             SaveScene(3, map2, palDay, scene3OnEnter, scene3OnTeleport, 3, 4, [12], sprites);
 
-            // 7. WorldManifest.tres
+            // 7. WorldManifest.res
             var baseline = new PalWorldNewGameBaseline
             {
                 FormatVersion = 1,
@@ -1465,18 +1598,18 @@ public class MultiSceneWorldHostTests
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3],
                 PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [20, 21],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 2, MapResourceUri = RootUri + "/Maps/Map-2.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-2.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = scene1OnTeleport, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = scene2OnTeleport, WEventObjectIndex = 2, NextEventObjectIndex = 3, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 3, MapId = 2, WScriptOnEnter = scene3OnEnter, WScriptOnTeleport = scene3OnTeleport, WEventObjectIndex = 3, NextEventObjectIndex = 4, Selected = true, SpriteIds = [12], SceneResourceUri = RootUri + "/Scenes/Scene-3.tres" });
-            Save(manifest, "WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 2, MapResourceUri = RootUri + "/Maps/Map-2.res", TilesResourceUri = RootUri + "/Tiles/Tiles-2.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = scene1OnTeleport, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = scene2OnTeleport, WEventObjectIndex = 2, NextEventObjectIndex = 3, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-2.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 3, MapId = 2, WScriptOnEnter = scene3OnEnter, WScriptOnTeleport = scene3OnTeleport, WEventObjectIndex = 3, NextEventObjectIndex = 4, Selected = true, SpriteIds = [12], SceneResourceUri = RootUri + "/Scenes/Scene-3.res" });
+            Save(manifest, "WorldManifest.res");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
@@ -1494,7 +1627,7 @@ public class MultiSceneWorldHostTests
                     Texture = ImageTexture.CreateFromImage(img),
                 });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
             var map = new PalMap
             {
@@ -1503,7 +1636,7 @@ public class MultiSceneWorldHostTests
                 Tiles = tiles,
                 RawCells = new int[cells],
             };
-            return Save(map, $"Maps/Map-{mapId}.tres");
+            return Save(map, $"Maps/Map-{mapId}.res");
         }
 
         private PalSprite SaveSprite(int spriteId, string rel)
@@ -1535,7 +1668,7 @@ public class MultiSceneWorldHostTests
                 Map = map, Palette = palette,
             };
             foreach (int sid in spriteIds) data.Sprites.Add(sprites[sid]);
-            Save(data, $"Scenes/Scene-{sceneId}.tres");
+            Save(data, $"Scenes/Scene-{sceneId}.res");
         }
 
         private static PalGlobalEventObject MakeGlobalObj(int id, int x, int y, int state, int triggerMode, int triggerEntry, int spriteId) =>
@@ -1550,7 +1683,7 @@ public class MultiSceneWorldHostTests
             string uri = RootUri + "/" + rel;
             string full = ProjectSettings.GlobalizePath(uri);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            var err = ResourceSaver.Save(resource, uri);
+            var err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
             resource.SetPathCache(uri);
             onSaved?.Invoke(resource, uri);

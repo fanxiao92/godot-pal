@@ -273,8 +273,8 @@ public class E2EHarnessSmokeTests
         };
         GameSceneConfiguration cfg = YamlE2ERunner.BuildConfiguration(session);
         AssertThat(cfg.AssetRootUri).IsEqual("res://Assets");
-        AssertThat(cfg.WorldManifest).IsEqual("res://Assets/World/WorldManifest.tres");
-        AssertThat(cfg.AudioManifest).IsEqual("res://Assets/Audio/PalAudioManifest.tres");
+        AssertThat(cfg.WorldManifest).IsEqual("res://Assets/World/WorldManifest.res");
+        AssertThat(cfg.AudioManifest).IsEqual("res://Assets/Audio/PalAudioManifest.res");
         AssertThat(cfg.SaveDirectory).IsEqual("user://t3-e2e-m9a-rendering-audio");
         AssertThat(cfg.TitleMenu).IsFalse();
 
@@ -331,10 +331,10 @@ public class E2EHarnessSmokeTests
         };
         GameSceneConfiguration cfg = YamlE2ERunner.BuildConfiguration(session);
         AssertThat(cfg.TitleMenu).IsTrue();
-        AssertThat(cfg.AudioManifest).IsEqual("res://Assets/Audio/PalAudioManifest.tres");
-        AssertThat(cfg.CutsceneManifest).IsEqual("res://Assets/Cutscenes/PalCutsceneManifest.tres");
+        AssertThat(cfg.AudioManifest).IsEqual("res://Assets/Audio/PalAudioManifest.res");
+        AssertThat(cfg.CutsceneManifest).IsEqual("res://Assets/Cutscenes/PalCutsceneManifest.res");
         AssertThat(cfg.VideoDirectory).IsEqual("res://Assets/CutsceneVideos");
-        AssertThat(cfg.CampaignData).IsEqual("res://Assets/CampaignData/PalCampaignData.tres");
+        AssertThat(cfg.CampaignData).IsEqual("res://Assets/CampaignData/PalCampaignData.res");
 
         // M9-B ProbeSnapshot fields evaluate cleanly
         var snap = new ProbeSnapshot

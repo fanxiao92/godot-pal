@@ -106,8 +106,7 @@ public partial class Main
         for (BattleMagicVisualSpec? part = spec; part is not null; part = part.FollowUpVisual)
         {
             if (part.Type != BattleMagicType.Summon) { FireFrames(part.Effect); continue; }
-            var sprite = worldCampaign!.LoadBattleSummonSprite(part.SummonSpriteChunkIndex)
-                ?? throw new System.IO.InvalidDataException($"Native battle summon sprite {part.SummonSpriteChunkIndex} is missing.");
+            var sprite = worldCampaign!.RequireBattleSummonSprite(part.SummonSpriteChunkIndex);
             worldBattleView!.RegisterSummonSprite(part.SummonSpriteChunkIndex, sprite);
             if (ReferenceEquals(part, spec)) count = Math.Max(1, sprite.Frames.Count);
         }
@@ -542,11 +541,15 @@ public partial class Main
                         dialogue.Context.DelayMilliseconds, dialogue.Context.Box);
                     cursor.Display = new(Guid.NewGuid(), dialogue.Context,
                         [new(new("battle", "setup", pause.ScriptAddress), 0, 1)], dialogue.Content, display);
-                    int portraitId = dialogue.Context.PortraitId;
-                    var portrait = portraitId == 0 ? null : ResolveWorldPortrait(portraitId);
-                    if (portraitId != 0 && portrait is null)
-                        throw new System.IO.InvalidDataException($"Battle script {pause.ScriptAddress}: missing bound dialogue portrait {portraitId}.");
-                    Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
+                    try
+                    {
+                        var portrait = ResolveDialoguePortrait(dialogue.Context.PortraitId);
+                        Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
+                    }
+                    catch (System.IO.InvalidDataException error)
+                    {
+                        throw new System.IO.InvalidDataException($"Battle script {pause.ScriptAddress}: {error.Message}", error);
+                    }
                     Display.SetProcess(true);
                     logicalInput.ClearEdges();
                 }

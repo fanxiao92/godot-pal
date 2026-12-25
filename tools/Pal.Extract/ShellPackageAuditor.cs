@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using Pal.Core;
 
 namespace Pal.Extract;
 
@@ -33,10 +34,6 @@ public sealed record ShellPackageAuditResult(
 public static class ShellPackageAuditor
 {
     public const long MaxShellPckBytes = 10L * 1024L * 1024L;
-    private const int GdpcReservedHeaderBytes = 16 * 4;
-    private const int GdpcMinHeaderBytes = 4 + 4 * 5 + 8 + GdpcReservedHeaderBytes;
-    private const int GdpcEntryMetadataBytes = 8 + 8 + 16 + 4;
-    private const uint GdpcPackFlagEncryptedDir = 1u;
 
     public static readonly string[] RequiredRelativeFiles =
     [
@@ -78,85 +75,23 @@ public static class ShellPackageAuditor
         return false;
     }
 
-    public static GdpcManifest ReadGdpc(Stream stream)
+    public static GdpcManifest ReadGdpc(Stream stream) => ReadGdpc(stream, out _);
+
+    internal static GdpcManifest ReadGdpc(Stream stream, out HashSet<GdpcEntry> nonCanonicalEntries)
     {
-        ArgumentNullException.ThrowIfNull(stream);
-        if (!stream.CanSeek)
-            throw new InvalidDataException("GDPC stream must be seekable.");
-
-        stream.Seek(0, SeekOrigin.Begin);
-        using var br = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-
-        if (stream.Length < GdpcMinHeaderBytes)
-            throw new InvalidDataException($"GDPC stream is too short ({stream.Length} bytes).");
-
-        byte[] magicBytes = ReadExact(br, 4, "GDPC magic");
-        string magic = Encoding.ASCII.GetString(magicBytes);
-        if (!string.Equals(magic, "GDPC", StringComparison.Ordinal))
-            throw new InvalidDataException($"Invalid GDPC magic header: expected 'GDPC', got '{magic}'.");
-
-        uint formatVersion = br.ReadUInt32();
-        if (formatVersion is not (2u or 3u or 4u))
-            throw new InvalidDataException($"Unsupported GDPC format version: {formatVersion} (expected 2, 3, or 4).");
-
-        uint major = br.ReadUInt32();
-        uint minor = br.ReadUInt32();
-        uint patch = br.ReadUInt32();
-        uint packFlags = br.ReadUInt32();
-        if ((packFlags & GdpcPackFlagEncryptedDir) != 0u)
-            throw new InvalidDataException("GDPC pack directory is encrypted and cannot be audited.");
-
-        ulong fileBase = br.ReadUInt64(); // file_base
-        if (fileBase > (ulong)stream.Length)
-            throw new InvalidDataException($"GDPC file_base {fileBase} exceeds stream length {stream.Length}.");
-        long dirOffset = -1;
-        if (formatVersion >= 3u)
+        var entries = new List<GdpcEntry>();
+        // Different stored names can normalize to value-equal records even after sorting.
+        var repaired = new HashSet<GdpcEntry>(ReferenceEqualityComparer.Instance);
+        nonCanonicalEntries = repaired;
+        var header = GdpcDirectoryReader.Read(stream, (path, offset, size, flags, nonCanonical) =>
         {
-            ulong rawDirOffset = br.ReadUInt64();
-            if (rawDirOffset > (ulong)stream.Length)
-                throw new InvalidDataException($"GDPC directory offset {rawDirOffset} exceeds stream length {stream.Length}.");
-            dirOffset = checked((long)rawDirOffset);
-        }
-
-        // reserved[16] (64 bytes)
-        _ = ReadExact(br, GdpcReservedHeaderBytes, "GDPC reserved header");
-
-        if (formatVersion >= 3u)
-            stream.Seek(dirOffset, SeekOrigin.Begin);
-
-        if (stream.Position + 4 > stream.Length)
-            throw new InvalidDataException("GDPC stream ended before file count.");
-
-        uint fileCount = br.ReadUInt32();
-        if (fileCount > 1_000_000u)
-            throw new InvalidDataException($"GDPC file count {fileCount} exceeds sanity limit.");
-
-        var entries = new List<GdpcEntry>(checked((int)Math.Min(fileCount, 4096u)));
-        for (uint i = 0; i < fileCount; i++)
-        {
-            if (stream.Position + 4 > stream.Length)
-                throw new InvalidDataException($"GDPC stream truncated at entry {i} path length.");
-
-            uint pathLen = br.ReadUInt32();
-            if (pathLen == 0u || pathLen > 65536u || stream.Position + pathLen + GdpcEntryMetadataBytes > stream.Length)
-                throw new InvalidDataException($"GDPC entry {i} has invalid path length {pathLen}.");
-
-            byte[] pathBytes = ReadExact(br, checked((int)pathLen), $"GDPC entry {i} path");
-            string rawPath = Encoding.UTF8.GetString(pathBytes).TrimEnd('\0').Replace('\\', '/');
-            string normalizedPath = rawPath.StartsWith("res://", StringComparison.Ordinal)
-                ? rawPath
-                : "res://" + rawPath.TrimStart('/');
-
-            ulong offset = br.ReadUInt64();
-            ulong size = br.ReadUInt64();
-            _ = ReadExact(br, 16, $"GDPC entry {i} md5");
-            uint flags = br.ReadUInt32();
-
-            entries.Add(new GdpcEntry(normalizedPath, offset, size, flags));
-        }
-
+            var entry = new GdpcEntry(path, offset, size, flags);
+            entries.Add(entry);
+            if (nonCanonical) repaired.Add(entry);
+        });
         entries.Sort(static (a, b) => string.CompareOrdinal(a.Path, b.Path));
-        return new GdpcManifest(formatVersion, major, minor, patch, packFlags, entries, fileBase);
+        return new GdpcManifest(header.FormatVersion, header.Major, header.Minor, header.Patch,
+            header.PackFlags, entries, header.FileBase);
     }
 
     public static byte[] ReadGdpcEntryBytes(Stream stream, GdpcManifest manifest, GdpcEntry entry, ulong maxBytes = 64UL * 1024UL * 1024UL)
@@ -245,21 +180,16 @@ public static class ShellPackageAuditor
         GdpcManifest? pckManifest = null;
         try
         {
-            pckManifest = ReadGdpc(pckStream);
-            var virtualAssetPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            pckManifest = ReadGdpc(pckStream, out var nonCanonicalEntries);
+            var virtualAssetPaths = new HashSet<string>(StringComparer.Ordinal);
             foreach (GdpcEntry entry in pckManifest.Entries)
             {
                 string? forbidden = matchForbidden(entry.Path);
                 if (forbidden is not null)
                     violations.Add($"Pal.Game.pck contains {forbidden}: '{entry.Path}'");
 
-                if (mode == Win64PackageAuditMode.Embedded)
-                {
-                    string virtualPath = entry.Path.StartsWith("res://", StringComparison.OrdinalIgnoreCase)
-                        ? entry.Path["res://".Length..]
-                        : entry.Path.TrimStart('/');
-                    virtualAssetPaths.Add(virtualPath);
-                }
+                if (mode == Win64PackageAuditMode.Embedded && !nonCanonicalEntries.Contains(entry))
+                    virtualAssetPaths.Add(entry.Path["res://".Length..]);
             }
 
             if (mode == Win64PackageAuditMode.Embedded)
@@ -417,13 +347,5 @@ public static class ShellPackageAuditor
         }
 
         return result;
-    }
-
-    private static byte[] ReadExact(BinaryReader br, int count, string label)
-    {
-        byte[] bytes = br.ReadBytes(count);
-        if (bytes.Length != count)
-            throw new InvalidDataException($"Unexpected end of stream while reading {label} (expected {count} bytes, got {bytes.Length}).");
-        return bytes;
     }
 }

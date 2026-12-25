@@ -282,10 +282,10 @@ public sealed class ApkPackageAuditorTests
     }
 
     [Fact]
-    public void Clean_embedded_apk_with_remapped_tres_resources_passes()
+    public void Clean_embedded_apk_with_remapped_res_resources_passes()
     {
         string[] remappedCore = ApkTestFixture.CleanEmbeddedCoreAssetEntries
-            .Select(e => e.EndsWith(".tres", StringComparison.Ordinal) ? e + ".remap" : e)
+            .Select(e => e.EndsWith(".res", StringComparison.Ordinal) ? e + ".remap" : e)
             .ToArray();
         string[] entries = [.. ApkTestFixture.CleanShellEntries, .. remappedCore];
 
@@ -298,12 +298,95 @@ public sealed class ApkPackageAuditorTests
         Assert.True(result.Passed, string.Join("; ", result.Violations));
     }
 
+    private static ApkPackageAuditResult AuditEmbedded(string[] core, bool inPck, bool shortNames = false)
+    {
+        string prefix = shortNames ? "" : "res://";
+        using var pck = GdpcTestFixture.BuildStream(3u, core.Select(path => prefix + path["assets/".Length..]).ToArray());
+        const string pack = "assets/extra.pck";
+        string[] entries = inPck ? [.. ApkTestFixture.CleanShellEntries, pack] : [.. ApkTestFixture.CleanShellEntries, .. core];
+        using var apk = ApkTestFixture.BuildApkStream(entries,
+            customPayloads: inPck ? new Dictionary<string, byte[]> { [pack] = pck.ToArray() } : null,
+            signingBlockSchemeIds: [ApkTestFixture.ApkSigSchemeV2Id]);
+        return ApkPackageAuditor.Audit(apk, ApkAuditMode.Embedded);
+    }
+
     [Theory]
-    [InlineData("assets/Assets/Dialogue/Dialogue/Font.tres")]
-    [InlineData("assets/Assets/World/WorldManifest.tres")]
-    [InlineData("assets/Assets/Audio/PalAudioManifest.tres")]
-    [InlineData("assets/Assets/Cutscenes/PalCutsceneManifest.tres")]
-    [InlineData("assets/Assets/CampaignData/PalCampaignData.tres")]
+    [InlineData("Language.zh-Hans", false)]
+    [InlineData("Language.zh-Hans", true)]
+    [InlineData("Prompt-00", false)]
+    [InlineData("Prompt-00", true)]
+    [InlineData("Prompt-01", false)]
+    [InlineData("Prompt-01", true)]
+    [InlineData("Prompt-02", false)]
+    [InlineData("Prompt-02", true)]
+    public void EmbeddedDialogueRequiresEachStartupResource(string name, bool inPck)
+    {
+        string missing = $"assets/Assets/Dialogue/Dialogue/{name}.res";
+        string[] others = ApkTestFixture.CleanEmbeddedCoreAssetEntries.Where(path => path != missing).ToArray();
+        Assert.True(AuditEmbedded([.. others, missing + ".remap"], inPck).Passed);
+        var result = AuditEmbedded(others, inPck);
+        Assert.False(result.Passed, "APK accepted missing startup dialogue");
+        Assert.Equal($"Embedded APK is missing required core modern asset: '{missing}'", Assert.Single(result.Violations));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void EmbeddedCannotRepairWorldPath(bool rooted, bool inPck)
+    {
+        const string world = "Assets/World/WorldManifest.res";
+        string[] others = ApkTestFixture.CleanEmbeddedCoreAssetEntries.Where(path => path != "assets/" + world).ToArray();
+        Assert.True(AuditEmbedded([.. others, "assets/" + world], inPck, shortNames: true).Passed);
+        string alias = rooted ? "/" + world : world.Replace('/', '\\');
+        var result = AuditEmbedded([.. others, "assets/" + alias], inPck, shortNames: true);
+        Assert.False(result.Passed, "APK repaired a noncanonical World path");
+        Assert.Equal($"Embedded APK is missing required core modern asset: 'assets/{world}'", Assert.Single(result.Violations));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EmbeddedResourceCaseAliases(bool remap, bool inPck)
+    {
+        var resources = ApkTestFixture.CleanEmbeddedCoreAssetEntries;
+        var canonical = resources.Select(path => remap ? path + ".remap" : path);
+        var aliases = resources.Select(path => path[..^4] + (remap ? ".res.REMAP" : ".RES"));
+        Assert.True(AuditEmbedded([.. canonical, .. aliases], inPck).Passed);
+        Assert.True(AuditEmbedded([.. aliases, .. canonical], inPck).Passed, "APK lost canonical resources after case aliases");
+        var invalid = AuditEmbedded([.. aliases], inPck);
+        Assert.False(invalid.Passed);
+        Assert.Equal(resources.Length, invalid.Violations.Count);
+        Assert.All(invalid.Violations, violation => Assert.Contains("missing required core modern asset", violation));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EmbeddedSpriteRequiresDirectChild(bool remap, bool inPck)
+    {
+        ApkPackageAuditResult Audit(string prefix) => AuditEmbedded(ApkTestFixture.CleanEmbeddedCoreAssetEntries.Select(path =>
+            path.EndsWith("/Sprites/0.res", StringComparison.Ordinal)
+                ? path[..^5] + prefix + "0.res" + (remap ? ".remap" : "") : path).ToArray(), inPck);
+
+        Assert.True(Audit("").Passed);
+        var nested = Audit("nested/");
+        Assert.False(nested.Passed, "APK accepted nested sprite entries");
+        Assert.Equal(4, nested.Violations.Count);
+        foreach (string domain in new[] { "FireEffects", "FighterSprites", "EnemySprites", "ItemBitmaps" })
+            Assert.Contains(nested.Violations, message => message.Contains($"assets/Assets/{domain}/Sprites/", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("assets/Assets/Dialogue/Dialogue/Font.res")]
+    [InlineData("assets/Assets/World/WorldManifest.res")]
+    [InlineData("assets/Assets/Audio/PalAudioManifest.res")]
+    [InlineData("assets/Assets/Cutscenes/PalCutsceneManifest.res")]
+    [InlineData("assets/Assets/CampaignData/PalCampaignData.res")]
     [InlineData("assets/Assets/UiSprite/Sprites/9.res")]
     [InlineData("assets/Assets/EffectSprite/Sprites/10.res")]
     [InlineData("assets/Assets/FireEffects/Sprites/0.res")]

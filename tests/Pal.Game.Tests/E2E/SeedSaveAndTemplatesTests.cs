@@ -320,7 +320,7 @@ public class SeedSaveAndTemplatesTests
     {
         public const string FakeSha = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
         public string RootUri { get; }
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string ManifestUri => RootUri + "/WorldManifest.res";
 
         public SyntheticTwoSceneWorldFixture()
         {
@@ -332,14 +332,14 @@ public class SeedSaveAndTemplatesTests
                 PaletteId = 0, Lighting = "day", SelectedLighting = "day",
                 Rgb = Enumerable.Range(0, 768).Select(i => (byte)(i & 255)).ToArray(),
             };
-            Save(pal0Day, "Palettes/Palette-0.tres");
+            Save(pal0Day, "Palettes/Palette-0.res");
 
             var map1 = SaveMap(1);
             var sprites = new Dictionary<int, PalSprite>();
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in new[] { 1, 2, 3, 4, 5, 6, 10 })
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -352,7 +352,7 @@ public class SeedSaveAndTemplatesTests
                     TriggerMode = 1, TriggerEntry = 0, SpriteId = 10, SpriteFrames = 1, Direction = 0, CurrentFrame = 0,
                 }
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             string commandsJson = """[{"op":"end","mode":"keep","label":"L0000","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""";
             string indexText = """
@@ -366,7 +366,7 @@ public class SeedSaveAndTemplatesTests
                 FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = 1, IndexText = indexText,
             };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1 = new PalSceneData
             {
@@ -375,7 +375,7 @@ public class SeedSaveAndTemplatesTests
                 SpriteIds = [10], Map = map1, Palette = pal0Day,
             };
             scene1.Sprites.Add(sprites[10]);
-            Save(scene1, "Scenes/Scene-1.tres");
+            Save(scene1, "Scenes/Scene-1.res");
 
             var scene2 = new PalSceneData
             {
@@ -383,7 +383,7 @@ public class SeedSaveAndTemplatesTests
                 WEventObjectIndex = 1, NextEventObjectIndex = 1, BundleSha256 = FakeSha,
                 SpriteIds = [], Map = map1, Palette = pal0Day,
             };
-            Save(scene2, "Scenes/Scene-2.tres");
+            Save(scene2, "Scenes/Scene-2.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -414,15 +414,15 @@ public class SeedSaveAndTemplatesTests
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3],
                 PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
-            Save(manifest, "WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.res" });
+            Save(manifest, "WorldManifest.res");
         }
 
         private PalMap SaveMap(int mapId)
@@ -439,7 +439,7 @@ public class SeedSaveAndTemplatesTests
                     Texture = ImageTexture.CreateFromImage(img),
                 });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
             var map = new PalMap
             {
@@ -448,7 +448,7 @@ public class SeedSaveAndTemplatesTests
                 RawCells = new int[cells],
                 Tiles = tiles,
             };
-            Save(map, $"Maps/Map-{mapId}.tres");
+            Save(map, $"Maps/Map-{mapId}.res");
             return map;
         }
 
@@ -474,7 +474,7 @@ public class SeedSaveAndTemplatesTests
         {
             string full = ProjectSettings.GlobalizePath(RootUri + "/" + relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            if (ResourceSaver.Save(res, RootUri + "/" + relativePath) != Error.Ok)
+            if (ResourceSaver.Save(res, RootUri + "/" + relativePath, ResourceSaver.SaverFlags.Compress) != Error.Ok)
                 throw new IOException("Could not save synthetic fixture resource: " + relativePath);
         }
 

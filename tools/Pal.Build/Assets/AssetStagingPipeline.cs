@@ -28,6 +28,7 @@ public static class AssetStagingPipeline
         (bool IsHit, T3StagingInfo Info, List<T3SubdomainSpec> Dirty) ResolveStagingHitState()
         {
             var currentInfo = ExternalAssetPackInspector.GetStagingInfo(requireRawData: true);
+            ExternalAssetPackInspector.ValidateStagingPathsForWrite(currentInfo.StagingDir!, subdomainPlan);
             var dirty = new List<T3SubdomainSpec>();
             foreach (var sub in subdomainPlan)
             {
@@ -39,6 +40,7 @@ public static class AssetStagingPipeline
 
             if (currentInfo.StagingHit && dirty.Count == 0)
             {
+                RejectPreparedRemaps(currentInfo.StagingDir!);
                 var cvStatus = ReadCutsceneVideoStatus(currentInfo.StagingDir!) ?? "cached";
                 return (true, currentInfo with
                 {
@@ -304,7 +306,7 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("campaign-data"))
             {
                 var extCampaign = Path.Combine(tempRoot, "extract-campaign-data");
-                logger.LogInformation("Exporting and preparing PalCampaignData.tres: Subdomain={Subdomain}", "campaign-data");
+                logger.LogInformation("Exporting and preparing PalCampaignData.res: Subdomain={Subdomain}", "campaign-data");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["export-campaign-data", "--input", rawDir, "--output", extCampaign],
                     cancellationToken).ConfigureAwait(false);
@@ -317,6 +319,9 @@ public static class AssetStagingPipeline
                 WriteSubdomainStamp(stagingDir, subByName["campaign-data"]);
                 rebuilt.Add("campaign-data");
             }
+
+            // Rebuilt domains may have repaired stale files; check the entire tree before publication.
+            RejectPreparedRemaps(stagingDir);
 
             var subdomainHashes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var sub in subdomainPlan)
@@ -384,35 +389,130 @@ public static class AssetStagingPipeline
         var planHash = ExternalAssetPackInspector.ComputeSubdomainPlanHash(subdomainPlan);
 
         logger.LogInformation("Running mandatory raw-asset full closure audit on staging: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
+        int? auditExit = null;
+        DirectoryInfo? auditOutput = null;
         try
         {
-            await RunAssetsAuditAsync(
+            cancellationToken.ThrowIfCancellationRequested();
+            auditOutput = CreateAuditOutput(repoRoot, rawDir, stagingInfo.CacheRoot);
+            // dotnet run also exits 1 on a build failure. Only the audit DLL's own
+            // exit code can authorize invalidating a domain stamp.
+            var auditDll = await BuildStagingAuditAsync(repoRoot, auditOutput.FullName, cancellationToken).ConfigureAwait(false);
+            // ProcessRunner cancels the wait, not the child. Keep its files until exit.
+            cancellationToken.ThrowIfCancellationRequested();
+            auditExit = await RunAssetsAuditProcessAsync(
                 repoRoot,
+                [auditDll],
                 assetsPckDir: null,
                 preparedDir: stagingInfo.StagingDir,
                 artifactsDir: artifactsDir,
                 asJson: false,
-                cancellationToken: cancellationToken,
+                cancellationToken: CancellationToken.None,
                 io: effectiveIo).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureAuditSucceeded(auditExit.Value);
         }
         catch
         {
+            // Pal.Extract reports a failed closure audit with exit 1. A launch failure,
+            // cancellation or abnormal process exit is not a cache diagnosis.
+            bool failedAudit = auditExit == 1 && !cancellationToken.IsCancellationRequested;
             if (!string.IsNullOrWhiteSpace(stagingInfo.StagingDir))
             {
-                using var invalidateLock = PalLockManager.AcquireCacheWriteLock("t3-staging-audit");
-                InvalidateClosureAuditStamp(stagingInfo.StagingDir);
+                try
+                {
+                    using var invalidateLock = PalLockManager.AcquireCacheWriteLock("t3-staging-audit");
+                    InvalidateClosureAuditStamp(stagingInfo.StagingDir);
+                    if (failedAudit) InvalidateDamagedMarkers(stagingInfo.StagingDir, subdomainPlan, cancellationToken);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    logger.LogWarning("Could not invalidate staging stamps after audit failure (private paths omitted).");
+                }
             }
-
+            if (failedAudit && !cancellationToken.IsCancellationRequested)
+                logger.LogWarning("If staging damage persists, wait for other preparation tasks to stop, set PAL_CACHE_DIR to a new empty directory and explicitly run make assets-pack.");
             throw;
+        }
+        finally
+        {
+            if (auditOutput is not null) RemoveAuditOutput(auditOutput, logger);
         }
 
         if (!string.IsNullOrWhiteSpace(stagingInfo.StagingDir))
         {
             using var auditLock = PalLockManager.AcquireCacheWriteLock("t3-staging-audit");
+            ExternalAssetPackInspector.ValidateStagingPathsForWrite(stagingInfo.StagingDir, subdomainPlan);
             WriteClosureAuditStamp(stagingInfo, planHash);
         }
 
         return stagingInfo;
+    }
+
+    private static DirectoryInfo CreateAuditOutput(string repoRoot, string rawDir, string cacheRoot)
+    {
+        string temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        if (!ExternalAssetPackInspector.IsPlainCachePath(temp, directory: true) ||
+            SingleDomainPrepareExecutor.IsInside(temp, rawDir) || SingleDomainPrepareExecutor.IsInside(temp, cacheRoot) ||
+            (SingleDomainPrepareExecutor.IsInside(temp, repoRoot) &&
+             !SingleDomainPrepareExecutor.IsInside(temp, Path.Combine(repoRoot, ".artifacts"))))
+            throw new InvalidOperationException("Unsafe temporary directory for closure audit.");
+
+        try { return Directory.CreateTempSubdirectory("pal-staging-audit-"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException("Could not create temporary closure audit output.");
+        }
+    }
+
+    private static void RemoveAuditOutput(DirectoryInfo output, ILogger logger)
+    {
+        try
+        {
+            if (ExternalAssetPackInspector.IsPlainCachePath(output.Parent!.FullName, directory: true))
+            {
+                bool link = (File.GetAttributes(output.FullName) & FileAttributes.ReparsePoint) != 0;
+                output.Delete(recursive: !link);
+                return;
+            }
+        }
+        catch (FileNotFoundException) { return; }
+        catch (DirectoryNotFoundException) { return; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        logger.LogWarning("Could not remove temporary closure audit output (private paths omitted).");
+    }
+
+    private static async Task<string> BuildStagingAuditAsync(string repoRoot, string output, CancellationToken cancellationToken)
+    {
+        string projectDir = Path.Combine(repoRoot, "tools", "Pal.Extract");
+        if (!ExternalAssetPackInspector.IsPlainCachePath(output, directory: true))
+            throw new InvalidOperationException("Unsafe temporary directory for closure audit.");
+        cancellationToken.ThrowIfCancellationRequested();
+        // --output sets OutputPath, but an inherited OutDir can independently redirect the final copy.
+        // Build diagnostics may contain private paths and are not audit protocol output.
+        int exit = await ProcessRunner.RunRedirectingOutputToStdErrAsync(
+            "dotnet",
+            ["build", Path.Combine(projectDir, "Pal.Extract.csproj"), "--configuration", "Debug",
+                "--nologo", "--verbosity", "quiet", "--disable-build-servers",
+                "--output", output, $"-p:OutDir={output}/"],
+            repoRoot, CancellationToken.None, stderr: TextWriter.Null).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (exit != 0)
+            throw new InvalidOperationException($"Failed to build Pal.Extract for closure audit (exit {exit}).");
+
+        if (!HasAuditProduct(output))
+            throw new InvalidOperationException("Pal.Extract closure audit assembly is missing or unsafe.");
+        return Path.Combine(output, "Pal.Extract.dll");
+    }
+
+    private static bool HasAuditProduct(string output)
+    {
+        if (!ExternalAssetPackInspector.IsPlainCachePath(output, directory: true)) return false;
+        try { SingleDomainPrepareExecutor.AssertTreeNoLink(output); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { return false; }
+
+        string[] required = ["Pal.Extract.dll", "Pal.Extract.runtimeconfig.json", "Pal.Extract.deps.json", "Pal.Core.dll"];
+        return required.All(file => File.Exists(Path.Combine(output, file)));
     }
 
     public static async Task RunAssetsAuditAsync(
@@ -424,18 +524,32 @@ public static class AssetStagingPipeline
         CancellationToken cancellationToken = default,
         PalCliIo? io = null)
     {
+        var extractProj = Path.Combine(repoRoot, "tools", "Pal.Extract", "Pal.Extract.csproj");
+        int exitCode = await RunAssetsAuditProcessAsync(repoRoot,
+            ["run", "--project", extractProj, "--configuration", "Debug", "--"],
+            assetsPckDir, preparedDir, artifactsDir, asJson, cancellationToken, io).ConfigureAwait(false);
+        EnsureAuditSucceeded(exitCode);
+    }
+
+    private static void EnsureAuditSucceeded(int exitCode)
+    {
+        if (exitCode != 0) throw new InvalidOperationException($"Raw-asset closure audit failed (exit {exitCode}).");
+    }
+
+    private static async Task<int> RunAssetsAuditProcessAsync(
+        string repoRoot, string[] extractCommand, string? assetsPckDir, string? preparedDir, string? artifactsDir,
+        bool asJson, CancellationToken cancellationToken, PalCliIo? io)
+    {
         var effectiveIo = io ?? PalCliIo.Null;
         var rawDir = ExternalAssetPackInspector.GetRawDataDirectory();
-        var extractProj = Path.Combine(repoRoot, "tools", "Pal.Extract", "Pal.Extract.csproj");
 
         var cleanupTemp = string.IsNullOrWhiteSpace(artifactsDir);
         var reportPath = !cleanupTemp
             ? Path.Combine(artifactsDir!, "closure-audit.json")
             : Path.Combine(Path.GetTempPath(), $"pal-closure-audit-{Guid.NewGuid():N}.json");
 
-        var cliArgs = new List<string>
+        var cliArgs = new List<string>(extractCommand)
         {
-            "run", "--project", extractProj, "--configuration", "Debug", "--",
             "audit-campaign-closure",
             "--raw", rawDir,
         };
@@ -467,15 +581,9 @@ public static class AssetStagingPipeline
                 effectiveIo.StdOut.WriteLine(result.StdOut.TrimEnd());
             }
 
-            if (result.ExitCode != 0)
-            {
-                if (!string.IsNullOrWhiteSpace(result.StdErr))
-                {
-                    effectiveIo.StdErr.WriteLine(result.StdErr.TrimEnd());
-                }
-
-                throw new InvalidOperationException($"Raw-asset closure audit failed (exit {result.ExitCode}).");
-            }
+            if (result.ExitCode != 0 && !string.IsNullOrWhiteSpace(result.StdErr))
+                effectiveIo.StdErr.WriteLine(result.StdErr.TrimEnd());
+            return result.ExitCode;
         }
         finally
         {
@@ -584,6 +692,12 @@ public static class AssetStagingPipeline
         }
     }
 
+    private static void RejectPreparedRemaps(string stagingDir)
+    {
+        if (Pal.Extract.CampaignClosureAuditor.FindPreparedRemap(stagingDir) is { } remap)
+            throw new InvalidOperationException(Pal.Core.ExternalAssetPackPolicy.RemapViolation(remap));
+    }
+
     private static bool TestSubdomainCacheHit(string stagingDir, T3SubdomainSpec subdomain) =>
         ExternalAssetPackInspector.IsSubdomainStaged(stagingDir, subdomain);
 
@@ -661,10 +775,39 @@ public static class AssetStagingPipeline
         File.Move(tmpPath, stampPath, overwrite: true);
     }
 
-    private static void InvalidateClosureAuditStamp(string stagingDir)
+    private static void InvalidateDamagedMarkers(string stagingDir, IReadOnlyList<T3SubdomainSpec> plan, CancellationToken cancellationToken)
     {
-        var stampPath = Path.Combine(stagingDir, ExternalAssetPackInspector.ClosureAuditStampRelPath);
-        if (File.Exists(stampPath))
+        foreach (var sub in plan)
+        {
+            if (cancellationToken.IsCancellationRequested) return;
+            // Recheck the plan stamp and plain marker under the writer lock. Missing or
+            // unreadable markers already miss normally; only a bad frame needs eviction.
+            if (!sub.MarkerRelPath.EndsWith(".res", StringComparison.Ordinal) ||
+                !ExternalAssetPackInspector.IsSubdomainStaged(stagingDir, sub)) continue;
+            try
+            {
+                using var marker = File.OpenRead(Path.Combine(stagingDir, sub.MarkerRelPath));
+                Pal.Extract.GodotBinaryResourceReader.ValidateRsccBlocks(marker, (ulong)marker.Length);
+            }
+            catch (InvalidDataException)
+            {
+                if (cancellationToken.IsCancellationRequested) return;
+                InvalidateStamp(Path.Combine(stagingDir, ".stamps", $"{sub.Name}.json"));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A read failure is not proof of corrupt data.
+            }
+        }
+    }
+
+    private static void InvalidateClosureAuditStamp(string stagingDir) =>
+        InvalidateStamp(Path.Combine(stagingDir, ExternalAssetPackInspector.ClosureAuditStampRelPath));
+
+    private static void InvalidateStamp(string stampPath)
+    {
+        // Failure cleanup must not follow a replacement link or mask the audit error.
+        if (ExternalAssetPackInspector.IsPlainCachePath(stampPath))
         {
             try { File.Delete(stampPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }

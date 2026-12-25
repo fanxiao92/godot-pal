@@ -3,7 +3,7 @@ using Godot.Collections;
 
 namespace Pal.Game.Resources;
 
-/// <summary>Independent native cutscene manifest resource (PalCutsceneManifest.tres).
+/// <summary>Independent native cutscene manifest resource (PalCutsceneManifest.res).
 /// Completely separate from PalWorldManifest; maps RNG movies, FBP 8-bit indexed images,
 /// and MGO cutscene/title/ending sprites to binary native (.res) URIs (M9-9 #314).</summary>
 [GlobalClass]

@@ -46,12 +46,12 @@ public sealed partial class GameSceneConfiguration
     public string AssetRootUri { get; }
 
     // 12 deterministically derived domain URIs (11 required + 1 conditional CutsceneVideos)
-    public string WorldManifest => $"{AssetRootUri}/World/WorldManifest.tres";
+    public string WorldManifest => $"{AssetRootUri}/World/WorldManifest.res";
     public string WorldDialogueDirectory => $"{AssetRootUri}/Dialogue/Dialogue";
-    public string AudioManifest => $"{AssetRootUri}/Audio/PalAudioManifest.tres";
-    public string CutsceneManifest => $"{AssetRootUri}/Cutscenes/PalCutsceneManifest.tres";
+    public string AudioManifest => $"{AssetRootUri}/Audio/PalAudioManifest.res";
+    public string CutsceneManifest => $"{AssetRootUri}/Cutscenes/PalCutsceneManifest.res";
     public string VideoDirectory => $"{AssetRootUri}/CutsceneVideos";
-    public string CampaignData => $"{AssetRootUri}/CampaignData/PalCampaignData.tres";
+    public string CampaignData => $"{AssetRootUri}/CampaignData/PalCampaignData.res";
     public string BattleEnemySprites => $"{AssetRootUri}/EnemySprites";
     public string BattleFighterSprites => $"{AssetRootUri}/FighterSprites";
     public string BattleFireSprites => $"{AssetRootUri}/FireEffects";

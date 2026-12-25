@@ -542,6 +542,7 @@ public class WorldBattleVisualClosureTests
             "zh-Hans",
             enemySpritesDirectory: fixture.EnemySpritesDirUri,
             fighterSpritesDirectory: fixture.FighterSpritesDirUri,
+            fireSpritesDirectory: fixture.RootUri + "/FireEffects",
             uiSpritesDirectory: fixture.RootUri + "/UiSprite");
         var okVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 1, palette, dummyFbp);
         AssertThat(okVisual.Teams[1].EnemySlots[0].EnemySprite!.Frames.Count).IsGreater(0);
@@ -570,17 +571,67 @@ public class WorldBattleVisualClosureTests
         }
 
         // 3. Configured enemy dir with missing non-empty chunk 2 -> fail-closed InvalidDataException
-        AssertThrown(() => configured.BuildBattleVisualProfile([0], enemyTeamId: 3, palette, dummyFbp))
-            .IsInstanceOf<InvalidDataException>();
+        CheckMissingSprite(0, 3, "enemy battle sprite 2", fixture.EnemySpritesDirUri + "/Sprites/2.res");
 
         // 4. Configured fighter dir with missing fighter sprite 1 -> fail-closed InvalidDataException
-        AssertThrown(() => configured.BuildBattleVisualProfile([1], enemyTeamId: 1, palette, dummyFbp))
-            .IsInstanceOf<InvalidDataException>();
+        CheckMissingSprite(1, 1, "fighter battle sprite 1 (role 1)", fixture.FighterSpritesDirUri + "/Sprites/1.res");
+
+        // Optional lookups stay nullable. Only an explicitly requested battle visual requires the sprite.
+        var spell = new BattleMagicVisualSpec(302, 32, BattleMagicType.AttackField, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        AssertThat(configured.LoadBattleFireSprite(7)).IsNull();
+        AssertThat(configured.LoadBattleSummonSprite(10)).IsNull();
+        CheckMissingSprite(0, 1, "native spell or summon sprite", fixture.RootUri + "/FireEffects/Sprites/7.res", [spell]);
+        CheckMissingSprite(0, 1, "Native battle summon sprite 10", fixture.FighterSpritesDirUri + "/Sprites/10.res",
+            [spell with { Type = BattleMagicType.Summon }]);
+
+        void CheckMissingSprite(int role, int team, string context, string uri, BattleMagicVisualSpec[]? spells = null)
+        {
+            InvalidDataException? failure = null;
+            try { configured.BuildBattleVisualProfile([role], team, palette, dummyFbp, spells); }
+            catch (InvalidDataException error) { failure = error; }
+            AssertThat(failure).IsNotNull();
+            AssertThat(failure!.Message).Contains(context);
+            AssertThat(failure.Message).Contains(uri);
+            AssertThat(failure.Message.Split("make assets-pack").Length).IsEqual(2);
+        }
 
         // 5. Unconfigured directories -> fail-closed InvalidDataException (no synthetic fallback)
         var unconfigured = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans");
         AssertThrown(() => unconfigured.BuildBattleVisualProfile([1], enemyTeamId: 3, palette, dummyFbp))
             .IsInstanceOf<InvalidDataException>();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task BattleHookMissingPortraitReportsScriptAndConfiguredUri()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"setDialog","box":"upper","portraitId":77,"color":0,"rngWord":0,"next":"L0004","source":{"index":3,"opcode":60,"operands":[77,0,0]}},
+              {"label":"L0004","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0005","source":{"index":4,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0005","op":"end","mode":"keep","next":null,"source":{"index":5,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new M14WorldFixture(1, commands, enemySpriteIds: [1, 2], includeDialogueResources: true, enemyTurnStart: 3);
+        var selection = GameSceneConfiguration.Create(assetRootUri: fixture.RootUri, titleMenu: false, language: "zh-Hans", battleSeed: 1);
+        using var host = new WorldBoundaryHost(selection);
+        await host.WaitFor(() => host.UpdateCount > 1 && host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }
+            && !host.Main.Dynamic.World.EnteringScene, "world ready");
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.WorldBattle?.PendingPause?.Category == BattlePauseCategory.Display,
+            "turn-start dialogue receipt");
+        var battle = host.Main.WorldBattle!;
+        var pause = battle.PendingPause!;
+        AssertThat(pause.ScriptAddress).IsEqual(4);
+        AssertThat(pause.Dialogue!.Context.PortraitId).IsEqual(77);
+        await host.WaitFor(() => !ReferenceEquals(host.Main.WorldBattle, battle)
+            || battle.PendingPause?.Sequence != pause.Sequence || host.Main.Display?.IsActive == true,
+            "turn-start dialogue displayed or receipt passed", expectFailure: true);
+        AssertThat(host.Main.Failure!).Contains("Battle script 4: missing bound dialogue portrait 77.");
+        AssertThat(host.Main.Failure!).Contains(selection.WorldDialogueDirectory + "/Portrait-077.res");
+        AssertThat(host.Main.Failure!.Split("make assets-pack").Length).IsEqual(2);
     }
 
     [TestCase(Timeout = 60000)]
@@ -628,6 +679,9 @@ public class WorldBattleVisualClosureTests
 
                 AssertThat(main.Failure is not null).IsTrue();
                 AssertThat(main.Failure!.Contains("missing bound dialogue portrait 77", StringComparison.Ordinal)).IsTrue();
+                AssertThat(main.Failure!.Split("make assets-pack").Length == 2)
+                    .OverrideFailureMessage("Missing portrait rebuild hint: 77").IsTrue();
+                AssertThat(main.Failure!).Contains(selection.WorldDialogueDirectory + "/Portrait-077.res");
             }
             finally
             {
@@ -847,8 +901,8 @@ public class WorldBattleVisualClosureTests
     {
         private const string FakeSha = "4444444444444444444444444444444444444444444444444444444444444444";
         public string RootUri { get; } = "res://Assets/RuntimeTests/M14Closure-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
+        public string ManifestUri => RootUri + "/World/WorldManifest.res";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.res";
         public string? CutsceneManifestUri { get; }
         public string? FireSpritesDirUri { get; }
         public string? EffectSpritesDirUri { get; }
@@ -881,8 +935,8 @@ public class WorldBattleVisualClosureTests
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
             byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
-            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
-            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.tres");
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.res");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.res");
 
             var map1 = SaveMap(1);
             int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11];
@@ -890,7 +944,7 @@ public class WorldBattleVisualClosureTests
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in allSpriteIds)
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel, frameCount: 12);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -900,7 +954,7 @@ public class WorldBattleVisualClosureTests
                 new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1 },
                 new PalGlobalEventObject { OwnerId = 2, X = 224, Y = 160, State = 2, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 },
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
@@ -912,7 +966,7 @@ public class WorldBattleVisualClosureTests
                 """;
             var archive = new PalEventArchive { FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = instructionCount, IndexText = indexText };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1Data = new PalSceneData
             {
@@ -922,7 +976,7 @@ public class WorldBattleVisualClosureTests
             };
             scene1Data.Sprites.Add(sprites[10]);
             scene1Data.Sprites.Add(sprites[11]);
-            Save(scene1Data, "Scenes/Scene-1.tres");
+            Save(scene1Data, "Scenes/Scene-1.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -950,15 +1004,15 @@ public class WorldBattleVisualClosureTests
                 SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "World/WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            Save(manifest, "World/WorldManifest.res");
 
             var campaign = new PalCampaignData
             {
@@ -1079,7 +1133,7 @@ public class WorldBattleVisualClosureTests
                 campaign.WordsDat[33] = "Learn";
                 campaign.WordsDat[49] = "HP";
             }
-            Save(campaign, "CampaignData/PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.res");
 
             if (battlefieldFbps is { Count: > 0 })
             {
@@ -1099,21 +1153,21 @@ public class WorldBattleVisualClosureTests
                     }, rel);
                     cutsceneManifest.FbpImageUris[fbpId] = RootUri + "/" + rel;
                 }
-                Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
-                CutsceneManifestUri = RootUri + "/Cutscenes/PalCutsceneManifest.tres";
+                Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.res");
+                CutsceneManifestUri = RootUri + "/Cutscenes/PalCutsceneManifest.res";
             }
 
             if (fireEffectSpriteIds is { Length: > 0 })
             {
                 FireSpritesDirUri = RootUri + "/FireEffects";
                 foreach (int eid in fireEffectSpriteIds)
-                    SaveSprite(eid, $"FireEffects/Sprites/{eid}.tres", frameCount: 3);
+                    SaveSprite(eid, $"FireEffects/Sprites/{eid}.res", frameCount: 3);
             }
 
             if (includeEffectSprite60Frames)
             {
                 EffectSpritesDirUri = RootUri + "/EffectSprite";
-                SaveSprite(10, "EffectSprite/Sprites/10.tres", frameCount: 60);
+                SaveSprite(10, "EffectSprite/Sprites/10.res", frameCount: 60);
             }
 
             if (enemySpriteIds is not null)
@@ -1121,7 +1175,7 @@ public class WorldBattleVisualClosureTests
                 EnemySpritesDirUri = RootUri + "/EnemySprites";
                 Directory.CreateDirectory(ProjectSettings.GlobalizePath(EnemySpritesDirUri + "/Sprites"));
                 foreach (int eid in enemySpriteIds)
-                    SaveSprite(eid, $"EnemySprites/Sprites/{eid}.tres", frameCount: 4);
+                    SaveSprite(eid, $"EnemySprites/Sprites/{eid}.res", frameCount: 4);
             }
 
             if (fighterSpriteIds is not null)
@@ -1129,7 +1183,7 @@ public class WorldBattleVisualClosureTests
                 FighterSpritesDirUri = RootUri + "/FighterSprites";
                 Directory.CreateDirectory(ProjectSettings.GlobalizePath(FighterSpritesDirUri + "/Sprites"));
                 foreach (int fid in fighterSpriteIds)
-                    SaveSprite(fid, $"FighterSprites/Sprites/{fid}.tres", frameCount: 12);
+                    SaveSprite(fid, $"FighterSprites/Sprites/{fid}.res", frameCount: 12);
             }
 
             if (includeDialogueResources)
@@ -1152,7 +1206,7 @@ public class WorldBattleVisualClosureTests
                     Text = "Hi",
                 });
                 lang.Messages.Add(range);
-                Save(lang, "Dialogue/Dialogue/Language.zh-Hans.tres");
+                Save(lang, "Dialogue/Dialogue/Language.zh-Hans.res");
 
                 var font = new PalDialogueFont { FormatVersion = 1, SourceIdentity = FakeSha };
                 foreach (char ch in "Hi0123456789:/ ")
@@ -1166,7 +1220,7 @@ public class WorldBattleVisualClosureTests
                         Bitmap = new byte[16],
                     });
                 }
-                Save(font, "Dialogue/Dialogue/Font.tres");
+                Save(font, "Dialogue/Dialogue/Font.res");
 
                 for (int p = 0; p < 3; p++)
                 {
@@ -1177,7 +1231,7 @@ public class WorldBattleVisualClosureTests
                         Height = 8,
                         PaletteIndices = new byte[64],
                         Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
-                    }, $"Dialogue/Dialogue/Prompt-{p:D2}.tres");
+                    }, $"Dialogue/Dialogue/Prompt-{p:D2}.res");
                 }
             }
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
@@ -1192,14 +1246,14 @@ public class WorldBattleVisualClosureTests
                 img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
                 tiles.Frames.Add(new PalFrame { Index = f, Width = 32, Height = 15, Indices = new byte[32 * 15], Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
             var map = new PalMap
             {
                 MapId = mapId, Width = 64, Height = 128, HalfRows = 2, DecodedByteLength = 65536, CellOrder = "[y,x,h]",
                 Tiles = tiles, RawCells = new int[cells],
             };
-            return Save(map, $"Maps/Map-{mapId}.tres");
+            return Save(map, $"Maps/Map-{mapId}.res");
         }
 
         private PalSprite SaveSprite(int spriteId, string rel, int frameCount)
@@ -1225,7 +1279,7 @@ public class WorldBattleVisualClosureTests
             string uri = RootUri + "/" + rel;
             string full = ProjectSettings.GlobalizePath(uri);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            var err = ResourceSaver.Save(resource, uri);
+            var err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
             resource.SetPathCache(uri);
             return resource;
