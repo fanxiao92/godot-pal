@@ -48,7 +48,7 @@ public sealed class RepoHygieneTests : IDisposable
             "--repo-root",
             repoRoot,
             "--out",
-            Path.Combine(repoRoot, ".artifacts", "hygiene-out"),
+            Path.Combine(_root, ".artifacts", $"hygiene-{Guid.NewGuid():N}"),
         };
         if (allDocs)
         {
@@ -145,6 +145,76 @@ public sealed class RepoHygieneTests : IDisposable
         Put("README.md", "[missing](docs/design/absent.md)");
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(_root));
         Assert.Contains("[hygiene:broken-link]", error.Message);
+    }
+
+    private void Git(params string[] args)
+    {
+        var result = PalCliProcessRunner.RunProcess("git", args, _root);
+        Assert.True(result.ExitCode == 0, Combined(result));
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Game/icon.svg")]
+    [InlineData("src/Pal.Game/Icons/Android/main_192x192.png")]
+    [InlineData("src/Pal.Game/UI/new.png")]
+    [InlineData("tests/Pal.Game.Tests/Tests/Fixtures/example.png")]
+    public void LfsAttributes_ImagesUseTheSharedFilter(string path)
+    {
+        var repo = PalCliProcessRunner.FindRepositoryRoot();
+        var result = PalCliProcessRunner.RunProcess("git", ["check-attr", "filter", "--", path], repo);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal($"{path}: filter: lfs", result.StdOut.Trim());
+    }
+
+    [Fact]
+    public void LfsStorage_RejectsOrdinaryGitBlobsBeforeAndAfterCommit()
+    {
+        const string icon = "src/Pal.Game/Icons/Android/main.png";
+        Git("init", "-q");
+        Git("lfs", "install", "--local");
+        Put(icon, "unfiltered image bytes");
+        Git("add", icon);
+        Put(".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+        Git("add", ".gitattributes");
+
+        var staged = RunHygiene();
+        Assert.NotEqual(0, staged.ExitCode);
+        Assert.Contains("[hygiene:lfs-storage]", Combined(staged), StringComparison.Ordinal);
+        Assert.Contains(icon, Combined(staged), StringComparison.Ordinal);
+
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "Unfiltered image");
+        var committed = RunHygiene();
+        Assert.NotEqual(0, committed.ExitCode);
+        Assert.Contains("[hygiene:lfs-storage]", Combined(committed), StringComparison.Ordinal);
+        Assert.Contains(icon, Combined(committed), StringComparison.Ordinal);
+
+        Git("add", "--renormalize", "--", icon);
+        var repaired = RunHygiene();
+        Assert.True(repaired.ExitCode == 0, Combined(repaired));
+    }
+
+    [Fact]
+    public void LfsCheckout_RequiresResolvedBuildFilesButAllowsPointersInIndexAndReference()
+    {
+        const string icon = "src/Pal.Game/Icons/Android/main.png";
+        var pointer = $"version https://git-lfs.github.com/spec/v1\noid sha256:{new string('a', 64)}\nsize 8\n";
+        Put(icon, pointer);
+        Put("reference/example.png", pointer);
+        Git("init", "-q");
+        Git("add", "src", "reference");
+
+        // Reproduce the checkout boundary without needing an LFS server.
+        File.WriteAllBytes(Path.Combine(_root, icon), [137, 80, 78, 71, 13, 10, 26, 10]);
+        var resolved = RunHygiene();
+        Assert.True(resolved.ExitCode == 0, Combined(resolved));
+
+        Put(icon, pointer);
+        var unresolved = RunHygiene();
+        Assert.NotEqual(0, unresolved.ExitCode);
+        Assert.Contains("[hygiene:lfs-checkout]", Combined(unresolved), StringComparison.Ordinal);
+        Assert.Contains(icon, Combined(unresolved), StringComparison.Ordinal);
+        Assert.DoesNotContain("reference/example.png", Combined(unresolved), StringComparison.Ordinal);
     }
 
     [Fact]

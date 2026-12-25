@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Microsoft.Extensions.Logging;
+using Pal.Core.Exploration;
+using Pal.Game.Tests.Synthetic;
 
 namespace Pal.Game.Tests;
 
@@ -12,6 +15,7 @@ namespace Pal.Game.Tests;
 internal sealed class WorldBoundaryHost : IDisposable
 {
     private readonly ISceneRunner runner;
+    internal ISceneRunner Runner => runner;
     private readonly SceneTree tree;
     private readonly HashSet<Key> held = [];
     private UpdateWait? pending;
@@ -21,7 +25,12 @@ internal sealed class WorldBoundaryHost : IDisposable
     public Main Main { get; } = new();
     public int UpdateCount { get; private set; }
 
-    public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null)
+    public WorldBoundaryHost(SyntheticCampaignFixture fixture, ExplorationMovementMode mode, ulong? battleSeed = null)
+        : this(GameSceneConfiguration.Create(fixture.RootUri, titleMenu: false, settingsPath: fixture.SettingsPath,
+            battleSeed: battleSeed, movementMode: mode), expectedMode: mode) { }
+
+    public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null,
+        ExplorationMovementMode? expectedMode = null)
     {
         try
         {
@@ -29,6 +38,8 @@ internal sealed class WorldBoundaryHost : IDisposable
             Main.UpdateCompleted += OnUpdated;
             runner = ISceneRunner.Load(Main, autoFree: true);
             AssertHealthy();
+            if (expectedMode is { } mode && Main.Dynamic?.MovementMode != mode)
+                throw new InvalidOperationException($"Expected movement mode {mode}, got {Main.Dynamic?.MovementMode}.");
             tree = Main.GetTree();
             tree.ProcessFrame += OnProcessFrame;
         }
@@ -63,6 +74,35 @@ internal sealed class WorldBoundaryHost : IDisposable
     {
         Press(key);
         Release(key);
+    }
+
+    // WaitFor may span several updates. Release on the first movement, not on the next poll.
+    public async Task<(bool Stepping, int X, int Y)> FirstRightStep(bool tap, Action? onFirst = null)
+    {
+        var session = Main.Dynamic!;
+        var world = session.World;
+        var start = (world.Leader.X, world.Leader.Y);
+        (bool Stepping, int X, int Y)? first = null;
+        void Observe()
+        {
+            if (first.HasValue || (!tap && !session.IsStepping && (world.Leader.X, world.Leader.Y) == start)) return;
+            first = (session.IsStepping, world.Leader.X, world.Leader.Y);
+            if (!tap) Release(Key.Right);
+            onFirst?.Invoke();
+        }
+        Main.UpdateCompleted += Observe;
+        try
+        {
+            if (tap) Tap(Key.Right);
+            else Press(Key.Right);
+            await WaitFor(() => first.HasValue, "first Right input update or movement");
+            return first!.Value;
+        }
+        finally
+        {
+            Main.UpdateCompleted -= Observe;
+            if (held.Contains(Key.Right)) Release(Key.Right);
+        }
     }
 
     public void SendRaw(Key key, bool pressed, bool echo = false)

@@ -11,10 +11,18 @@ public static class SyntheticFont
 {
     public const string DefaultSourceIdentity = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+    private const string MovementGlyphs = "移动模式经典平滑";
+    internal const string TitleMenuGlyphs =
+        "0123456789:/ *X-()%" +
+        "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消金钱" +
+        "等级体力真气经验武术灵力防御身法吉运头戴身穿披挂手持脚穿佩戴是否持有价格使用一二三四五空档" +
+        MovementGlyphs + "开关窗口全屏音量中文简体繁体英文李逍遥赵灵儿林月如阿奴" +
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
     private static readonly string DefaultCoverageText =
         "攻击目标失误会心体力增益经验金钱升级习得逃跑失败否是持有价格状态等级真气武术灵力防御身法吉运装备头戴身穿披挂手持脚穿佩戴物品仙术系统进度读取" +
         "新游戏旧回忆离开游戏返回标题确认取消音乐音效主音量开关保存存储退出结束新的开始旧的一二三四五空档止血草鼠儿果还魂香天仙玉露李逍遥赵灵儿林月如阿奴合成测试对话欢迎来到余杭镇菜单开启调查跳过买卖上下页" +
-        "设置虚拟触控自动隐藏按键透明度觉反馈画面缩放等比铺满整数像素声" +
+        MovementGlyphs + "设置虚拟触控自动隐藏按键透明度觉反馈画面缩放等比铺满整数像素声" +
         "撤自动单群使用道具投掷暗器施放全队关闭总览无可选项阵亡毒疯定眠封" +
         "，。！？：；、（）《》【】“”‘’—…·　";
 

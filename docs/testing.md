@@ -16,6 +16,13 @@
 | **无版权引擎测试** | `make ci-prepare` / `make ci-game`（或 `make game`） | 固定版 Godot headless | 基于 `SyntheticCampaignFixture` 走完 11 必选域离线导入与完整 GdUnit4 游戏测试套件，无需任何真实版权素材 |
 | **本地实机 GPU E2E** | `make e2e` | 本地 GPU + 外部只读双 `.pck` | 真实 98 柔情版资产渲染、YAML 端到端剧情/战斗/存读档闭环、运行时消费探针硬门禁（`consumed-assets.json`）及视觉基线比对 |
 
+### Git LFS 资源检查
+
+`make check-arch` 和 `make ci-dotnet` 共用仓库卫生检查。PNG、SVG 等游戏资源遵循 `.gitattributes` 的 LFS 规则。CI 仅下载 `src/`、`tests/`、`tools/` 下的构建输入，保留 `reference/` 下的指针。原版及派生资源、外部资产包和版权截图仍不得提交。
+
+- `[hygiene:lfs-storage]` 表示存储检查未通过。无暂存改动时检查当前提交的 LFS 指针格式，有暂存改动时检查索引中的构建资源是否带有指针头。若误把图片内容直接暂存到 Git，确认已安装 Git LFS 后对相应文件执行 `git add --renormalize -- <文件路径>`。
+- `[hygiene:lfs-checkout]` 表示构建目录仍有未还原的指针。运行 `git lfs pull --include="src/**,tests/**,tools/**"` 后重新检查。
+
 ### 常见改动与推荐验证起点
 
 - **纯文档改动**：`make check-arch`
@@ -45,14 +52,14 @@ make ui-qa-report FROM=.artifacts/ui-qa/<运行目录名>          # 离线重�
 make ui-qa PANEL=shop ARGS="--strict"                         # 已登记基准后的日常增量检查
 ```
 
-`OUT` 可指定 `.artifacts/ui-qa/` 下**不存在**的子目录，默认生成独立运行目录。面板改动先选相应 `PANEL`，共用字库、调色板、菜单输入或资源装载变动跑 `all`。单面板的统计只代表该范围。首批 43 个逻辑状态不是 43 张互不相同的图片：例如取消购买后应回到相同的商品画面；存档和读档意图分别校验。
+`OUT` 可指定 `.artifacts/ui-qa/` 下**不存在**的子目录，默认生成独立运行目录。面板改动先选相应 `PANEL`，共用字库、调色板、菜单输入或资源装载变动跑 `all`。单面板的统计只代表该范围。44 个逻辑状态不是 44 张互不相同的图片：例如取消购买后应回到相同的商品画面；存档和读档意图分别校验。
 
 | PANEL | 覆盖 |
 |---|---|
 | `title` / `menu` | 标题两项和五个空进度槽；游戏内五个入口及金钱框 |
 | `status` / `equip` | 姓名、头像、属性、原始装备槽及项目扩展的右上角金钱；空背包、购入装备预览、角色选择与五维 |
 | `items` / `magic` | 空物品网格、剧情道具及其预览；单人仙术网格和真气栏 |
-| `system` / `slots` | 九项系统设置；存档、读档各五个光标位置 |
+| `system` / `slots` | 十项系统设置（含移动模式）；存档、读档各五个光标位置 |
 | `shop` | 首行、确认否/是、取消返回、切换商品预览 |
 
 **核验顺序**：先看退出码、`run-summary.json` 和 TRX，遵守下文止损规则。再查看 `index.html`、`contact-sheet.png`、`coverage.json` 和 `issues.json`。`e2e.uiQa.status` 才是 UI 结论，外层 `passed` 仅表示当前命令满足采集条件。未到达 `uncovered`、布局或差异异常 `failed` 阻断；没有批准 `pending` 不算通过，`--strict` 时也阻断。仅有匹配的人工批准且检查无误才是 `passed`。中断时保留原始产物；`ui-observations.json` 在驱动输入前登记范围，每次截图后落盘。

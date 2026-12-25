@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
@@ -24,6 +25,33 @@ public static partial class Win64Packager
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant)]
     private static partial Regex SafeVersionRegex();
+
+    // A name match is not proof of parentage. Never inspect arguments, paths or other process data.
+    public static string DescribeExportProcesses(string godotExe, Func<string, IEnumerable<int>> findPids)
+    {
+        var launcher = Path.GetFileNameWithoutExtension(godotExe);
+        var engine = launcher.EndsWith("_console", StringComparison.OrdinalIgnoreCase) ||
+                     launcher.EndsWith(".console", StringComparison.OrdinalIgnoreCase)
+            ? launcher[..^8]
+            : launcher;
+        string[] names = [launcher, engine, "adb", "dotnet", "MSBuild", "VBCSCompiler"];
+        return string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase).Select(name =>
+        {
+            var ids = string.Join(",", findPids(name).Order());
+            return $"{name}=[{ids}]";
+        }));
+    }
+
+    private static IEnumerable<int> FindProcessIds(string name)
+    {
+        foreach (var process in Process.GetProcessesByName(name))
+        {
+            using (process)
+            {
+                yield return process.Id;
+            }
+        }
+    }
 
     public static string ValidateSafeVersion(string version, string optionName = "--version")
     {
@@ -243,7 +271,12 @@ public static partial class Win64Packager
                     options.TimeoutSeconds,
                     exportEnv,
                     cancellationToken,
-                    sanitize).ConfigureAwait(false);
+                    sanitize,
+                    onSlowProcess: OperatingSystem.IsWindows()
+                        ? (pid, elapsed) => logger.LogWarning(
+                            "Win64 export still waiting after {ElapsedSeconds:F1}s. Launcher PID={LauncherPid}. Host candidates (name and PID only, ownership unknown): {Candidates}",
+                            elapsed.TotalSeconds, pid, DescribeExportProcesses(godotExe, FindProcessIds))
+                        : null).ConfigureAwait(false);
 
                 var exportRawCombined = exportRes.StdOut + "\n" + exportRes.StdErr;
                 if (exportRes.ExitCode != 0 || PackagingHelper.HasFatalExportErrors(exportRawCombined))

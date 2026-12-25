@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using Pal.Core.Exploration;
 
 namespace Pal.Core.Settings;
 
@@ -30,6 +31,8 @@ public static class AppSettingsJson
 
             writer.WriteStartObject("pc");
             writer.WriteBoolean("fullscreen", normalized.Pc.Fullscreen);
+            if (normalized.Pc.MovementMode is { } mode)
+                writer.WriteString("movementMode", mode == ExplorationMovementMode.Smooth ? "smooth" : "classic");
             writer.WriteEndObject();
 
             writer.WriteStartObject("mobile");
@@ -169,7 +172,33 @@ public static class AppSettingsJson
         if (!TryReadBool(obj, "fullscreen", false, out bool fullscreen, out reason))
             return false;
 
-        pc = new PcSettings(fullscreen).Normalize();
+        ExplorationMovementMode? mode = null;
+        if (obj.TryGetProperty("movementMode", out JsonElement preference))
+        {
+            string? value = null;
+            if (preference.ValueKind == JsonValueKind.String)
+            {
+                // JsonDocument accepts unpaired surrogate escapes until the string is decoded.
+                try { value = preference.GetString(); }
+                catch (InvalidOperationException)
+                {
+                    reason = "invalid-movementMode";
+                    return false;
+                }
+            }
+            mode = value switch
+            {
+                "smooth" => ExplorationMovementMode.Smooth,
+                "classic" => ExplorationMovementMode.Classic,
+                _ => null,
+            };
+            if (mode is null)
+            {
+                reason = "invalid-movementMode";
+                return false;
+            }
+        }
+        pc = new PcSettings(fullscreen, mode);
         reason = null;
         return true;
     }

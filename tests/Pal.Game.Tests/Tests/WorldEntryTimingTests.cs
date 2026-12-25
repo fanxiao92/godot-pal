@@ -180,7 +180,25 @@ public class WorldEntryTimingTests
             var main = host.Main;
             var world = main.Dynamic!.World;
             var samples = new List<Sample>();
-            void Capture() => samples.Add(Observe(host));
+            uint? committed = null;
+            bool held = false;
+            void Capture()
+            {
+                var state = Observe(host);
+                samples.Add(state);
+                // WaitFor can resume after the first revisit tick. Hold Right for exactly the next two world frames.
+                if (committed is null && state.Switches == 2 && world.SceneId == 1)
+                {
+                    committed = state.Frame;
+                    held = true;
+                    host.Press(Key.Right);
+                }
+                else if (held && state.Frame >= committed + 2)
+                {
+                    held = false;
+                    host.Release(Key.Right);
+                }
+            }
             main.UpdateCompleted += Capture;
             try
             {
@@ -188,15 +206,13 @@ public class WorldEntryTimingTests
                 host.Tap(Key.Enter);
                 await host.WaitFor(() => world.SceneId != 1 && !world.EnteringScene, "visit second scene");
                 host.Tap(Key.Enter);
-                await host.WaitFor(() => world.SceneId != 2, "return commit");
-                uint committed = world.FrameNumber;
-                host.Press(Key.Right);
-                await host.WaitFor(() => world.FrameNumber >= committed + 2, "two frames after return");
+                await host.WaitFor(() => committed.HasValue, "return commit");
+                await host.WaitFor(() => !held, "two frames after return");
             }
             finally
             {
                 main.UpdateCompleted -= Capture;
-                host.Release(Key.Right);
+                if (held) host.Release(Key.Right);
             }
             AssertThat((samples[0].Frame, samples[0].OnEnter, samples[0].Cash)).IsEqual((1u, 3, 0u));
             int returned = samples.FindIndex(s => s.Switches > 1);

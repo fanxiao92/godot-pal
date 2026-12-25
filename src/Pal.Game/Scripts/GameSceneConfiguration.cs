@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using Pal.Core;
+using Pal.Core.Exploration;
 using Pal.Core.Settings;
 using Pal.Game.Resources;
 
@@ -78,6 +79,9 @@ public sealed partial class GameSceneConfiguration
     /// <summary>Optional code-level runtime platform selection; null resolves from the host OS.</summary>
     public RuntimePlatform? PlatformOverride { get; }
 
+    internal const ExplorationMovementMode DefaultMovementMode = ExplorationMovementMode.Smooth;
+    public ExplorationMovementMode MovementMode { get; private init; } = DefaultMovementMode;
+
     /// <summary>Creates a validated <see cref="GameSceneConfiguration"/> rooted at <paramref name="assetRootUri"/>.</summary>
     public static GameSceneConfiguration Create(
         string assetRootUri = DefaultAssetRootUri,
@@ -86,8 +90,10 @@ public sealed partial class GameSceneConfiguration
         string saveDirectory = "user://saves",
         string settingsPath = DesktopSettingsStorage.DefaultPath,
         ulong? battleSeed = null,
-        RuntimePlatform? platformOverride = null)
+        RuntimePlatform? platformOverride = null,
+        ExplorationMovementMode movementMode = DefaultMovementMode)
     {
+        if (!Enum.IsDefined(movementMode)) throw new ArgumentOutOfRangeException(nameof(movementMode));
         string normalizedRoot = ValidateAssetRootUri(assetRootUri);
         ValidateCommonOptions(language, saveDirectory, settingsPath);
         return new GameSceneConfiguration(
@@ -97,7 +103,7 @@ public sealed partial class GameSceneConfiguration
             saveDirectory,
             settingsPath,
             battleSeed,
-            platformOverride);
+            platformOverride) { MovementMode = movementMode };
     }
 
     private static string ValidateAssetRootUri(string assetRootUri)

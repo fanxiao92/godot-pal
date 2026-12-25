@@ -16,6 +16,7 @@ public sealed class ExplorationInput
     // Oldest to newest direction groups, not individual keys; at most four entries.
     private readonly List<int> directionOrder = new(4);
     private int heldKeys;
+    private int? pressedDirection;
     public ExplorationState Current => session.Current;
 
     public ExplorationInput(ExplorationSession session)
@@ -31,6 +32,7 @@ public sealed class ExplorationInput
         if (repeat || (heldKeys & keyMask) != 0) return;
         heldKeys |= keyMask;
         int direction = (int)key / 2;
+        pressedDirection = direction;
         directionOrder.Remove(direction);
         directionOrder.Add(direction);
     }
@@ -45,18 +47,23 @@ public sealed class ExplorationInput
 
     public void ClearHeldDirections()
     {
+        pressedDirection = null;
         heldKeys = 0;
         directionOrder.Clear();
     }
 
-    public void SetDirection(int? direction)
+    public void SetDirection(int? direction) => SetDirection(direction, pressed: null);
+
+    public void SetDirection(int? direction, int? pressed)
     {
+        if (direction is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(direction));
+        if (pressed is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(pressed));
+        // A new held snapshot is not a modal reset: keep the latest tap until a step can consume it.
+        pressedDirection = pressed ?? pressedDirection;
         heldKeys = 0;
         directionOrder.Clear();
         if (direction is int dir)
         {
-            if (dir is < 0 or > 3)
-                throw new ArgumentOutOfRangeException(nameof(direction));
             heldKeys = 1 << (dir * 2);
             directionOrder.Add(dir);
         }
@@ -65,8 +72,17 @@ public sealed class ExplorationInput
     /// <summary>Pure deadline preflight; does not advance the exploration session.</summary>
     public bool IsUpdateDue(uint ticksMilliseconds) => session.IsUpdateDue(ticksMilliseconds);
 
-    public bool Update(uint ticksMilliseconds) => session.Update(ticksMilliseconds,
-        directionOrder.Count == 0 ? null : directionOrder[^1]);
+    private int? Direction => directionOrder.Count == 0 ? null : directionOrder[^1];
+
+    // At rest or landing, prefer the current held group (including release fallback) to a released tap.
+    internal int? TakeSmoothDirection()
+    {
+        int? sampled = Direction ?? pressedDirection;
+        pressedDirection = null;
+        return sampled;
+    }
+
+    public bool Update(uint ticksMilliseconds) => session.Update(ticksMilliseconds, Direction);
 
     private static void ValidateKey(ExplorationKey key)
     {

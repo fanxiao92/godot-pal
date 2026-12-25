@@ -58,7 +58,8 @@ internal readonly record struct SharedExecutionOutcome(
     TriggerMovementRequest? Movement = null,
     TriggerLostReloadRequest? LostReload = null,
     TriggerEndingRequest? Ending = null,
-    TriggerShopRequest? Shop = null);
+    TriggerShopRequest? Shop = null,
+    bool AutoPartyMovementPending = false);
 
 /// <summary>Shared PAL_InterpretInstruction dispatch layer (reference/sdlpal/script.c) reused by both
 /// TriggerScriptSession (PAL_RunTriggerScript) and DynamicEventSession (PAL_RunAutoScript).</summary>
@@ -1156,7 +1157,7 @@ internal static class SharedScriptInterpreter
                     return true;
                 }
                 bool arrived = world.StepPartyWalkTowards(targetX, targetY, speed);
-                outcome = new(arrived ? Next(command) : command.Position.SourceAddress);
+                outcome = new(arrived ? Next(command) : command.Position.SourceAddress, AutoPartyMovementPending: !arrived);
                 return true;
             }
             case "rideEventObjectSlow" when world is not null:
@@ -1178,7 +1179,7 @@ internal static class SharedScriptInterpreter
                     return true;
                 }
                 bool arrived = world.StepPartyRideTowards(caller, targetX, targetY, speed);
-                outcome = new(arrived ? Next(command) : command.Position.SourceAddress);
+                outcome = new(arrived ? Next(command) : command.Position.SourceAddress, AutoPartyMovementPending: !arrived);
                 return true;
             }
             case "setObjectPositionRelativeToParty" when world is not null:

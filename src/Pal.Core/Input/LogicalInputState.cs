@@ -59,6 +59,7 @@ public sealed class LogicalInputState
 
     private readonly Dictionary<LogicalInputSlot, uint> heldBySlot = new();
     private readonly List<LogicalDirection> directionOrder = new(4);
+    private readonly HashSet<(LogicalInputSlot Slot, LogicalKey Key)> suppressedDirections = [];
     private (LogicalInputSlot Slot, LogicalKey Key)? heldNavigation;
     private ulong? heldNavigationNextRepeatMs;
     private uint keyboardEdges;
@@ -135,6 +136,7 @@ public sealed class LogicalInputState
         if ((mask & bit) == 0)
             return;
 
+        suppressedDirections.Remove((slot, key));
         mask &= ~bit;
         if (mask == 0)
             heldBySlot.Remove(slot);
@@ -204,6 +206,7 @@ public sealed class LogicalInputState
         if (!heldBySlot.Remove(slot))
             return;
 
+        suppressedDirections.RemoveWhere(pair => pair.Slot == slot);
         PruneUnheldDirections();
         if (heldNavigation is { } nav && nav.Slot == slot)
         {
@@ -231,6 +234,7 @@ public sealed class LogicalInputState
         {
             for (int i = 0; i < toRemove.Count; i++)
                 heldBySlot.Remove(toRemove[i]);
+            suppressedDirections.RemoveWhere(pair => pair.Slot.Source == source);
             PruneUnheldDirections();
         }
 
@@ -256,17 +260,33 @@ public sealed class LogicalInputState
     public void ReleaseAll()
     {
         heldBySlot.Clear();
+        suppressedDirections.Clear();
         directionOrder.Clear();
         heldNavigation = null;
         heldNavigationNextRepeatMs = null;
         ClearEdges();
     }
 
+    /// <summary>Ignore current holds after a movement-mode change. Keep the physical levels until
+    /// release so duplicate presses cannot start a step or repeat a menu adjustment.</summary>
+    public void SuppressHeldDirectionsUntilRelease()
+    {
+        foreach (var direction in directionOrder)
+        {
+            var key = ToLogicalKey(direction);
+            foreach (var (slot, mask) in heldBySlot)
+                if ((mask & Bit(key)) != 0) suppressedDirections.Add((slot, key));
+        }
+        directionOrder.Clear();
+        ClearHeldNavigation();
+    }
+
     /// <summary>Clears held exploration directions across all slots (used on modal transitions).</summary>
     public void ClearHeldDirections()
     {
-        if (directionOrder.Count == 0 && heldNavigation is null)
+        if (directionOrder.Count == 0 && heldNavigation is null && suppressedDirections.Count == 0)
             return;
+        suppressedDirections.Clear();
 
         List<LogicalInputSlot>? emptySlots = null;
         List<(LogicalInputSlot Slot, uint Mask)>? updatedSlots = null;
@@ -325,10 +345,14 @@ public sealed class LogicalInputState
     /// Consumes at most one menu/navigation action in SDLPAL <see cref="MenuFrameInputLatch"/> priority
     /// order and clears all residual edges for the frame.
     /// </summary>
-    public ExplorationMenuKey? ConsumeMenuAction()
+    public ExplorationMenuKey? ConsumeMenuAction() => ConsumeExplorationAction(out _);
+
+    /// <summary>Return the winning menu edge and its direction, independent of the current held stack.</summary>
+    public ExplorationMenuKey? ConsumeExplorationAction(out LogicalDirection? pressedDirection)
     {
         LogicalKey? winner = ConsumeFirstEdge(MenuActionPriority);
-        return winner is { } key ? ToMenuKey(key) : null;
+        pressedDirection = winner is { } key && TryToDirection(key, out var direction) ? direction : null;
+        return ToMenuKey(winner);
     }
 
     /// <summary>
@@ -445,10 +469,11 @@ public sealed class LogicalInputState
 
     private bool IsDirectionHeldByAnySlot(LogicalDirection direction)
     {
-        uint bit = Bit(ToLogicalKey(direction));
-        foreach (uint mask in heldBySlot.Values)
+        var key = ToLogicalKey(direction);
+        uint bit = Bit(key);
+        foreach (var (slot, mask) in heldBySlot)
         {
-            if ((mask & bit) != 0)
+            if ((mask & bit) != 0 && !suppressedDirections.Contains((slot, key)))
                 return true;
         }
         return false;

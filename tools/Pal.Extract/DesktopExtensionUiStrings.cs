@@ -44,6 +44,8 @@ public static class DesktopExtensionUiStrings
             new("system.off", "desktop-system-menu", zh.OffLabel, en.OffLabel),
             new("system.return_to_title", "desktop-system-menu", zh.ReturnToTitleLabel, en.ReturnToTitleLabel),
             new("system.quit_game", "desktop-system-menu", zh.QuitGameLabel, en.QuitGameLabel),
+            new("system.movement_classic", "desktop-system-menu", zh.ClassicMovementLabel, en.ClassicMovementLabel),
+            new("system.movement_smooth", "desktop-system-menu", zh.SmoothMovementLabel, en.SmoothMovementLabel),
 
             // NativeCampaignData supplies these defaults when a campaign omits the corresponding
             // words. PalMenuView validates all entry labels even on the status and inventory pages.

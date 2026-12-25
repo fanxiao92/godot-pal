@@ -39,13 +39,3 @@
 *.anim filter=lfs diff=lfs merge=lfs -text
 *.mesh filter=lfs diff=lfs merge=lfs -text
 *.lmbake filter=lfs diff=lfs merge=lfs -text
-
-# Synthetic test fixtures must be plain content (#76): CI checks out with lfs:false,
-# and an LFS pointer checked out as text fails the texture import (valid=false, no ctex).
-tests/Pal.Game.Tests/Tests/Fixtures/** -filter -diff -merge -text
-
-# Project launcher icon must stay plain text (not LFS) so CI (lfs:false) can load it for Android export.
-src/Pal.Game/icon.svg -filter -diff -merge text eol=lf
-
-# Android export also reads the original launcher PNGs from a checkout with lfs:false.
-src/Pal.Game/Icons/Android/*.png -filter -diff -merge -text

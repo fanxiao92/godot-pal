@@ -188,6 +188,9 @@ public class WorldWindowRecoveryTests
                 AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.SystemItems);
                 host.Tap(Key.Up);
                 await host.AwaitUpdates(1);
+                AssertThat(menu.SystemItemKind(menu.SelectedSystemItem)).IsEqual(ExplorationSystemItemKind.MovementMode);
+                host.Tap(Key.Up);
+                await host.AwaitUpdates(1);
                 AssertThat(menu.SystemItemKind(menu.SelectedSystemItem)).IsEqual(ExplorationSystemItemKind.QuitGame);
                 AssertThat(quits).IsEqual(0);
                 host.Tap(Key.Enter);
