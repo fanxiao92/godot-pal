@@ -2,16 +2,19 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Pal.Build.Assets;
+using Pal.Build.Core;
 using Pal.Build.Packaging;
 using Pal.Build.Tests.Fixtures;
 using Pal.Core.Logging;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Build.Tests;
 
 [Collection("PalEnvSerial")]
-public sealed class PackageAndroidTests
+public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture<WindowsToolFixture>
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private const string PinnedVersion = "4.7.2.stable.mono.official.ed1daf0bf";
@@ -65,14 +68,14 @@ public sealed class PackageAndroidTests
     [InlineData(0)]
     [InlineData(-1)]
     [InlineData(2_100_000_001)]
-    public void PackageAndroid_InvalidVersionCode_FailsClosedBeforeInvokingToolchain(int badVersionCode)
+    public async Task PackageAndroid_InvalidVersionCode_FailsClosedBeforeInvokingToolchain(int badVersionCode)
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
         var outDir = fixture.CreateArtifactDir("android-bad-vcode");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--version", "v1.0.0",
@@ -89,14 +92,14 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_InvalidSigningMode_FailsClosedBeforeInvokingToolchain()
+    public async Task PackageAndroid_InvalidSigningMode_FailsClosedBeforeInvokingToolchain()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
         var outDir = fixture.CreateArtifactDir("android-bad-signing");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--signing", "unsigned",
@@ -116,7 +119,7 @@ public sealed class PackageAndroidTests
     [InlineData(true, false, true, true, "PAL_ANDROID_KEYSTORE_USER")]
     [InlineData(true, true, false, true, "PAL_ANDROID_KEYSTORE_PASSWORD")]
     [InlineData(true, true, true, false, "does not exist")]
-    public void PackageAndroid_ReleaseSigning_MissingEnvOrFile_FailsClosedNeverFallsBackToDebug(
+    public async Task PackageAndroid_ReleaseSigning_MissingEnvOrFile_FailsClosedNeverFallsBackToDebug(
         bool setPath,
         bool setUser,
         bool setPassword,
@@ -143,7 +146,7 @@ public sealed class PackageAndroidTests
         var outDir = fixture.CreateArtifactDir("android-release-fail-closed");
         var env = CreateCleanAndroidEnv(fixture, extra: extraEnv);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--signing", "release",
@@ -167,7 +170,157 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_ShellDebugHappyPath_ExportsAuditsHashesAndCleansTempGradleAndPresets()
+    public async Task PackageAndroid_DoesNotInvokeSdkAdb()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var fixture = new FakeRepoFixture();
+        var (jdk, sdk, templates, godot) = SetupFullFakeAndroidEnvironment(fixture);
+        var bin = Path.Combine(sdk, "platform-tools");
+        var calls = Path.Combine(bin, "adb.calls");
+        var env = CreateCleanAndroidEnv(fixture);
+        var probe = await PalCliProcessRunner.RunProcessAsync(Path.Combine(bin, "adb.exe"), ["--probe"], fixture.RepoDir, env);
+        Assert.Equal(0, probe.ExitCode);
+        Assert.Equal("invoked\n", File.ReadAllText(calls));
+        File.Delete(calls);
+
+        var result = await PalCliProcessRunner.RunCliAsync(
+            ["package", "android", "--version", "v1", "--godot-path", godot, "--jdk-home", jdk,
+                "--android-sdk", sdk, "--templates-dir", templates, "--repo-root", fixture.RepoDir,
+                "--out", fixture.CreateArtifactDir()], fixture.RepoDir, env);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(fixture.ReadCalls(), call => call.Contains("--export-debug Android", StringComparison.Ordinal));
+        Assert.False(File.Exists(calls), "Package explicitly invoked the synthetic SDK adb executable.");
+    }
+
+    [Fact]
+    public async Task PackageAndroid_DisablesDeviceDiscoveryDuringImportAndExport()
+    {
+        const string preset = """
+            [runnable_presets]
+            ; Android="comment"
+            Android="Other"
+            "Windows Desktop"="Desktop"
+
+            [preset.0]
+            runnable=true
+            platform="Android"
+            name="Other"
+            [preset.0.options]
+            version/code=8
+            runnable=true
+
+            [preset.1]
+            name="Desktop"
+            platform="Windows Desktop"
+            runnable=true
+            [preset.1.options]
+            version/name="unchanged"
+
+            [preset.2]
+            name="Android"
+            platform="Android"
+            runnable=true
+            [preset.2.options]
+            version/code=1
+            version/name=""
+            """;
+        var original = "\uFEFF" + preset.ReplaceLineEndings("\r\n");
+        var expected = original.Replace("\r\nAndroid=\"Other\"\r\n", "\r\n", StringComparison.Ordinal)
+            .Replace("runnable=true\r\nplatform=\"Android\"", "runnable=false\r\nplatform=\"Android\"", StringComparison.Ordinal)
+            .Replace("platform=\"Android\"\r\nrunnable=true", "platform=\"Android\"\r\nrunnable=false", StringComparison.Ordinal)
+            .Replace("version/code=1", "version/code=42", StringComparison.Ordinal)
+            .Replace("version/name=\"\"", "version/name=\"v1\"", StringComparison.Ordinal);
+        var captured = await CapturePackagePresetsAsync(original);
+        Assert.True(captured.AsSpan().SequenceEqual(Utf8NoBom.GetBytes(expected)),
+            "Android runnable flags or platform mapping remained in the import/export preset.");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("runnable = false ; already off\n")]
+    public async Task PackageAndroid_RemovesMappingWithoutAddingLegacyKeys(string legacy)
+    {
+        const string header = "\uFEFF[preset.0] ; target\n  platform = \"Android\" ; platform\n";
+        const string body = "  name = \"Android\"\n; runnable=true\n[preset.0.options]\n" +
+            "version/name = \"old;name\" ; version\n";
+        const string mapping = "  [runnable_presets] ; selection\r\n\"Windows Desktop\"=\"PC\"\r\n";
+        const string other = "[custom]\nAndroid=\"unchanged\"\nrunnable=true";
+        var original = header + legacy + body + mapping + "  \"Android\" = \"Android\" ; keep comment\r\n" + other;
+        var expected = header + legacy + body.Replace("old;name", "v1", StringComparison.Ordinal) +
+            "version/code=42\n" + mapping + "; keep comment\r\n" + other;
+
+        Assert.Equal(Utf8NoBom.GetBytes(expected), await CapturePackagePresetsAsync(original));
+    }
+
+    [Fact]
+    public async Task PackageAndroid_LegacyPresets_RespectSectionsRegardlessOfOrder()
+    {
+        const string options = "[preset.0.options]\n";
+        const string target = "[preset.0]\n  runnable = true ; legacy\nname=\"Android\"\nplatform=\"Android\"\n";
+        const string desktop = "[preset.1]\nname=\"PC\"\n; platform=\"Android\"\nrunnable=true\nplatform=\"Windows Desktop\"\n";
+        const string other = "[preset.2]\nname=\"Another\"\nplatform=\"Android\"\nrunnable=true";
+        var expected = options + "version/code=42\nversion/name=\"v1\"\n" +
+            target.Replace("true", "false", StringComparison.Ordinal) + desktop + other.Replace("true", "false", StringComparison.Ordinal);
+
+        Assert.Equal(Utf8NoBom.GetBytes(expected), await CapturePackagePresetsAsync(options + target + desktop + other));
+    }
+
+    [Theory]
+    [InlineData("platform=\"Windows Desktop\"\n[preset.0.options]", "Cannot safely identify")]
+    [InlineData("platform=\"Android\"\n[preset.0.options]\n[preset.1]\nname=\"Android\"\nplatform=\"Android\"", "Cannot safely identify")]
+    [InlineData("platform=\"Android\"\n[preset.0.options]\n[preset.0.options]", "Cannot safely identify")]
+    [InlineData("platform=\"Android\"\n[preset.1.options]", "[preset.0.options]")]
+    public async Task PackageAndroid_UnclearTarget_StopsBeforeImport(string tail, string diagnostic)
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdk, sdk, templates, godot) = SetupFullFakeAndroidEnvironment(fixture);
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var path = Path.Combine(game, "export_presets.cfg");
+        var bytes = Utf8NoBom.GetBytes("[preset.0]\nname=\"Android\"\nrunnable=true\n" + tail);
+        File.WriteAllBytes(path, bytes);
+        var result = await PalCliProcessRunner.RunCliAsync(
+            ["package", "android", "--version", "v1", "--godot-path", godot, "--jdk-home", jdk,
+                "--android-sdk", sdk, "--templates-dir", templates, "--repo-root", fixture.RepoDir,
+                "--out", fixture.CreateArtifactDir()], fixture.RepoDir, CreateCleanAndroidEnv(fixture));
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(diagnostic, result.StdErr);
+        Assert.DoesNotContain(fixture.ReadCalls(), call => call.Contains("--headless", StringComparison.Ordinal));
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.False(Directory.Exists(Path.Combine(game, "android")));
+    }
+
+    private async Task<byte[]> CapturePackagePresetsAsync(string original)
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdk, sdk, templates, godot) = SetupFullFakeAndroidEnvironment(fixture);
+        var path = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
+        var bytes = Utf8NoBom.GetBytes(original);
+        File.WriteAllBytes(path, bytes);
+        var capture = Path.Combine(fixture.RootDir, "captured.cfg");
+        var env = CreateCleanAndroidEnv(fixture, extra: new Dictionary<string, string?> { ["PAL_FAKE_CAPTURE_PRESETS"] = capture });
+        var result = await PalCliProcessRunner.RunCliAsync(
+            ["package", "android", "--version", "v1", "--version-code", "42", "--godot-path", godot,
+                "--jdk-home", jdk, "--android-sdk", sdk, "--templates-dir", templates,
+                "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir()], fixture.RepoDir, env);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        var captured = File.ReadAllBytes(capture);
+        Assert.Equal(captured, File.ReadAllBytes(capture + ".import"));
+        return captured;
+    }
+
+    private static string AssertTemporaryPresets(string capture)
+    {
+        Assert.Equal(File.ReadAllBytes(capture + ".import"), File.ReadAllBytes(capture));
+        var text = File.ReadAllText(capture, Utf8NoBom);
+        Assert.Contains("platform=\"Windows Desktop\"\nrunnable=true", text.ReplaceLineEndings("\n"));
+        Assert.Contains("platform=\"Android\"\nrunnable=false", text.ReplaceLineEndings("\n"));
+        return text;
+    }
+
+    [Fact]
+    public async Task PackageAndroid_ShellDebugHappyPath_ExportsAuditsHashesAndCleansTempGradleAndPresets()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -181,7 +334,7 @@ public sealed class PackageAndroidTests
             ["PAL_FAKE_CAPTURE_PRESETS"] = capturedPresetsPath,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -220,7 +373,7 @@ public sealed class PackageAndroidTests
 
         // During export, version/code and version/name were injected into Android preset while adaptive launcher icons stay bound.
         Assert.True(File.Exists(capturedPresetsPath));
-        var duringExportPresets = File.ReadAllText(capturedPresetsPath, Utf8NoBom);
+        var duringExportPresets = AssertTemporaryPresets(capturedPresetsPath);
         Assert.Contains("version/code=42001", duringExportPresets, StringComparison.Ordinal);
         Assert.Contains("version/name=\"v1.2.3\"", duringExportPresets, StringComparison.Ordinal);
         Assert.Contains("launcher_icons/main_192x192=\"res://Icons/Android/main_192x192.png\"", duringExportPresets, StringComparison.Ordinal);
@@ -240,7 +393,7 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_ReleaseSigning_FromEnvLocal_UsesExportReleaseRedactsSecretsAndRestoresPresets()
+    public async Task PackageAndroid_ReleaseSigning_FromEnvLocal_UsesExportReleaseRedactsSecretsAndRestoresPresets()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -270,7 +423,7 @@ public sealed class PackageAndroidTests
                 ["PAL_FAKE_CAPTURE_PRESETS"] = capturedPresetsPath,
             });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--signing", "release",
@@ -293,7 +446,7 @@ public sealed class PackageAndroidTests
 
         // During export, release keystore is NEVER written into export_presets.cfg;
         // it is passed exclusively via GODOT_ANDROID_KEYSTORE_RELEASE_* environment variables.
-        var duringExportPresets = File.ReadAllText(capturedPresetsPath, Utf8NoBom);
+        var duringExportPresets = AssertTemporaryPresets(capturedPresetsPath);
         Assert.Contains("keystore/release=\"\"", duringExportPresets, StringComparison.Ordinal);
         Assert.Contains("keystore/release_user=\"\"", duringExportPresets, StringComparison.Ordinal);
         Assert.Contains("keystore/release_password=\"\"", duringExportPresets, StringComparison.Ordinal);
@@ -358,26 +511,13 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_ShellMode_DirtyExportPresets_FailsClosed()
+    public async Task PackageAndroid_ShellMode_DirtyExportPresets_FailsClosed()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
 
-        void RunGit(params string[] args)
-        {
-            var r = PalCliProcessRunner.RunProcess("git", args, fixture.RepoDir, timeout: TimeSpan.FromSeconds(30));
-            if (r.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({r.ExitCode}): {r.StdErr}");
-            }
-        }
-
-        RunGit("init");
-        RunGit("config", "user.email", "test@example.com");
-        RunGit("config", "user.name", "Test User");
-        RunGit("add", ".");
-        RunGit("commit", "-m", "initial");
+        await fixture.InitGitRepoAndCommitAsync();
 
         File.AppendAllText(exportPresetsPath, "; uncommitted dirty edit\n", Utf8NoBom);
         var dirtyBytes = File.ReadAllBytes(exportPresetsPath);
@@ -385,7 +525,7 @@ public sealed class PackageAndroidTests
         var outDir = fixture.CreateArtifactDir("android-shell-dirty-presets");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -407,7 +547,107 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_ExportFailureInReleaseMode_RedactsKeystorePasswordAndPath()
+    public async Task PackageAndroid_ReleaseWithoutVersion_CanceledGitRevParseOmitsSigningDiagnostics()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdk, sdk, templates, godot) = SetupFullFakeAndroidEnvironment(fixture);
+        var keystore = Path.Combine(fixture.RootDir, "probe-version.jks");
+        FakeRepoFixture.WriteFile(keystore, "synthetic");
+        const string user = "probe-stdout-user", password = "probe-stderr-pass";
+        await using var control = ProcessFixtureControl.WithLeaseReady(
+            Path.Combine(fixture.RootDir, "version.lock"), expectInterruption: false);
+        var env = CreateCleanAndroidEnv(fixture, extra: control.EnvironmentOverrides);
+        env[AndroidPackager.EnvKeystorePath] = keystore;
+        env[AndroidPackager.EnvKeystoreUser] = user;
+        env[AndroidPackager.EnvKeystorePassword] = password;
+        if (OperatingSystem.IsWindows()) env["PATHEXT"] = ".CMD;.EXE";
+        fixture.WriteDiagnosticTool("git", env, $"{user} {keystore}", password, exitCode: null);
+        using var scope = new EmbeddedAssetsGuardTests.ScopedEnvVars(env.Select(pair => (pair.Key, pair.Value)).ToArray());
+        using var stop = new CancellationTokenSource();
+        var options = new AndroidPackageOptions(fixture.RepoDir, fixture.CreateArtifactDir(), null, 42,
+            "release", false, godot, jdk, sdk, templates, 30);
+        var pending = AndroidPackager.PackageAsync(options, stop.Token);
+        await control.WaitForReadyAsync();
+        stop.Cancel();
+        var error = await Record.ExceptionAsync(() => pending);
+        await control.VerifyAndReleaseInheritedWriterAsync(_ => { });
+
+        Assert.True(fixture.ReadCalls().SequenceEqual(["rev-parse --short HEAD"]), "Expected only the version probe, no import or export.");
+        var canceled = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal(stop.Token, canceled.CancellationToken);
+        Assert.True(canceled.Message.Contains("process exit confirmed", StringComparison.Ordinal));
+        foreach (var key in new[] { "PartialStdOut", "PartialStdErr" })
+            Assert.True(canceled.Data[key] as string == "<git rev-parse output omitted>", "Unsafe or missing partial Git diagnostic.");
+        Assert.False(canceled.ToString().Contains("probe-", StringComparison.OrdinalIgnoreCase), "Git exception exposed signing data.");
+        for (Exception? current = canceled; current is not null; current = current.InnerException)
+        {
+            foreach (System.Collections.DictionaryEntry entry in current.Data)
+                Assert.False($"{entry.Key} {entry.Value}".Contains("probe-", StringComparison.OrdinalIgnoreCase), "Exception data exposed signing data.");
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PackageAndroid_GitStatusFailureOmitsSigningDiagnostics(bool embedded, bool timeout)
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdk, sdk, templates, godot) = SetupFullFakeAndroidEnvironment(fixture);
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var preset = Path.Combine(game, "export_presets.cfg");
+        var original = File.ReadAllBytes(preset);
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, ".git"));
+        var keystore = Path.Combine(fixture.RootDir, "probe-key.jks");
+        FakeRepoFixture.WriteFile(keystore, "fake");
+        const string user = "probe-user", password = "probe-pass";
+        var lease = Path.Combine(fixture.RootDir, "status.lock");
+        await using var control = timeout ? ProcessFixtureControl.WithLeaseReady(lease, expectInterruption: true) : null;
+        var env = CreateCleanAndroidEnv(fixture, extra: control?.EnvironmentOverrides);
+        env["PAL_ANDROID_KEYSTORE_PATH"] = keystore;
+        env["PAL_ANDROID_KEYSTORE_USER"] = user;
+        env["PAL_ANDROID_KEYSTORE_PASSWORD"] = password;
+        fixture.WriteDiagnosticTool("git", env, $"{keystore} {user}", $"{password} {keystore.Replace('\\', '/')}", timeout ? null : 23);
+        var dir = fixture.CreateArtifactDir();
+        var args = new List<string> { "package", "android", "--version", "v1", "--signing", "release",
+            "--godot-path", godot, "--jdk-home", jdk, "--android-sdk", sdk, "--templates-dir", templates,
+            "--repo-root", fixture.RepoDir, "--out", dir };
+        if (embedded) args.Add("--embed-assets");
+        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env);
+
+        Assert.Equal(1, result.ExitCode);
+        if (control is not null)
+        {
+            await control.ConfirmAsync();
+            Assert.Equal(0, new FileInfo(lease).Length);
+        }
+        var calls = fixture.ReadCalls();
+        var hitStatus = calls.Contains("status --porcelain -- src/Pal.Game/export_presets.cfg");
+        var imported = calls.Any(call => call.Contains("--import", StringComparison.Ordinal));
+        Assert.True(hitStatus, "Fake git status was not invoked.");
+        Assert.False(imported, "Import started after Git failure.");
+        Assert.True(original.AsSpan().SequenceEqual(File.ReadAllBytes(preset)), "Preset bytes changed.");
+        Assert.False(Directory.Exists(Path.Combine(game, "android")));
+        Assert.False(Directory.Exists(Path.Combine(game, "Assets")));
+        var summary = File.ReadAllText(Path.Combine(dir, "run-summary.json"));
+        using var json = JsonDocument.Parse(summary);
+        var message = json.RootElement.GetProperty("errorMsg").GetString()!;
+        Assert.False((result.StdOut + result.StdErr + summary + message).Contains("probe-", StringComparison.OrdinalIgnoreCase),
+            "Git diagnostics exposed a signing field.");
+        Assert.Equal("error", json.RootElement.GetProperty("status").GetString());
+        Assert.True(result.StdErr.ReplaceLineEndings().Contains(message.ReplaceLineEndings(), StringComparison.Ordinal),
+            "stderr must include the summary error.");
+        if (timeout)
+        {
+            Assert.True(message.Contains("timed out after 15 seconds during process execution (process exit confirmed", StringComparison.Ordinal));
+            Assert.True(message.Contains("Partial stdout:\n<git status output omitted>\nPartial stderr:\n<git status output omitted>", StringComparison.Ordinal));
+        }
+        else Assert.True(message.Contains("git status exited 23", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PackageAndroid_ExportFailureInReleaseMode_RedactsKeystorePasswordAndPath()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -424,7 +664,7 @@ public sealed class PackageAndroidTests
             ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = "1",
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--signing", "release",
@@ -448,8 +688,68 @@ public sealed class PackageAndroidTests
         Assert.DoesNotContain(keystorePath, summaryText, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PackageAndroid_RestoreFailure_PreservesReleaseExportErrorOrFailsClosed(bool exportFails)
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdk, sdk, templates, godot) = SetupFullFakeAndroidEnvironment(fixture);
+        var (raw, cache) = SetupReadyStagingCache(fixture);
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var output = fixture.CreateArtifactDir();
+        var key = Path.Combine(fixture.RootDir, "synthetic-release.jks");
+        FakeRepoFixture.WriteFile(key, "synthetic");
+        const string password = "test-restore-password";
+        var env = CreateCleanAndroidEnv(fixture, extra: new Dictionary<string, string?>
+        {
+            [AndroidPackager.EnvKeystorePath] = key,
+            [AndroidPackager.EnvKeystoreUser] = "test-user",
+            [AndroidPackager.EnvKeystorePassword] = password,
+            ["PAL_RAW_DATA_DIR"] = raw,
+            ["PAL_CACHE_DIR"] = cache,
+            ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = exportFails ? "1" : null,
+            ["PAL_FAKE_BREAK_PRESET"] = "1",
+        });
+
+        var result = await PalCliProcessRunner.RunCliAsync(
+            ["package", "android", "--signing", "release", "--embed-assets", "--version", "v1",
+                "--godot-path", godot, "--jdk-home", jdk, "--android-sdk", sdk, "--templates-dir", templates,
+                "--repo-root", fixture.RepoDir, "--out", output], fixture.RepoDir, env);
+
+        Assert.Equal(1, result.ExitCode);
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        Assert.Equal("error", summary.RootElement.GetProperty("status").GetString());
+        var message = summary.RootElement.GetProperty("errorMsg").GetString()!;
+        if (exportFails)
+        {
+            Assert.Contains("Godot headless Android export failed (exit 1)", message);
+            Assert.Contains("Simulated Android export failure for <redacted-keystore> pass=<redacted>", message);
+            Assert.Contains("Packaging workspace restore failed", result.StdErr);
+            Assert.DoesNotContain("failed to cleanly restore", message);
+        }
+        else
+        {
+            Assert.Contains("AndroidPackager failed to cleanly restore", message);
+            Assert.Contains("Failed to restore pre-override", message);
+            Assert.Contains("EmbeddedAssetsGuard failed to cleanly restore", message);
+        }
+
+        var diagnostics = result.StdOut + result.StdErr + message;
+        Assert.DoesNotContain(password, diagnostics);
+        Assert.DoesNotContain("synthetic-release.jks", diagnostics);
+        Assert.DoesNotContain(Path.Combine(game, "export_presets.cfg"), diagnostics, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(".export_presets.cfg.tmp.", diagnostics);
+        Assert.True(Directory.Exists(Path.Combine(game, "export_presets.cfg")));
+        Assert.Empty(Directory.EnumerateFiles(game, ".export_presets.cfg.tmp.*"));
+        Assert.False(Directory.Exists(Path.Combine(game, "android")));
+        Assert.False(Directory.Exists(Path.Combine(game, "Assets")));
+        Assert.False(File.Exists(Path.Combine(game, "Pal.Game.sln")));
+        Assert.Empty(Directory.EnumerateFiles(output, "*.apk"));
+    }
+
     [Fact]
-    public void PackageAndroid_BenignShutdownAdbNoise_IgnoredAndPasses()
+    public async Task PackageAndroid_BenignShutdownAdbNoise_IgnoredAndPasses()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -459,7 +759,7 @@ public sealed class PackageAndroidTests
             ["PAL_FAKE_BENIGN_ADB_NOISE"] = "1",
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -477,7 +777,7 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_EmbeddedMode_ComposesGuardAuditsEmbeddedEmitsWarningAndCleansUp()
+    public async Task PackageAndroid_EmbeddedMode_ComposesGuardAuditsEmbeddedEmitsWarningAndCleansUp()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -494,7 +794,7 @@ public sealed class PackageAndroidTests
             ["PAL_FAKE_CAPTURE_PRESETS"] = capturedPresetsPath,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--embed-assets",
@@ -529,7 +829,7 @@ public sealed class PackageAndroidTests
         Assert.Contains(calls, c => c.Contains("audit-apk", StringComparison.Ordinal) && c.Contains("--mode embedded", StringComparison.Ordinal));
 
         // During export, Android preset had Assets/* removed from exclude_filter while Win64 kept it.
-        var duringExportPresets = File.ReadAllText(capturedPresetsPath, Utf8NoBom);
+        var duringExportPresets = AssertTemporaryPresets(capturedPresetsPath);
         Assert.Contains("version/code=55555", duringExportPresets, StringComparison.Ordinal);
         Assert.Contains("exclude_filter=\"Editor/*, Samples/*, gdunit4_testadapter_v5/*\"", duringExportPresets, StringComparison.Ordinal);
 
@@ -540,7 +840,7 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_ExportFailure_StillCleansTempGradleAssetsAndRestoresExportPresets()
+    public async Task PackageAndroid_ExportFailure_StillCleansTempGradleAssetsAndRestoresExportPresets()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -548,15 +848,17 @@ public sealed class PackageAndroidTests
         var exportPresetsPath = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "export_presets.cfg");
         var originalPresetsBytes = File.ReadAllBytes(exportPresetsPath);
 
+        var capture = Path.Combine(fixture.RootDir, "failed-export.cfg");
         var outDir = fixture.CreateArtifactDir("android-export-fail");
         var env = CreateCleanAndroidEnv(fixture, extra: new Dictionary<string, string?>
         {
             ["PAL_RAW_DATA_DIR"] = rawDir,
             ["PAL_CACHE_DIR"] = cacheDir,
+            ["PAL_FAKE_CAPTURE_PRESETS"] = capture,
             ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = "1",
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--embed-assets",
@@ -574,6 +876,8 @@ public sealed class PackageAndroidTests
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("export failed", result.StdErr, StringComparison.OrdinalIgnoreCase);
 
+        AssertTemporaryPresets(capture);
+
         // Critical: finally block cleaned up EVERYTHING even when export failed!
         Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "android")));
         Assert.False(Directory.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets")));
@@ -582,7 +886,56 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_MissingToolchain_FailsClosedBeforeInvokingGodot()
+    public async Task PackageAndroid_EmbeddedCancellationAfterImport_RestoresOriginalBytesAndAssets()
+    {
+        using var fixture = new FakeRepoFixture();
+        var (jdk, sdk, templates, godot) = SetupFullFakeAndroidEnvironment(fixture);
+        var (raw, cache) = SetupReadyStagingCache(fixture);
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        var path = Path.Combine(game, "export_presets.cfg");
+        var original = File.ReadAllBytes(path);
+        var capture = Path.Combine(fixture.RootDir, "cancel.cfg");
+        var env = CreateCleanAndroidEnv(fixture, extra: new Dictionary<string, string?>
+        {
+            ["PAL_RAW_DATA_DIR"] = raw,
+            ["PAL_CACHE_DIR"] = cache,
+            ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+            ["PAL_FAKE_CAPTURE_PRESETS"] = capture,
+        });
+        using var scope = new EmbeddedAssetsGuardTests.ScopedEnvVars(env.Select(pair => (pair.Key, pair.Value)).ToArray());
+        using var stop = new CancellationTokenSource();
+        using var logger = new CancelBeforeExportLogger(stop);
+        var io = new PalCliIo(TextReader.Null, TextWriter.Null, TextWriter.Null, logger, new LogPathRedactor());
+        var options = new AndroidPackageOptions(fixture.RepoDir, fixture.CreateArtifactDir(), "v1", 42,
+            "debug", true, godot, jdk, sdk, templates, 30);
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AndroidPackager.PackageAsync(options, stop.Token, io));
+
+        Assert.Equal(stop.Token, error.CancellationToken);
+        Assert.Contains("runnable=false", File.ReadAllText(capture + ".import"));
+        Assert.False(File.Exists(capture));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.False(Directory.Exists(Path.Combine(game, "Assets")));
+        Assert.False(Directory.Exists(Path.Combine(game, "android")));
+        Assert.False(File.Exists(Path.Combine(game, "Pal.Game.sln")));
+    }
+
+    // Cancel synchronously at the export boundary, after import and before launching another child.
+    private sealed class CancelBeforeExportLogger(CancellationTokenSource stop) : ILoggerFactory, ILogger
+    {
+        public ILogger CreateLogger(string categoryName) => this;
+        public void AddProvider(ILoggerProvider provider) { }
+        public void Dispose() { }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format)
+        {
+            if (state is IEnumerable<KeyValuePair<string, object?>> fields && fields.Any(field => field.Key == "ExportFlag"))
+                stop.Cancel();
+        }
+    }
+
+    [Fact]
+    public async Task PackageAndroid_MissingToolchain_FailsClosedBeforeInvokingGodot()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, _, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -590,7 +943,7 @@ public sealed class PackageAndroidTests
         var outDir = fixture.CreateArtifactDir("android-missing-sdk");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -611,7 +964,7 @@ public sealed class PackageAndroidTests
     }
 
     [Fact]
-    public void PackageAndroid_EmbeddedMode_MissingStaging_FailsClosedWithoutTouchingPresetsOrGradle()
+    public async Task PackageAndroid_EmbeddedMode_MissingStaging_FailsClosedWithoutTouchingPresetsOrGradle()
     {
         using var fixture = new FakeRepoFixture();
         var (jdkDir, sdkDir, templatesDir, fakeGodot) = SetupFullFakeAndroidEnvironment(fixture);
@@ -627,7 +980,7 @@ public sealed class PackageAndroidTests
             ["PAL_CACHE_DIR"] = emptyCacheDir,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "package", "android",
                 "--embed-assets",
@@ -648,7 +1001,7 @@ public sealed class PackageAndroidTests
         Assert.Equal(originalPresetsBytes, File.ReadAllBytes(exportPresetsPath));
     }
 
-    private static (string JdkDir, string SdkDir, string TemplatesDir, string FakeGodot) SetupFullFakeAndroidEnvironment(
+    private (string JdkDir, string SdkDir, string TemplatesDir, string FakeGodot) SetupFullFakeAndroidEnvironment(
         FakeRepoFixture fixture)
     {
         var realExportPresets = File.ReadAllText(
@@ -691,7 +1044,7 @@ public sealed class PackageAndroidTests
         return jdkDir;
     }
 
-    private static string CreateFakeAndroidSdk(string sdkDir)
+    private string CreateFakeAndroidSdk(string sdkDir)
     {
         Directory.CreateDirectory(sdkDir);
         FakeRepoFixture.WriteFile(Path.Combine(sdkDir, "platforms", "android-36", "android.jar"), "fake-jar");
@@ -705,7 +1058,7 @@ public sealed class PackageAndroidTests
             FakeRepoFixture.WriteFile(Path.Combine(btDir, "aapt2.exe"), "fake");
             FakeRepoFixture.WriteFile(Path.Combine(btDir, "zipalign.exe"), "fake");
             FakeRepoFixture.WriteFile(Path.Combine(btDir, "apksigner.bat"), "@echo off\r\nexit /b 0\r\n");
-            FakeRepoFixture.WriteFile(Path.Combine(ptDir, "adb.exe"), "fake");
+            tool.InstallAdbProbe(ptDir);
         }
         else
         {
@@ -761,6 +1114,7 @@ public sealed class PackageAndroidTests
                 $"  echo {PinnedVersion}",
                 "  exit /b 0",
                 ")",
+                "if \"%~4\"==\"--editor\" if \"%~5\"==\"--import\" if defined PAL_FAKE_CAPTURE_PRESETS copy /B /Y \"%~3\\export_presets.cfg\" \"%PAL_FAKE_CAPTURE_PRESETS%.import\" >nul",
                 "if \"%~4\"==\"--export-debug\" goto do_export",
                 "if \"%~4\"==\"--export-release\" goto do_export",
                 "exit /b 0",
@@ -799,6 +1153,9 @@ public sealed class PackageAndroidTests
                 "if not \"%PAL_FAKE_CAPTURE_PRESETS%\"==\"\" (",
                 "  copy /Y \"!PROJ_DIR!\\export_presets.cfg\" \"%PAL_FAKE_CAPTURE_PRESETS%\" >nul",
                 ")",
+                "if \"%PAL_FAKE_BREAK_PRESET%\"==\"1\" (",
+                "  del \"!PROJ_DIR!\\export_presets.cfg\" && mkdir \"!PROJ_DIR!\\export_presets.cfg\"",
+                ")",
                 "if \"%PAL_FAKE_ANDROID_EXPORT_FAIL%\"==\"1\" (",
                 "  echo ERROR: Simulated Android export failure for %GODOT_ANDROID_KEYSTORE_RELEASE_PATH% pass=%GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD% 1>&2",
                 "  exit /b 1",
@@ -823,6 +1180,9 @@ public sealed class PackageAndroidTests
                 "if [ \"$1\" = \"--version\" ]; then",
                 $"  printf '%s\\n' '{PinnedVersion}'",
                 "  exit 0",
+                "fi",
+                "if [ \"$4\" = \"--editor\" ] && [ \"$5\" = \"--import\" ] && [ -n \"${PAL_FAKE_CAPTURE_PRESETS:-}\" ]; then",
+                "  cp \"$3/export_presets.cfg\" \"$PAL_FAKE_CAPTURE_PRESETS.import\"",
                 "fi",
                 "if [ \"$4\" = \"--export-debug\" ] || [ \"$4\" = \"--export-release\" ]; then",
                 "  PROJ_DIR=\"$3\"",
@@ -858,6 +1218,9 @@ public sealed class PackageAndroidTests
                 "  fi",
                 "  if [ -n \"${PAL_FAKE_CAPTURE_PRESETS:-}\" ]; then",
                 "    cp \"$PROJ_DIR/export_presets.cfg\" \"$PAL_FAKE_CAPTURE_PRESETS\"",
+                "  fi",
+                "  if [ \"${PAL_FAKE_BREAK_PRESET:-}\" = \"1\" ]; then",
+                "    rm \"$PROJ_DIR/export_presets.cfg\" && mkdir \"$PROJ_DIR/export_presets.cfg\"",
                 "  fi",
                 "  if [ \"${PAL_FAKE_ANDROID_EXPORT_FAIL:-}\" = \"1\" ]; then",
                 "    printf 'ERROR: Simulated Android export failure for %s pass=%s\\n' \"${GODOT_ANDROID_KEYSTORE_RELEASE_PATH:-}\" \"${GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD:-}\" >&2",
@@ -1050,6 +1413,7 @@ public sealed class PackageAndroidTests
             ["PAL_ANDROID_KEYSTORE_PASSWORD"] = null,
             ["PAL_FAKE_CAPTURE_PRESETS"] = null,
             ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = null,
+            ["PAL_FAKE_BREAK_PRESET"] = null,
             ["PAL_FAKE_BENIGN_ADB_NOISE"] = null,
         };
 

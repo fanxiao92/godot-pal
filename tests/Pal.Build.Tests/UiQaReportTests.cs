@@ -55,7 +55,7 @@ public sealed class UiQaReportTests
     }
 
     [Fact]
-    public void Offline_rebuild_detects_replaced_screenshot_and_does_not_touch_capture_summary()
+    public async Task Offline_rebuild_detects_replaced_screenshot_and_does_not_touch_capture_summary()
     {
         using var fixture = new FakeRepoFixture();
         var ctx = Context(fixture);
@@ -65,7 +65,7 @@ public sealed class UiQaReportTests
         Assert.Equal(1, UiQaReport.Render(dir)["passed"]);
         File.WriteAllText(Path.Combine(dir, "run-summary.json"), "original");
         File.WriteAllText(Path.Combine(dir, "screenshots", "ui-qa", "UI-STATUS-001.png"), "changed");
-        var result = PalCliProcessRunner.RunCli(["test", "ui-qa-report", "--repo-root", fixture.RepoDir, "--from", dir],
+        var result = await PalCliProcessRunner.RunCliAsync(["test", "ui-qa-report", "--repo-root", fixture.RepoDir, "--from", dir],
             workingDirectory: fixture.RepoDir, environmentOverrides: fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         Assert.Equal("original", File.ReadAllText(Path.Combine(dir, "run-summary.json")));
@@ -75,13 +75,13 @@ public sealed class UiQaReportTests
     [Theory]
     [InlineData("--strict")]
     [InlineData("--update-golden")]
-    public void Existing_run_is_protected_even_on_option_errors(string option)
+    public async Task Existing_run_is_protected_even_on_option_errors(string option)
     {
         using var fixture = new FakeRepoFixture();
         string dir = Context(fixture).ArtifactsDir;
         string summary = Path.Combine(dir, "run-summary.json");
         File.WriteAllText(summary, "original");
-        var result = PalCliProcessRunner.RunCli(["test", "ui-qa", "--repo-root", fixture.RepoDir, "--out", dir, option],
+        var result = await PalCliProcessRunner.RunCliAsync(["test", "ui-qa", "--repo-root", fixture.RepoDir, "--out", dir, option],
             workingDirectory: fixture.RepoDir, environmentOverrides: fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         Assert.Equal("original", File.ReadAllText(summary));

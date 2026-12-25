@@ -588,13 +588,9 @@ public static class RepoHygieneChecker
         {
             foreach (var cs in Directory.EnumerateFiles(cliDir, "*.cs", SearchOption.AllDirectories))
             {
-                if (BuildOutputSegmentRegex.IsMatch(cs))
-                {
-                    continue;
-                }
-
                 var relCs = RepoRootResolver.ConvertToRepoRelativePath(root, cs);
-                if (string.Equals(relCs, "tools/Pal.Build/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase))
+                if (BuildOutputSegmentRegex.IsMatch(relCs) ||
+                    string.Equals(relCs, "tools/Pal.Build/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -628,14 +624,10 @@ public static class RepoHygieneChecker
 
         foreach (var cs in Directory.EnumerateFiles(testsDir, "*.cs", SearchOption.AllDirectories))
         {
-            if (string.Equals(Path.GetFileName(cs), "GameProjectMount.cs", StringComparison.OrdinalIgnoreCase) ||
-                BuildOutputSegmentRegex.IsMatch(cs))
-            {
-                continue;
-            }
-
             var relCs = RepoRootResolver.ConvertToRepoRelativePath(root, cs);
-            if (string.Equals(relCs, "tests/Pal.Build.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Path.GetFileName(cs), "GameProjectMount.cs", StringComparison.OrdinalIgnoreCase) ||
+                BuildOutputSegmentRegex.IsMatch(relCs) ||
+                string.Equals(relCs, "tests/Pal.Build.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -786,11 +778,6 @@ public static class RepoHygieneChecker
 
             foreach (var f in Directory.EnumerateFiles(absScan, "*", SearchOption.AllDirectories))
             {
-                if (BuildOutputSegmentRegex.IsMatch(f))
-                {
-                    continue;
-                }
-
                 var ext = Path.GetExtension(f);
                 if (!ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
                     !ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase) &&
@@ -801,6 +788,11 @@ public static class RepoHygieneChecker
                 }
 
                 var relF = RepoRootResolver.ConvertToRepoRelativePath(root, f);
+                if (BuildOutputSegmentRegex.IsMatch(relF))
+                {
+                    continue;
+                }
+
                 var txt = File.ReadAllText(f, Encoding.UTF8);
                 if (ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase) && ReferenceSdlpalRegex.IsMatch(txt))
                 {
@@ -842,7 +834,8 @@ public static class RepoHygieneChecker
 
             foreach (var tscn in Directory.EnumerateFiles(gameTestsRoot, "*.tscn", SearchOption.AllDirectories))
             {
-                if (GodotExcludedSegmentRegex.IsMatch(tscn))
+                var relTscn = RepoRootResolver.ConvertToRepoRelativePath(root, tscn);
+                if (GodotExcludedSegmentRegex.IsMatch(relTscn))
                 {
                     continue;
                 }
@@ -855,7 +848,6 @@ public static class RepoHygieneChecker
                     var scriptFull = Path.Combine(gameTestsRoot, scriptRel.Replace('/', Path.DirectorySeparatorChar));
                     if (!File.Exists(scriptFull) || !EnsureMountedRegex.IsMatch(File.ReadAllText(scriptFull, Encoding.UTF8)))
                     {
-                        var relTscn = RepoRootResolver.ConvertToRepoRelativePath(root, tscn);
                         failures.Add($"[hygiene:observer-mount] Standalone observer scene {relTscn} ({scriptRel}) must call GameProjectMount.EnsureMounted()");
                     }
                 }
@@ -1083,7 +1075,6 @@ public static class RepoHygieneChecker
             }
         }
 
-        var literalScanFiles = new List<string>();
         foreach (var scanRootRel in new[] { "src", "tests", "tools", ".agents/skills" })
         {
             var scanRootAbs = Path.Combine(root, scanRootRel.Replace('/', Path.DirectorySeparatorChar));
@@ -1094,27 +1085,24 @@ public static class RepoHygieneChecker
 
             foreach (var f in Directory.EnumerateFiles(scanRootAbs, "*", SearchOption.AllDirectories))
             {
-                if (LiteralScanExts.Contains(Path.GetExtension(f)) && !LiteralScanExcludedSegmentRegex.IsMatch(f))
+                if (!LiteralScanExts.Contains(Path.GetExtension(f)))
                 {
-                    literalScanFiles.Add(f);
+                    continue;
                 }
-            }
-        }
 
-        foreach (var litFile in literalScanFiles)
-        {
-            var relLit = RepoRootResolver.ConvertToRepoRelativePath(root, litFile);
-            if (relLit.Equals("tools/Pal.Build/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase) ||
-                relLit.Equals("tests/Pal.Build.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
+                var relLit = RepoRootResolver.ConvertToRepoRelativePath(root, f);
+                if (LiteralScanExcludedSegmentRegex.IsMatch(relLit) ||
+                    relLit.Equals("tools/Pal.Build/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase) ||
+                    relLit.Equals("tests/Pal.Build.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
-            var litText = File.ReadAllText(litFile, Encoding.UTF8);
-            foreach (Match lm in RetiredLiteralRegex.Matches(litText))
-            {
-                failures.Add($"[hygiene:retired-literal] {relLit} references retired contract literal '{lm.Value}'");
-                break;
+                var match = RetiredLiteralRegex.Match(File.ReadAllText(f, Encoding.UTF8));
+                if (match.Success)
+                {
+                    failures.Add($"[hygiene:retired-literal] {relLit} references retired contract literal '{match.Value}'");
+                }
             }
         }
     }

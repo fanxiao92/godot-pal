@@ -58,7 +58,7 @@ public sealed class UnitBoundaryTests : IDisposable
         Put("tests/Fixtures/SolverBattleFixture.cs", "class SolverBattleFixture { int[] State = new int[] { 1 }; }");
     }
 
-    private ProcessRunResult RunBoundary(params string[] projects)
+    private Task<ProcessRunResult> RunBoundaryAsync(params string[] projects)
     {
         var args = new List<string> { "test", "check-boundary", "--repo-root", _root, "--out", Path.Combine(_root, ".artifacts", "boundary-out") };
         foreach (var project in projects)
@@ -67,15 +67,15 @@ public sealed class UnitBoundaryTests : IDisposable
             args.Add(project);
         }
 
-        return PalCliProcessRunner.RunCli(args, workingDirectory: Path.GetTempPath());
+        return PalCliProcessRunner.RunCliAsync(args, workingDirectory: Path.GetTempPath());
     }
 
     private static string CombinedOutput(ProcessRunResult result) => result.StdOut + "\n" + result.StdErr;
 
     [Fact]
-    public void DefaultSelection_PassesPureProjectsWithUnicodePathsAndSolver()
+    public async Task DefaultSelection_PassesPureProjectsWithUnicodePathsAndSolver()
     {
-        var result = RunBoundary();
+        var result = await RunBoundaryAsync();
         Assert.Equal(0, result.ExitCode);
         Assert.Contains("PASS unit-boundary: core", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PASS unit-boundary: cli-unit", result.StdOut, StringComparison.Ordinal);
@@ -83,14 +83,14 @@ public sealed class UnitBoundaryTests : IDisposable
     }
 
     [Fact]
-    public void LocalPackageCacheAndArtifacts_CoexistWithoutMutation()
+    public async Task LocalPackageCacheAndArtifacts_CoexistWithoutMutation()
     {
         Put(".packages/gdunit/cached.nupkg", "artificial cache bytes: File.ReadAllText is not a unit compilation source");
         Put(".artifacts/pal/run/run-summary.json", "{\"status\":\"passed\"}");
         var cachePath = Path.Combine(_root, ".packages", "gdunit", "cached.nupkg");
         var before = File.ReadAllBytes(cachePath);
 
-        var result = RunBoundary();
+        var result = await RunBoundaryAsync();
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(before, File.ReadAllBytes(cachePath));
     }
@@ -99,12 +99,12 @@ public sealed class UnitBoundaryTests : IDisposable
     [InlineData("", "[boundary:project-reference]")]
     [InlineData("<ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" /><ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" />", "[boundary:project-reference]")]
     [InlineData("<ProjectReference Include=\"../Pal.Game/Pal.Game.csproj\" />", "[boundary:project-reference]")]
-    public void Solver_MissingDuplicateOrForbiddenReference_Rejected(string refXml, string expectedDiagnostic)
+    public async Task Solver_MissingDuplicateOrForbiddenReference_Rejected(string refXml, string expectedDiagnostic)
     {
         Put("src/Pal.BattleSolver/Pal.BattleSolver.csproj",
             $"<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup>{refXml}<PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" /></ItemGroup></Project>");
 
-        var result = RunBoundary("solver");
+        var result = await RunBoundaryAsync("solver");
         Assert.Equal(1, result.ExitCode);
         Assert.Contains(expectedDiagnostic, CombinedOutput(result), StringComparison.Ordinal);
     }
@@ -114,7 +114,7 @@ public sealed class UnitBoundaryTests : IDisposable
     [InlineData("src/Pal.BattleSolver/Pal.BattleSolver.csproj", false)]
     [InlineData("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", true)]
     [InlineData("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", false)]
-    public void Solver_MissingPureSymbolTableOrAnalyzer_Rejected(string relativePath, bool removeAdditionalFiles)
+    public async Task Solver_MissingPureSymbolTableOrAnalyzer_Rejected(string relativePath, bool removeAdditionalFiles)
     {
         var full = Path.Combine(_root, relativePath.Replace('/', Path.DirectorySeparatorChar));
         var content = File.ReadAllText(full);
@@ -123,16 +123,16 @@ public sealed class UnitBoundaryTests : IDisposable
             : content.Replace("<PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" />", string.Empty, StringComparison.Ordinal);
         File.WriteAllText(full, content);
 
-        var result = RunBoundary("solver");
+        var result = await RunBoundaryAsync("solver");
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("[boundary:pure-symbols]", CombinedOutput(result), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void SharedFixtures_AreInspectedForForbiddenTokens()
+    public async Task SharedFixtures_AreInspectedForForbiddenTokens()
     {
         Put("tests/Fixtures/SolverBattleFixture.cs", "class SolverBattleFixture { string Leak = File.ReadAllText(\"fixture\"); }");
-        var solverRes = RunBoundary("solver");
+        var solverRes = await RunBoundaryAsync("solver");
         Assert.Equal(1, solverRes.ExitCode);
         Assert.Contains("[boundary:source-forbidden]", CombinedOutput(solverRes), StringComparison.Ordinal);
 
@@ -140,106 +140,106 @@ public sealed class UnitBoundaryTests : IDisposable
         Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><Compile Include=\"../Fixtures/BattleSessionTestDriver.cs\" Link=\"BattleSessionTestDriver.cs\" /></ItemGroup></Project>");
         Put("tests/Fixtures/BattleSessionTestDriver.cs", "class BattleSessionTestDriver { int[] State = new int[] { 1 }; }");
-        var okRes = RunBoundary("core");
+        var okRes = await RunBoundaryAsync("core");
         Assert.Equal(0, okRes.ExitCode);
 
         Put("tests/Fixtures/BattleSessionTestDriver.cs", "class BattleSessionTestDriver { string Leak = File.ReadAllText(\"fixture\"); }");
-        var badRes = RunBoundary("core");
+        var badRes = await RunBoundaryAsync("core");
         Assert.Equal(1, badRes.ExitCode);
         Assert.Contains("[boundary:source-forbidden]", CombinedOutput(badRes), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs", "class Yj2TestData { static string Leak = File.ReadAllText(\"linked initializer\"); }");
-        var yj2Res = RunBoundary();
+        var yj2Res = await RunBoundaryAsync();
         Assert.Equal(1, yj2Res.ExitCode);
         Assert.Contains("[boundary:source-forbidden]", CombinedOutput(yj2Res), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void RootFilesAndDirectories_EnforceAllowlist()
+    public async Task RootFilesAndDirectories_EnforceAllowlist()
     {
         Put(".packages", "a file cannot impersonate the approved cache directory");
-        var spoofRes = RunBoundary();
+        var spoofRes = await RunBoundaryAsync();
         Assert.Equal(1, spoofRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root file: .packages", CombinedOutput(spoofRes), StringComparison.Ordinal);
 
         ResetFixture();
         Put("_pb2.py", "# stray helper");
-        var strayRes = RunBoundary();
+        var strayRes = await RunBoundaryAsync();
         Assert.Equal(1, strayRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root file: _pb2.py", CombinedOutput(strayRes), StringComparison.Ordinal);
 
         ResetFixture();
         Directory.CreateDirectory(Path.Combine(_root, "scratch"));
-        var dirRes = RunBoundary();
+        var dirRes = await RunBoundaryAsync();
         Assert.Equal(1, dirRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root directory: scratch", CombinedOutput(dirRes), StringComparison.Ordinal);
 
         ResetFixture();
         Directory.CreateDirectory(Path.Combine(_root, "samples"));
-        var samplesRes = RunBoundary();
+        var samplesRes = await RunBoundaryAsync();
         Assert.Equal(1, samplesRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root directory: samples", CombinedOutput(samplesRes), StringComparison.Ordinal);
 
         ResetFixture();
         Put("Directory.Build.targets", "<Project><Target Name=\"Hidden\"><Exec Command=\"echo deployment\" /></Target></Project>");
-        var rootImportRes = RunBoundary();
+        var rootImportRes = await RunBoundaryAsync();
         Assert.Equal(1, rootImportRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root file: Directory.Build.targets", CombinedOutput(rootImportRes), StringComparison.Ordinal);
 
         ResetFixture();
         Put("pal.ps1", "# retired\n");
-        var retiredPalRes = RunBoundary();
+        var retiredPalRes = await RunBoundaryAsync();
         Assert.Equal(1, retiredPalRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root file: pal.ps1", CombinedOutput(retiredPalRes), StringComparison.Ordinal);
 
         ResetFixture();
         Directory.CreateDirectory(Path.Combine(_root, "scripts"));
-        var retiredScriptsRes = RunBoundary();
+        var retiredScriptsRes = await RunBoundaryAsync();
         Assert.Equal(1, retiredScriptsRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root directory: scripts", CombinedOutput(retiredScriptsRes), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ProjectShapeAndTransitiveReferences_EnforceStrictRules()
+    public async Task ProjectShapeAndTransitiveReferences_EnforceStrictRules()
     {
         Put("tests/forbidden.cs", "class Forbidden { static string Leak = File.ReadAllText(\"outside\"); }");
         Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><compile Include=\"../forbidden.cs\" Link=\"Leak.cs\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tools/Pal.Extract/Pal.Extract.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><projectreference Include=\"../../src/Pal.Game/Pal.Game.csproj\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:project-reference]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-reference]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("src/Pal.Core/Pal.Core.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../../src/Pal.Game/Pal.Game.csproj\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:project-reference]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-reference]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tools/Pal.Extract/Pal.Extract.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><Target Name=\"Deploy\" AfterTargets=\"Build\"><Copy SourceFiles=\"a\" DestinationFolder=\"cli\" /></Target></Project>");
-        Assert.Contains("[boundary:build-target]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:build-target]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("src/Directory.Build.targets", "<Project><Target Name=\"Hidden\"><Exec Command=\"echo deployment\" /></Target></Project>");
-        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:test-project]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:test-project]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("src/Pal.Core/Pal.Core.csproj", "<Project>");
-        Assert.Contains("[boundary:project-read]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-read]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -250,10 +250,10 @@ public sealed class UnitBoundaryTests : IDisposable
     [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><PostBuildEvent>echo 部署</PostBuildEvent></PropertyGroup></Project>")]
     [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><None Include=\"cli.exe\" CopyToOutputDirectory=\"Always\" /></ItemGroup></Project>")]
     [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup Condition=\"true\"><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>")]
-    public void UnsupportedProjectShapes_Rejected(string xml)
+    public async Task UnsupportedProjectShapes_Rejected(string xml)
     {
         Put("tools/Pal.Extract/Pal.Extract.csproj", xml);
-        var result = RunBoundary();
+        var result = await RunBoundaryAsync();
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("[boundary:project-shape]", CombinedOutput(result), StringComparison.Ordinal);
     }
@@ -269,60 +269,60 @@ public sealed class UnitBoundaryTests : IDisposable
     [InlineData("class C { MkfFixture helper; }")]
     [InlineData("using F = System.IO.File; class C { string Data = F.ReadAllText(\"alias\"); }")]
     [InlineData("class C { string Data = $\"{File.ReadAllText(\"interpolated\")}\"; }")]
-    public void ForbiddenUnitSourceTokens_Rejected(string source)
+    public async Task ForbiddenUnitSourceTokens_Rejected(string source)
     {
         Put("tests/Pal.Core.UnitTests/人工 Tests.cs", source);
-        var result = RunBoundary();
+        var result = await RunBoundaryAsync();
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("[boundary:source-forbidden]", CombinedOutput(result), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void RawAndVerbatimLiterals_AreIgnoredWhileSubsequentCallsAreCaught()
+    public async Task RawAndVerbatimLiterals_AreIgnoredWhileSubsequentCallsAreCaught()
     {
         Put("tests/Pal.Core.UnitTests/人工 Tests.cs",
             "class C { string Data = @\"verbatim \"\"File.ReadAllText\"\"\"; string Raw = \"\"\"File.ReadAllText\"\"\"; }");
-        var okRes = RunBoundary("core");
+        var okRes = await RunBoundaryAsync("core");
         Assert.Equal(0, okRes.ExitCode);
 
         Put("tests/Pal.Core.UnitTests/人工 Tests.cs",
             "class C { string Pure = \"\"\"\"safe\"\"\"\"; string Leak = File.ReadAllText(\"初始化\"); }");
-        var badRes = RunBoundary("core");
+        var badRes = await RunBoundaryAsync("core");
         Assert.Equal(1, badRes.ExitCode);
         Assert.Contains("人工 Tests.cs:1 forbidden unit fixture token: File", CombinedOutput(badRes), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void SelectionValidation_AndSourceLinkRules_Enforced()
+    public async Task SelectionValidation_AndSourceLinkRules_Enforced()
     {
-        Assert.Contains("[boundary:selection]", CombinedOutput(RunBoundary("integration")), StringComparison.Ordinal);
-        Assert.Contains("[boundary:selection]", CombinedOutput(RunBoundary("core", "core")), StringComparison.Ordinal);
+        Assert.Contains("[boundary:selection]", CombinedOutput(await RunBoundaryAsync("integration")), StringComparison.Ordinal);
+        Assert.Contains("[boundary:selection]", CombinedOutput(await RunBoundaryAsync("core", "core")), StringComparison.Ordinal);
 
         File.Delete(Path.Combine(_root, "tests", "Pal.Core.UnitTests", "Pal.Core.UnitTests.csproj"));
-        Assert.Contains("[boundary:project-missing]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-missing]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         File.Delete(Path.Combine(_root, "tests", "Pal.Core.UnitTests", "人工 Tests.cs"));
-        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><Compile Include=\"../Pal.Extract.Tests/**/*.cs\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><Compile Include=\"../Pal.Extract.IntegrationTests/CliProcess.cs\" Link=\"Helper.cs\" /></ItemGroup></Project>");
         Put("tests/Pal.Extract.IntegrationTests/CliProcess.cs", "// empty");
-        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
 
         ResetFixture();
         File.Delete(Path.Combine(_root, "tests", "Pal.Extract.Tests", "Fixtures", "Yj2TestData.cs"));
-        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(await RunBoundaryAsync()), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void AnalyzersAndBannedSymbolsAndInternalsVisibleTo_AllowlistEnforced()
+    public async Task AnalyzersAndBannedSymbolsAndInternalsVisibleTo_AllowlistEnforced()
     {
         Put(".editorconfig", "root = true");
         Put("ARCHITECTURE.md", "# Architecture");
@@ -330,44 +330,44 @@ public sealed class UnitBoundaryTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, ".claude"));
         Put("src/Pal.Core/Pal.Core.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" Link=\"BannedSymbols.PureDotNet.txt\" /><ProjectReference Include=\"../../tools/Pal.Analyzers/Pal.Analyzers.csproj\" OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" /><AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Extract</_Parameter1></AssemblyAttribute></ItemGroup></Project>");
-        Assert.Equal(0, RunBoundary("core").ExitCode);
+        Assert.Equal(0, (await RunBoundaryAsync("core")).ExitCode);
 
         Put("src/Pal.Core/Pal.Core.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><AdditionalFiles Include=\"../../tools/Pal.Analyzers/Other.txt\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary("core")), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(await RunBoundaryAsync("core")), StringComparison.Ordinal);
 
         ResetFixture();
         Put("src/Pal.Core/Pal.Core.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" /></ItemGroup></Project>");
-        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary("core")), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(await RunBoundaryAsync("core")), StringComparison.Ordinal);
 
         ResetFixture();
         Put("src/Pal.Core/Pal.Core.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Game</_Parameter1></AssemblyAttribute></ItemGroup></Project>");
-        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary("core")), StringComparison.Ordinal);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(await RunBoundaryAsync("core")), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void LoggingPackages_TwoTierAllowlistEnforced()
+    public async Task LoggingPackages_TwoTierAllowlistEnforced()
     {
         // Tier 1: Pure libraries and unit tests allow Microsoft.Extensions.Logging.Abstractions.
         Put("src/Pal.Core/Pal.Core.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.Extensions.Logging.Abstractions\" Version=\"10.0.16\" /></ItemGroup></Project>");
         Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><PackageReference Include=\"Microsoft.Extensions.Logging.Abstractions\" Version=\"10.0.16\" /></ItemGroup></Project>");
-        Assert.Equal(0, RunBoundary("core").ExitCode);
+        Assert.Equal(0, (await RunBoundaryAsync("core")).ExitCode);
 
         // Tier 1 rejects Serilog host packages in pure libraries and pure unit tests.
         Put("src/Pal.Core/Pal.Core.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Serilog\" Version=\"4.4.2\" /></ItemGroup></Project>");
-        var coreSerilog = RunBoundary("core");
+        var coreSerilog = await RunBoundaryAsync("core");
         Assert.Equal(1, coreSerilog.ExitCode);
         Assert.Contains("[boundary:project-shape]", CombinedOutput(coreSerilog), StringComparison.Ordinal);
 
         ResetFixture();
         Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><PackageReference Include=\"Serilog.Sinks.Console\" Version=\"6.0.0\" /></ItemGroup></Project>");
-        var testSerilog = RunBoundary("cli-unit");
+        var testSerilog = await RunBoundaryAsync("cli-unit");
         Assert.Equal(1, testSerilog.ExitCode);
         Assert.Contains("[boundary:project-shape]", CombinedOutput(testSerilog), StringComparison.Ordinal);
 
@@ -375,26 +375,26 @@ public sealed class UnitBoundaryTests : IDisposable
         ResetFixture();
         Put("tools/Pal.Extract/Pal.Extract.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.Extensions.Logging.Abstractions\" Version=\"10.0.16\" /><PackageReference Include=\"Serilog\" Version=\"4.4.2\" /><PackageReference Include=\"Serilog.Extensions.Logging\" Version=\"10.0.0\" /><PackageReference Include=\"Serilog.Sinks.Console\" Version=\"6.0.0\" /><PackageReference Include=\"Serilog.Sinks.File\" Version=\"7.0.0\" /><PackageReference Include=\"Serilog.Settings.Configuration\" Version=\"9.0.0\" /><PackageReference Include=\"Microsoft.Extensions.Configuration.Json\" Version=\"10.0.16\" /></ItemGroup></Project>");
-        Assert.Equal(0, RunBoundary("cli-unit").ExitCode);
+        Assert.Equal(0, (await RunBoundaryAsync("cli-unit")).ExitCode);
 
         // Tier 2 still rejects unapproved logging/DI packages.
         Put("tools/Pal.Extract/Pal.Extract.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Serilog.Sinks.GodotConsole\" Version=\"1.0.0\" /></ItemGroup></Project>");
-        var badExtractPkg = RunBoundary("cli-unit");
+        var badExtractPkg = await RunBoundaryAsync("cli-unit");
         Assert.Equal(1, badExtractPkg.ExitCode);
         Assert.Contains("[boundary:project-shape]", CombinedOutput(badExtractPkg), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void SharedFixtures_AllowFakeLoggerFactoryLink()
+    public async Task SharedFixtures_AllowFakeLoggerFactoryLink()
     {
         Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" /></ItemGroup></Project>");
         Put("tests/Fixtures/FakeLoggerFactory.cs", "class FakeLoggerFactory { }");
-        Assert.Equal(0, RunBoundary("core").ExitCode);
+        Assert.Equal(0, (await RunBoundaryAsync("core")).ExitCode);
 
         Put("tests/Fixtures/FakeLoggerFactory.cs", "class FakeLoggerFactory { string Leak = File.ReadAllText(\"x\"); }");
-        var badRes = RunBoundary("core");
+        var badRes = await RunBoundaryAsync("core");
         Assert.Equal(1, badRes.ExitCode);
         Assert.Contains("[boundary:source-forbidden]", CombinedOutput(badRes), StringComparison.Ordinal);
     }

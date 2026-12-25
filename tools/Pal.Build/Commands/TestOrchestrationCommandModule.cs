@@ -27,7 +27,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
 
         var fixtureModeOption = new Option<string?>("--mode")
         {
-            Description = "Process fixture mode: InheritedParent|InheritedChild|Live|Output.",
+            Description = "Process fixture mode: InheritedParent|InheritedChild|Live|Silent|Output.",
         };
         var fixtureChildPidOption = new Option<string?>("--child-pid-file")
         {
@@ -39,12 +39,14 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         };
         processFixtureCommand.Options.Add(fixtureModeOption);
         processFixtureCommand.Options.Add(fixtureChildPidOption);
-        processFixtureCommand.SetAction((parseResult, _) =>
-            Task.FromResult(ProcessFixtureRunner.Run(
+        processFixtureCommand.SetAction((parseResult, token) =>
+            ProcessFixtureRunner.RunAsync(
                 parseResult.GetValue(fixtureModeOption),
                 parseResult.GetValue(fixtureChildPidOption),
+                executor.Io.StdIn,
                 executor.Io.StdOut,
-                executor.Io.StdErr)));
+                executor.Io.StdErr,
+                token));
         rootCommand.Subcommands.Add(processFixtureCommand);
     }
 

@@ -15,7 +15,7 @@ public sealed class LocalEnvLoadingTests
     ];
 
     [Fact]
-    public void LocalEnv_LoadsWhitelistedKeys_StripsQuotes_IgnoresCommentsAndUnlistedKeys()
+    public async Task LocalEnv_LoadsWhitelistedKeys_StripsQuotes_IgnoresCommentsAndUnlistedKeys()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0, dumpEnvVars: InspectedVars);
@@ -36,7 +36,7 @@ public sealed class LocalEnvLoadingTests
             disableEnvLocal: false,
             extra: new Dictionary<string, string?> { ["PAL_DISALLOWED_KEY"] = null });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -51,7 +51,7 @@ public sealed class LocalEnvLoadingTests
     }
 
     [Fact]
-    public void LocalEnv_NeverOverwritesExistingNonEmptyProcessEnv()
+    public async Task LocalEnv_NeverOverwritesExistingNonEmptyProcessEnv()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0, dumpEnvVars: InspectedVars);
@@ -68,7 +68,7 @@ public sealed class LocalEnvLoadingTests
                 ["PAL_RAW_DATA_DIR"] = "from-process",
             });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -80,7 +80,7 @@ public sealed class LocalEnvLoadingTests
     }
 
     [Fact]
-    public void LocalEnv_SkippedWhenPalNoEnvLocalIsOne()
+    public async Task LocalEnv_SkippedWhenPalNoEnvLocalIsOne()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0, dumpEnvVars: InspectedVars);
@@ -92,7 +92,7 @@ public sealed class LocalEnvLoadingTests
         var outDir = fixture.CreateArtifactDir("env-disabled");
         var env = fixture.CreateIsolatedEnv(disableEnvLocal: true);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -103,7 +103,7 @@ public sealed class LocalEnvLoadingTests
     }
 
     [Fact]
-    public void LocalEnv_FallsBackToGitWorktreeMainRepoRoot()
+    public async Task LocalEnv_FallsBackToGitWorktreeMainRepoRoot()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0, dumpEnvVars: InspectedVars);
@@ -125,7 +125,7 @@ public sealed class LocalEnvLoadingTests
         var outDir = fixture.CreateArtifactDir("env-worktree");
         var env = fixture.CreateIsolatedEnv(disableEnvLocal: false);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -137,7 +137,7 @@ public sealed class LocalEnvLoadingTests
     }
 
     [Fact]
-    public void RepoRoot_ResolvedUpwardToGodotPalSln_WhenOptionOmitted()
+    public async Task RepoRoot_ResolvedUpwardToGodotPalSln_WhenOptionOmitted()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0, dumpEnvVars: InspectedVars);
@@ -152,7 +152,7 @@ public sealed class LocalEnvLoadingTests
         var outDir = fixture.CreateArtifactDir("upward-root");
         var env = fixture.CreateIsolatedEnv(disableEnvLocal: false);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["lint", "--out", outDir],
             workingDirectory: nestedDir,
             environmentOverrides: env);

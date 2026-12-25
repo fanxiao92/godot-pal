@@ -89,14 +89,14 @@ public sealed class GodotCommandTests
     }
 
     [Fact]
-    public void GodotLocate_ValidFakeGodot_PrintsPathAndVersionAndPersistsSummary()
+    public async Task GodotLocate_ValidFakeGodot_PrintsPathAndVersionAndPersistsSummary()
     {
         using var fixture = new FakeRepoFixture();
         var fakeGodot = WriteFakeGodot(fixture);
         var outDir = fixture.CreateArtifactDir("godot-locate-pass");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["godot", "locate", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -112,14 +112,14 @@ public sealed class GodotCommandTests
     }
 
     [Fact]
-    public void GodotLocate_VersionMismatch_FailsClosedWithErrorSummary()
+    public async Task GodotLocate_VersionMismatch_FailsClosedWithErrorSummary()
     {
         using var fixture = new FakeRepoFixture();
         var fakeGodot = WriteFakeGodot(fixture, versionOutput: "4.6.0.stable.mono.official.000000000");
         var outDir = fixture.CreateArtifactDir("godot-locate-bad-ver");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["godot", "locate", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -134,7 +134,7 @@ public sealed class GodotCommandTests
     [Theory]
     [InlineData("_sc_")]
     [InlineData("._sc_")]
-    public void GodotLocate_SelfContainedMarker_FailsClosedBeforeInvokingGodot(string markerFile)
+    public async Task GodotLocate_SelfContainedMarker_FailsClosedBeforeInvokingGodot(string markerFile)
     {
         using var fixture = new FakeRepoFixture();
         var fakeGodot = WriteFakeGodot(fixture, subDir: $"godot-{markerFile}");
@@ -142,7 +142,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir($"godot-sc-{markerFile}");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["godot", "locate", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -154,7 +154,7 @@ public sealed class GodotCommandTests
     }
 
     [Fact]
-    public void GodotImport_RunsLintAcquiresEngineLockIsolatesUserEnvAndImportsBothProjects()
+    public async Task GodotImport_RunsLintAcquiresEngineLockIsolatesUserEnvAndImportsBothProjects()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
@@ -172,7 +172,7 @@ public sealed class GodotCommandTests
             ["PAL_WORKTREE_LOCK_TOKEN"] = null,
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["godot", "import", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -196,7 +196,7 @@ public sealed class GodotCommandTests
     }
 
     [Fact]
-    public void GodotImport_CrossProcessEngineLockContention_FailsClosedBeforeRunningGodot()
+    public async Task GodotImport_CrossProcessEngineLockContention_FailsClosedBeforeRunningGodot()
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
@@ -204,30 +204,32 @@ public sealed class GodotCommandTests
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "project.godot"), "config_version=5\n");
 
         var lockPath = Path.Combine(fixture.RootDir, "busy-engine.lock");
-        using var holder = CrossProcessLockHolder.Start(lockPath, ownerLabel: "busy-peer");
-
-        var outDir = fixture.CreateArtifactDir("godot-import-busy");
-        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        var holder = new CrossProcessLockHolder(lockPath, ownerLabel: "busy-peer");
+        await holder.RunAsync(async () =>
         {
-            ["PAL_ENGINE_LOCK_PATH"] = lockPath,
-            ["PAL_WORKTREE_LOCK_HELD_PATH"] = null,
-            ["PAL_WORKTREE_LOCK_TOKEN"] = null,
+            var outDir = fixture.CreateArtifactDir("godot-import-busy");
+            var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["PAL_ENGINE_LOCK_PATH"] = lockPath,
+                ["PAL_WORKTREE_LOCK_HELD_PATH"] = null,
+                ["PAL_WORKTREE_LOCK_TOKEN"] = null,
+            });
+
+            var result = await PalCliProcessRunner.RunCliAsync(
+                ["godot", "import", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
+                workingDirectory: fixture.RepoDir,
+                environmentOverrides: env);
+
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains("Worktree engine serial lock is already held", result.StdErr, StringComparison.Ordinal);
+            Assert.Contains($"pid={holder.Pid}", result.StdErr, StringComparison.Ordinal);
+            Assert.Contains("owner=busy-peer", result.StdErr, StringComparison.Ordinal);
+            Assert.DoesNotContain(fixture.ReadCalls(), c => c.StartsWith("godot ", StringComparison.Ordinal));
         });
-
-        var result = PalCliProcessRunner.RunCli(
-            ["godot", "import", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
-            workingDirectory: fixture.RepoDir,
-            environmentOverrides: env);
-
-        Assert.Equal(1, result.ExitCode);
-        Assert.Contains("Worktree engine serial lock is already held", result.StdErr, StringComparison.Ordinal);
-        Assert.Contains($"pid={holder.Pid}", result.StdErr, StringComparison.Ordinal);
-        Assert.Contains("owner=busy-peer", result.StdErr, StringComparison.Ordinal);
-        Assert.DoesNotContain(fixture.ReadCalls(), c => c.StartsWith("godot ", StringComparison.Ordinal));
     }
 
     [Fact]
-    public void GodotInstall_ExistingDestination_FailsClosedWithoutNetwork()
+    public async Task GodotInstall_ExistingDestination_FailsClosedWithoutNetwork()
     {
         using var fixture = new FakeRepoFixture();
         var existingDest = Path.Combine(fixture.RootDir, "existing-godot");
@@ -235,7 +237,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-install-existing");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["godot", "install", "--destination", existingDest, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -245,7 +247,7 @@ public sealed class GodotCommandTests
     }
 
     [Fact]
-    public void GodotInstall_BadArchiveSha512_FailsClosed()
+    public async Task GodotInstall_BadArchiveSha512_FailsClosed()
     {
         using var fixture = new FakeRepoFixture();
         var badZip = Path.Combine(fixture.RootDir, "bad-godot.zip");
@@ -254,7 +256,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-install-bad-sha");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["godot", "install", "--platform", "win64", "--destination", destDir, "--archive", badZip, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -307,7 +309,7 @@ public sealed class GodotCommandTests
     }
 
     [Fact]
-    public void GodotInstallTemplates_CompleteDirSkipsIdempotentlyAndBadArchiveFailsClosed()
+    public async Task GodotInstallTemplates_CompleteDirSkipsIdempotentlyAndBadArchiveFailsClosed()
     {
         using var fixture = new FakeRepoFixture();
         var readyDir = Path.Combine(fixture.RootDir, "templates-ready", PinnedTemplateVersion);
@@ -321,7 +323,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-tpl-idem");
         var env = fixture.CreateIsolatedEnv();
 
-        var idemResult = PalCliProcessRunner.RunCli(
+        var idemResult = await PalCliProcessRunner.RunCliAsync(
             ["godot", "install-templates", "--destination", readyDir, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -335,7 +337,7 @@ public sealed class GodotCommandTests
         var failDest = Path.Combine(fixture.RootDir, "templates-fail", PinnedTemplateVersion);
         var failOut = fixture.CreateArtifactDir("godot-tpl-bad");
 
-        var badResult = PalCliProcessRunner.RunCli(
+        var badResult = await PalCliProcessRunner.RunCliAsync(
             ["godot", "install-templates", "--destination", failDest, "--archive", badTpz, "--repo-root", fixture.RepoDir, "--out", failOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

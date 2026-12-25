@@ -196,7 +196,7 @@ public sealed class AndroidDoctorTests
     }
 
     [Fact]
-    public void AndroidDoctor_AllExplicitArgsValid_PassesAndPersistsSummary()
+    public async Task AndroidDoctor_AllExplicitArgsValid_PassesAndPersistsSummary()
     {
         using var fixture = new FakeRepoFixture();
         var jdkDir = CreateFakeJdk(Path.Combine(fixture.RootDir, "jdk-17"));
@@ -205,7 +205,7 @@ public sealed class AndroidDoctorTests
         var outDir = fixture.CreateArtifactDir("android-doctor-pass");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jdkDir,
@@ -244,7 +244,7 @@ public sealed class AndroidDoctorTests
     }
 
     [Fact]
-    public void AndroidDoctor_ProbePriority_CliOverridesEnvOverridesLocalEnvOverridesDefaults()
+    public async Task AndroidDoctor_ProbePriority_CliOverridesEnvOverridesLocalEnvOverridesDefaults()
     {
         using var fixture = new FakeRepoFixture();
         var cliJdk = CreateFakeJdk(Path.Combine(fixture.RootDir, "cli-jdk"), "openjdk version \"17.0.1\" 2024-01-01");
@@ -273,7 +273,7 @@ public sealed class AndroidDoctorTests
                 ["ANDROID_HOME"] = envSdk,
                 ["GODOT_TEMPLATES_DIR"] = envTpl,
             });
-        var cliResult = PalCliProcessRunner.RunCli(
+        var cliResult = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--jdk-home", cliJdk,
@@ -292,7 +292,7 @@ public sealed class AndroidDoctorTests
         Assert.Contains("cli:--templates-dir", cliResult.StdOut, StringComparison.Ordinal);
 
         // 2. Explicit CLI bad path fails closed (never falls back to env)
-        var cliBadResult = PalCliProcessRunner.RunCli(
+        var cliBadResult = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--jdk-home", Path.Combine(fixture.RootDir, "nonexistent-jdk"),
@@ -308,7 +308,7 @@ public sealed class AndroidDoctorTests
         Assert.Contains("cli:--jdk-home", cliBadResult.StdOut, StringComparison.Ordinal);
 
         // 3. Process env wins over .env.local
-        var envResult = PalCliProcessRunner.RunCli(
+        var envResult = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -325,7 +325,7 @@ public sealed class AndroidDoctorTests
 
         // 4. .env.local wins when process env is unset (including ANDROID_SDK_ROOT alias)
         var envLocalOnly = CreateCleanAndroidEnv(fixture, disableEnvLocal: false);
-        var localEnvResult = PalCliProcessRunner.RunCli(
+        var localEnvResult = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -342,7 +342,7 @@ public sealed class AndroidDoctorTests
     }
 
     [Fact]
-    public void AndroidDoctor_AutoDetectsAndroidStudioDefaultSdkAndJbr_WhenNoEnvConfigured()
+    public async Task AndroidDoctor_AutoDetectsAndroidStudioDefaultSdkAndJbr_WhenNoEnvConfigured()
     {
         using var fixture = new FakeRepoFixture();
         var env = CreateCleanAndroidEnv(fixture);
@@ -381,7 +381,7 @@ public sealed class AndroidDoctorTests
         CreateFakeTemplates(defaultTemplatesDir);
 
         var outDir = fixture.CreateArtifactDir("android-studio-autodetect");
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -398,7 +398,7 @@ public sealed class AndroidDoctorTests
     }
 
     [Fact]
-    public void AndroidDoctor_LightweightCliToolchainWithoutAndroidStudio_PassesViaPathAndEnv()
+    public async Task AndroidDoctor_LightweightCliToolchainWithoutAndroidStudio_PassesViaPathAndEnv()
     {
         using var fixture = new FakeRepoFixture();
         var temurinDir = CreateFakeJdk(Path.Combine(fixture.RootDir, "temurin-17"), "openjdk version \"17.0.13\" 2024-10-15");
@@ -414,7 +414,7 @@ public sealed class AndroidDoctorTests
                 ["GODOT_TEMPLATES_DIR"] = templatesDir,
             });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -431,7 +431,7 @@ public sealed class AndroidDoctorTests
     }
 
     [Fact]
-    public void AndroidDoctor_WrongJdkVersionOrJreOnly_FailsClosedWithRedactedDiagnosticsAndGuidance()
+    public async Task AndroidDoctor_WrongJdkVersionOrJreOnly_FailsClosedWithRedactedDiagnosticsAndGuidance()
     {
         using var fixture = new FakeRepoFixture();
         var jdk21Dir = CreateFakeJdk(Path.Combine(fixture.RootDir, "jdk-21"), "openjdk version \"21.0.4\" 2024-07-16");
@@ -441,7 +441,7 @@ public sealed class AndroidDoctorTests
         var env = CreateCleanAndroidEnv(fixture);
 
         var outJdk21 = fixture.CreateArtifactDir("fail-jdk21");
-        var res21 = PalCliProcessRunner.RunCli(
+        var res21 = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jdk21Dir,
@@ -466,7 +466,7 @@ public sealed class AndroidDoctorTests
             AssertNoHostUserProfileLeak(doc.RootElement.GetProperty("errorMsg").GetString() ?? string.Empty);
         }
 
-        var resJre = PalCliProcessRunner.RunCli(
+        var resJre = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jreOnlyDir,
@@ -483,7 +483,7 @@ public sealed class AndroidDoctorTests
     }
 
     [Fact]
-    public void AndroidDoctor_MissingSdkArtifactsAndTemplates_FailsClosedWithCliGuidance()
+    public async Task AndroidDoctor_MissingSdkArtifactsAndTemplates_FailsClosedWithCliGuidance()
     {
         using var fixture = new FakeRepoFixture();
         var jdkDir = CreateFakeJdk(Path.Combine(fixture.RootDir, "jdk-17"));
@@ -500,7 +500,7 @@ public sealed class AndroidDoctorTests
         var env = CreateCleanAndroidEnv(fixture);
 
         var outDir = fixture.CreateArtifactDir("fail-partial");
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jdkDir,

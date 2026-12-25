@@ -62,9 +62,11 @@ public sealed class DotnetPalExtractLedgerExporter : ICapabilityLedgerExporter
         CancellationToken cancellationToken)
     {
         var extractProj = ResolveExtractProjectPath(repositoryRoot);
+        // A reusable build process can keep the CLI's inherited stdout/stderr open after check-ledger exits.
         var exitCode = await ProcessRunner.RunStreamingAsync(
             "dotnet",
-            ["run", "--project", extractProj, "--configuration", "Debug", "--", subcommand, "--output", outputPath, "--repo-root", repositoryRoot],
+            ["run", "--project", extractProj, "--configuration", "Debug", "--disable-build-servers",
+                "--", subcommand, "--output", outputPath, "--repo-root", repositoryRoot],
             repositoryRoot,
             cancellationToken,
             logger: logger).ConfigureAwait(false);

@@ -6,7 +6,7 @@ namespace Pal.Build.Tests;
 
 public sealed class AffectedSelectionTests
 {
-    private static ProcessRunResult RunExplainWithFakeGit(
+    private static Task<ProcessRunResult> RunExplainWithFakeGitAsync(
         FakeRepoFixture fixture,
         string repoRoot,
         string[] changedFiles,
@@ -63,7 +63,7 @@ public sealed class AffectedSelectionTests
 
         var args = new List<string> { "test", "affected", "--explain", "--repo-root", repoRoot, "--out", outDir };
         args.AddRange(extraArgs);
-        return PalCliProcessRunner.RunCli(args, workingDirectory: repoRoot, environmentOverrides: env);
+        return PalCliProcessRunner.RunCliAsync(args, workingDirectory: repoRoot, environmentOverrides: env);
     }
 
     private static HashSet<string> ParseSelectedTargets(string stdout)
@@ -101,24 +101,24 @@ public sealed class AffectedSelectionTests
     }
 
     [Fact]
-    public void AffectedSelection_EmptyAndPureDocs_ReturnsNoOp()
+    public async Task AffectedSelection_EmptyAndPureDocs_ReturnsNoOp()
     {
         using var fixture = new FakeRepoFixture();
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
 
-        var emptyRes = RunExplainWithFakeGit(fixture, realRepo, []);
+        var emptyRes = await RunExplainWithFakeGitAsync(fixture, realRepo, []);
         Assert.Equal(0, emptyRes.ExitCode);
         Assert.Equal("no-op", ParseMode(emptyRes.StdOut));
         Assert.Empty(ParseSelectedTargets(emptyRes.StdOut));
 
-        var docsRes = RunExplainWithFakeGit(fixture, realRepo, ["docs/README.md", "README.md", "AGENTS.md"]);
+        var docsRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["docs/README.md", "README.md", "AGENTS.md"]);
         Assert.Equal(0, docsRes.ExitCode);
         Assert.Equal("no-op", ParseMode(docsRes.StdOut));
         Assert.Empty(ParseSelectedTargets(docsRes.StdOut));
     }
 
     [Fact]
-    public void AffectedSelection_CoreSolverExtractFixturesAndGameCategories_SelectExactTargets()
+    public async Task AffectedSelection_CoreSolverExtractFixturesAndGameCategories_SelectExactTargets()
     {
         using var fixture = new FakeRepoFixture();
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
@@ -140,7 +140,7 @@ public sealed class AffectedSelectionTests
 
         foreach (var (path, expected) in cases)
         {
-            var res = RunExplainWithFakeGit(fixture, realRepo, [path]);
+            var res = await RunExplainWithFakeGitAsync(fixture, realRepo, [path]);
             Assert.Equal(0, res.ExitCode);
             Assert.Equal("targeted", ParseMode(res.StdOut));
             Assert.Equal(
@@ -150,7 +150,7 @@ public sealed class AffectedSelectionTests
     }
 
     [Fact]
-    public void AffectedSelection_InfraUnknownAndForceAll_TriggerFullFallback()
+    public async Task AffectedSelection_InfraUnknownAndForceAll_TriggerFullFallback()
     {
         using var fixture = new FakeRepoFixture();
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
@@ -175,26 +175,26 @@ public sealed class AffectedSelectionTests
 
         foreach (var path in infraPaths)
         {
-            var res = RunExplainWithFakeGit(fixture, realRepo, [path]);
+            var res = await RunExplainWithFakeGitAsync(fixture, realRepo, [path]);
             Assert.Equal(0, res.ExitCode);
             Assert.Equal("full", ParseMode(res.StdOut));
             Assert.Contains($"  {path} ->", res.StdOut, StringComparison.Ordinal);
         }
 
-        var unknownRes = RunExplainWithFakeGit(fixture, realRepo, ["unmapped/random.txt"]);
+        var unknownRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["unmapped/random.txt"]);
         Assert.Equal(0, unknownRes.ExitCode);
         Assert.Equal("full", ParseMode(unknownRes.StdOut));
         Assert.Equal(fullTargets, ParseSelectedTargets(unknownRes.StdOut));
         Assert.Contains("unmapped/random.txt", unknownRes.StdOut, StringComparison.Ordinal);
 
-        var forceAllRes = RunExplainWithFakeGit(fixture, realRepo, ["docs/README.md"], "--all");
+        var forceAllRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["docs/README.md"], "--all");
         Assert.Equal(0, forceAllRes.ExitCode);
         Assert.Equal("full", ParseMode(forceAllRes.StdOut));
         Assert.Equal(fullTargets, ParseSelectedTargets(forceAllRes.StdOut));
     }
 
     [Fact]
-    public void AffectedSelection_RealGitRepo_PureDocsNoOpAndRenamedCoreFile()
+    public async Task AffectedSelection_RealGitRepo_PureDocsNoOpAndRenamedCoreFile()
     {
         using var fixture = new FakeRepoFixture(createMinimalRepo: false);
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
@@ -247,16 +247,17 @@ public sealed class AffectedSelectionTests
         FakeRepoFixture.WriteFile(Path.Combine(fakeRepo, "docs", "note.md"), "# note\n");
         FakeRepoFixture.WriteFile(Path.Combine(fakeRepo, "src", "Pal.Core", "Old.cs"), "class Old {}\n");
 
-        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["init", "-b", "main"], fakeRepo).ExitCode);
-        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["config", "user.email", "test@example.com"], fakeRepo).ExitCode);
-        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["config", "user.name", "Test"], fakeRepo).ExitCode);
-        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", "-A"], fakeRepo).ExitCode);
-        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["commit", "-m", "base"], fakeRepo).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["init", "-b", "main"], fakeRepo)).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["config", "user.email", "test@example.com"], fakeRepo)).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["config", "user.name", "Test"], fakeRepo)).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["add", "-A"], fakeRepo)).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["commit", "-m", "base"], fakeRepo)).ExitCode);
 
         // Pure docs edit -> exit 0 NO-OP
         FakeRepoFixture.WriteFile(Path.Combine(fakeRepo, "docs", "note.md"), "# updated note\n");
         var noopOut = fixture.CreateArtifactDir("noop-out");
-        var noopRes = PalCliProcessRunner.RunCli(["test", "affected", "--repo-root", fakeRepo, "--base", "main", "--out", noopOut], fakeRepo);
+        var gitEnv = FakeRepoFixture.CreateGitEnvironment(fakeRepo);
+        var noopRes = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--repo-root", fakeRepo, "--base", "main", "--out", noopOut], fakeRepo, gitEnv);
         Assert.Equal(0, noopRes.ExitCode);
         Assert.Contains("NO-OP", noopRes.StdOut, StringComparison.Ordinal);
 
@@ -265,22 +266,22 @@ public sealed class AffectedSelectionTests
         Assert.Equal(0, summary.RootElement.GetProperty("counts").GetProperty("total").GetInt32());
 
         // Rename Pal.Core file -> --explain shows core-unit and game:Smoke
-        Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["mv", "src/Pal.Core/Old.cs", "src/Pal.Core/New.cs"], fakeRepo).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["mv", "src/Pal.Core/Old.cs", "src/Pal.Core/New.cs"], fakeRepo)).ExitCode);
         var expOut = fixture.CreateArtifactDir("explain-out");
-        var expRes = PalCliProcessRunner.RunCli(["test", "affected", "--explain", "--repo-root", fakeRepo, "--base", "main", "--out", expOut], fakeRepo);
+        var expRes = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", "--repo-root", fakeRepo, "--base", "main", "--out", expOut], fakeRepo, gitEnv);
         Assert.Equal(0, expRes.ExitCode);
         Assert.Contains("core-unit", expRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("game:Smoke", expRes.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CheckMap_PassesOnRealRepository_AndDetectsUnregisteredTestProjectAndUnknownCategory()
+    public async Task CheckMap_PassesOnRealRepository_AndDetectsUnregisteredTestProjectAndUnknownCategory()
     {
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
         using var fixture = new FakeRepoFixture(createMinimalRepo: false);
 
         var realOut = fixture.CreateArtifactDir("real-check-map");
-        var realRes = PalCliProcessRunner.RunCli(["test", "check-map", "--repo-root", realRepo, "--out", realOut], realRepo, timeout: TimeSpan.FromSeconds(120));
+        var realRes = await PalCliProcessRunner.RunCliAsync(["test", "check-map", "--repo-root", realRepo, "--out", realOut], realRepo, timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, realRes.ExitCode);
         Assert.Contains("PASS map self-check:", realRes.StdOut, StringComparison.Ordinal);
 
@@ -309,7 +310,7 @@ public sealed class AffectedSelectionTests
             """);
 
         var fakeOut = fixture.CreateArtifactDir("fake-check-map");
-        var fakeRes = PalCliProcessRunner.RunCli(["test", "check-map", "--repo-root", fakeRepo, "--out", fakeOut], fakeRepo, timeout: TimeSpan.FromSeconds(60));
+        var fakeRes = await PalCliProcessRunner.RunCliAsync(["test", "check-map", "--repo-root", fakeRepo, "--out", fakeOut], fakeRepo, timeout: TimeSpan.FromSeconds(60));
         Assert.Equal(1, fakeRes.ExitCode);
         var combined = fakeRes.StdOut + "\n" + fakeRes.StdErr;
         Assert.Contains("missing from TestProjects", combined, StringComparison.Ordinal);

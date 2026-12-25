@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.Diagnostics;
 using Pal.Build.Cli;
 using Pal.Build.Core;
 
@@ -25,6 +24,7 @@ public sealed class SyncSkillsCommandModule : IPalCommandModule
 
     private static async Task RunSyncSkillsAsync(string repoRoot, TextWriter stdout, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var root = Path.GetFullPath(repoRoot);
         var target = Path.GetFullPath(Path.Combine(root, ".agents", "skills"));
         if (!Directory.Exists(target))
@@ -79,7 +79,12 @@ public sealed class SyncSkillsCommandModule : IPalCommandModule
         var linkType = OperatingSystem.IsWindows() ? "Junction" : "SymbolicLink";
         if (OperatingSystem.IsWindows())
         {
-            await CreateWindowsJunctionAsync(linkPath, target, cancellationToken).ConfigureAwait(false);
+            var result = await WindowsJunction.RunMkLinkAsync(linkPath, target, cancellationToken).ConfigureAwait(false);
+            if (result.ExitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr;
+                throw new InvalidOperationException($"mklink /J failed (exit {result.ExitCode}): {detail.Trim()}");
+            }
         }
         else
         {
@@ -101,39 +106,5 @@ public sealed class SyncSkillsCommandModule : IPalCommandModule
         return Path.IsPathRooted(cleaned)
             ? Path.GetFullPath(cleaned)
             : Path.GetFullPath(Path.Combine(linkParentDir, cleaned));
-    }
-
-    private static async Task CreateWindowsJunctionAsync(
-        string linkPath,
-        string targetPath,
-        CancellationToken cancellationToken)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        psi.ArgumentList.Add("/d");
-        psi.ArgumentList.Add("/c");
-        psi.ArgumentList.Add("mklink");
-        psi.ArgumentList.Add("/J");
-        psi.ArgumentList.Add(linkPath);
-        psi.ArgumentList.Add(targetPath);
-
-        using var process = Process.Start(psi)
-            ?? throw new InvalidOperationException("Failed to start cmd.exe for mklink /J.");
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-
-        if (process.ExitCode != 0)
-        {
-            var err = (await stderrTask.ConfigureAwait(false)).Trim();
-            var outText = (await stdoutTask.ConfigureAwait(false)).Trim();
-            throw new InvalidOperationException(
-                $"mklink /J failed (exit {process.ExitCode}): {(string.IsNullOrEmpty(err) ? outText : err)}");
-        }
     }
 }

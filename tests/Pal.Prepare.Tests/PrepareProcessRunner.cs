@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Pal.Tests.Fixtures;
 
 namespace Pal.Prepare.Tests;
 
@@ -27,6 +28,14 @@ internal static class PrepareProcessRunner
         string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host)
             ? host
             : (OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        // Pal.Build's default summary path is shared by all calls to the same command within a second.
+        if (!args.Any(arg => arg == "--out" || arg.StartsWith("--out=", StringComparison.Ordinal)))
+        {
+            string? artifacts = Environment.GetEnvironmentVariable("PAL_ARTIFACTS_DIR");
+            string summaryDir = Path.Combine(string.IsNullOrWhiteSpace(artifacts) ? ".artifacts" : artifacts,
+                "prepare-cli", Guid.NewGuid().ToString("N"));
+            args = ["--out", summaryDir, .. args];
+        }
         return RunWithEnv(dotnet, environment, [PalCliDllPath, .. args]);
     }
 
@@ -78,20 +87,7 @@ internal static class PrepareProcessRunner
                 info.Environment[key] = value;
         }
         foreach (string arg in args) info.ArgumentList.Add(arg);
-        using var p = Process.Start(info)!;
-        Task<string> stdout = p.StandardOutput.ReadToEndAsync();
-        Task<string> stderr = p.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
-        try
-        {
-            await p.WaitForExitAsync(timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            p.Kill(true);
-            await p.WaitForExitAsync();
-            throw new TimeoutException($"{file} timed out (process tree killed)");
-        }
-        return new(p.ExitCode, await stdout + "\n" + await stderr);
+        var result = await ProcessOutputCapture.RunAsync(info, TimeSpan.FromSeconds(120), killTreeOnTimeout: true);
+        return new(result.ExitCode, result.Stdout + "\n" + result.Stderr);
     }
 }

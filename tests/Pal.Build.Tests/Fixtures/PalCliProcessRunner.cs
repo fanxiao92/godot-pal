@@ -1,20 +1,14 @@
 using System.Diagnostics;
-using System.Text;
+using Pal.Build.Core;
 
 namespace Pal.Build.Tests.Fixtures;
 
 public sealed record ProcessRunTimings(
     TimeSpan ProcessExitDuration,
     TimeSpan OutputDrainDuration,
-    TimeSpan TotalDuration)
-{
-    public static ProcessRunTimings Empty { get; } = new(TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
-}
+    TimeSpan TotalDuration);
 
-public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr)
-{
-    public ProcessRunTimings Timings { get; init; } = ProcessRunTimings.Empty;
-}
+public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr, ProcessRunTimings Timings);
 
 public static class PalCliProcessRunner
 {
@@ -27,7 +21,7 @@ public static class PalCliProcessRunner
             var path = Path.Combine(AppContext.BaseDirectory, "cli", "Pal.Build.dll");
             if (!File.Exists(path))
             {
-                throw new FileNotFoundException($"Compiled Pal.Build.dll not found at '{path}'.", path);
+                throw new FileNotFoundException("Compiled Pal.Build.dll not found in the test output.");
             }
 
             return path;
@@ -50,129 +44,52 @@ public static class PalCliProcessRunner
         throw new DirectoryNotFoundException("Could not locate GodotPal.sln above test output directory.");
     }
 
-    public static ProcessRunResult RunCli(
+    public static Task<ProcessRunResult> RunCliAsync(
         IEnumerable<string> arguments,
         string? workingDirectory = null,
         IReadOnlyDictionary<string, string?>? environmentOverrides = null,
-        TimeSpan? timeout = null)
-    {
-        var fullArgs = new List<string> { CliDllPath };
-        fullArgs.AddRange(arguments);
+        TimeSpan? timeout = null,
+        string? standardInput = null) =>
+        RunProcessAsync(GetRealDotnetPath(), [CliDllPath, .. arguments], workingDirectory ?? FindRepositoryRoot(),
+            environmentOverrides, timeout, standardInput);
 
-        return RunProcess(
-            GetRealDotnetPath(),
-            fullArgs,
-            workingDirectory ?? FindRepositoryRoot(),
-            environmentOverrides,
-            timeout ?? DefaultTimeout);
-    }
-
-    public static ProcessRunResult RunProcess(
+    public static async Task<ProcessRunResult> RunProcessAsync(
         string fileName,
         IEnumerable<string> arguments,
         string workingDirectory,
         IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        string? standardInput = null)
     {
-        var psi = CreateProcessStartInfo(fileName, arguments, workingDirectory, environmentOverrides);
-
-        using var process = new Process { StartInfo = psi };
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-
-        process.OutputDataReceived += (_, e) =>
+        // Phase diagnostics round to tenths of a millisecond. Keep full Stopwatch precision for tests.
+        var clock = new Stopwatch();
+        var exit = TimeSpan.Zero;
+        var total = TimeSpan.Zero;
+        void RecordPhase(ProcessPhaseEvent phase)
         {
-            if (e.Data is not null)
+            switch (phase.Phase)
             {
-                stdout.AppendLine(e.Data);
+                case ProcessExecutionPhase.ProcessStart: clock.Start(); break;
+                case ProcessExecutionPhase.ProcessExit: exit = clock.Elapsed; break;
+                case ProcessExecutionPhase.OutputDrain: total = clock.Elapsed; break;
             }
-        };
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is not null)
-            {
-                stderr.AppendLine(e.Data);
-            }
-        };
-
-        var totalSw = Stopwatch.StartNew();
-        var exitSw = Stopwatch.StartNew();
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start process '{fileName}'.");
         }
 
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        var effectiveTimeout = timeout ?? DefaultTimeout;
-        if (!process.WaitForExit((int)effectiveTimeout.TotalMilliseconds))
+        // Direct Git setup and probes bypass the CLI fixture environment. Apply defaults first
+        // so explicit per-test overrides still win.
+        if (string.Equals(fileName, "git", StringComparison.OrdinalIgnoreCase))
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Best effort cleanup on timeout.
-            }
-
-            throw new TimeoutException($"Process '{fileName}' timed out after {effectiveTimeout.TotalSeconds:0.#}s.");
+            environmentOverrides = FakeRepoFixture.CreateGitEnvironment(workingDirectory).Concat(environmentOverrides ?? []);
         }
 
-        exitSw.Stop();
-        var drainSw = Stopwatch.StartNew();
-        process.WaitForExit();
-        drainSw.Stop();
-        totalSw.Stop();
-
-        return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString())
-        {
-            Timings = new ProcessRunTimings(exitSw.Elapsed, drainSw.Elapsed, totalSw.Elapsed),
-        };
+        var result = await ProcessRunner.RunCaptureAsync(fileName, arguments, workingDirectory,
+            environmentOverrides: environmentOverrides, onPhase: RecordPhase,
+            timeout: timeout ?? DefaultTimeout, standardInput: standardInput, killTreeOnTimeout: true);
+        return new ProcessRunResult(result.ExitCode, result.StdOut, result.StdErr,
+            new ProcessRunTimings(exit, total - exit, total));
     }
 
-    public static ProcessStartInfo CreateProcessStartInfo(
-        string fileName,
-        IEnumerable<string> arguments,
-        string workingDirectory,
-        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName,
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-        };
-
-        foreach (var arg in arguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
-        if (environmentOverrides is not null)
-        {
-            foreach (var (key, value) in environmentOverrides)
-            {
-                if (value is null)
-                {
-                    psi.Environment.Remove(key);
-                }
-                else
-                {
-                    psi.Environment[key] = value;
-                }
-            }
-        }
-
-        return psi;
-    }
-
-    private static string GetRealDotnetPath()
+    internal static string GetRealDotnetPath()
     {
         var envHost = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
         if (!string.IsNullOrWhiteSpace(envHost) && File.Exists(envHost))

@@ -1,8 +1,7 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Pal.Build.Core;
+using Microsoft.Extensions.Logging;
 
 namespace Pal.Build.Packaging;
 
@@ -88,6 +87,51 @@ public static partial class PackagingHelper
         return false;
     }
 
+    internal static void RestoreWorkspace(Exception? primary, Action restore, ILogger? logger)
+    {
+        try
+        {
+            restore();
+        }
+        catch (Exception failure) when (primary is not null)
+        {
+            // Raw filesystem exceptions can contain private paths. Keep one diagnostic per failed
+            // operation without copying their messages or changing the exception being unwound.
+            IEnumerable<Exception> failures = failure is AggregateException aggregate
+                ? aggregate.Flatten().InnerExceptions
+                : [failure];
+            var details = string.Join(", ", failures.Select(error =>
+            {
+                var cause = error.GetBaseException();
+                return $"{cause.GetType().Name} (0x{cause.HResult:X8})";
+            }));
+            if (!primary.Data.IsReadOnly)
+            {
+                var key = "PackagingRestore";
+                for (var i = 2; primary.Data.Contains(key); i++)
+                {
+                    key = $"PackagingRestore{i}";
+                }
+
+                primary.Data[key] = details;
+            }
+
+            WarnRestoreFailure(logger, $"Check src/Pal.Game/export_presets.cfg and Assets before retrying. Failures: {details}");
+        }
+    }
+
+    internal static void WarnRestoreFailure(ILogger? logger, string diagnostic)
+    {
+        try
+        {
+            logger?.LogWarning("Packaging workspace restore failed: {Diagnostic}", diagnostic);
+        }
+        catch (Exception)
+        {
+            // A failing diagnostic sink must not replace the original error or skip subsequent cleanup.
+        }
+    }
+
     public static void WriteBytesAtomically(string targetPath, byte[] bytes)
     {
         var dir = Path.GetDirectoryName(targetPath) ?? ".";
@@ -111,101 +155,5 @@ public static partial class PackagingHelper
         await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    public static async Task<CapturedProcessResult> RunCaptureWithTimeoutAsync(
-        string executable,
-        IEnumerable<string> arguments,
-        string workingDirectory,
-        int timeoutSeconds,
-        IReadOnlyDictionary<string, string?>? environmentOverrides,
-        CancellationToken cancellationToken,
-        Func<string, string>? sanitizeDiagnostics = null)
-    {
-        var resolved = ProcessRunner.ResolveExecutableOnPath(executable);
-        var psi = new ProcessStartInfo
-        {
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Utf8NoBom,
-            StandardErrorEncoding = Utf8NoBom,
-        };
-
-        var ext = Path.GetExtension(resolved);
-        if (OperatingSystem.IsWindows() &&
-            (string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase)))
-        {
-            psi.FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/s");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(resolved);
-            foreach (var arg in arguments)
-            {
-                psi.ArgumentList.Add(arg);
-            }
-        }
-        else
-        {
-            psi.FileName = resolved;
-            foreach (var arg in arguments)
-            {
-                psi.ArgumentList.Add(arg);
-            }
-        }
-
-        if (environmentOverrides is not null)
-        {
-            foreach (var (key, value) in environmentOverrides)
-            {
-                if (value is null)
-                {
-                    psi.Environment.Remove(key);
-                }
-                else
-                {
-                    psi.Environment[key] = value;
-                }
-            }
-        }
-
-        using var process = new Process { StartInfo = psi };
-        if (!process.Start())
-        {
-            throw new InvalidOperationException($"Failed to start process '{Path.GetFileName(executable)}'.");
-        }
-
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
-
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-
-        try
-        {
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            try { process.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-            try { process.WaitForExit(5000); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-            var partialOut = stdoutTask.Wait(2000) ? stdoutTask.Result : "<stdout unavailable>";
-            var partialErr = stderrTask.Wait(2000) ? stderrTask.Result : "<stderr unavailable>";
-            if (sanitizeDiagnostics is not null)
-            {
-                partialOut = sanitizeDiagnostics(partialOut);
-                partialErr = sanitizeDiagnostics(partialErr);
-            }
-
-            throw new TimeoutException(
-                $"Process '{Path.GetFileName(executable)}' timed out after {timeoutSeconds} seconds (process tree killed).\nPartial stdout:\n{partialOut}\nPartial stderr:\n{partialErr}");
-        }
-
-        var stdout = await stdoutTask.ConfigureAwait(false);
-        var stderr = await stderrTask.ConfigureAwait(false);
-        return new CapturedProcessResult(process.ExitCode, stdout, stderr);
     }
 }

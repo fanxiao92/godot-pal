@@ -1,4 +1,5 @@
 using Pal.TestFixtures;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Prepare.Tests;
@@ -220,8 +221,8 @@ public sealed class WorldPrepareProcessTests : IDisposable
     private static async Task CreateDirectoryLink(string link, string target)
     {
         if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
-        var result = await PrepareProcessRunner.Run("cmd.exe", "/c", "mklink", "/J", link, target);
-        Assert.True(result.ExitCode == 0, result.Text);
+        var result = await ProcessOutputCapture.RunJunctionAsync(link, target);
+        Assert.True(result.ExitCode == 0, $"mklink /J failed with exit code {result.ExitCode}.");
     }
 
     private static void DeleteDirectoryLink(string link)

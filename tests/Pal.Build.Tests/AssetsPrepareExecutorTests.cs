@@ -1,5 +1,7 @@
 using System.Text;
+using System.Text.Json;
 using Pal.Build.Tests.Fixtures;
+using Pal.Tests.Fixtures;
 using Xunit;
 
 namespace Pal.Build.Tests;
@@ -13,7 +15,7 @@ public sealed class AssetsPrepareExecutorTests
     [InlineData("unknown-option")]
     [InlineData("bad-timeout")]
     [InlineData("bad-mode")]
-    public void SingleDomainPrepare_InvalidArguments_ExitCodeTwoBeforeToolResolution(string kind)
+    public async Task SingleDomainPrepare_InvalidArguments_ExitCodeTwoBeforeToolResolution(string kind)
     {
         using var fixture = new FakeRepoFixture();
         var inputDir = Path.Combine(fixture.RootDir, "input");
@@ -29,7 +31,7 @@ public sealed class AssetsPrepareExecutorTests
             _ => ["assets", "prepare", "--domain", "fire-effects", "--input", inputDir, "--output", outputDir, "--mode", "bogus", "--repo-root", fixture.RepoDir],
         };
 
-        var result = PalCliProcessRunner.RunCli(args, fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, fixture.CreateIsolatedEnv());
 
         Assert.Equal(2, result.ExitCode);
         Assert.DoesNotContain(unavailableGodot, result.StdOut + result.StdErr, StringComparison.Ordinal);
@@ -44,7 +46,7 @@ public sealed class AssetsPrepareExecutorTests
     [InlineData("same-path")]
     [InlineData("nonempty-output")]
     [InlineData("target-file")]
-    public void SingleDomainPrepare_SafetyGuards_BlockBeforeStartingGodot(string kind)
+    public async Task SingleDomainPrepare_SafetyGuards_BlockBeforeStartingGodot(string kind)
     {
         using var fixture = new FakeRepoFixture();
         var gameDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
@@ -89,7 +91,7 @@ public sealed class AssetsPrepareExecutorTests
         }
 
         var unavailableGodot = Path.Combine(fixture.RootDir, "must-not-start.exe");
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "world", "--input", inputDir, "--output", outputDir, "--godot-path", unavailableGodot, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             fixture.CreateIsolatedEnv());
@@ -121,7 +123,7 @@ public sealed class AssetsPrepareExecutorTests
     [InlineData("input-ancestor")]
     [InlineData("input-descendant")]
     [InlineData("output-ancestor")]
-    public void SingleDomainPrepare_SymlinkOrJunction_IsRejected(string kind)
+    public async Task SingleDomainPrepare_SymlinkOrJunction_IsRejected(string kind)
     {
         using var fixture = new FakeRepoFixture();
         var assetsDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets");
@@ -139,14 +141,14 @@ public sealed class AssetsPrepareExecutorTests
         };
         var linkTarget = kind == "input-descendant" ? fixture.BinDir : realInput;
 
-        CreateDirectoryLink(linkPath, linkTarget);
+        await CreateDirectoryLinkAsync(linkPath, linkTarget);
         try
         {
             var effectiveInput = kind == "input-ancestor" ? Path.Combine(linkPath, "sub") : realInput;
             var effectiveOutput = kind == "output-ancestor" ? Path.Combine(linkPath, "nested") : outputDir;
             var unavailableGodot = Path.Combine(fixture.RootDir, "must-not-start.exe");
 
-            var result = PalCliProcessRunner.RunCli(
+            var result = await PalCliProcessRunner.RunCliAsync(
                 ["assets", "prepare", "--domain", "world", "--input", effectiveInput, "--output", effectiveOutput, "--godot-path", unavailableGodot, "--repo-root", fixture.RepoDir],
                 fixture.RepoDir,
                 fixture.CreateIsolatedEnv());
@@ -161,7 +163,7 @@ public sealed class AssetsPrepareExecutorTests
     }
 
     [Fact]
-    public void SingleDomainPrepare_SubprocessTimeout_KillsProcessTreeAndFails()
+    public async Task SingleDomainPrepare_SubprocessTimeout_ConfirmsProcessExitAndFails()
     {
         using var fixture = new FakeRepoFixture();
         var gameDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
@@ -196,7 +198,7 @@ public sealed class AssetsPrepareExecutorTests
             ["PAL_PREPARE_SKIP_BUILD"] = "1",
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "audio", "--input", inputDir, "--output", outputDir, "--godot-path", fakeGodot, "--timeout-seconds", "1", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -204,11 +206,87 @@ public sealed class AssetsPrepareExecutorTests
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("timed out", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("process tree killed", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("process exit confirmed", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("process tree killed", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("audio", "timeout")]
+    [InlineData("world", "timeout")]
+    [InlineData("cutscene-videos", "timeout")]
+    [InlineData("world", "build")]
+    [InlineData("world", "nonzero")]
+    [InlineData("audio", "fatal")]
+    [InlineData("world", "missing-marker")]
+    [InlineData("cutscene-videos", "nonzero")]
+    public async Task SingleDomainPrepare_RedactsExplicitRootsInFailureDiagnostics(string domain, string failure)
+    {
+        using var fixture = new FakeRepoFixture();
+        var game = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
+        FakeRepoFixture.WriteFile(Path.Combine(game, "Pal.Game.csproj"), "<Project />");
+        var input = Directory.CreateDirectory(Path.Combine(fixture.RootDir, "probe-in")).FullName;
+        var output = Path.Combine(game, "Assets", "probe-out");
+        var events = Directory.CreateDirectory(Path.Combine(fixture.RootDir, "probe-events")).FullName;
+        var pack = Path.Combine(fixture.RootDir, "probe-env");
+        var video = domain == "cutscene-videos";
+        if (video) File.WriteAllBytes(Path.Combine(input, "1.avi"), [1]);
+        var timeout = failure == "timeout";
+        var lease = Path.Combine(fixture.RootDir, "prepare.lock");
+        await using var control = timeout ? ProcessFixtureControl.WithLeaseReady(lease, expectInterruption: true) : null;
+        var env = fixture.CreateIsolatedEnv(extra: control?.EnvironmentOverrides);
+        env["PAL_PREPARE_SKIP_BUILD"] = failure == "build" ? null : "1";
+        env["PAL_ASSETS_PACK_DIR"] = pack;
+
+        static string Mixed(string path)
+        {
+            if (OperatingSystem.IsWindows()) path = path.ToUpperInvariant();
+            return Path.GetDirectoryName(path)!.Replace('\\', '/') + "\\" + Path.GetFileName(path) + "/leaf";
+        }
+        var stdout = $"in={Mixed(input)}";
+        if (domain == "world") stdout += $" events={Mixed(events)}";
+        var stderr = $"out={Mixed(output)} env={Mixed(pack)}";
+        if (video) stderr += $" in={input}/1.avi";
+        if (failure == "fatal") stderr = "ERROR: " + stderr;
+        int? exit = failure switch { "timeout" => null, "fatal" or "missing-marker" => 0, _ => 27 };
+        var tool = fixture.WriteDiagnosticTool(failure == "build" ? "dotnet" : "prepare-tool", env, stdout, stderr, exit);
+        if (failure == "build")
+            tool = WriteFakeGodot(fixture, $"echo {PinnedGodotVersion}\r\nexit /b 0", $"echo {PinnedGodotVersion}\nexit 0");
+        var dir = fixture.CreateArtifactDir();
+        var args = new List<string> { "assets", "prepare", "--domain", domain, "--input", input, "--output", output,
+            video ? "--ffmpeg-path" : "--godot-path", tool, "--timeout-seconds", "3", "--repo-root", fixture.RepoDir, "--out", dir };
+        if (domain == "world") args.AddRange(["--events", events]);
+        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env);
+
+        Assert.Equal(1, result.ExitCode);
+        if (control is not null)
+        {
+            await control.ConfirmAsync();
+            Assert.Equal(0, new FileInfo(lease).Length);
+        }
+        var summary = File.ReadAllText(Path.Combine(dir, "run-summary.json"));
+        using var json = JsonDocument.Parse(summary);
+        var message = json.RootElement.GetProperty("errorMsg").GetString()!;
+        Assert.False((result.StdOut + result.StdErr + summary + message).Contains("probe-", StringComparison.OrdinalIgnoreCase),
+            "Prepare diagnostics exposed a private path component.");
+        Assert.Equal("error", json.RootElement.GetProperty("status").GetString());
+        Assert.True(result.StdErr.ReplaceLineEndings().Contains(message.ReplaceLineEndings(), StringComparison.Ordinal),
+            "stderr must include the summary error.");
+        var reason = failure switch
+        {
+            "timeout" => "timed out after 3 seconds during process execution (process exit confirmed",
+            "missing-marker" => "did not confirm PAL_PREPARE_WORLD_NATIVE",
+            "fatal" => "Preparation process failed (exit 0)",
+            _ => video ? "ffmpeg exit=27" : "Preparation process failed (exit 27)",
+        };
+        Assert.True(message.Contains(reason, StringComparison.Ordinal), "Original failure reason was lost.");
+        Assert.True(message.Contains("out=<external-assets>/leaf env=<external-assets>/leaf", StringComparison.Ordinal));
+        Assert.True(message.Contains(video && !timeout ? "in=<external-assets>/1.avi" : "in=<external-assets>/leaf", StringComparison.Ordinal));
+        if (domain == "world") Assert.True(message.Contains("events=<external-assets>/leaf", StringComparison.Ordinal));
+        if (timeout) Assert.True(message.Contains("Partial stdout:") && message.Contains("Partial stderr:"));
     }
 
     [Fact]
-    public void CutsceneVideos_SkipsWhenNoAviFiles_AndFailsClosedWhenAviPresentWithoutWorkingFfmpeg()
+    public async Task CutsceneVideos_SkipsWhenNoAviFiles_AndFailsClosedWhenAviPresentWithoutWorkingFfmpeg()
     {
         using var fixture = new FakeRepoFixture();
         var outputDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets", "CutsceneVideosOut");
@@ -216,7 +294,7 @@ public sealed class AssetsPrepareExecutorTests
         var env = fixture.CreateIsolatedEnv();
 
         // 1. Missing input directory -> legal skip
-        var missingDirRes = PalCliProcessRunner.RunCli(
+        var missingDirRes = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", Path.Combine(fixture.RootDir, "absent-dir"), "--output", outputDir, "--ffmpeg-path", missingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -226,7 +304,7 @@ public sealed class AssetsPrepareExecutorTests
         // 2. Empty input directory -> legal skip
         var emptyAviDir = Path.Combine(fixture.RootDir, "empty-avi");
         Directory.CreateDirectory(emptyAviDir);
-        var noAviRes = PalCliProcessRunner.RunCli(
+        var noAviRes = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", emptyAviDir, "--output", outputDir, "--ffmpeg-path", missingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -237,7 +315,7 @@ public sealed class AssetsPrepareExecutorTests
         var hasAviDir = Path.Combine(fixture.RootDir, "has-avi");
         Directory.CreateDirectory(Path.Combine(hasAviDir, "avi"));
         File.WriteAllBytes(Path.Combine(hasAviDir, "avi", "1.avi"), [0, 1, 2, 3]);
-        var failMissingFfmpeg = PalCliProcessRunner.RunCli(
+        var failMissingFfmpeg = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", hasAviDir, "--output", outputDir, "--ffmpeg-path", missingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -246,7 +324,7 @@ public sealed class AssetsPrepareExecutorTests
 
         // 4. AVI present, fake ffmpeg succeeds and writes non-empty .ogv -> exit 0
         var fakeFfmpeg = WriteFakeFfmpeg(fixture, shouldSucceed: true);
-        var okRes = PalCliProcessRunner.RunCli(
+        var okRes = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", hasAviDir, "--output", outputDir, "--ffmpeg-path", fakeFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -257,7 +335,7 @@ public sealed class AssetsPrepareExecutorTests
         // 5. AVI present, fake ffmpeg fails -> fail-closed
         var failingFfmpeg = WriteFakeFfmpeg(fixture, shouldSucceed: false);
         var outputDir2 = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets", "CutsceneVideosOut2");
-        var failExecRes = PalCliProcessRunner.RunCli(
+        var failExecRes = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", hasAviDir, "--output", outputDir2, "--ffmpeg-path", failingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -265,7 +343,7 @@ public sealed class AssetsPrepareExecutorTests
     }
 
     [Fact]
-    public void SingleDomainPrepare_FireEffectsModeAndMarkerCheck_WorksWithFakeGodot()
+    public async Task SingleDomainPrepare_FireEffectsModeAndMarkerCheck_WorksWithFakeGodot()
     {
         using var fixture = new FakeRepoFixture();
         var gameDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game");
@@ -304,7 +382,7 @@ public sealed class AssetsPrepareExecutorTests
             ["PAL_PREPARE_SKIP_BUILD"] = "1",
         });
 
-        var result = PalCliProcessRunner.RunCli(
+        var result = await PalCliProcessRunner.RunCliAsync(
             ["assets", "prepare", "--domain", "fire-effects", "--mode", "effect", "--input", inputDir, "--output", outputDir, "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -343,7 +421,7 @@ public sealed class AssetsPrepareExecutorTests
         return Path.Combine(fixture.BinDir, OperatingSystem.IsWindows() ? $"{name}.cmd" : name);
     }
 
-    private static void CreateDirectoryLink(string linkPath, string targetPath)
+    private static async Task CreateDirectoryLinkAsync(string linkPath, string targetPath)
     {
         var parent = Path.GetDirectoryName(linkPath);
         if (!string.IsNullOrEmpty(parent))
@@ -353,7 +431,7 @@ public sealed class AssetsPrepareExecutorTests
 
         if (OperatingSystem.IsWindows())
         {
-            var res = PalCliProcessRunner.RunProcess("cmd.exe", ["/d", "/c", "mklink", "/J", linkPath, targetPath], Path.GetTempPath());
+            var res = await PalCliProcessRunner.RunProcessAsync("cmd.exe", ["/d", "/c", "mklink", "/J", linkPath, targetPath], Path.GetTempPath());
             Assert.True(res.ExitCode == 0, res.StdOut + res.StdErr);
         }
         else
