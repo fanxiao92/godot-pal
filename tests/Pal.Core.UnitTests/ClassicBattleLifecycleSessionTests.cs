@@ -225,34 +225,36 @@ public sealed class ClassicBattleLifecycleSessionTests
         random.AssertExhausted();
     }
 
-    public static IEnumerable<object[]> UnsupportedGrowth()
+    [Theory]
+    [InlineData("level"), InlineData("empty-thresholds"), InlineData("short-thresholds")]
+    [InlineData("excess-mp"), InlineData("no-magics"), InlineData("status-overflow")]
+    [InlineData("living-puppet"), InlineData("dead-status"), InlineData("gear"), InlineData("attack-overflow")]
+    [InlineData("health"), InlineData("magic"), InlineData("attack"), InlineData("magicPower")]
+    [InlineData("defense"), InlineData("dexterity"), InlineData("flee")]
+    public void Unsupported_growth_rejected_before_start_changes_or_random(string scenario)
     {
         var role = Role();
         var growth = Growth();
-        yield return [role with { Level = 100 }, growth];
-        yield return [role, growth with { LevelUpExperience = new int[100] }];
-        yield return [role, growth with { LevelUpExperience = new int[99] }];
-        yield return [role with { Mp = 51 }, growth];
-        yield return [role with { Magics = [] }, growth];
-        yield return [role with { Statuses = [0, 0, 0, 0, 0, 0, 0, 0, 1000] }, growth];
-        // #139: only a zero-HP member's puppet word may enter (it is cleared at the battle start);
-        // a living member's puppet and any other dead-entry status stay unsupported.
-        yield return [role with { Statuses = [0, 0, 0, 0, 7, 0, 0, 0, 0] }, growth];
-        yield return [role with { Hp = 0, Statuses = [3, 0, 0, 0, 0, 0, 0, 0, 0] }, growth];
-        yield return [role with { Equipment = [1, 0, 0, 0, 0, 0] }, growth];
-        yield return [role with { Attack = 65536 }, growth];
-        foreach (string name in new[] { "health", "magic", "attack", "magicPower", "defense", "dexterity", "flee" })
+        switch (scenario)
         {
-            var hidden = role.HiddenExperience.ToDictionary(x => x.Key, x => x.Value);
-            hidden[name] = new(7, 100, 55);
-            yield return [role with { HiddenExperience = hidden }, growth];
+            case "level": role = role with { Level = 100 }; break;
+            case "empty-thresholds": growth = growth with { LevelUpExperience = new int[100] }; break;
+            case "short-thresholds": growth = growth with { LevelUpExperience = new int[99] }; break;
+            case "excess-mp": role = role with { Mp = 51 }; break;
+            case "no-magics": role = role with { Magics = [] }; break;
+            case "status-overflow": role = role with { Statuses = [0, 0, 0, 0, 0, 0, 0, 0, 1000] }; break;
+            // #139: only a zero-HP member's puppet word may enter (it is cleared at battle start).
+            case "living-puppet": role = role with { Statuses = [0, 0, 0, 0, 7, 0, 0, 0, 0] }; break;
+            case "dead-status": role = role with { Hp = 0, Statuses = [3, 0, 0, 0, 0, 0, 0, 0, 0] }; break;
+            case "gear": role = role with { Equipment = [1, 0, 0, 0, 0, 0] }; break;
+            case "attack-overflow": role = role with { Attack = 65536 }; break;
+            default:
+                Assert.True(role.HiddenExperience.ContainsKey(scenario));
+                var hidden = role.HiddenExperience.ToDictionary(x => x.Key, x => x.Value);
+                hidden[scenario] = new(7, 100, 55);
+                role = role with { HiddenExperience = hidden };
+                break;
         }
-    }
-
-    [Theory]
-    [MemberData(nameof(UnsupportedGrowth))]
-    public void Unsupported_growth_rejected_before_start_changes_or_random(BattleRoleSnapshot role, ClassicBattleGrowthData growth)
-    {
         var random = new ScriptedRandom([]);
         int hp = role.Hp;
         BattleExperienceSnapshot primary = role.PrimaryExperience;

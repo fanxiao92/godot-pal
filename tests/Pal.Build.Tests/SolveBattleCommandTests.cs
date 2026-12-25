@@ -25,8 +25,23 @@ public sealed class SolveBattleCommandTests
     }
 
     [Theory]
-    [MemberData(nameof(InvalidArgumentCases))]
-    public void SolveBattle_InvalidArgs_FailBeforeDotnet_AndPersistErrorSummary(string[] rawArgs)
+    [InlineData("")]
+    [InlineData("--input")]
+    [InlineData("--input --goal win")]
+    [InlineData("--input setup.json --batch manifest.json --out out-dir")]
+    [InlineData("--batch manifest.json")]
+    [InlineData("--batch manifest.json --out out-dir --summary")]
+    [InlineData("--batch manifest.json --out out-dir --goal win")]
+    [InlineData("--input setup.json --goal bogus")]
+    [InlineData("--input setup.json --node-limit 0")]
+    [InlineData("--input setup.json --beam-width 0")]
+    [InlineData("--input setup.json --candidate-limit 0")]
+    [InlineData("--input setup.json --round-limit -1")]
+    [InlineData("--input setup.json --time-limit-ms -1")]
+    [InlineData("--input setup.json --beam-width 999999999999999999999")]
+    [InlineData("--input setup.json --input setup.json")]
+    [InlineData("--input setup.json --unknown 1")]
+    public void SolveBattle_InvalidArgs_FailBeforeDotnet_AndPersistErrorSummary(string tokens)
     {
         using var fixture = new FakeRepoFixture();
         fixture.WriteFakeDotnet(exitCode: 0);
@@ -37,7 +52,8 @@ public sealed class SolveBattleCommandTests
         });
 
         var args = new List<string> { "solve-battle", "--repo-root", fixture.RepoDir };
-        args.AddRange(rawArgs);
+        // All tokens in this matrix are space-free. Inline rows give each argument vector a declaration before execution.
+        args.AddRange(tokens.Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
         var result = PalCliProcessRunner.RunCli(
             args,
@@ -53,26 +69,6 @@ public sealed class SolveBattleCommandTests
         Assert.Equal("solve-battle", doc.RootElement.GetProperty("command").GetString());
         Assert.Equal("error", doc.RootElement.GetProperty("status").GetString());
         Assert.Contains("--input", doc.RootElement.GetProperty("errorMsg").GetString(), StringComparison.Ordinal);
-    }
-
-    public static IEnumerable<object[]> InvalidArgumentCases()
-    {
-        yield return [Array.Empty<string>()];
-        yield return [new[] { "--input" }];
-        yield return [new[] { "--input", "--goal", "win" }];
-        yield return [new[] { "--input", "setup.json", "--batch", "manifest.json", "--out", "out-dir" }];
-        yield return [new[] { "--batch", "manifest.json" }];
-        yield return [new[] { "--batch", "manifest.json", "--out", "out-dir", "--summary" }];
-        yield return [new[] { "--batch", "manifest.json", "--out", "out-dir", "--goal", "win" }];
-        yield return [new[] { "--input", "setup.json", "--goal", "bogus" }];
-        yield return [new[] { "--input", "setup.json", "--node-limit", "0" }];
-        yield return [new[] { "--input", "setup.json", "--beam-width", "0" }];
-        yield return [new[] { "--input", "setup.json", "--candidate-limit", "0" }];
-        yield return [new[] { "--input", "setup.json", "--round-limit", "-1" }];
-        yield return [new[] { "--input", "setup.json", "--time-limit-ms", "-1" }];
-        yield return [new[] { "--input", "setup.json", "--beam-width", "999999999999999999999" }];
-        yield return [new[] { "--input", "setup.json", "--input", "setup.json" }];
-        yield return [new[] { "--input", "setup.json", "--unknown", "1" }];
     }
 
     [Fact]

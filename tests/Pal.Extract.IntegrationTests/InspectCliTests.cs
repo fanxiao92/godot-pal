@@ -60,23 +60,19 @@ public class InspectCliTests : IDisposable
         Assert.DoesNotContain(directory, result.Stdout);
     }
 
-    public static TheoryData<byte[], string> InvalidArchives => new()
-    {
-        { [], "header" },
-        { [1, 2, 3], "header" },
-        { [0, 0, 0, 0], "offset table" },
-        { [9, 0, 0, 0, 12, 0, 0, 0, 1, 2, 3, 4], "aligned" },
-        { [16, 0, 0, 0, 12, 0, 0, 0, 1, 2, 3, 4], "offset table" },
-        { [12, 0, 0, 0, 8, 0, 0, 0, 16, 0, 0, 0, 1, 2, 3, 4], "chunk 0" },
-        { [8, 0, 0, 0, 13, 0, 0, 0, 1, 2, 3, 4], "chunk 0" },
-        { [8, 0, 0, 0, 255, 255, 255, 255, 1, 2, 3, 4], "chunk 0" },
-        { [8, 0, 0, 0, 11, 0, 0, 0, 1, 2, 3, 4], "final offset" }
-    };
-
     [Theory]
-    [MemberData(nameof(InvalidArchives))]
-    public async Task Inspect_rejects_malformed_archives_without_partial_reports(byte[] bytes, string error)
+    [InlineData("empty")]
+    [InlineData("short-header")]
+    [InlineData("zero-table")]
+    [InlineData("misaligned")]
+    [InlineData("short-table")]
+    [InlineData("decreasing")]
+    [InlineData("past-end")]
+    [InlineData("max-offset")]
+    [InlineData("trailing-byte")]
+    public async Task Inspect_rejects_malformed_archives_without_partial_reports(string scenario)
     {
+        var (bytes, error) = MkfFixture.InvalidArchive(scenario);
         File.WriteAllBytes(Path.Combine(input, "Data.mkf"), bytes);
 
         var result = await Inspect();
