@@ -1,0 +1,34 @@
+---
+status: Accepted
+date: 2026-12-25
+---
+
+# ADR-0021：独立游戏子系统库（`Pal.Gameplay.*`）的仓内目录布局、命名与护栏隔离边界
+
+- **现状文档**：架构护栏与模块边界见 [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md)
+- **演进关系**：基于 [ADR-0020](0020-roslyn-semantic-guardrails-and-project-meta-check.md) 的 Roslyn 编译期护栏与 `ProjectGuardrailChecker` 工程元检查，为 Release 2.0 五个零相互依赖的独立库（GAS、Inventory、Interaction、Dialogue、World）确立首库样板。
+
+## 决策
+
+仓内五个独立游戏子系统库采用 **`.NET` 标准顶层目录 + `Pal.Gameplay.*` 命名空间 + 编译期零业务耦合护栏** 的统一布局：
+
+1. **目录布局（不新增顶层 `libs/`）**：
+   - 纯 .NET 核心库置于 `src/Pal.Gameplay.<Domain>/`（首库为 `src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj`）；
+   - 纯 .NET 单元测试置于 `tests/Pal.Gameplay.<Domain>.UnitTests/`（首库为 `tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj`）；
+   - 后续 Godot 适配与编辑器插件按 Godot Asset Library 惯例置于 `addons/`，并配独立空白 Godot 无头冒烟工程（物理上不含 `src/Pal.Game` 与其他四库）。
+2. **命名与“物理零耦合”边界**：
+   - 统一使用 `Pal.Gameplay.*` 作为项目内子系统命名根（如 `Pal.Gameplay.GAS`、`Pal.Gameplay.Inventory`、`Pal.Gameplay.Interaction`、`Pal.Gameplay.Dialogue`、`Pal.Gameplay.World`；Godot 侧加 `.Godot` 后缀）；
+   - “零 `Pal.*` 依赖”的实质约束是**零引用游戏业务工程**（`Pal.Core`、`Pal.Game`、`Pal.BattleSolver`、`Pal.Extract`）、零引用其他四库、纯核零 `GodotSharp`，而非禁用 `Pal.Gameplay.*` 命名品牌。
+3. **护栏接入（`ProjectGuardrailChecker`）**：
+   - 扩展 `ProjectGuardrailChecker` 新增独立子系统库层级，强校验纯核工程运行期项目引用列表恒为空（`[]`）、仅用 `Microsoft.NET.Sdk` 与纯包白名单，并显式挂载 `tools/Pal.Analyzers`（`ReferenceOutputAssembly="false"`，零运行期耦合）及 `BannedSymbols.PureDotNet.txt`；
+   - 全部 `.csproj` 加入根目录 `GodotPal.sln` 统一构建，同时保持单库可独立 `dotnet build` / `dotnet test`。
+
+## 备选方案（Considered Options）
+
+- **新增顶层 `libs/<Name>/` 自包含目录 + `RpgKit.*` 命名**：虽然目录上更像独立子仓，但偏离 .NET 多库仓库（`src/` + `tests/`）与 Godot 插件（`addons/`）主流惯例，且需为仓内已有项目引入一套额外虚构品牌前缀，故放弃。
+- **采用扁平两段命名 `Pal.GAS`**：虽更短，但在 `src/` 下与仙剑 1.0 游戏业务工程（`Pal.Core`、`Pal.Game`、`Pal.BattleSolver`）混排，不如 `Pal.Gameplay.*` 一眼区分“通用子系统”与“消费项目本体”。
+
+## 后果（Consequences）
+
+- **正面**：复用现有 `RepoHygieneChecker` 根目录白名单与 `ProjectGuardrailChecker` 治理范围，无需新增顶层目录；五个独立库在命名与项目引用上与游戏本体清晰分层，且后续均可独立打包或抽离。
+- **权衡**：维护者需通过 `Pal.Gameplay.*` 前缀与 `ProjectGuardrailChecker` 清单（而非单独的顶层 `libs/` 文件夹）识别独立库归属；每个独立库接入时须同步登记到 `ProjectGuardrailChecker` 的受管项目矩阵。
