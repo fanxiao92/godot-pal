@@ -20,7 +20,7 @@ public sealed class CiWorkflowContractTests
         Assert.Contains("dotnet build tools/Pal.Build/Pal.Build.csproj", jobs["preflight"], StringComparison.Ordinal);
         foreach (var job in new[] { "preflight", "dotnet", "prepare", "game" })
         {
-            Assert.Matches(@"(?s)(dotnet build |\*build-pal).*dotnet run --no-build .*-- ci " + job, jobs[job]);
+            Assert.Matches(@"(?s)dotnet build tools/Pal\.Build/Pal\.Build\.csproj.*dotnet run --no-build .*-- ci " + job, jobs[job]);
         }
     }
 
@@ -34,9 +34,6 @@ public sealed class CiWorkflowContractTests
         Assert.Contains("lfs: true", preflight, StringComparison.Ordinal);
         Assert.Contains("-- ci preflight", preflight, StringComparison.Ordinal);
         Assert.DoesNotContain("godot install", preflight, StringComparison.Ordinal);
-        var import = Assert.Single(Regex.Matches(jobs["prepare"], @"(?ms)^      - &warm-import\n.*?(?=^      - )").Cast<Match>()).Value;
-        Assert.Contains("if: github.event_name == 'workflow_dispatch'", import, StringComparison.Ordinal);
-        Assert.Contains("-- godot import", import, StringComparison.Ordinal);
         foreach (var job in new[] { "dotnet", "prepare", "game" })
         {
             var (header, steps) = SplitJob(jobs[job]);
@@ -46,7 +43,7 @@ public sealed class CiWorkflowContractTests
             if (job == "dotnet")
             {
                 Assert.Contains("if: always()", header, StringComparison.Ordinal);
-                var guard = steps.Split("- *checkout")[0];
+                var guard = steps.Split("name: Checkout")[0];
                 Assert.Contains("needs.preflight.result != 'success'", guard, StringComparison.Ordinal);
                 Assert.Contains("exit 1", guard, StringComparison.Ordinal);
             }
@@ -54,9 +51,8 @@ public sealed class CiWorkflowContractTests
             {
                 Assert.DoesNotContain("if:", header, StringComparison.Ordinal);
                 Assert.Contains("-- godot install", steps, StringComparison.Ordinal);
-                var expanded = steps.Replace("      - *warm-import\n", import, StringComparison.Ordinal);
-                Assert.Equal(1, Regex.Count(expanded, "-- godot import"));
-                Assert.Matches(@"(?s)-- godot install.*workflow_dispatch.*-- godot import.*-- ci " + job, expanded);
+                Assert.Equal(1, Regex.Count(steps, "-- godot import"));
+                Assert.Matches(@"(?s)-- godot install.*workflow_dispatch.*-- godot import.*-- ci " + job, steps);
             }
         }
     }
@@ -65,22 +61,21 @@ public sealed class CiWorkflowContractTests
     public void PublicReceipts_RequireUploadAndKeepTheShadowSeparateFromRequiredJobs()
     {
         var jobs = Jobs();
-        var preflight = jobs["preflight"];
-        foreach (var key in new[] { "ci_run_id", "ci_summary_sha256" })
+        foreach (var job in new[] { "preflight", "dotnet", "prepare", "game" })
         {
-            var output = Assert.Single(preflight.Split('\n'), line => line.TrimStart().StartsWith(key + ":"));
-            Assert.Contains("steps.verify.outcome == 'success'", output);
-            Assert.Contains("steps.evidence.outcome == 'success'", output);
-            Assert.Contains("steps.upload.outcome == 'success'", output);
-            Assert.Contains("steps.upload.outputs.artifact-id != ''", output);
-            Assert.Contains("steps.verify.outputs." + key, output);
-        }
-        foreach (var job in new[] { "dotnet", "prepare", "game" })
-        {
-            Assert.Contains("outputs: *job-receipt", jobs[job]);
-            Assert.Contains("- *collect-evidence", jobs[job]);
-            Assert.Contains("- *require-upload", jobs[job]);
-            Assert.DoesNotContain("ci-shadow", jobs[job]);
+            var body = jobs[job];
+            foreach (var key in new[] { "ci_run_id", "ci_summary_sha256" })
+            {
+                var output = Assert.Single(body.Split('\n'), line => line.TrimStart().StartsWith(key + ":"));
+                Assert.Contains("steps.verify.outcome == 'success'", output);
+                Assert.Contains("steps.evidence.outcome == 'success'", output);
+                Assert.Contains("steps.upload.outcome == 'success'", output);
+                Assert.Contains("steps.upload.outputs.artifact-id != ''", output);
+                Assert.Contains("steps.verify.outputs." + key, output);
+            }
+            Assert.Contains("name: Stage confirmed evidence or isolated failure diagnostics", body);
+            Assert.Contains("name: Require current evidence upload", body);
+            Assert.DoesNotContain("ci-shadow", body);
         }
         var shadow = jobs["ci-shadow"];
         Assert.Contains("always() && !cancelled() && github.event_name == 'pull_request'", shadow);
@@ -109,18 +104,30 @@ public sealed class CiWorkflowContractTests
         Assert.DoesNotContain("ci-shadow", steps);
         Assert.DoesNotContain("dotnet test", steps);
         Assert.DoesNotContain("godot install", steps);
-        Assert.Contains("- &download-evidence", jobs["ci-shadow"]);
         Assert.Contains("id: download", jobs["ci-shadow"]);
         Assert.Contains("PAL_CI_NEEDS: ${{ toJSON(needs) }}", steps);
-        Assert.Contains("PAL_CI_CANCELLED: ${{ cancelled() }}", steps);
+        Assert.Contains("PAL_CI_CANCELLED: ${{ job.status == 'cancelled' }}", steps);
         Assert.Contains("if: always() && !cancelled() && steps.download.outcome == 'success'", steps);
-        Assert.Matches(@"(?s)\*checkout.*\*setup-dotnet.*\*build-pal.*id: dirs.*\*download-evidence.*id: verify.*-- ci gate --from .*\*collect-evidence.*id: upload.*\*require-upload", steps);
+        Assert.Matches(@"(?s)name: Checkout.*name: Setup \.NET SDK.*name: Build Pal\.Build.*id: dirs.*id: download.*id: verify.*-- ci gate --from .*id: evidence.*id: upload.*name: Require current evidence upload", steps);
         Assert.Contains("name: gate-${{ github.run_id }}-${{ github.run_attempt }}", steps);
         Assert.Contains("path: ${{ steps.evidence.outputs.files }}", steps);
         Assert.Contains("if-no-files-found: error", steps);
-        Assert.Contains("if [[ \"$GITHUB_JOB\" == ci-gate ]]; then\n              [[ \"$count\" == 1 ]]", jobs["preflight"]);
+        Assert.Contains("if [[ \"$GITHUB_JOB\" == ci-gate ]]; then\n              [[ \"$count\" == 1 ]]", steps);
         foreach (var job in new[] { "dotnet", "prepare", "game", "ci-shadow" })
             Assert.DoesNotContain("ci-gate", SplitJob(jobs[job]).Header);
+    }
+
+    [Fact]
+    public void AllWorkflows_ForbidStatusFunctionsInEnv()
+    {
+        var dir = Path.Combine(PalCliProcessRunner.FindRepositoryRoot(), ".github", "workflows");
+        var files = Directory.GetFiles(dir, "*.yml");
+        Assert.NotEmpty(files);
+        foreach (var file in files)
+        {
+            var text = File.ReadAllText(file).ReplaceLineEndings("\n");
+            Assert.DoesNotMatch(@"(?m)^\s+[A-Z0-9_]+:\s+\$\{\{\s*(?:cancelled|always|success|failure)\(\)\s*\}\}", text);
+        }
     }
 
     private static (string Header, string Steps) SplitJob(string job)

@@ -48,7 +48,7 @@ jobs:
         if: always() && !cancelled() && steps.build_pal.outcome == 'success'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PAL_CI_CANCELLED: ${{ cancelled() }}
+          PAL_CI_CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           out=$(mktemp -d "$RUNNER_TEMP/pal-ci-verify.XXXXXXXX")
           echo "out=$out" >> "$GITHUB_OUTPUT"
