@@ -374,6 +374,12 @@ public sealed class GameplayTagSet
         return !HasAnyExact(tags);
     }
 
+    public bool Matches(GameplayTagQuery query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return query.Matches(this);
+    }
+
     public bool TryGetGrant(GrantHandle handle, out TagGrantRecord grant)
     {
         if (!handle.IsValid)
