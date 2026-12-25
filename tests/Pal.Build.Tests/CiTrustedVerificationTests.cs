@@ -680,7 +680,7 @@ public sealed class CiTrustedVerificationTests
 
     private sealed class LoopbackGitHubServer : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private readonly HttpListener _listener;
         private readonly Dictionary<string, (byte[] Body, string ContentType)> _routes = new(StringComparer.Ordinal);
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _loop;
@@ -688,13 +688,27 @@ public sealed class CiTrustedVerificationTests
 
         public LoopbackGitHubServer()
         {
-            var tcp = new TcpListener(IPAddress.Loopback, 0);
-            tcp.Start();
-            var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-            tcp.Stop();
-            BaseUrl = $"http://127.0.0.1:{port}";
-            _listener.Prefixes.Add(BaseUrl + "/");
-            _listener.Start();
+            for (var attempt = 0; ; attempt++)
+            {
+                var tcp = new TcpListener(IPAddress.Loopback, 0);
+                tcp.Start();
+                var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+                tcp.Stop();
+                var candidate = $"http://127.0.0.1:{port}";
+                var listener = new HttpListener();
+                listener.Prefixes.Add(candidate + "/");
+                try
+                {
+                    listener.Start();
+                    _listener = listener;
+                    BaseUrl = candidate;
+                    break;
+                }
+                catch (HttpListenerException) when (attempt < 7)
+                {
+                    listener.Close();
+                }
+            }
             _loop = Task.Run(ServeAsync);
         }
 
@@ -716,23 +730,31 @@ public sealed class CiTrustedVerificationTests
                 catch (HttpListenerException) { break; }
                 catch (ObjectDisposedException) { break; }
 
-                var key = ctx.Request.RawUrl ?? "/";
-                if (_routes.TryGetValue(key, out var hit))
+                try
                 {
-                    ctx.Response.StatusCode = 200;
-                    ctx.Response.ContentType = hit.ContentType;
-                    ctx.Response.ContentLength64 = hit.Body.Length;
-                    await ctx.Response.OutputStream.WriteAsync(hit.Body).ConfigureAwait(false);
+                    var key = ctx.Request.RawUrl ?? "/";
+                    if (_routes.TryGetValue(key, out var hit))
+                    {
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentType = hit.ContentType;
+                        ctx.Response.ContentLength64 = hit.Body.Length;
+                        await ctx.Response.OutputStream.WriteAsync(hit.Body, _cts.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        ctx.Response.StatusCode = 404;
+                        var notFound = Encoding.UTF8.GetBytes("{\"message\":\"Not Found\"}");
+                        ctx.Response.ContentType = "application/json";
+                        ctx.Response.ContentLength64 = notFound.Length;
+                        await ctx.Response.OutputStream.WriteAsync(notFound, _cts.Token).ConfigureAwait(false);
+                    }
+                    ctx.Response.Close();
                 }
-                else
+                catch (Exception ex) when (_cts.IsCancellationRequested &&
+                    ex is HttpListenerException or ObjectDisposedException or IOException or OperationCanceledException)
                 {
-                    ctx.Response.StatusCode = 404;
-                    var notFound = Encoding.UTF8.GetBytes("{\"message\":\"Not Found\"}");
-                    ctx.Response.ContentType = "application/json";
-                    ctx.Response.ContentLength64 = notFound.Length;
-                    await ctx.Response.OutputStream.WriteAsync(notFound).ConfigureAwait(false);
+                    break;
                 }
-                ctx.Response.Close();
             }
         }
 
@@ -741,8 +763,16 @@ public sealed class CiTrustedVerificationTests
             _cts.Cancel();
             _listener.Stop();
             _listener.Close();
-            try { _loop.Wait(TimeSpan.FromSeconds(2)); }
-            catch (AggregateException ex) { Assert.All(ex.InnerExceptions, inner => Assert.IsType<OperationCanceledException>(inner)); }
+            try
+            {
+                _loop.Wait(TimeSpan.FromSeconds(5));
+            }
+            catch (AggregateException ex)
+            {
+                Assert.All(ex.InnerExceptions, inner => Assert.True(
+                    inner is OperationCanceledException or HttpListenerException or ObjectDisposedException or IOException,
+                    $"Unexpected loopback server shutdown error: {inner}"));
+            }
             _cts.Dispose();
         }
     }
