@@ -778,6 +778,14 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
         Assert.False(PackagingHelper.HasFatalExportErrors(benignOnly));
 
+        const string benignWithSdkPathTeardown =
+            "Godot Engine v4.7.2.stable.mono\n" +
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/android_sdk_path\".\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1656)\n" +
+            "ERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\n" +
+            "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1656)\n";
+        Assert.False(PackagingHelper.HasFatalExportErrors(benignWithSdkPathTeardown));
+
         const string benignWithAnsi =
             "\x1B[31mERROR: EditorSettings not instantiated yet when getting setting \"export/android/shutdown_adb_on_exit\".\x1B[0m\n" +
             "   at: _EDITOR_GET (editor/settings/editor_settings.cpp:1123)\n";
