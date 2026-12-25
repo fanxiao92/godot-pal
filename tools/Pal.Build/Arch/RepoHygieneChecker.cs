@@ -156,6 +156,8 @@ public static class RepoHygieneChecker
         @"\Atests/(?:pal-fixture|repo-hygiene)-[0-9a-f]{32}(?:/|\z)",
         RegexOptions.Compiled | (OperatingSystem.IsWindows() ? RegexOptions.IgnoreCase | RegexOptions.CultureInvariant : RegexOptions.None));
 
+    internal static bool IsTestStagingDirectory(string relativePath) => TestStagingDirectory.IsMatch(relativePath);
+
     private static readonly HashSet<string> ExcludedMdScanDirs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git",

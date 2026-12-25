@@ -750,4 +750,21 @@ public sealed class AffectedSelectionTests
         Assert.Contains("missing from TestProjects", combined, StringComparison.Ordinal);
         Assert.Contains("NonExistentCategory", combined, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void AffectedRules_SkipsConcurrentTestStagingDirectories_ButRejectsUnownedTests()
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.InitializeVerificationRepository();
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "pal-fixture-0123456789abcdef0123456789abcdef", "Transient.cs"), "class Transient {}\n");
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "repo-hygiene-fedcba9876543210fedcba9876543210", "Transient.cs"), "class Transient {}\n");
+
+        var ok = RunExplainWithFakeGit(fixture, fixture.RepoDir, ["docs/README.md"]);
+        Assert.True(ok.ExitCode == 0, ok.StdErr);
+
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Unowned", "Leak.cs"), "class Leak {}\n");
+        var bad = RunExplainWithFakeGit(fixture, fixture.RepoDir, ["docs/README.md"]);
+        Assert.Equal(1, bad.ExitCode);
+        Assert.Contains("No registered owner for test source", bad.StdErr, StringComparison.Ordinal);
+    }
 }

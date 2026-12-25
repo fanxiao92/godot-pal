@@ -87,6 +87,7 @@ internal sealed class AffectedRules
         foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
         {
             var path = directory + entry.Name;
+            if (RepoHygieneChecker.IsTestStagingDirectory(path)) continue;
             if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
             if (entry is DirectoryInfo)
             {
