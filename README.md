@@ -68,6 +68,7 @@ UI 截图只保存在本机。采集成功不代表验收通过；[人工确认�
 | 目录 | 职责 |
 | --- | --- |
 | `src/Pal.Core` | 纯 .NET 游戏核心逻辑（场景、事件 VM、战斗、存档、音频合成、日志脱敏），零 Godot 依赖 |
+| `src/Pal.Gameplay.GAS` | 独立纯 .NET 游戏能力子系统库（标签、属性、`AbilitySystem`），零 Godot 与业务工程依赖 |
 | `src/Pal.BattleSolver` | 纯 .NET 离线战斗求解库（束搜索、近失轨迹诊断、装备换装推演），零 Godot 依赖 |
 | `src/Pal.Game` | Godot .NET 运行时客户端（320×200 索引调色板分层渲染、UI、音频输出与场景宿主） |
 | `tools/Pal.Build` | 跨平台统一前端 CLI（测试编排、并发护栏锁、架构/卫生检查、Godot 管理、打包与巡检） |

@@ -143,4 +143,81 @@ public sealed class ArchitectureBoundaryAnalyzerTests
             """);
         Assert.Contains(bad, d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId);
     }
+
+    [Fact]
+    public async Task PAL0002_rejects_any_InternalsVisibleTo_on_PalGameplay_production_and_ignores_tests()
+    {
+        var gasToUnitTests = await AnalyzeAsync("Pal.Gameplay.GAS",
+            "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Pal.Gameplay.GAS.UnitTests\")]");
+        var diag1 = Assert.Single(gasToUnitTests, d => d.Id == ArchitectureBoundaryAnalyzer.FriendAssemblyViolationId);
+        Assert.Contains("ADR-0021", diag1.GetMessage());
+
+        var gasToExtract = await AnalyzeAsync("Pal.Gameplay.GAS",
+            "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Pal.Extract\")]");
+        Assert.Single(gasToExtract, d => d.Id == ArchitectureBoundaryAnalyzer.FriendAssemblyViolationId);
+
+        var gasClean = await AnalyzeAsync("Pal.Gameplay.GAS",
+            "namespace Pal.Gameplay.GAS; public sealed class PublicContract {}");
+        Assert.DoesNotContain(gasClean, d => d.Id == ArchitectureBoundaryAnalyzer.FriendAssemblyViolationId);
+
+        var unitTestAssembly = await AnalyzeAsync("Pal.Gameplay.GAS.UnitTests",
+            "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Pal.Gameplay.GAS.Tests\")]");
+        Assert.DoesNotContain(unitTestAssembly, d => d.Id == ArchitectureBoundaryAnalyzer.FriendAssemblyViolationId);
+
+        var testAssembly = await AnalyzeAsync("Pal.Gameplay.GAS.Tests",
+            "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Pal.Gameplay.GAS.UnitTests\")]");
+        Assert.DoesNotContain(testAssembly, d => d.Id == ArchitectureBoundaryAnalyzer.FriendAssemblyViolationId);
+    }
+
+    [Fact]
+    public async Task PAL0003_rejects_test_hooks_and_PAL_E2E_env_in_PalGameplay_production_and_ignores_tests()
+    {
+        var bad = await AnalyzeAsync("Pal.Gameplay.GAS",
+            """
+            namespace Pal.Gameplay.GAS;
+            public sealed class Runtime
+            {
+                public static bool EnableTestMode { get; set; }
+                public void ResetForTest() {}
+                public static int TestOverrideCounter;
+                public string? ReadHook() => System.Environment.GetEnvironmentVariable("PAL_E2E_GAS_TRACE");
+            }
+            """);
+        var pal3 = bad.Where(d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId).ToArray();
+        Assert.Equal(4, pal3.Length);
+
+        var good = await AnalyzeAsync("Pal.Gameplay.GAS",
+            """
+            namespace Pal.Gameplay.GAS;
+            public sealed class Runtime
+            {
+                public static readonly int DefaultLimit = 64;
+                public void Apply() {}
+            }
+            """);
+        Assert.DoesNotContain(good, d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId);
+
+        var unitTestAllowed = await AnalyzeAsync("Pal.Gameplay.GAS.UnitTests",
+            """
+            namespace Pal.Gameplay.GAS.UnitTests;
+            public sealed class Helper
+            {
+                public static bool EnableTestMode { get; set; }
+                public void ResetForTest() {}
+                public string? ReadHook() => System.Environment.GetEnvironmentVariable("PAL_E2E_GAS_TRACE");
+            }
+            """);
+        Assert.DoesNotContain(unitTestAllowed, d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId);
+
+        var testsAllowed = await AnalyzeAsync("Pal.Gameplay.GAS.Tests",
+            """
+            namespace Pal.Gameplay.GAS.Tests;
+            public sealed class Helper
+            {
+                public void ResetForTest() {}
+                public string? ReadHook() => System.Environment.GetEnvironmentVariable("PAL_E2E_GAS_TRACE");
+            }
+            """);
+        Assert.DoesNotContain(testsAllowed, d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId);
+    }
 }
