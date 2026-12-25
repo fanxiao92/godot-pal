@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
@@ -112,7 +113,7 @@ public static class PalCliProcessRunner
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or AggregateException)
             {
                 // Best effort cleanup on timeout.
             }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -81,7 +82,7 @@ public sealed class CrossProcessLockHolder : IDisposable
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or AggregateException)
             {
                 // Best effort cleanup.
             }
@@ -195,7 +196,7 @@ public sealed class CrossProcessLockHolder : IDisposable
             {
                 _process.Kill(entireProcessTree: true);
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or AggregateException)
             {
                 // Best effort.
             }
@@ -213,7 +214,7 @@ public sealed class CrossProcessLockHolder : IDisposable
                         File.Delete(sidecar);
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     // Best effort.
                 }
