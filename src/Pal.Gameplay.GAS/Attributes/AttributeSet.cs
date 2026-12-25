@@ -601,14 +601,37 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             }
         }
 
-        addSum = AttributeDefinition.NormalizeZero(addSum);
-        multiplySum = AttributeDefinition.NormalizeZero(multiplySum);
+        addSum = AttributeDefinition.NormalizeZero(SaturateFinite(addSum));
+        multiplySum = AttributeDefinition.NormalizeZero(SaturateFinite(multiplySum));
 
-        var rawValue = winningOverride.HasValue
-            ? winningOverride.Value.Modifier.Magnitude
-            : (baseValue + addSum) * (1.0 + multiplySum);
+        double rawValue;
+        if (winningOverride.HasValue)
+        {
+            rawValue = winningOverride.Value.Modifier.Magnitude;
+        }
+        else
+        {
+            var summedBase = SaturateFinite(baseValue + addSum);
+            var factor = SaturateFinite(1.0 + multiplySum);
+            rawValue = SaturateFinite(summedBase * factor);
+        }
 
         return AttributeDefinition.NormalizeZero(rawValue);
+    }
+
+    private static double SaturateFinite(double value)
+    {
+        if (double.IsPositiveInfinity(value))
+        {
+            return double.MaxValue;
+        }
+
+        if (double.IsNegativeInfinity(value))
+        {
+            return double.MinValue;
+        }
+
+        return value;
     }
 
     private double ApplyClamps(
