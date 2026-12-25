@@ -38,13 +38,13 @@ public partial class PalTriggerDialogue : Node
         if (currentScenePalette.Length != 256) throw new InvalidDataException("Trigger dialogue requires the active 256-color scene palette.");
         _directory = dialogueDirectory.TrimEnd('/');
         var events = TriggerEventLoader.Load(indexPath.Replace('\\', '/'));
-        var nativeLanguage = Load<PalDialogueLanguage>($"Language.{language}.tres");
+        var nativeLanguage = Load<PalDialogueLanguage>($"Language.{language}.res");
         if (nativeLanguage.Language != language) throw new InvalidDataException($"{nativeLanguage.ResourcePath}: selected language identity differs from {language}.");
         DialogueLanguagePackage package;
         try { package = nativeLanguage.ToCorePackage(); }
         catch (InvalidDataException error) { throw new InvalidDataException($"{nativeLanguage.ResourcePath}: {error.Message}", error); }
-        var font = Load<PalDialogueFont>("Font.tres");
-        var prompts = Enumerable.Range(0, 3).Select(frame => Load<PalDialogueIndexedImage>($"Prompt-{frame:D2}.tres")).ToArray();
+        var font = Load<PalDialogueFont>("Font.res");
+        var prompts = Enumerable.Range(0, 3).Select(frame => Load<PalDialogueIndexedImage>($"Prompt-{frame:D2}.res")).ToArray();
         foreach (var prompt in prompts)
         {
             try { prompt.Validate(); }
@@ -123,7 +123,7 @@ public partial class PalTriggerDialogue : Node
             if (id == 0) continue;
             if (!_portraits.TryGetValue(id, out var portrait))
             {
-                portrait = Load<PalDialogueIndexedImage>($"Portrait-{id:D3}.tres");
+                portrait = Load<PalDialogueIndexedImage>($"Portrait-{id:D3}.res");
                 stagedPortraits.Add(id, portrait);
             }
             try { portrait.Validate(); }
@@ -162,7 +162,7 @@ public partial class PalTriggerDialogue : Node
         if (id == 0) return null;
         if (!_portraits.TryGetValue(id, out var portrait))
         {
-            portrait = Load<PalDialogueIndexedImage>($"Portrait-{id:D3}.tres");
+            portrait = Load<PalDialogueIndexedImage>($"Portrait-{id:D3}.res");
             _portraits.Add(id, portrait);
         }
         return portrait;
@@ -205,7 +205,12 @@ public partial class PalTriggerDialogue : Node
     private T Load<T>(string name) where T : Resource
     {
         string path = _directory + "/" + name;
-        if (!Godot.FileAccess.FileExists(path)) throw new InvalidDataException($"Missing native dialogue resource: {path}");
+        if (!NativeContentDependencies.HasDomainResourceForLoad(path))
+        {
+            string location = path.StartsWith("res://", StringComparison.Ordinal) || path.StartsWith("user://", StringComparison.Ordinal)
+                ? path : name;
+            throw new InvalidDataException(NativeContentDependencies.WithRebuildHint($"Missing native dialogue resource: {location}."));
+        }
         T resource = ResourceLoader.Load<T>(path, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) ?? throw new InvalidDataException($"Invalid native dialogue resource: {path}");
         string identity = resource switch
         {

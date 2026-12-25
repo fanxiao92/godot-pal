@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Pal.Build.Core;
 
 namespace Pal.Build.Tests.Fixtures;
@@ -13,6 +14,14 @@ public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr
 public static class PalCliProcessRunner
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+    private static readonly string[] GitRepositoryRedirects =
+    [
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH",
+        "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_NAMESPACE", "GIT_REPLACE_REF_BASE", "GIT_TEMPLATE_DIR",
+        "GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
+    ];
 
     public static string CliDllPath
     {
@@ -87,6 +96,53 @@ public static class PalCliProcessRunner
             timeout: timeout ?? DefaultTimeout, standardInput: standardInput, killTreeOnTimeout: true);
         return new ProcessRunResult(result.ExitCode, result.StdOut, result.StdErr,
             new ProcessRunTimings(exit, total - exit, total));
+    }
+
+    public static ProcessStartInfo CreateProcessStartInfo(
+        string fileName,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+
+        foreach (var arg in arguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        if (environmentOverrides is not null)
+        {
+            foreach (var (key, value) in environmentOverrides)
+            {
+                if (value is null)
+                {
+                    psi.Environment.Remove(key);
+                }
+                else
+                {
+                    psi.Environment[key] = value;
+                }
+            }
+        }
+
+        // WorkingDirectory cannot override Git's repository paths. Strip them after merging
+        // overrides, including for CLI children that launch Git, but keep GIT_CEILING_DIRECTORIES.
+        foreach (var key in GitRepositoryRedirects)
+        {
+            psi.Environment.Remove(key);
+        }
+
+        return psi;
     }
 
     internal static string GetRealDotnetPath()

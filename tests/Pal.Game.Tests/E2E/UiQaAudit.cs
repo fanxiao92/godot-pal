@@ -91,9 +91,10 @@ internal static class UiQaAudit
                 break;
             case "SystemItems":
                 Selection(c, menu.SelectedSystemItem);
-                if (mv.SystemItemLines.Count != 9 || mv.RenderedCursorFrame == null || mv.ActiveBoxPlans.Count != 1)
-                    c.Errors.Add("系统菜单未展示九个选项或光标");
-                Rows(c, text, 9, menu.SelectedSystemItem, 60, 16, 18, 208);
+                if (mv.SystemItemLines.Count != 10 || mv.RenderedCursorFrame != PalUiSpriteSheet.CursorActive || mv.ActiveBoxPlans.Count != 1
+                    || !new Rect2I(0, 0, 320, 200).Encloses(mv.ActiveBoxPlans[0].TotalRect))
+                    c.Errors.Add("系统菜单未完整展示十个选项、光标或菜单框");
+                Rows(c, text, 10, menu.SelectedSystemItem, 68, 12, 17, 200);
                 break;
             case "SystemMenu":
                 Selection(c, menu.SelectedSaveSlot);
@@ -340,7 +341,7 @@ internal static class UiQaAudit
             yield return ("金钱框", new(0, 0, 94, 32));
         }
         else if (mode == "SystemItems")
-            for (int i = 0; i < 9; i++) yield return ($"设置 {i + 1}", new(48, 16 + i * 18, 220, 16));
+            for (int i = 0; i < 10; i++) yield return ($"设置 {i + 1}", new(48, 12 + i * 17, 220, 16));
         else throw new InvalidDataException($"No regions for {mode}");
     }
 

@@ -1,9 +1,12 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core;
+using Pal.Game.Map;
+using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using static GdUnit4.Assertions;
 using Pal.Core.Exploration;
@@ -205,13 +208,74 @@ public class PalMapSceneTests
         finally { scene.Free(); }
     }
 
+    [TestCase]
+    public void CompressedMapRoundTripsOnePackedInt32PerCellWithoutDerivedArrays()
+    {
+        using var fixture = new NativeMapFixture();
+        var map = fixture.Scene.Data.Map;
+        map.RawCells[16383] = unchecked((int)0x93023501u);
+        string uri = fixture.Root + "/Map.res";
+        AssertThat(ResourceSaver.Save(map, uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
+
+        var loaded = ResourceLoader.Load<PalMap>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(loaded.Get(nameof(PalMap.RawCells)).VariantType).IsEqual(Variant.Type.PackedInt32Array);
+        AssertThat(loaded.RawCells.Length).IsEqual(16384);
+        AssertThat(Buffer.ByteLength(loaded.RawCells)).IsEqual(65536);
+        AssertThat(unchecked((uint)loaded.RawCells[16383])).IsEqual(0x93023501u);
+        AssertThat(loaded.RawCells[262]).IsEqual(0x0B030901);
+        foreach (string removed in new[] { "BottomFrames", "TopFrames", "BottomHeights", "TopHeights", "Blocked" })
+            AssertThat(loaded.GetPropertyList().Any(p => p["name"].AsString() == removed)).IsFalse();
+    }
+
+    [TestCase(Timeout = 15000)]
+    public void ActiveSceneScopePreservesBothLayersCoverHeightsAndBlockingAndRejectsMissingFrames()
+    {
+        using var fixture = Synthetic.SyntheticCampaignFixture.Create().Build();
+        var manifest = NativeWorldManifest.Load(fixture.WorldManifestUri);
+        string mapUri = manifest.MapsById[1].MapResourceUri;
+        var map = ResourceLoader.Load<PalMap>(mapUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        void SaveCell(int raw)
+        {
+            // [y=7,x=5,h=1] is world (176,120); its h=0 neighbor is (160,112).
+            map.RawCells[907] = raw;
+            Synthetic.SyntheticCampaignFixture.RewriteDomainResource(map, mapUri);
+        }
+
+        SaveCell(unchecked((int)0x83022500u));
+        using (var scope = ActiveSceneScope.Load(manifest, 1, null))
+        {
+            AssertThat(unchecked((uint)scope.SceneData.Map.RawCells[907])).IsEqual(0x83022500u);
+            AssertThat(scope.Rules.IsBlocked(176, 120)).IsTrue();
+            AssertThat(scope.Rules.IsBlocked(160, 112)).IsFalse();
+            var sprite = new SceneSprite(17, [new SceneFrame(0, 40, 24)]);
+            var plan = scope.Rules.BuildPlan(new StaticLeader(176, 120, 0, 0, 0, 0, sprite));
+            var layers = plan.Commands.Where(c => c.Source == SceneDrawSource.Background && c.Left == 144 && c.Top == 104);
+            AssertThat(layers.Select(c => c.FrameIndex).ToArray()).IsEqual(new[] { 0, 1 });
+            AssertThat(plan.Commands.Any(c => c.Source == SceneDrawSource.Cover && c.FrameIndex == 0 && c.Layer == 40 && c.SortY == 159)).IsTrue();
+            AssertThat(plan.Commands.Any(c => c.Source == SceneDrawSource.Cover && c.FrameIndex == 1 && c.Layer == 25 && c.SortY == 144)).IsTrue();
+        }
+
+        void Reject(int raw, string diagnostic)
+        {
+            SaveCell(raw);
+            string? error = null;
+            try { using var scope = ActiveSceneScope.Load(manifest, 1, null); }
+            catch (InvalidDataException ex) { error = ex.Message; }
+            AssertThat(error).IsEqual("cell 907: " + diagnostic);
+        }
+        Reject(0x00000005, "invalid bottom frame 5");
+        Reject(0x00060000, "invalid top frame 5");
+        Reject(0x00001000, "invalid bottom frame 256");
+        Reject(0x10010000, "invalid top frame 256");
+    }
+
     // These arbitrary reference views are not legal spawn profiles. They use the public Core-plan
     // -> Godot draw seam, never a camera override or a map-only runtime fallback.
     internal static (PalMapScene Scene, StaticScenePlan Plan) LoadPlan(NativeMapFixture fixture, short leaderX, short leaderY)
     {
         var scene = ResourceLoader.Load<PackedScene>(fixture.Save(), cacheMode: ResourceLoader.CacheMode.IgnoreDeep).Instantiate<PalMapScene>();
         var map = scene.Data.Map;
-        var rules = new StaticSceneRules(new SceneMap(scene.Data.MapId, map.RawCells.Select(c => (uint)c),
+        var rules = new StaticSceneRules(new SceneMap(scene.Data.MapId, map.RawCells.Select(static c => unchecked((uint)c)),
             map.Tiles.Frames.Select(f => new SceneFrame(f.Index, f.Width, f.Height))));
         var sprite = new SceneSprite(17, [new SceneFrame(0, 40, 24)]);
         var plan = rules.BuildPlan(new StaticLeader(leaderX, leaderY, 0, 0, 0, 0, sprite));

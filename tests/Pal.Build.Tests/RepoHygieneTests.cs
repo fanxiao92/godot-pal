@@ -7,28 +7,12 @@ namespace Pal.Build.Tests;
 
 public sealed class RepoHygieneTests : IDisposable
 {
-    private readonly string _root;
+    private FixtureDirectory _fixture = new();
+    private string _root => _fixture.Root;
 
-    public RepoHygieneTests()
-    {
-        _root = Path.Combine(Path.GetTempPath(), "repo-hygiene-tests-" + Guid.NewGuid().ToString("N"));
-        ResetFixture();
-    }
+    public RepoHygieneTests() => WriteFixture();
 
-    public void Dispose()
-    {
-        try
-        {
-            if (Directory.Exists(_root))
-            {
-                Directory.Delete(_root, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best effort cleanup.
-        }
-    }
+    public void Dispose() => _fixture.Dispose();
 
     private void Put(string relativePath, string content)
     {
@@ -38,12 +22,13 @@ public sealed class RepoHygieneTests : IDisposable
 
     private void ResetFixture()
     {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
+        _fixture.Dispose();
+        _fixture = new FixtureDirectory();
+        WriteFixture();
+    }
 
-        Directory.CreateDirectory(_root);
+    private void WriteFixture()
+    {
         Put("README.md", "# Root\n\nSee [Docs](docs/README.md) and [Arch](ARCHITECTURE.md#overview).\n");
         Put("AGENTS.md", "# Agents\n\nSee [Docs](docs/README.md).\n");
         Put("ARCHITECTURE.md", "# Architecture\n\n## Overview\n\nDetails.\n");
@@ -53,16 +38,17 @@ public sealed class RepoHygieneTests : IDisposable
         Put("docs/archive/design/old.md", "# Old Archived Doc\n");
     }
 
-    private Task<ProcessRunResult> RunHygieneAsync(bool allDocs = true)
+    private Task<ProcessRunResult> RunHygieneAsync(bool allDocs = true, string? repoRoot = null)
     {
+        repoRoot ??= _root;
         var args = new List<string>
         {
             "test",
             "check-hygiene",
             "--repo-root",
-            _root,
+            repoRoot,
             "--out",
-            Path.Combine(_root, ".artifacts", "hygiene-out"),
+            Path.Combine(_root, ".artifacts", $"hygiene-{Guid.NewGuid():N}"),
         };
         if (allDocs)
         {
@@ -74,6 +60,163 @@ public sealed class RepoHygieneTests : IDisposable
     }
 
     private static string Combined(ProcessRunResult result) => result.StdOut + "\n" + result.StdErr;
+
+    [Theory]
+    [InlineData("src/Assets/private-marker")]
+    [InlineData("tests/Pal.Other.Tests/private-marker")]
+    [InlineData("reference")]
+    [InlineData("reference/sdlpal")]
+    [InlineData("reference/sdlpal/private-marker")]
+    [InlineData("docs/design/private-marker")]
+    public async Task LinkedScanDirectories_FailWithoutReadingOrReportingTargets(string relative)
+    {
+        Put("synthetic/private-marker/Leak.cs", "// Assets/" + "T3Real");
+        if (relative.StartsWith("docs/", StringComparison.Ordinal))
+            Put("README.md", "[linked](docs/design/private-marker/Leak.cs)");
+        await _fixture.CreateDirectoryLinkAsync(Path.Combine(_root, relative.Replace('/', Path.DirectorySeparatorChar)),
+            Path.Combine(_root, "synthetic", "private-marker"));
+        await AssertLinkRejected();
+    }
+
+    [Fact]
+    public async Task TrackedSource_RejectsLinkedAncestorOutsideRecursiveScanRoots()
+    {
+        Put("other/private-marker/源.cs", "class Plain {}");
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["init", "-b", "main"], _root)).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["add", "other"], _root)).ExitCode);
+        await RepoHygieneChecker.VerifyAsync(_root);
+        var original = Path.Combine(_root, "other", "private-marker");
+        var moved = Path.Combine(_root, "synthetic");
+        Directory.Move(original, moved);
+        await _fixture.CreateDirectoryLinkAsync(original, moved);
+        await AssertLinkRejected();
+    }
+
+    private async Task AssertLinkRejected()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(_root));
+        Assert.Contains("[hygiene:linked-path]", error.Message);
+        Assert.DoesNotContain("private-marker", error.ToString());
+        Assert.DoesNotContain(_root, error.ToString());
+    }
+
+    [Theory]
+    [InlineData("nested")]
+    [InlineData("Source.cs")]
+    [InlineData("../Fixtures")]
+    [InlineData("../Fixtures/FakeLoggerFactory.cs")]
+    public async Task UnitSources_RejectLinkedFilesDirectoriesAndExplicitCompileAncestors(string relative)
+    {
+        const string unit = "tests/Pal.Core.UnitTests";
+        Put("src/Pal.Core/Pal.Core.csproj", "<Project Sdk='Microsoft.NET.Sdk' />");
+        var compile = relative.StartsWith("../", StringComparison.Ordinal)
+            ? "<Compile Include='../Fixtures/FakeLoggerFactory.cs' Link='FakeLoggerFactory.cs' />" : "";
+        Put(unit + "/Pal.Core.UnitTests.csproj", $"<Project Sdk='Microsoft.NET.Sdk'><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include='../../src/Pal.Core/Pal.Core.csproj'/>{compile}</ItemGroup></Project>");
+        Put(unit + "/Ok.cs", "class Ok {}");
+        Put("tests/private-marker/FakeLoggerFactory.cs", "class Valid {}");
+        var target = Path.Combine(_root, "tests", "private-marker");
+        var link = Path.GetFullPath(Path.Combine(_root, unit, relative));
+        var file = relative.EndsWith(".cs", StringComparison.Ordinal);
+        // Windows junctions need no developer privileges; Unix also exercises a genuine file symlink.
+        if (file && !OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+            File.CreateSymbolicLink(link, Path.Combine(target, "FakeLoggerFactory.cs"));
+        }
+        else await _fixture.CreateDirectoryLinkAsync(link, target);
+        try
+        {
+            var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root, ["core"]));
+            Assert.Equal("project-read", error.Code);
+            Assert.DoesNotContain("private-marker", error.ToString());
+            Assert.DoesNotContain(_root, error.ToString());
+        }
+        finally
+        {
+            if (file && !OperatingSystem.IsWindows()) File.Delete(link);
+        }
+    }
+
+    [Fact]
+    public async Task OrdinarySourceAndReference_PassButMissingMarkdownTargetIsNotALink()
+    {
+        Put("src/Assets/binoculars/Plain.cs", "class Plain {}");
+        Put("reference/sdlpal/plain.c", "/* synthetic */");
+        await RepoHygieneChecker.VerifyAsync(_root, allDocs: true);
+        Put("README.md", "[missing](docs/design/absent.md)");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(_root));
+        Assert.Contains("[hygiene:broken-link]", error.Message);
+    }
+
+    private async Task GitAsync(params string[] args)
+    {
+        var result = await PalCliProcessRunner.RunProcessAsync("git", args, _root);
+        Assert.True(result.ExitCode == 0, Combined(result));
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Game/icon.svg")]
+    [InlineData("src/Pal.Game/Icons/Android/main_192x192.png")]
+    [InlineData("src/Pal.Game/UI/new.png")]
+    [InlineData("tests/Pal.Game.Tests/Tests/Fixtures/example.png")]
+    public async Task LfsAttributes_ImagesUseTheSharedFilter(string path)
+    {
+        var repo = PalCliProcessRunner.FindRepositoryRoot();
+        var result = await PalCliProcessRunner.RunProcessAsync("git", ["check-attr", "filter", "--", path], repo);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal($"{path}: filter: lfs", result.StdOut.Trim());
+    }
+
+    [Fact]
+    public async Task LfsStorage_RejectsOrdinaryGitBlobsBeforeAndAfterCommit()
+    {
+        const string icon = "src/Pal.Game/Icons/Android/main.png";
+        await GitAsync("init", "-q");
+        await GitAsync("lfs", "install", "--local");
+        Put(icon, "unfiltered image bytes");
+        await GitAsync("add", icon);
+        Put(".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n");
+        await GitAsync("add", ".gitattributes");
+
+        var staged = await RunHygieneAsync();
+        Assert.NotEqual(0, staged.ExitCode);
+        Assert.Contains("[hygiene:lfs-storage]", Combined(staged), StringComparison.Ordinal);
+        Assert.Contains(icon, Combined(staged), StringComparison.Ordinal);
+
+        await GitAsync("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+            "commit", "-qm", "Unfiltered image");
+        var committed = await RunHygieneAsync();
+        Assert.NotEqual(0, committed.ExitCode);
+        Assert.Contains("[hygiene:lfs-storage]", Combined(committed), StringComparison.Ordinal);
+        Assert.Contains(icon, Combined(committed), StringComparison.Ordinal);
+
+        await GitAsync("add", "--renormalize", "--", icon);
+        var repaired = await RunHygieneAsync();
+        Assert.True(repaired.ExitCode == 0, Combined(repaired));
+    }
+
+    [Fact]
+    public async Task LfsCheckout_RequiresResolvedBuildFilesButAllowsPointersInIndexAndReference()
+    {
+        const string icon = "src/Pal.Game/Icons/Android/main.png";
+        var pointer = $"version https://git-lfs.github.com/spec/v1\noid sha256:{new string('a', 64)}\nsize 8\n";
+        Put(icon, pointer);
+        Put("reference/example.png", pointer);
+        await GitAsync("init", "-q");
+        await GitAsync("add", "src", "reference");
+
+        // Reproduce the checkout boundary without needing an LFS server.
+        File.WriteAllBytes(Path.Combine(_root, icon), [137, 80, 78, 71, 13, 10, 26, 10]);
+        var resolved = await RunHygieneAsync();
+        Assert.True(resolved.ExitCode == 0, Combined(resolved));
+
+        Put(icon, pointer);
+        var unresolved = await RunHygieneAsync();
+        Assert.NotEqual(0, unresolved.ExitCode);
+        Assert.Contains("[hygiene:lfs-checkout]", Combined(unresolved), StringComparison.Ordinal);
+        Assert.Contains(icon, Combined(unresolved), StringComparison.Ordinal);
+        Assert.DoesNotContain("reference/example.png", Combined(unresolved), StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task ValidLinksAnchorsAndExemptArchive_Pass()
@@ -216,6 +359,39 @@ public sealed class RepoHygieneTests : IDisposable
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => RepoHygieneChecker.VerifyAsync(repo));
         Assert.Contains($"[hygiene:{rule}]", error.Message, StringComparison.Ordinal);
         Assert.Contains($"{scanDir}/{file}", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RetiredLiterals_RepoUnderArtifacts_ExcludesOnlyGeneratedPathsInsideRepo()
+    {
+        var repo = Path.Combine(_root, ".artifacts", "repo");
+        const string retired = "// Assets/" + "T3Real\n";
+        foreach (var generated in new[] { "bin", "obj", ".godot", ".artifacts", "TestResults" })
+        {
+            Put($".artifacts/repo/src/{generated}/Generated.cs", retired);
+        }
+
+        Assert.Equal(0, (await RunHygieneAsync(repoRoot: repo)).ExitCode);
+
+        Put(".artifacts/repo/src/Leak.cs", retired);
+        var result = await RunHygieneAsync(repoRoot: repo);
+        Assert.Contains("[hygiene:retired-literal] src/Leak.cs", Combined(result), StringComparison.Ordinal);
+        Assert.Equal(1, result.ExitCode);
+    }
+
+    [Fact]
+    public async Task RetiredLiterals_PrunesAssetLinksButStillChecksOrdinarySourceDirectories()
+    {
+        const string retired = "// Assets/" + "T3Real\n";
+        Put("synthetic/Skipped.cfg", retired);
+        string target = Path.Combine(_root, "synthetic");
+        await _fixture.CreateDirectoryLinkAsync(Path.Combine(_root, "src", "Pal.Game", "Assets"), target);
+
+        Assert.Equal(0, (await RunHygieneAsync()).ExitCode);
+        Put("src/Assets/binoculars/Leak.cs", retired);
+        var leak = await RunHygieneAsync();
+        Assert.Equal(1, leak.ExitCode);
+        Assert.Contains("[hygiene:retired-literal] src/Assets/binoculars/Leak.cs", Combined(leak), StringComparison.Ordinal);
     }
 
     [Fact]

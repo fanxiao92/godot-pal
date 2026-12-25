@@ -58,7 +58,7 @@ public class MainSceneTests
         using (var scene = new EmbeddedScene(Configured(selection)))
         {
             AssertThat(scene.Failures.Count).IsEqual(1);
-            AssertThat(scene.Main.Failure!.Contains(missingRoot + "/World/WorldManifest.tres", StringComparison.Ordinal)).IsTrue();
+            AssertThat(scene.Main.Failure!.Contains(missingRoot + "/World/WorldManifest.res", StringComparison.Ordinal)).IsTrue();
             AssertThat(scene.Main.Exploration).IsNull();
             RejectConfigure(scene.Main, selection);
             await scene.AssertStopped();
@@ -67,7 +67,7 @@ public class MainSceneTests
 
         // Fail when required dialogue language resource is missing after partial initialization.
         using var broken = SyntheticCampaignFixture.Create().Build();
-        File.Delete(ProjectSettings.GlobalizePath(broken.DialogueDirectoryUri + "/Language.zh-Hans.tres"));
+        File.Delete(ProjectSettings.GlobalizePath(broken.DialogueDirectoryUri + "/Language.zh-Hans.res"));
         Main failed;
         using (var scene = new EmbeddedScene(Configured(broken.CreateConfiguration(language: "zh-Hans"))))
         {
@@ -79,11 +79,52 @@ public class MainSceneTests
         AssertThat(GodotObject.IsInstanceValid(failed)).IsFalse();
     }
 
+    [TestCase("Palettes/Palette-0.res")]
+    [TestCase("GlobalEventObjects.res")]
+    [TestCase("EventArchive.res")]
+    public async Task MissingInitialWorldResourceNamesUriAndRebuildCommand(string relative)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string uri = fixture.RootUri + "/World/" + relative;
+        File.Delete(ProjectSettings.GlobalizePath(uri));
+        using var scene = new EmbeddedScene(Configured(fixture.CreateConfiguration()));
+        AssertThat(scene.Failures.Count).IsEqual(1);
+        string failure = scene.Main.Failure!;
+        AssertThat(failure).Contains("Startup failed");
+        AssertThat(failure).Contains(uri);
+        AssertThat(failure.Contains(fixture.DiskRoot, StringComparison.Ordinal)).IsFalse();
+        AssertThat(failure.Split("make assets-pack").Length == 2)
+            .OverrideFailureMessage("Expected one rebuild hint: " + relative).IsTrue();
+        await scene.AssertStopped();
+    }
+
+    [TestCase]
+    public async Task LegacyTextSpritesCannotSatisfyRequiredCampaignDomains()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string[] domains = ["UiSprite", "EffectSprite", "EnemySprites", "FighterSprites", "FireEffects", "ItemBitmaps"];
+        foreach (string domain in domains)
+        {
+            string directory = Path.Combine(fixture.DiskRoot, domain, "Sprites");
+            foreach (string file in Directory.GetFiles(directory, "*.res"))
+            {
+                File.Delete(file);
+                File.WriteAllText(Path.ChangeExtension(file, ".tres"), "[gd_resource type=\"Resource\" format=3]\n[resource]\n");
+            }
+        }
+        using var scene = new EmbeddedScene(Configured(fixture.CreateConfiguration()));
+        AssertThat(scene.Failures.Count).IsEqual(1);
+        AssertThat(scene.Main.Failure!).Contains("make assets-pack");
+        foreach (string domain in domains)
+            AssertThat(scene.Main.Failure!).Contains($"/{domain}/Sprites/");
+        await scene.AssertStopped();
+    }
+
     [TestCase(Timeout = 20000)]
     public async Task FailedInstanceFreesCleanlyAndFollowingSceneStartsWithIndependentInputAndResources()
     {
         using var broken = SyntheticCampaignFixture.Create().Build();
-        File.Delete(ProjectSettings.GlobalizePath(broken.RootUri + "/World/GlobalEventObjects.tres"));
+        File.Delete(ProjectSettings.GlobalizePath(broken.RootUri + "/World/GlobalEventObjects.res"));
         Main old;
         using (var scene = new EmbeddedScene(Configured(broken.CreateConfiguration())))
         {

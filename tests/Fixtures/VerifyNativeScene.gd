@@ -18,32 +18,26 @@ func _initialize() -> void:
         fail("scene data/identity missing")
         return
     var map = data.get("Map")
-    if map.get("Width") != 64 or map.get("Height") != 128 or map.get("HalfRows") != 2 or map.get("RawCells").size() != 16384:
-        fail("fixed map grid lost")
+    var raw_cells = map.get("RawCells")
+    if map.get("Width") != 64 or map.get("Height") != 128 or map.get("HalfRows") != 2 or not (raw_cells is PackedInt32Array) or raw_cells.size() != 16384:
+        fail("fixed compact 32-bit map grid lost")
         return
-    var fields = ["RawCells", "BottomFrames", "TopFrames", "BottomHeights", "TopHeights", "Blocked"]
-    for field in fields:
-        if map.get(field).size() != 16384:
-            fail("map array size lost: " + field)
+    for removed in ["BottomFrames", "TopFrames", "BottomHeights", "TopHeights", "Blocked"]:
+        if map.get(removed) != null:
+            fail("map still exports redundant array: " + removed)
             return
     # Hand-worked [y,x,h] indices: [1,3,0] -> 134; [3,1,1] -> 387;
     # [5,7,1] -> 655. Their h-neighbors and x/y transposes must remain distinct.
-    # Each literal row is [index, raw, bottom, top, bottomHeight, topHeight, blocked].
-    var expected_cells = [
-        [0, 0x03022500, 0, 1, 5, 3, 1],
-        [1, 0, 0, -1, 0, 0, 0],
-        [134, 0x07012401, 1, 0, 4, 7, 1],
-        [135, 0, 0, -1, 0, 0, 0],
-        [386, 0, 0, -1, 0, 0, 0],
-        [387, 0x02020900, 0, 1, 9, 2, 0],
-        [654, 0, 0, -1, 0, 0, 0],
-        [655, 0x00000c01, 1, -1, 12, 0, 0]
-    ]
-    for expected in expected_cells:
-        for column in range(fields.size()):
-            if map.get(fields[column])[expected[0]] != expected[column + 1]:
-                fail("map [y,x,h] array order/value lost: %s[%d]" % [fields[column], expected[0]])
-                return
+    var expected_cells = {
+        0: 0x03022500, 1: 0,
+        134: 0x07012401, 135: 0,
+        386: 0, 387: 0x02020900,
+        654: 0, 655: 0x00000c01,
+    }
+    for idx in expected_cells:
+        if (raw_cells[idx] & 0xFFFFFFFF) != expected_cells[idx]:
+            fail("map [y,x,h] compact 32-bit cell order/value lost at index %d" % idx)
+            return
     var frames = map.get("Tiles").get("Frames")
     if frames.size() != 2 or frames[0].get("Indices") != PackedByteArray([0, 1, 0, 2]) or frames[0].get("Alpha") != PackedByteArray([255, 255, 0, 255]):
         fail("frame data lost")

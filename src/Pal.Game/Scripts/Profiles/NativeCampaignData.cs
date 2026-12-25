@@ -15,7 +15,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
 
-/// <summary>Runtime loader &amp; adapter over prepared native PalCampaignData.tres and optional
+/// <summary>Runtime loader &amp; adapter over prepared native PalCampaignData.res and optional
 /// ABC/F/FIRE/EFFECT/BALL native sprite directories (M10-A4 #332, zero JSON/MKF at runtime).</summary>
 public sealed class NativeCampaignData
 {
@@ -188,9 +188,7 @@ public sealed class NativeCampaignData
         TriggerEventCollection? events = null,
         string? uiSpritesDirectory = null)
     {
-        NativeContentDependencies.ValidateUri(campaignDataUri);
-        if (!ResourceLoader.Exists(campaignDataUri))
-            throw new InvalidDataException($"{campaignDataUri}: native PalCampaignData resource missing.");
+        NativeContentDependencies.RequireResource(campaignDataUri, "native PalCampaignData resource missing");
         var data = ResourceLoader.Load(campaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalCampaignData
             ?? throw new InvalidDataException($"{campaignDataUri}: expected PalCampaignData resource.");
 
@@ -933,11 +931,10 @@ public sealed class NativeCampaignData
         foreach (var spell in spells ?? Array.Empty<BattleMagicVisualSpec>())
             for (BattleMagicVisualSpec? part = spell; part is not null; part = part.FollowUpVisual)
             {
-                var sprite = part.Type == BattleMagicType.Summon
-                    ? LoadBattleSummonSprite(part.SummonSpriteChunkIndex) : LoadBattleFireSprite(part.Effect);
-                if (sprite is null)
-                    throw new InvalidDataException("Battle visual binding requires the native spell or summon sprite.");
-                if (part.Type == BattleMagicType.Summon) summons[part.SummonSpriteChunkIndex] = sprite;
+                if (part.Type == BattleMagicType.Summon)
+                    summons[part.SummonSpriteChunkIndex] = RequireBattleSummonSprite(part.SummonSpriteChunkIndex);
+                else if (LoadBattleFireSprite(part.Effect) is null)
+                    throw MissingBattleSprite(FireSpritesDirectory, part.Effect, "Battle visual binding requires the native spell or summon sprite.");
             }
 
         return new CheckedBattleVisualProfile(
@@ -962,8 +959,8 @@ public sealed class NativeCampaignData
         {
             BattleSpriteLoadResolution.UseLoaded => loaded!,
             BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(spriteId),
-            _ => throw new InvalidDataException(
-                $"Missing required fighter battle sprite {spriteId} (role {roleId}) in directory '{FighterSpritesDirectory ?? "<unconfigured>"}'."),
+            _ => throw MissingBattleSprite(FighterSpritesDirectory, spriteId,
+                $"Missing required fighter battle sprite {spriteId} (role {roleId})."),
         };
         var attack = BattleEffectIndexResolver.ResolveAttackSlice(spriteId, Data.BattleEffectAttackIndices);
         var preMagic = BattleEffectIndexResolver.ResolvePreMagicSlice(spriteId, Data.BattleEffectPreMagicIndices);
@@ -985,7 +982,7 @@ public sealed class NativeCampaignData
         {
             BattleSpriteLoadResolution.UseLoaded => loaded!,
             BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(id),
-            _ => throw new InvalidDataException($"Missing required enemy battle sprite {id} in directory '{EnemySpritesDirectory ?? "<unconfigured>"}'."),
+            _ => throw MissingBattleSprite(EnemySpritesDirectory, id, $"Missing required enemy battle sprite {id}."),
         };
         return new(id, new Vector2I(pos.X, pos.Y + ToSignedWord(template?.YPosOffset ?? 0)), sprite,
             Math.Max(1, template?.IdleFrames ?? 1), Math.Max(1, template?.IdleAnimSpeed ?? 1),
@@ -995,6 +992,18 @@ public sealed class NativeCampaignData
 
     public PalSprite? LoadBattleFireSprite(int effectId) => LoadSpriteCached(FireSpritesDirectory, effectId, fireSpriteCache);
     public PalSprite? LoadBattleSummonSprite(int chunkIndex) => LoadSpriteCached(FighterSpritesDirectory, chunkIndex, fighterSpriteCache);
+
+    internal PalSprite RequireBattleSummonSprite(int chunkIndex) => LoadBattleSummonSprite(chunkIndex)
+        ?? throw MissingBattleSprite(FighterSpritesDirectory, chunkIndex, $"Native battle summon sprite {chunkIndex} is missing.");
+
+    private static InvalidDataException MissingBattleSprite(string? directory, int id, string detail)
+    {
+        if (string.IsNullOrEmpty(directory)) return new($"{detail} Sprite directory <unconfigured>.");
+        if (!directory.StartsWith("res://", StringComparison.Ordinal) && !directory.StartsWith("user://", StringComparison.Ordinal))
+            return new(detail);
+        string uri = SpriteUri(directory, id);
+        return new(NativeContentDependencies.WithRebuildHint($"{detail} Expected {uri}."));
+    }
 
     private PalUiSpriteSheet? cachedUiSpriteSheet;
 
@@ -1012,9 +1021,9 @@ public sealed class NativeCampaignData
     private PalSprite? LoadUiSprite()
     {
         if (uiSpriteAttempted) return uiSpriteCache;
-        uiSpriteAttempted = true;
         if (string.IsNullOrEmpty(UiSpritesDirectory)) return null;
         string uri = ResolveSpriteUri(UiSpritesDirectory, 9);
+        uiSpriteAttempted = true;
         if (uri.Length > 0)
             uiSpriteCache = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         return uiSpriteCache;
@@ -1023,9 +1032,9 @@ public sealed class NativeCampaignData
     private PalSprite? LoadEffectSprite()
     {
         if (effectSpriteAttempted) return effectSpriteCache;
-        effectSpriteAttempted = true;
         if (string.IsNullOrEmpty(EffectSpritesDirectory)) return null;
         string uri = ResolveSpriteUri(EffectSpritesDirectory, 10);
+        effectSpriteAttempted = true;
         if (uri.Length > 0)
             effectSpriteCache = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         return effectSpriteCache;
@@ -1040,16 +1049,21 @@ public sealed class NativeCampaignData
         // ResourceLoader supplies original names from exported packs. Newly saved native
         // resources can also live in a loose overlay that the pack's directory listing omits.
         string looseDirectory = ProjectSettings.GlobalizePath(spriteDirectory);
-        if (Directory.Exists(looseDirectory))
+        if (!spriteDirectory.StartsWith(GameSceneConfiguration.DefaultAssetRootUri + "/", StringComparison.Ordinal)
+            && Directory.Exists(looseDirectory))
             files = files.Concat(Directory.EnumerateFiles(looseDirectory).Select(file => Path.GetFileName(file)));
         foreach (string file in files.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal))
         {
-            if (Path.GetExtension(file) is not (".res" or ".tres")
+            if (Path.GetExtension(file) != ".res"
                 || !int.TryParse(Path.GetFileNameWithoutExtension(file), out int spriteId)
                 || spriteId is < 1 or > 65535 || sprites.ContainsKey(spriteId)) continue;
-            string uri = ResolveSpriteUri(directory.TrimEnd('/'), spriteId);
+            // Discover complete equipment sets only. Explicit battle requests still
+            // validate a rejected candidate at the normal load boundary.
+            string uri;
+            try { uri = ResolveSpriteUri(directory.TrimEnd('/'), spriteId); }
+            catch (InvalidDataException) { continue; }
             if (uri.Length == 0) continue;
-            var sprite = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            var sprite = ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalSprite;
             if (sprite is null) continue;
             if (sprite.SpriteId != spriteId)
                 throw new InvalidDataException($"{uri}: fighter sprite ID {sprite.SpriteId} differs from resource ID {spriteId}.");
@@ -1064,18 +1078,18 @@ public sealed class NativeCampaignData
         if (cache.TryGetValue(chunkId, out var existing)) return existing;
         string uri = ResolveSpriteUri(directory, chunkId);
         if (uri.Length == 0) return null;
-        var loaded = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-        if (loaded is not null) cache[chunkId] = loaded;
+        if (ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) is not PalSprite loaded)
+            throw new InvalidDataException(NativeContentDependencies.WithRebuildHint($"{uri}: expected a valid PalSprite."));
+        cache[chunkId] = loaded;
         return loaded;
     }
 
+    private static string SpriteUri(string directory, int chunkId) => $"{directory}/Sprites/{chunkId}.res";
+
     private static string ResolveSpriteUri(string directory, int chunkId)
     {
-        string resUri = $"{directory}/Sprites/{chunkId}.res";
-        if (ResourceLoader.Exists(resUri)) return resUri;
-        string tresUri = $"{directory}/Sprites/{chunkId}.tres";
-        if (ResourceLoader.Exists(tresUri)) return tresUri;
-        return string.Empty;
+        string resUri = SpriteUri(directory, chunkId);
+        return NativeContentDependencies.HasDomainResourceForLoad(resUri) ? resUri : string.Empty;
     }
 
     private static IReadOnlyList<PalFrame> ResolveEffectFrames(PalSprite? effectSprite, BattleEffectSlice slice)

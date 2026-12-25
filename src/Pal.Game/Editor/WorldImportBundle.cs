@@ -1,4 +1,5 @@
 using Godot;
+using Pal.Core.Exploration;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
@@ -172,15 +173,15 @@ internal sealed class WorldImportBundle : IDisposable
             for (int i = 0; i < cells.Length; i++)
             {
                 var c = cells[i];
-                uint raw = c.GetProperty("raw").GetUInt32();
-                int bottom = (int)((raw & 255) | ((raw >> 4) & 256));
-                int top = (int)(((raw >> 16) & 255) | ((raw >> 20) & 256)) - 1;
+                var cell = new SceneMapCell(c.GetProperty("raw").GetUInt32());
+                int bottom = cell.BottomFrame;
+                int top = cell.TopFrame;
                 var t = c.GetProperty("topFrame");
                 Require(Int(c, "y") == i / 128 && Int(c, "x") == i / 2 % 64 && Int(c, "h") == i % 2, $"map {mapId} cell {i}: coordinate/order mismatch");
                 Require(Int(c, "bottomFrame") == bottom && (top < 0 ? t.ValueKind == JsonValueKind.Null : t.GetInt32() == top), $"map {mapId} cell {i}: raw frame mismatch");
                 Require(tileFrames.Contains(bottom) && (top < 0 || tileFrames.Contains(top)), $"map {mapId} cell {i}: missing tile frame");
-                Require(Int(c, "bottomHeight") == (int)((raw >> 8) & 15) && Int(c, "topHeight") == (int)((raw >> 24) & 15)
-                    && c.GetProperty("blocked").GetBoolean() == ((raw & 0x2000) != 0), $"map {mapId} cell {i}: raw height/blocked mismatch");
+                Require(Int(c, "bottomHeight") == cell.BottomHeight && Int(c, "topHeight") == cell.TopHeight
+                    && c.GetProperty("blocked").GetBoolean() == cell.Blocked, $"map {mapId} cell {i}: raw height/blocked mismatch");
             }
             string? previewPng = null;
             var previewEl = map.GetProperty("preview");

@@ -125,7 +125,7 @@ public sealed class AssetsPrepareExecutorTests
     [InlineData("output-ancestor")]
     public async Task SingleDomainPrepare_SymlinkOrJunction_IsRejected(string kind)
     {
-        using var fixture = new FakeRepoFixture();
+        using var fixture = FakeRepoFixture.CreateWithLinks();
         var assetsDir = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets");
         Directory.CreateDirectory(assetsDir);
 
@@ -141,25 +141,18 @@ public sealed class AssetsPrepareExecutorTests
         };
         var linkTarget = kind == "input-descendant" ? fixture.BinDir : realInput;
 
-        await CreateDirectoryLinkAsync(linkPath, linkTarget);
-        try
-        {
-            var effectiveInput = kind == "input-ancestor" ? Path.Combine(linkPath, "sub") : realInput;
-            var effectiveOutput = kind == "output-ancestor" ? Path.Combine(linkPath, "nested") : outputDir;
-            var unavailableGodot = Path.Combine(fixture.RootDir, "must-not-start.exe");
+        await fixture.CreateDirectoryLinkAsync(linkPath, linkTarget);
+        var effectiveInput = kind == "input-ancestor" ? Path.Combine(linkPath, "sub") : realInput;
+        var effectiveOutput = kind == "output-ancestor" ? Path.Combine(linkPath, "nested") : outputDir;
+        var unavailableGodot = Path.Combine(fixture.RootDir, "must-not-start.exe");
 
-            var result = await PalCliProcessRunner.RunCliAsync(
-                ["assets", "prepare", "--domain", "world", "--input", effectiveInput, "--output", effectiveOutput, "--godot-path", unavailableGodot, "--repo-root", fixture.RepoDir],
-                fixture.RepoDir,
-                fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunCliAsync(
+            ["assets", "prepare", "--domain", "world", "--input", effectiveInput, "--output", effectiveOutput, "--godot-path", unavailableGodot, "--repo-root", fixture.RepoDir],
+            fixture.RepoDir,
+            fixture.CreateIsolatedEnv());
 
-            Assert.Equal(1, result.ExitCode);
-            Assert.Contains("link", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
-        }
-        finally
-        {
-            DeleteDirectoryLink(linkPath);
-        }
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("link", result.StdOut + result.StdErr, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -419,36 +412,5 @@ public sealed class AssetsPrepareExecutorTests
 
         fixture.WriteFakeExecutable(name, winContent, unixContent);
         return Path.Combine(fixture.BinDir, OperatingSystem.IsWindows() ? $"{name}.cmd" : name);
-    }
-
-    private static async Task CreateDirectoryLinkAsync(string linkPath, string targetPath)
-    {
-        var parent = Path.GetDirectoryName(linkPath);
-        if (!string.IsNullOrEmpty(parent))
-        {
-            Directory.CreateDirectory(parent);
-        }
-
-        if (OperatingSystem.IsWindows())
-        {
-            var res = await PalCliProcessRunner.RunProcessAsync("cmd.exe", ["/d", "/c", "mklink", "/J", linkPath, targetPath], Path.GetTempPath());
-            Assert.True(res.ExitCode == 0, res.StdOut + res.StdErr);
-        }
-        else
-        {
-            Directory.CreateSymbolicLink(linkPath, targetPath);
-        }
-    }
-
-    private static void DeleteDirectoryLink(string linkPath)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            if (Directory.Exists(linkPath)) Directory.Delete(linkPath);
-        }
-        else
-        {
-            if (File.Exists(linkPath) || Directory.Exists(linkPath)) File.Delete(linkPath);
-        }
     }
 }

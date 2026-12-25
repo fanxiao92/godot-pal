@@ -637,7 +637,7 @@ public static partial class SingleDomainPrepareExecutor
             DefaultTimeoutSeconds: 120,
             MaxTimeoutSeconds: 3600,
             MissingInputMessage: "InputPath must be an existing complete world package directory.",
-            SuccessMessage: "Prepared native Godot world: WorldManifest.tres"),
+            SuccessMessage: "Prepared native Godot world: WorldManifest.res"),
         "audio" => new DomainSpec(
             DisplayPrefix: "Prepare-Audio",
             SceneUri: "res://Editor/PrepareAudio.tscn",
@@ -677,12 +677,12 @@ public static partial class SingleDomainPrepareExecutor
         "campaign-data" => new DomainSpec(
             DisplayPrefix: "Prepare-CampaignData",
             SceneUri: "res://Editor/PrepareCampaignData.tscn",
-            RequiredMarker: "PAL_PREPARE_CAMPAIGN_DATA:PalCampaignData.tres",
+            RequiredMarker: "PAL_PREPARE_CAMPAIGN_DATA:PalCampaignData.res",
             UseDummyAudioDriver: false,
             DefaultTimeoutSeconds: 60,
             MaxTimeoutSeconds: 600,
             MissingInputMessage: "InputPath must be an existing campaign-data directory.",
-            SuccessMessage: "Prepared native Godot campaign data: PalCampaignData.tres"),
+            SuccessMessage: "Prepared native Godot campaign data: PalCampaignData.res"),
         _ => throw new PalCliExitException($"Prepare argument error: unknown domain '{domain}'.", exitCode: 2),
     };
 }

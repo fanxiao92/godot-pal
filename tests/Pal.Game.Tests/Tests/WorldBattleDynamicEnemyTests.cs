@@ -339,7 +339,7 @@ public class WorldBattleDynamicEnemyTests
         var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         data.EnemyPosX = Enumerable.Range(0, 25).Select(i => 40 + 35 * (i / 5) + i % 5).ToArray();
         data.BattleEffectAttackIndices = new int[6];
-        AssertThat(ResourceSaver.Save(data, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(data, fixture.CampaignDataUri);
         return fixture;
     }
 }

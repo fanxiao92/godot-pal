@@ -2,15 +2,61 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Microsoft.Extensions.Logging;
+using Pal.Core.Exploration;
+using Pal.Game.Tests.Synthetic;
 
 namespace Pal.Game.Tests;
 
-internal sealed class WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null)
-    : WorldUpdateHost(config, loggerFactory)
+internal sealed class WorldBoundaryHost : WorldUpdateHost
 {
+    public WorldBoundaryHost(SyntheticCampaignFixture fixture, ExplorationMovementMode mode, ulong? battleSeed = null)
+        : this(GameSceneConfiguration.Create(fixture.RootUri, titleMenu: false, settingsPath: fixture.SettingsPath,
+            battleSeed: battleSeed, movementMode: mode), expectedMode: mode) { }
+
+    public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null,
+        ExplorationMovementMode? expectedMode = null)
+        : base(config, loggerFactory)
+    {
+        if (expectedMode is { } mode && Main.Dynamic?.MovementMode != mode)
+        {
+            Dispose();
+            throw new InvalidOperationException($"Expected movement mode {mode}, got {Main.Dynamic?.MovementMode}.");
+        }
+    }
+
+    // WaitFor may span several updates. Release on the first movement, not on the next poll.
+    public async Task<(bool Stepping, int X, int Y)> FirstRightStep(bool tap, Action? onFirst = null)
+    {
+        var session = Main.Dynamic!;
+        var world = session.World;
+        var start = (world.Leader.X, world.Leader.Y);
+        (bool Stepping, int X, int Y)? first = null;
+        void Observe()
+        {
+            if (first.HasValue || (!tap && !session.IsStepping && (world.Leader.X, world.Leader.Y) == start)) return;
+            first = (session.IsStepping, world.Leader.X, world.Leader.Y);
+            if (!tap) Release(Key.Right);
+            onFirst?.Invoke();
+        }
+        Main.UpdateCompleted += Observe;
+        try
+        {
+            if (tap) Tap(Key.Right);
+            else Press(Key.Right);
+            await WaitFor(() => first.HasValue, "first Right input update or movement");
+            return first!.Value;
+        }
+        finally
+        {
+            Main.UpdateCompleted -= Observe;
+            if (IsKeyHeld(Key.Right)) Release(Key.Right);
+        }
+    }
+
     // Current state is eligible. Negative cases name the success boundary that must not precede Main.Failure.
     public UpdateWait WaitFor(Func<bool> predicate, string reason, int timeoutMs = 10000, bool expectFailure = false)
     {
@@ -157,6 +203,7 @@ internal abstract class WorldUpdateHost : IDisposable
 
     public void Press(Key key) => SendRaw(key, pressed: true);
     public void Release(Key key) => SendRaw(key, pressed: false);
+    protected bool IsKeyHeld(Key key) => held.Contains(key);
 
     public void Tap(Key key)
     {

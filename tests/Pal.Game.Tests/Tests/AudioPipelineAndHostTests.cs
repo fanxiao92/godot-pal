@@ -24,7 +24,7 @@ using static GdUnit4.Assertions;
 namespace Pal.Game.Tests;
 
 /// <summary>M9-5 (#310) Headless integration tests under --audio-driver Dummy:
-/// - Offline PrepareAudio -> binary AudioStreamWav (.res) + PalAudioManifest.tres checked roundtrip
+/// - Offline PrepareAudio -> binary AudioStreamWav (.res) + PalAudioManifest.res checked roundtrip
 /// - Seamless BGM forward loop bounds and mono 16-bit PCM fidelity
 /// - PalAudioHost BGM fade-in/out volume, track switching, mute toggles, and concurrent SFX pool
 /// - Main (world + audio manifest) executing all 5 audio opcodes (0x0043/0x0045/0x0047/0x0077/0x00A3)
@@ -69,7 +69,7 @@ public class AudioPipelineAndHostTests
                 AssertThat(manifest.CachedBgmCount).IsEqual(1);
                 if (scenario == "cached") AssertThat(manifest.LoadBgmRixTrack(7)!.TrackId).IsEqual(7);
                 if (scenario is "missing" or "cached") File.Delete(ProjectSettings.GlobalizePath(uri));
-                if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(8), uri)).IsEqual(Error.Ok);
+                if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(8), uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
 
                 host.Tap(Key.Enter);
                 await host.WaitFor(() => main.AudioSnapshot?.CurrentBgmId == 7, "second search switches music",
@@ -89,6 +89,7 @@ public class AudioPipelineAndHostTests
 
                 AssertThat(main.Failure!).Contains("Exploration update failed: " + uri);
                 AssertThat(main.Failure!).Contains(scenario == "missing" ? "missing native BGM" : "TrackId mismatch (8 != 7)");
+                AssertThat(main.Failure!.Split("make assets-pack").Length).IsEqual(scenario == "missing" ? 2 : 1);
                 AssertThat(manifest.CachedBgmCount).IsEqual(1);
                 AssertThat(main.WorldLoadFailureTerminal).IsFalse();
                 AssertThat(main.ProcessMode).IsEqual(Node.ProcessModeEnum.Disabled);
@@ -100,7 +101,7 @@ public class AudioPipelineAndHostTests
                 AssertThat(GodotObject.IsInstanceValid(player)).IsFalse();
             }
 
-            AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(7), uri)).IsEqual(Error.Ok);
+            AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(7), uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
             using var restarted = new WorldBoundaryHost(config);
             await StartFirstTrack(restarted);
             restarted.Tap(Key.Enter);
@@ -164,7 +165,7 @@ public class AudioPipelineAndHostTests
         AssertThat(sfx78.GetLength()).IsGreater(0.0);
 
         // Fail-closed on missing manifest URI
-        AssertThrown(() => NativeAudioManifest.Load(audio.OutputUri + "/MissingManifest.tres"))
+        AssertThrown(() => NativeAudioManifest.Load(audio.OutputUri + "/MissingManifest.res"))
             .IsInstanceOf<InvalidDataException>();
     }
 
@@ -180,11 +181,11 @@ public class AudioPipelineAndHostTests
             MixRate = record.SampleRate,
             Data = audio.ExpectedSfxPcm[45],
         };
-        AssertThat(ResourceSaver.Save(pcm, record.StreamUri)).IsEqual(Error.Ok);
+        SyntheticCampaignFixture.RewriteDomainResource(pcm, record.StreamUri);
         AssertThrown(() => manifest.LoadSfxStream(45)).IsInstanceOf<InvalidDataException>();
 
         record.Format = "wav";
-        AssertThat(ResourceSaver.Save(manifest.Manifest, audio.ManifestUri)).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(manifest.Manifest, audio.ManifestUri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         AssertThrown(() => NativeAudioManifest.Load(audio.ManifestUri)).IsInstanceOf<InvalidDataException>();
     }
 
@@ -369,7 +370,7 @@ public class AudioPipelineAndHostTests
         AssertThat(track.SampleRate).IsEqual(49716);
         // 46 silent updates, then one audible update: 32660 + 710 frames.
         track.RixBytes = BuildSyntheticRix(644, 0x9000, 0xB07F, 0xC03C, 14, 0x8000);
-        AssertThat(ResourceSaver.Save(track, uri)).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(track, uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         var state = new AudioStateMachine();
         var host = new PalAudioHost();
         using var runner = ISceneRunner.Load(host, autoFree: true);
@@ -690,7 +691,7 @@ public class AudioPipelineAndHostTests
         var track = ResourceLoader.Load<PalRixTrack>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         AssertThat(track.SampleRate).IsEqual(49716);
         track.RixBytes = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, delay, 0x8000);
-        AssertThat(ResourceSaver.Save(track, uri)).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(track, uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
     }
 
     private static byte[] BuildSyntheticRix(params ushort[] patternWords)
@@ -1500,7 +1501,7 @@ public class AudioPipelineAndHostTests
         private const string FakeSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         public string AssetRootUri { get; }
         public string RootUri => AssetRootUri + "/World";
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string ManifestUri => RootUri + "/WorldManifest.res";
 
         public AudioWorldFixture(int scene1OnEnter, int obj1Trigger, string commandsJson)
         {
@@ -1512,14 +1513,14 @@ public class AudioPipelineAndHostTests
                 PaletteId = 0, Lighting = "day", SelectedLighting = "day",
                 Rgb = Enumerable.Range(0, 768).Select(i => (byte)(i & 255)).ToArray(),
             };
-            Save(pal0Day, "Palettes/Palette-0.tres");
+            Save(pal0Day, "Palettes/Palette-0.res");
 
             var map1 = SaveMap(1);
             var sprites = new Dictionary<int, PalSprite>();
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in new[] { 1, 2, 3, 4, 5, 6, 10 })
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -1532,7 +1533,7 @@ public class AudioPipelineAndHostTests
                     TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1, Direction = 0, CurrentFrame = 0,
                 }
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
@@ -1550,7 +1551,7 @@ public class AudioPipelineAndHostTests
                 IndexText = indexText,
             };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1 = new PalSceneData
             {
@@ -1559,7 +1560,7 @@ public class AudioPipelineAndHostTests
                 SpriteIds = [10], Map = map1, Palette = pal0Day,
             };
             scene1.Sprites.Add(sprites[10]);
-            Save(scene1, "Scenes/Scene-1.tres");
+            Save(scene1, "Scenes/Scene-1.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -1590,14 +1591,14 @@ public class AudioPipelineAndHostTests
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3],
                 PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            Save(manifest, "WorldManifest.res");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
@@ -1616,19 +1617,16 @@ public class AudioPipelineAndHostTests
                     Texture = ImageTexture.CreateFromImage(img),
                 });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
-            var topFrames = new int[cells];
-            Array.Fill(topFrames, -1);
             var map = new PalMap
             {
                 MapId = mapId, Width = 64, Height = 128, HalfRows = 2,
                 DecodedByteLength = 65536, CellOrder = "[y,x,h]",
                 Tiles = tiles,
-                RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
-                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+                RawCells = new int[cells],
             };
-            return Save(map, $"Maps/Map-{mapId}.tres");
+            return Save(map, $"Maps/Map-{mapId}.res");
         }
 
         private PalSprite SaveSprite(int spriteId, string rel)
@@ -1654,7 +1652,7 @@ public class AudioPipelineAndHostTests
             string uri = RootUri + "/" + rel;
             string full = ProjectSettings.GlobalizePath(uri);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            var err = ResourceSaver.Save(resource, uri);
+            var err = ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
             resource.SetPathCache(uri);
             return resource;

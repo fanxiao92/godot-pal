@@ -38,12 +38,12 @@ public class TitleDefaultLaunchAndResetTests
         AssertThat(defaults.AssetRootUri).IsEqual("res://Assets");
         AssertThat(defaults.TitleMenu).IsTrue();
         AssertThat(defaults.Language).IsEqual("zh-Hans");
-        AssertThat(defaults.WorldManifest).IsEqual("res://Assets/World/WorldManifest.tres");
+        AssertThat(defaults.WorldManifest).IsEqual("res://Assets/World/WorldManifest.res");
         AssertThat(defaults.WorldDialogueDirectory).IsEqual("res://Assets/Dialogue/Dialogue");
-        AssertThat(defaults.AudioManifest).IsEqual("res://Assets/Audio/PalAudioManifest.tres");
-        AssertThat(defaults.CutsceneManifest).IsEqual("res://Assets/Cutscenes/PalCutsceneManifest.tres");
+        AssertThat(defaults.AudioManifest).IsEqual("res://Assets/Audio/PalAudioManifest.res");
+        AssertThat(defaults.CutsceneManifest).IsEqual("res://Assets/Cutscenes/PalCutsceneManifest.res");
         AssertThat(defaults.VideoDirectory).IsEqual("res://Assets/CutsceneVideos");
-        AssertThat(defaults.CampaignData).IsEqual("res://Assets/CampaignData/PalCampaignData.tres");
+        AssertThat(defaults.CampaignData).IsEqual("res://Assets/CampaignData/PalCampaignData.res");
         AssertThat(defaults.BattleEnemySprites).IsEqual("res://Assets/EnemySprites");
         AssertThat(defaults.BattleFighterSprites).IsEqual("res://Assets/FighterSprites");
         AssertThat(defaults.BattleFireSprites).IsEqual("res://Assets/FireEffects");
@@ -60,8 +60,8 @@ public class TitleDefaultLaunchAndResetTests
         // Explicit custom root derives all domains deterministically.
         var custom = GameSceneConfiguration.Create(assetRootUri: "res://Assets/Custom", titleMenu: false);
         AssertThat(custom.TitleMenu).IsFalse();
-        AssertThat(custom.WorldManifest).IsEqual("res://Assets/Custom/World/WorldManifest.tres");
-        AssertThat(custom.CampaignData).IsEqual("res://Assets/Custom/CampaignData/PalCampaignData.tres");
+        AssertThat(custom.WorldManifest).IsEqual("res://Assets/Custom/World/WorldManifest.res");
+        AssertThat(custom.CampaignData).IsEqual("res://Assets/Custom/CampaignData/PalCampaignData.res");
     }
 
     [TestCase(Timeout = 20000)]
@@ -71,12 +71,12 @@ public class TitleDefaultLaunchAndResetTests
         string saves = $"user://startup-map-{Guid.NewGuid():N}";
         var config = fixture.CreateConfiguration(saveDirectory: saves, settingsPath: saves + "/settings.json",
             titleMenu: false, battleSeed: 0);
-        string uri = fixture.RootUri + "/World/Maps/Map-1.tres";
+        string uri = fixture.RootUri + "/World/Maps/Map-1.res";
         string disk = ProjectSettings.GlobalizePath(uri);
         byte[] original = File.ReadAllBytes(disk);
         var map = ResourceLoader.Load<PalMap>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         map.RawCells = [];
-        AssertThat(ResourceSaver.Save(map, uri)).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(map, uri, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         string failure;
         using (var failed = new StartupSceneHost(config))
         {
@@ -148,7 +148,7 @@ public class TitleDefaultLaunchAndResetTests
         AssertThat(host.Failures.Count).IsEqual(1);
         AssertThat(host.Main.Failure).IsNotNull();
         AssertThat(host.Main.Failure!.StartsWith($"Startup failed (mode=campaign-title, assets-root={missingRoot}):", StringComparison.Ordinal)).IsTrue();
-        AssertThat(host.Main.Failure.Contains("WorldManifest.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure.Contains("WorldManifest.res", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Failure.Contains("UiSprite/Sprites/9.res", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Failure.Contains("EffectSprite/Sprites/10.res", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Failure.Contains("FireEffects/Sprites/*.res", StringComparison.Ordinal)).IsTrue();
@@ -454,7 +454,7 @@ public class TitleDefaultLaunchAndResetTests
         private const string FakeSha = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
         public string AssetRootUri { get; }
         public string RootUri => AssetRootUri + "/World";
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string ManifestUri => RootUri + "/WorldManifest.res";
 
         public SyntheticTwoSceneWorldFixture(int obj1Trigger, string commandsJson, int scene2OnEnter = 0)
         {
@@ -467,15 +467,15 @@ public class TitleDefaultLaunchAndResetTests
                 PaletteId = 0, Lighting = "day", SelectedLighting = "day",
                 Rgb = Enumerable.Range(0, 768).Select(i => (byte)(i & 255)).ToArray(),
             };
-            Save(pal0Day, "Palettes/Palette-0.tres");
-            Save(Synthetic.SyntheticPalette.CreateResource(1), "Palettes/Palette-1.tres");
+            Save(pal0Day, "Palettes/Palette-0.res");
+            Save(Synthetic.SyntheticPalette.CreateResource(1), "Palettes/Palette-1.res");
 
             var map1 = SaveMap(1);
             var sprites = new Dictionary<int, PalSprite>();
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in new[] { 1, 2, 3, 4, 5, 6, 10 })
             {
-                string rel = $"Sprites/Sprite-{sid}.tres";
+                string rel = $"Sprites/Sprite-{sid}.res";
                 sprites[sid] = SaveSprite(sid, rel);
                 spriteUris[sid] = RootUri + "/" + rel;
             }
@@ -488,7 +488,7 @@ public class TitleDefaultLaunchAndResetTests
                     TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1, Direction = 0, CurrentFrame = 0,
                 }
             };
-            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.res");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
             int instructionCount = parsedCmds.Count;
@@ -503,7 +503,7 @@ public class TitleDefaultLaunchAndResetTests
                 FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = instructionCount, IndexText = indexText,
             };
             archive.EventFiles["world"] = fileText;
-            Save(archive, "EventArchive.tres");
+            Save(archive, "EventArchive.res");
 
             var scene1 = new PalSceneData
             {
@@ -512,7 +512,7 @@ public class TitleDefaultLaunchAndResetTests
                 SpriteIds = [10], Map = map1, Palette = pal0Day,
             };
             scene1.Sprites.Add(sprites[10]);
-            Save(scene1, "Scenes/Scene-1.tres");
+            Save(scene1, "Scenes/Scene-1.res");
 
             var scene2 = new PalSceneData
             {
@@ -520,7 +520,7 @@ public class TitleDefaultLaunchAndResetTests
                 WEventObjectIndex = 1, NextEventObjectIndex = 1, BundleSha256 = FakeSha,
                 SpriteIds = [], Map = map1, Palette = pal0Day,
             };
-            Save(scene2, "Scenes/Scene-2.tres");
+            Save(scene2, "Scenes/Scene-2.res");
 
             var baseline = new PalWorldNewGameBaseline
             {
@@ -551,16 +551,16 @@ public class TitleDefaultLaunchAndResetTests
                 PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3],
                 PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
-                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
-                EventArchiveUri = RootUri + "/EventArchive.tres",
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.res",
+                EventArchiveUri = RootUri + "/EventArchive.res",
                 NewGameBaseline = baseline,
             };
-            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
-            manifest.PaletteUris[1] = RootUri + "/Palettes/Palette-1.tres";
-            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
-            Save(manifest, "WorldManifest.tres");
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.res";
+            manifest.PaletteUris[1] = RootUri + "/Palettes/Palette-1.res";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.res", TilesResourceUri = RootUri + "/Tiles/Tiles-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.res" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.res" });
+            Save(manifest, "WorldManifest.res");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
@@ -578,20 +578,16 @@ public class TitleDefaultLaunchAndResetTests
                     Texture = ImageTexture.CreateFromImage(img),
                 });
             }
-            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            Save(tiles, $"Tiles/Tiles-{mapId}.res");
             const int cells = 16384;
-            var topFrames = new int[cells];
-            Array.Fill(topFrames, -1);
             var map = new PalMap
             {
                 MapId = mapId, Width = 64, Height = 128, HalfRows = 2,
                 DecodedByteLength = 65536, CellOrder = "[y,x,h]",
-                RawCells = new long[cells], BottomFrames = new int[cells],
-                TopFrames = topFrames, BottomHeights = new int[cells],
-                TopHeights = new int[cells], Blocked = new byte[cells],
+                RawCells = new int[cells],
                 Tiles = tiles,
             };
-            Save(map, $"Maps/Map-{mapId}.tres");
+            Save(map, $"Maps/Map-{mapId}.res");
             return map;
         }
 
@@ -617,7 +613,7 @@ public class TitleDefaultLaunchAndResetTests
         {
             string full = ProjectSettings.GlobalizePath(RootUri + "/" + relativePath);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            if (ResourceSaver.Save(res, RootUri + "/" + relativePath) != Error.Ok)
+            if (ResourceSaver.Save(res, RootUri + "/" + relativePath, ResourceSaver.SaverFlags.Compress) != Error.Ok)
                 throw new IOException("Could not save synthetic fixture resource: " + relativePath);
         }
 
@@ -633,16 +629,11 @@ public class TitleDefaultLaunchAndResetTests
             {
                 string full = ProjectSettings.GlobalizePath(uri);
                 Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-                if (ResourceSaver.Save(res, uri) != Error.Ok)
+                if (ResourceSaver.Save(res, uri, ResourceSaver.SaverFlags.Compress) != Error.Ok)
                     throw new IOException("Could not save synthetic resource: " + uri);
             }
 
-            const string menuGlyphs =
-                "0123456789:/ *X-()%" +
-                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消金钱" +
-                "等级体力真气经验武术灵力防御身法吉运头戴身穿披挂手持脚穿佩戴是否持有价格使用一二三四五空档" +
-                "开关窗口全屏音量中文简体繁体英文李逍遥赵灵儿林月如阿奴" +
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+            const string menuGlyphs = Synthetic.SyntheticFont.TitleMenuGlyphs;
             var font = new PalDialogueFont { FormatVersion = 1, SourceIdentity = sha };
             var seenGlyphs = new HashSet<int>();
             foreach (System.Text.Rune rune in menuGlyphs.EnumerateRunes())
@@ -650,12 +641,12 @@ public class TitleDefaultLaunchAndResetTests
                 if (!seenGlyphs.Add(rune.Value)) continue;
                 font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
             }
-            SaveAt(assetRootUri + "/Dialogue/Dialogue/Font.tres", font);
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Font.res", font);
             var lang = new PalDialogueLanguage { FormatVersion = 1, Language = "zh-Hans", SourceIdentity = sha };
-            SaveAt(assetRootUri + "/Dialogue/Dialogue/Language.zh-Hans.tres", lang);
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Language.zh-Hans.res", lang);
             for (int i = 0; i < 3; i++)
             {
-                SaveAt(assetRootUri + $"/Dialogue/Dialogue/Prompt-{i:D2}.tres", new PalDialogueIndexedImage
+                SaveAt(assetRootUri + $"/Dialogue/Dialogue/Prompt-{i:D2}.res", new PalDialogueIndexedImage
                 {
                     Width = 8, Height = 8,
                     PaletteIndices = new byte[64],
@@ -668,7 +659,7 @@ public class TitleDefaultLaunchAndResetTests
             var audio = new PalAudioManifest { FormatVersion = 2, BundleSha256 = sha };
             audio.BgmTracks.Add(new PalAudioTrackRecord { TrackId = 1, StreamUri = bgmUri, SampleRate = 44100, LoopEnabled = true, SourceArchive = "mus.mkf", SourceSha256 = sha, WavSha256 = sha, Format = "rix" });
             audio.BgmStreamUris[1] = bgmUri;
-            SaveAt(assetRootUri + "/Audio/PalAudioManifest.tres", audio);
+            SaveAt(assetRootUri + "/Audio/PalAudioManifest.res", audio);
 
             var campaign = new PalCampaignData
             {
@@ -678,7 +669,7 @@ public class TitleDefaultLaunchAndResetTests
                 EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
             };
             campaign.Roles.Add(new PalCampaignRole { RoleId = 0, Level = 1, Hp = 100, MaxHp = 100, Mp = 50, MaxMp = 50, AttackStrength = 10, MagicStrength = 10, Defense = 10, Dexterity = 10, FleeRate = 10, WalkFrames = 3 });
-            SaveAt(assetRootUri + "/CampaignData/PalCampaignData.tres", campaign);
+            SaveAt(assetRootUri + "/CampaignData/PalCampaignData.res", campaign);
         }
     }
 

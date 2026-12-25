@@ -152,7 +152,8 @@ public static class ProcessRunner
         IReadOnlyDictionary<string, string?>? environmentOverrides,
         CancellationToken cancellationToken,
         Func<string, string>? sanitizeDiagnostics = null,
-        bool killTreeOnTimeout = false)
+        bool killTreeOnTimeout = false,
+        Action<int, TimeSpan>? onSlowProcess = null)
     {
         var stdout = new StringBuilder();
         var stderr = new StringBuilder();
@@ -163,7 +164,7 @@ public static class ProcessRunner
         {
             var exitCode = await RunAsync(executable, arguments, workingDirectory, environmentOverrides,
                 pumps, cancellationToken, logger: null, onPhase: null, TimeSpan.FromSeconds(timeoutSeconds),
-                killTreeOnTimeout: killTreeOnTimeout).ConfigureAwait(false);
+                killTreeOnTimeout: killTreeOnTimeout, onSlowProcess: onSlowProcess).ConfigureAwait(false);
             return new CapturedProcessResult(exitCode, stdout.ToString(), stderr.ToString());
         }
         catch (Exception error)
@@ -269,7 +270,8 @@ public static class ProcessRunner
         TimeSpan? timeout = null,
         string? standardInput = null,
         bool createNoWindow = false,
-        bool killTreeOnTimeout = false)
+        bool killTreeOnTimeout = false,
+        Action<int, TimeSpan>? onSlowProcess = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = timeout.HasValue ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken) : null;
@@ -299,6 +301,35 @@ public static class ProcessRunner
         var started = false;
         var notifyingStart = false;
         int? exitCode = null;
+        Timer? slowProcessTimer = null;
+        Stopwatch? totalClock = null;
+        var slowReportGate = new object();
+        var slowReportClosed = false;
+        void ReportSlowProcess(bool finalReport = false)
+        {
+            if (onSlowProcess is null || totalClock is null) return;
+            lock (slowReportGate)
+            {
+                if (slowReportClosed) return;
+                if (finalReport) slowReportClosed = true;
+                try { onSlowProcess(process.Id, totalClock.Elapsed); }
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    // Diagnostics are best effort and must not interrupt timeout cleanup.
+                }
+            }
+        }
+        void StopSlowProcessTimer()
+        {
+            lock (slowReportGate)
+            {
+                slowReportClosed = true;
+            }
+
+            slowProcessTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            slowProcessTimer?.Dispose();
+            slowProcessTimer = null;
+        }
         try
         {
             budget.ThrowIfCancellationRequested();
@@ -308,6 +339,7 @@ public static class ProcessRunner
             notifyingStart = false;
             budget.ThrowIfCancellationRequested();
             var clock = Stopwatch.StartNew();
+            totalClock = Stopwatch.StartNew();
             try
             {
                 started = process.Start();
@@ -320,6 +352,12 @@ public static class ProcessRunner
             if (!started)
             {
                 throw new InvalidOperationException($"Failed to start process '{executableName}'.");
+            }
+
+            if (onSlowProcess is not null && timeout.HasValue)
+            {
+                var warningDelay = TimeSpan.FromSeconds(Math.Floor(timeout.Value.TotalSeconds * 0.9));
+                slowProcessTimer = new Timer(_ => ReportSlowProcess(), null, warningDelay, Timeout.InfiniteTimeSpan);
             }
 
             // Do not use Begin*ReadLine: WaitForExitAsync would then also wait for inherited pipes.
@@ -345,6 +383,7 @@ public static class ProcessRunner
                 await completed.ConfigureAwait(false);
                 if (completed == exit && exitCode is null)
                 {
+                    StopSlowProcessTimer();
                     exitCode = process.ExitCode;
                     EmitPhase(ProcessExecutionPhase.ProcessExit, executableName, clock.Elapsed.TotalMilliseconds,
                         exitCode, pumps is not null, logger, onPhase);
@@ -366,6 +405,12 @@ public static class ProcessRunner
             var canceled = !notifyingStart && error is OperationCanceledException cancellation &&
                 cancellation.CancellationToken == budget && budget.IsCancellationRequested;
             var timedOut = canceled && !cancellationToken.IsCancellationRequested;
+            if (started && timedOut && exitCode is null)
+            {
+                slowProcessTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                ReportSlowProcess(finalReport: true);
+            }
+            StopSlowProcessTimer();
             // Only an opted-in execution deadline owns descendants, never cancellation, faults or drain.
             var killTree = killTreeOnTimeout && timedOut && exitCode is null;
             var cleanup = started
@@ -388,6 +433,7 @@ public static class ProcessRunner
         }
         finally
         {
+            StopSlowProcessTimer();
             void DisposeResources()
             {
                 cleanupDeadline.Dispose();

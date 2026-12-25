@@ -17,6 +17,7 @@ public sealed partial class GameSceneConfiguration
         string validated = Battle.BattleSetupExporter.ValidateDirectory(directory);
         return new GameSceneConfiguration(AssetRootUri, TitleMenu, Language, SaveDirectory, SettingsPath, BattleSeed, PlatformOverride)
         {
+            MovementMode = MovementMode,
             BattleExportDirectory = validated,
             BattlePresentation = BattlePresentation,
         };
@@ -45,8 +46,8 @@ public sealed partial class GameSceneConfiguration
         string? resolvedMetadata = selection.NativeWorldMetadata;
         if (native)
         {
-            resolvedMetadata ??= $"{normalizedRoot}/World/WorldManifest.tres";
-            NativeContentDependencies.ValidateUri(resolvedMetadata);
+            resolvedMetadata ??= $"{normalizedRoot}/World/WorldManifest.res";
+            NativeContentDependencies.ValidateDomainUri(resolvedMetadata);
         }
 
         string? validatedExport = battleExportDirectory is not null

@@ -116,6 +116,7 @@ public sealed class MobileDirectTouchUiTests
             "confirm dialog opened");
 
         // Confirm dialog shows outer ↩ Back icon below ⚙
+        AssertThat(host.Main.WorldConfirmDialogView!.IsShown).IsTrue();
         AssertThat(outerHud.IsContextActionVisible).IsTrue();
         AssertThat(outerHud.ActiveContextAction).IsEqual(MobileContextActionKind.Back);
 

@@ -26,7 +26,7 @@ using Pal.Game.UI;
 namespace Pal.Game;
 
 /// <summary>M8-7 (#291) multi-scene runtime host for canonical world mode:
-/// - Normal New Game directly from PalWorldManifest.tres + native event .tres (zero MKF / JSON)
+/// - Normal New Game directly from PalWorldManifest.res + native event .res (zero MKF / JSON)
 /// - Two-phase atomic scene switch (ActiveSceneScope fail-closed load -> deterministic unload -> CommitSceneChange)
 /// - 0x0099 hot map reload (CommitMapReload without onEnter)
 /// - 0x000A confirm dialog (WaitingForConfirm / AcknowledgeConfirm)
@@ -45,6 +45,7 @@ public partial class Main
     private CashLiveState? worldCash;
     private ExplorationSaveGate? worldSaveGate;
     private DialogueLanguagePackage? worldDialogueLanguage;
+    private readonly HashSet<int> worldPortraitIds = [];
     private PalDialogueDisplay? worldDialogueDisplay;
     private PalUiLutContext? worldUiLutContext;
     private PalUiSpriteSheet? worldUiSpriteSheet;
@@ -199,9 +200,8 @@ public partial class Main
             }
             catch (InvalidDataException error) when (manifest.ScenesById.TryGetValue(world.SceneId, out var scene))
             {
-                throw new InvalidDataException(
-                    $"Initial scene={world.SceneId}, map={scene.MapId}: {error.Message}. " +
-                    $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate the packs.", error);
+                string detail = NativeContentDependencies.WithRebuildHint(error.Message);
+                throw new InvalidDataException($"Initial scene={world.SceneId}, map={scene.MapId}: {detail}", error);
             }
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
@@ -381,6 +381,7 @@ public partial class Main
             dynamicFont = null;
             dynamicPrompts = null;
             dynamicPortraits = null;
+            worldPortraitIds.Clear();
             dynamicPalette = null;
             dynamicBoundDisplay = Guid.Empty;
             Display = null;
@@ -398,35 +399,37 @@ public partial class Main
     private DialogueLanguagePackage LoadWorldDialogueResources(
         string? dialogueDirectory, string languageId, Color[] palette, PalUiLutContext uiLut, out PalDialogueDisplay? display)
     {
+        worldPortraitIds.Clear();
+        dynamicPortraits = null;
         if (string.IsNullOrWhiteSpace(dialogueDirectory))
         {
             display = null;
             return new DialogueLanguagePackage(languageId, []);
         }
         string dir = dialogueDirectory.TrimEnd('/');
-        var langRes = ResourceLoader.Load<PalDialogueLanguage>($"{dir}/Language.{languageId}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-            ?? throw new InvalidDataException($"Missing world dialogue language resource: {dir}/Language.{languageId}.tres");
-        var font = ResourceLoader.Load<PalDialogueFont>($"{dir}/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-            ?? throw new InvalidDataException($"Missing world dialogue font resource: {dir}/Font.tres");
+        var langRes = NativeContentDependencies.LoadDomainResource<PalDialogueLanguage>(
+            $"{dir}/Language.{languageId}.res", "Missing world dialogue language resource");
+        var font = NativeContentDependencies.LoadDomainResource<PalDialogueFont>(
+            $"{dir}/Font.res", "Missing world dialogue font resource");
         var prompts = new PalDialogueIndexedImage[3];
         for (int i = 0; i < 3; i++)
         {
-            prompts[i] = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/Prompt-{i:00}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
+            prompts[i] = NativeContentDependencies.LoadDomainResource<PalDialogueIndexedImage>(
+                $"{dir}/Prompt-{i:00}.res", "Missing world dialogue prompt resource");
         }
-        var portraits = new Dictionary<int, PalDialogueIndexedImage>();
-        // Keep the mounted dialogue directory authoritative; never merge a host directory listing.
-        foreach (string entry in ResourceLoader.ListDirectory(dir))
+        // Index logical names only; unused portraits must not be opened during startup.
+        foreach (string file in DirAccess.Open(dir)?.GetFiles() ?? [])
         {
-            if (!entry.StartsWith("Portrait-", StringComparison.Ordinal) || !entry.EndsWith(".tres", StringComparison.Ordinal)) continue;
-            string numText = entry["Portrait-".Length..^".tres".Length];
-            if (!int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid)) continue;
-            var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-            if (img is not null) portraits[pid] = img;
+            string entry = file.EndsWith(".res.remap", StringComparison.Ordinal) ? file[..^6] : file;
+            if (!entry.StartsWith("Portrait-", StringComparison.Ordinal) || !entry.EndsWith(".res", StringComparison.Ordinal)) continue;
+            string numText = entry["Portrait-".Length..^".res".Length];
+            if (!int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid)
+                || !entry.Equals($"Portrait-{pid:D3}.res", StringComparison.Ordinal)) continue;
+            worldPortraitIds.Add(pid);
         }
         dynamicFont = font;
         dynamicPrompts = prompts;
-        dynamicPortraits = portraits;
+        dynamicPortraits = [];
         dynamicPalette = palette.ToArray();
         dynamicBoundDisplay = Guid.Empty;
 
@@ -490,14 +493,11 @@ public partial class Main
         if (dynamicBoundDisplay == request.Id) return;
         dynamicBoundDisplay = request.Id;
         var display = Display!;
-        int portraitId = request.Context.PortraitId;
-        var portrait = portraitId == 0 ? null : ResolveWorldPortrait(portraitId);
-        if (portraitId != 0 && portrait is null)
+        try
         {
-            Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {portraitId}.");
-            return;
+            var portrait = ResolveDialoguePortrait(request.Context.PortraitId);
+            display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
         }
-        try { display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!); }
         catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
         if (request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
         // A synchronously completed display still carries its restoration effect.
@@ -622,20 +622,28 @@ public partial class Main
         // 4. Advance Core session when menu is closed
         bool changed = false;
         bool restoredThisTick = false;
-        bool menuOpenPressed = false;
+        bool openMenu = false;
+        uint frameBeforeUpdate = world.FrameNumber;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
-            dynamic.SetDirection((int?)logicalInput.CurrentDirection);
+            var direction = logicalInput.CurrentDirection;
+            bool menuOpenPressed = false;
+            LogicalDirection? pressedDirection = null;
             if (!IsWorldRngPlaying && !IsWaitingForWorldAnyKey())
             {
                 // PAL_StartFrame: menu wins over search. Resolve both edges before a search
                 // can be latched for a later world tick, but check menu eligibility after it.
-                var action = logicalInput.ConsumeMenuAction();
+                var action = logicalInput.ConsumeExplorationAction(out var edgeDirection);
+                // A press and release can both arrive before this display frame.
+                if (dynamic.MovementMode == ExplorationMovementMode.Smooth && !dynamic.BlocksSceneUpdates)
+                    pressedDirection = edgeDirection;
                 menuOpenPressed = action == ExplorationMenuKey.Cancel;
                 if (action == ExplorationMenuKey.Confirm && dynamic.Phase == DynamicEventPhase.Exploring)
                     dynamic.PressSearch();
             }
-            changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
+            dynamic.SetDirection((int?)direction, (int?)pressedDirection);
+            bool wasStepping = dynamic.IsStepping;
+            changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()), menuOpenPressed, out openMenu);
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
             if (Display is not null) BindDynamicDisplay();
@@ -644,6 +652,11 @@ public partial class Main
             CompleteWorldAutoTransition();
             restoredThisTick |= DrainWorldScreenBufferOperations(world);
             SyncWorldCutsceneClearAndOverlay(world);
+
+            // Battle and shop take over before the ordinary redraw. Freeze the committed pose, not a half-step.
+            if (wasStepping && (dynamic.Trigger?.PendingBattle is not null || dynamic.Trigger?.PendingShopRequest is not null
+                || dynamic.PendingAutoShopRequest is not null))
+                RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
 
             // Start 0x00A0 ending, 0x004E lost reload, 0x0007 battle, or 0x0026/0x0027 shop immediately if the tick just parked on one
             if (ProcessWorldEndingIfActive())
@@ -677,16 +690,20 @@ public partial class Main
 
         // 5. Handle player/follower sprite reload (0x0065 / 0x0098), palette/fadeToRed, and wave/shake effects
         bool visualReloaded = SyncWorldResidentSpritesAndPalette();
-        StepWorldWaveAndShake(world, changed || visualReloaded);
+        bool sceneTick = dynamic.MovementMode == ExplorationMovementMode.Classic || dynamic.BlocksSceneUpdates
+            ? changed : world.FrameNumber != frameBeforeUpdate;
+        StepWorldWaveAndShake(world, sceneTick || visualReloaded);
 
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
-        ApplyWorldMenuInput(menuOpenPressed);
+        var modeBeforeMenu = dynamic.MovementMode;
+        ApplyWorldMenuInput(openMenu);
+        changed |= modeBeforeMenu != dynamic.MovementMode;
         logicalInput.ClearEdges();
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
         // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
-        if (changed || visualReloaded)
+        if (changed || visualReloaded || dynamic.IsStepping)
             RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
     }
 
@@ -1363,7 +1380,8 @@ public partial class Main
         if (worldManifest is null || worldActiveScene is null || dynamicSession is null || mapScene is null) return;
         // Redraw and fade can submit a plan before the normal end-of-update sync.
         SyncWorldPlayerSprites(dynamicSession.World);
-        var plan = BuildWorldRenderPlan(worldManifest, worldActiveScene, dynamicSession);
+        var plan = BuildWorldRenderPlan(worldManifest, worldActiveScene, dynamicSession,
+            dynamicSession.MovementMode == ExplorationMovementMode.Smooth ? WorldRenderPlan : null);
         WorldRenderPlan = plan;
         if (worldCompositor is not null)
         {
@@ -1378,14 +1396,21 @@ public partial class Main
     }
 
     private static StaticScenePlan BuildWorldRenderPlan(
-        NativeWorldManifest manifest, ActiveSceneScope scope, DynamicEventSession session)
+        NativeWorldManifest manifest, ActiveSceneScope scope, DynamicEventSession session,
+        StaticScenePlan? previousPlan = null)
     {
-        var rules = scope.Rules.WithObjects(session.World.Objects.Select(DynamicEventSession.ObjectView));
-        return BuildWorldRenderPlanFor(manifest, rules, session.World, session.Current.Leader);
+        // During a free step the world already publishes an immutable object snapshot after each tick.
+        // Recheck visibility and cover against the sampled camera, not the committed grid position.
+        var rules = session.IsStepping && session.World.ActiveRules is { } active ? active
+            : scope.Rules.WithObjects(session.World.Objects.Select(DynamicEventSession.ObjectView));
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        return BuildWorldRenderPlanFor(manifest, rules, session.World, session.SampleLeader(now),
+            session.IsStepping, previousPlan, session.SamplePartyMembers(now));
     }
 
     private static StaticScenePlan BuildWorldRenderPlanFor(
-        NativeWorldManifest manifest, StaticSceneRules rules, DynamicEventWorld world, StaticLeader leader)
+        NativeWorldManifest manifest, StaticSceneRules rules, DynamicEventWorld world, StaticLeader leader,
+        bool stepping = false, StaticScenePlan? previousPlan = null, IReadOnlyList<PartyMemberPose>? members = null)
     {
         // Resolve leader sprite override (0x0065) if set
         int leaderRoleId = world.PartyRoles.Count > 0 ? world.PartyRoles[0] : 0;
@@ -1396,19 +1421,15 @@ public partial class Main
         int leaderWalkFrames = manifest.RoleWalkFrames.TryGetValue(leaderRoleId, out int lwf) && lwf > 0
             ? lwf
             : (leader.WalkFramesWord == 0 ? 3 : leader.WalkFramesWord);
-        int leaderStep = world.IsPartyWalking
-            ? (leaderWalkFrames == 4
-                ? leader.StepPhase
-                : ((leader.StepPhase & 1) != 0 ? (leader.StepPhase + 1) / 2 : 0))
-            : 0;
-        int leaderFrame = world.ResolvePartyMemberFrame(0, effectiveLeader.Direction * leaderWalkFrames + leaderStep);
+        int leaderFrame = world.ResolvePartyMemberFrame(0, effectiveLeader.GestureFrame(leaderWalkFrames, stepping || world.IsPartyWalking));
         if (!leaderSprite.Frames.ContainsKey(leaderFrame))
             leaderFrame = leaderSprite.Frames.Keys.Min();
 
         var extraActors = new List<PartyRenderActor>();
-        if (world.PartyMemberPoses.Count > 0)
+        members ??= world.PartyMemberPoses;
+        if (members.Count > 0)
         {
-            foreach (var pose in world.PartyMemberPoses)
+            foreach (var pose in members)
             {
                 if (!pose.IsFollower)
                 {
@@ -1456,7 +1477,7 @@ public partial class Main
             }
         }
 
-        return rules.BuildPlan(effectiveLeader, leaderFrame, extraActors, world.PartyOffsetX, world.PartyOffsetY);
+        return rules.BuildPlan(effectiveLeader, leaderFrame, extraActors, world.PartyOffsetX, world.PartyOffsetY, previousPlan);
     }
 
     private bool WorldMenuOpenableState() =>
@@ -1464,7 +1485,7 @@ public partial class Main
         && !WorldLoadFailureTerminal && worldSceneFadeIn is null
         && !WorldBattleActive
         && shop is not { Mode: not ExplorationShopMode.Closed }
-        && dynamicSession is { BlocksSceneUpdates: false, Trigger: null, PendingTrigger: null }
+        && dynamicSession is { BlocksSceneUpdates: false, IsStepping: false, Trigger: null, PendingTrigger: null }
         && dynamicSession.World is { PendingSceneChange: null, PendingMapReload: null, EnteringScene: false };
 
     private void ApplyWorldMenuInput(bool menuOpenPressed)
@@ -1517,6 +1538,8 @@ public partial class Main
                     {
                         lastAppliedMenuSettingsRevision = menu.SystemSettingsRevision;
                         DesktopSettings updated = ApplyMenuAudioSettings(desktopSettings, menu.SystemAudioSettings);
+                        if (menu.MovementMode != EffectiveMovementMode)
+                            updated = updated with { MovementMode = menu.MovementMode };
                         DesktopSettingsWriteResult write = UpdateDesktopSettings(updated);
                         if (write.Published)
                             MainLog.DesktopSettingsSaved(logger, updated.MasterVolumePercent, updated.BgmVolumePercent, updated.SfxVolumePercent, updated.MusicMuted, updated.SoundMuted);
@@ -1576,7 +1599,7 @@ public partial class Main
             worldUiSpriteSheet,
             statusFbp0: worldCutsceneManifest?.LoadFbpImage(0),
             equipFbp1: worldCutsceneManifest?.LoadFbpImage(1),
-            portraits: ResolveMenuPortraits(),
+            portraits: dynamicPortraits,
             objectTable: worldManifest?.ObjectTable);
         AddGameCanvasChild(menuView);
         if (Display is not null && GodotObject.IsInstanceValid(Display))
@@ -1585,26 +1608,37 @@ public partial class Main
             MoveGameCanvasChildToFront(worldConfirmDialogView);
     }
 
+    private string WorldPortraitUri(int id) => $"{configuration!.WorldDialogueDirectory}/Portrait-{id:D3}.res";
+
+    private PalDialogueIndexedImage? ResolveDialoguePortrait(int id) => id == 0 ? null :
+        ResolveWorldPortrait(id) ?? throw new InvalidDataException(NativeContentDependencies.WithRebuildHint(
+            $"missing bound dialogue portrait {id}. Expected {WorldPortraitUri(id)}."));
+
     private PalDialogueIndexedImage? ResolveWorldPortrait(int id)
     {
         if (dynamicPortraits is null) return null;
         if (dynamicPortraits.TryGetValue(id, out var portrait)) return portrait;
-        // Only an explicitly configured noncanonical root can have an unlisted synthetic resource.
-        if (configuration is null || configuration.AssetRootUri == GameSceneConfiguration.DefaultAssetRootUri)
-            return null;
-        string uri = $"{configuration.WorldDialogueDirectory}/Portrait-{id:D3}.tres";
-        if (!ResourceLoader.Exists(uri)) return null;
-        var image = ResourceLoader.Load<PalDialogueIndexedImage>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-        if (image is not null) dynamicPortraits[id] = image;
+        if (!worldPortraitIds.Contains(id))
+        {
+            // Only an explicitly configured synthetic root may have loose files omitted
+            // from the mounted index. Do not let a case-insensitive lookup supply an alias.
+            if (configuration is null || configuration.AssetRootUri == GameSceneConfiguration.DefaultAssetRootUri)
+                return null;
+            string name = $"Portrait-{id:D3}.res";
+            var loose = DirAccess.Open(ProjectSettings.GlobalizePath(configuration.WorldDialogueDirectory));
+            if (loose is null || !loose.GetFiles().Any(file => file == name || file == name + ".remap")) return null;
+        }
+        string uri = WorldPortraitUri(id);
+        NativeContentDependencies.RequireResource(uri, "unavailable bound portrait");
+        if (ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) is not PalDialogueIndexedImage image)
+            throw new InvalidDataException(NativeContentDependencies.WithRebuildHint($"{uri}: expected a dialogue portrait."));
+        try { image.Validate(); }
+        catch (InvalidDataException error)
+        {
+            throw new InvalidDataException(NativeContentDependencies.WithRebuildHint($"{uri}: {error.Message}"), error);
+        }
+        dynamicPortraits.Add(id, image);
         return image;
-    }
-
-    private IReadOnlyDictionary<int, PalDialogueIndexedImage>? ResolveMenuPortraits()
-    {
-        if (dynamicSession is not null && roleLiveState is not null)
-            foreach (int role in dynamicSession.World.PartyRoles)
-                ResolveWorldPortrait(roleLiveState.Roles[role].Avatar);
-        return dynamicPortraits;
     }
 
     private int ReadSlotSavedTimes(int slot)
@@ -1663,6 +1697,7 @@ public partial class Main
         int? statusPortraitId = menu.Mode == ExplorationMenuMode.Status && dynamicSession is not null
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
+        if (statusPortraitId is int id) ResolveWorldPortrait(id);
         uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
         // Refresh on entry and save confirmation, not on every cursor blink.
         if (menu.Mode == ExplorationMenuMode.SystemMenu)
@@ -1884,7 +1919,7 @@ public partial class Main
     private void CompleteWorldSave(ExplorationMenuSaveRequest pending)
     {
         var gate = worldSaveGate!;
-        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu);
+        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu, dynamicSession);
         // uigame.c reads all five slots at confirmation, not just the loaded save.
         worldSlotSavedTimes = ReadWorldSlotSavedTimes();
         int highest = worldSlotSavedTimes.Max();
@@ -2119,7 +2154,7 @@ public partial class Main
             }
             return new ExplorationMenuSession(fallbackEntries, fallbackMembers, roles, equipment, fallbackGrowth, fallbackWords, poisons,
                 systemSettings: ToMenuAudioSettings(desktopSettings),
-                systemLabels: ResolveWorldSystemMenuLabels());
+                systemLabels: ResolveWorldSystemMenuLabels(), movementMode: EffectiveMovementMode);
         }
 
         var content = worldCampaign.BattleContent;
@@ -2176,7 +2211,7 @@ public partial class Main
             useMenu: content.UseMenu.Count > 0 ? content.UseMenu : null,
             magicMenu: worldMagicMenu.Count > 0 ? worldMagicMenu : null,
             systemSettings: ToMenuAudioSettings(desktopSettings),
-            systemLabels: ResolveWorldSystemMenuLabels());
+            systemLabels: ResolveWorldSystemMenuLabels(), movementMode: EffectiveMovementMode);
     }
 
     private ExplorationSystemMenuLabels ResolveWorldSystemMenuLabels() =>
@@ -2228,6 +2263,8 @@ public partial class Main
         worldCash = null;
         worldSaveGate = null;
         worldDialogueLanguage = null;
+        worldPortraitIds.Clear();
+        dynamicPortraits = null;
         worldPalette = null;
         worldAppliedPaletteId = 0;
         worldAppliedNightPalette = false;

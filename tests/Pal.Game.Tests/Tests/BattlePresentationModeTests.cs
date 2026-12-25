@@ -42,6 +42,26 @@ public class BattlePresentationModeTests
             .IsTrue();
     }
 
+    [TestCase]
+    public void PresentationRejectsLegacyPaletteBeforePublishingBattle()
+    {
+        using var fixture = new PresentationFixture();
+        var plan = JsonNode.Parse(File.ReadAllText(fixture.PlanPath))!;
+        string palette = plan["paletteUri"]!.GetValue<string>();
+        string legacy = palette[..^4] + ".tres";
+        var resource = ResourceLoader.Load<PalPalette>(palette, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(ResourceSaver.Save(resource, legacy)).IsEqual(Error.Ok);
+        plan["paletteUri"] = legacy;
+        File.WriteAllText(fixture.PlanPath, plan.ToJsonString());
+        var main = new Main();
+        main.Configure(fixture.Configuration);
+        using var runner = ISceneRunner.Load(main, autoFree: true);
+        AssertThat(main.Failure is not null && main.WorldBattleView is null)
+            .OverrideFailureMessage("Expected legacy presentation palette rejection before battle").IsTrue();
+        AssertThat(main.Failure!).Contains(legacy);
+        AssertThat(main.Failure!.Split("make assets-pack").Length).IsEqual(2);
+    }
+
     [TestCase(Timeout = 60000)]
     public void Setup_json_starts_the_accepted_battle_without_loading_a_map_or_trigger()
     {
@@ -315,8 +335,8 @@ public class BattlePresentationModeTests
         var nativeData = ResourceLoader.Load<PalCampaignData>(selection.CampaignData!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         nativeData.Roles.Single(role => role.RoleId == 0).Equipment = [0, 0, 0, 101, 0, 0];
         nativeData.Roles.Single(role => role.RoleId == 1).Equipment = [0, 0, 0, 101, 0, 0];
-        AssertThat(ResourceSaver.Save(nativeData, selection.CampaignData!)).IsEqual(Error.Ok);
-        string before = File.ReadAllText(ProjectSettings.GlobalizePath(selection.CampaignData!));
+        AssertThat(ResourceSaver.Save(nativeData, selection.CampaignData!, ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
+        byte[] before = File.ReadAllBytes(ProjectSettings.GlobalizePath(selection.CampaignData!));
         var main = new Main();
         main.Configure(selection);
         using var runner = ISceneRunner.Load(main, autoFree: true);
@@ -336,7 +356,7 @@ public class BattlePresentationModeTests
             .OverrideFailureMessage("Native presentation templates must preserve equipped native roles and all six private equipment rows. "
                 + $"Observed failure: {main.Failure ?? "none"}; accepted setup: {accepted is not null}; preserved equipment: {preserved}.")
             .IsTrue();
-        AssertThat(File.ReadAllText(ProjectSettings.GlobalizePath(selection.CampaignData!))).IsEqual(before);
+        AssertThat(File.ReadAllBytes(ProjectSettings.GlobalizePath(selection.CampaignData!)).SequenceEqual(before)).IsTrue();
         GC.KeepAlive(nativeData);
     }
 
@@ -413,7 +433,7 @@ public class BattlePresentationModeTests
                 if (wholeBattle) nativeData.Enemies.Single(enemy => enemy.EnemyId == 1).Health = 1;
                 if (differentIdentities) nativeData.SourceSha256 = new string('4', 64);
                 if (summon) nativeData.Magics.Single(magic => magic.MagicId == 10).Type = (int)BattleMagicType.Summon;
-                if (ResourceSaver.Save(nativeData, native.CampaignDataUri) != Error.Ok) throw new InvalidOperationException("Synthetic campaign save failed.");
+                if (ResourceSaver.Save(nativeData, native.CampaignDataUri, ResourceSaver.SaverFlags.Compress) != Error.Ok) throw new InvalidOperationException("Synthetic campaign save failed.");
             }
             var campaign = NativeCampaignData.Load(native.CampaignDataUri, "zh-Hans");
             Data = new(campaign.BattleContent, objects: campaign.ObjectTable);
@@ -426,26 +446,26 @@ public class BattlePresentationModeTests
             Directory.CreateDirectory(artifacts);
             File.WriteAllText(Path.Combine(artifacts, "setup.json"), BattleSetupJson.Serialize(Setup));
             File.WriteAllText(Path.Combine(artifacts, "data.json"), Data.ExportJson());
-            string palette = native.RootUri + "/Palettes/Palette-0.tres";
-            string background = Save(new PalFbpImage { FbpId = 3, Indices = Enumerable.Repeat((byte)10, 64000).ToArray() }, "Presentation/Background.tres");
+            string palette = native.RootUri + "/Palettes/Palette-0.res";
+            string background = Save(new PalFbpImage { FbpId = 3, Indices = Enumerable.Repeat((byte)10, 64000).ToArray() }, "Presentation/Background.res");
             foreach (var (directory, id, frames) in new[] { ("FighterSprites", 0, 12), ("EnemySprites", 1, 3), ("EffectSprite", 10, 3), ("UiSprite", 9, 500), ("FireEffects", 0, 3) })
             {
                 var sprite = new PalSprite { SpriteId = id, FrameCount = frames, DecodedByteLength = frames * 64 };
                 for (int frame = 0; frame < frames; frame++)
                     sprite.Frames.Add(new PalFrame { Index = frame, Width = 8, Height = 8,
                         Indices = Enumerable.Repeat((byte)30, 64).ToArray(), Alpha = Enumerable.Repeat((byte)255, 64).ToArray() });
-                Save(sprite, $"{directory}/Sprites/{id}.tres");
+                Save(sprite, $"{directory}/Sprites/{id}.res");
                 if (summon && directory == "FighterSprites")
                 {
                     var god = sprite.Duplicate() as PalSprite ?? throw new InvalidOperationException("Synthetic summon copy failed.");
                     god.SpriteId = 10;
-                    Save(god, "FighterSprites/Sprites/10.tres");
+                    Save(god, "FighterSprites/Sprites/10.res");
                 }
                 if (template && directory == "FighterSprites")
                 {
                     var second = sprite.Duplicate() as PalSprite ?? throw new InvalidOperationException("Synthetic fighter copy failed.");
                     second.SpriteId = 1;
-                    Save(second, "FighterSprites/Sprites/1.tres");
+                    Save(second, "FighterSprites/Sprites/1.res");
                 }
             }
             File.WriteAllText(Path.Combine(artifacts, "plan.json"), JsonSerializer.Serialize(new
@@ -458,7 +478,7 @@ public class BattlePresentationModeTests
             {
                 string path = Path.Combine(artifacts, "plan.json");
                 var plan = JsonNode.Parse(File.ReadAllText(path))!;
-                plan["backgroundUri"] = Save(new PalFbpImage { FbpId = 4, Indices = Enumerable.Repeat((byte)11, 64000).ToArray() }, "Presentation/Background-4.tres");
+                plan["backgroundUri"] = Save(new PalFbpImage { FbpId = 4, Indices = Enumerable.Repeat((byte)11, 64000).ToArray() }, "Presentation/Background-4.res");
                 plan["template"] = JsonSerializer.SerializeToNode(new { partyRoleIds = new[] { 1, 0 },
                     magics = new[] { new { roleId = 1, magicObjectIds = new[] { 201 } }, new { roleId = 0, magicObjectIds = Array.Empty<int>() } },
                     enemyTeamId = 2, battlefield = 4, randomState = 99, recover = true });
@@ -513,7 +533,7 @@ public class BattlePresentationModeTests
             resources.Add(resource);
             string uri = native.RootUri + "/" + relative;
             Directory.CreateDirectory(Path.GetDirectoryName(ProjectSettings.GlobalizePath(uri))!);
-            if (ResourceSaver.Save(resource, uri) != Error.Ok) throw new InvalidOperationException("Synthetic resource save failed.");
+            if (ResourceSaver.Save(resource, uri, ResourceSaver.SaverFlags.Compress) != Error.Ok) throw new InvalidOperationException("Synthetic resource save failed.");
             return uri;
         }
 

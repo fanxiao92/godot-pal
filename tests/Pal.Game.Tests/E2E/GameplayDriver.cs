@@ -629,7 +629,18 @@ public sealed partial class GameplayDriver
         bool Interrupted(ProbeSnapshot state) => waitingForFade || state.DialogueActive || state.WorldEnteringScene
             || state.DynamicTriggerActive || state.WorldBattleActive || state.BattleActive || state.ShopActive
             || state.WorldConfirmActive || (state.DynamicPhase is not null && state.DynamicPhase != "Exploring");
+        bool SmoothStepInFlight() => main.Dynamic is { MovementMode: ExplorationMovementMode.Smooth, IsStepping: true };
 
+        // Landing can start another step in the very same update. Release at takeoff,
+        // even when the frame await resumes after more than one production update.
+        void ReleaseAtTakeoff()
+        {
+            if (heldKey is not Key key || !SmoothStepInFlight()) return;
+            sendKey(key, false);
+            heldKey = null;
+        }
+
+        main.UpdateCompleted += ReleaseAtTakeoff;
         try
         {
             while (true)
@@ -646,7 +657,9 @@ public sealed partial class GameplayDriver
                 if (now > readyDeadline)
                     throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) timed out preparing search.");
                 var snap = Capture();
-                if (hasCondition && snap.Evaluate(action.Condition!, out var cDiag))
+                bool interrupted = Interrupted(snap);
+                bool inFlight = SmoothStepInFlight();
+                if ((!inFlight || interrupted) && hasCondition && snap.Evaluate(action.Condition!, out var cDiag))
                 {
                     if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; }
                     scenarioResult?.Assertions.Add($"[walk_to] {cDiag}");
@@ -654,7 +667,7 @@ public sealed partial class GameplayDriver
                 }
 
                 // Pause walking automatically if a trigger/dialogue/scene transition/Returning phase interrupted us
-                if (Interrupted(snap))
+                if (interrupted)
                 {
                     readyDeadline = null;
                     if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; await awaitFrame(); continue; }
@@ -682,6 +695,14 @@ public sealed partial class GameplayDriver
                     continue;
                 }
 
+                if (inFlight)
+                {
+                    if (Time.GetTicksMsec() > stepDeadline)
+                        throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) waiting for landing at ({snap.LeaderX},{snap.LeaderY}).");
+                    await awaitFrame();
+                    continue;
+                }
+
                 int targetX = action.TargetX;
                 int targetY = action.TargetY;
                 if (action.ObjectId is int objId && objId > 0 && snap.WorldObjects is not null
@@ -694,7 +715,15 @@ public sealed partial class GameplayDriver
                 int curY = snap.LeaderY ?? targetY;
                 var rules = main.Dynamic?.World.ActiveRules ?? main.ActiveScene?.Rules;
 
-                var plan = PlanIsometricStep(rules, curX, curY, targetX, targetY, action.InteractOnArrival, requireExactTarget: !action.InteractOnArrival && hasCondition);
+                // A smooth turn can land on a passable object's search tile without matching its raw coordinates.
+                // Only stop for a current-tile search that would actually select the requested object.
+                bool canSearchHere = action.InteractOnArrival
+                    && main.Dynamic is { MovementMode: ExplorationMovementMode.Smooth } smoothSession
+                    && SameSearchTile(curX, curY, targetX, targetY)
+                    && rules?.FindSearchTarget(smoothSession.World.Leader) is { SampleIndex: 0 } match
+                    && (action.ObjectId is not > 0 || match.ObjectId == action.ObjectId);
+                var plan = PlanIsometricStep(rules, curX, curY, targetX, targetY, action.InteractOnArrival,
+                    canSearchHere, requireExactTarget: !action.InteractOnArrival && hasCondition);
                 if (plan.Arrived)
                 {
                     if (heldKey is Key hk)
@@ -728,14 +757,17 @@ public sealed partial class GameplayDriver
                                 if (CheckDeadline() > (waitingForFade ? stepDeadline : turnDeadline))
                                     throw new TimeoutException($"GameplayDriver walk_to({targetX},{targetY}) timed out facing search target.");
                                 snap = Capture();
-                                if (hasCondition && snap.Evaluate(action.Condition!, out var turnedDiag))
+                                bool turnedInterrupted = Interrupted(snap);
+                                if ((!SmoothStepInFlight() || turnedInterrupted) && hasCondition && snap.Evaluate(action.Condition!, out var turnedDiag))
                                 {
-                                    sendKey(turn, false);
-                                    heldKey = null;
+                                    if (heldKey is Key hkTurn) { sendKey(hkTurn, false); heldKey = null; }
                                     scenarioResult?.Assertions.Add($"[walk_to] {turnedDiag}");
                                     return;
                                 }
+                                if (heldKey is null) break;
                             } while (snap.LeaderDirection != faceDir && !Interrupted(snap));
+                            // Turning towards a passable object can itself start a smooth step.
+                            if (heldKey is null) continue;
                             sendKey(turn, false);
                             heldKey = null;
                             await awaitFrame();
@@ -792,6 +824,10 @@ public sealed partial class GameplayDriver
             try { sendKey(key, false); }
             catch (Exception cleanup) { failure.Data["walk_to.release"] = cleanup; }
             throw;
+        }
+        finally
+        {
+            main.UpdateCompleted -= ReleaseAtTakeoff;
         }
 
         async Task<string?> SearchAsync(DynamicEventSession session, int x, int y)
@@ -851,6 +887,7 @@ public sealed partial class GameplayDriver
         int targetX,
         int targetY,
         bool interactOnArrival,
+        bool canSearchHere,
         bool requireExactTarget = false)
     {
         if (interactOnArrival)
@@ -858,6 +895,8 @@ public sealed partial class GameplayDriver
             // Check if already standing on target or directly adjacent facing target
             if (startX == targetX && startY == targetY)
                 return (true, 0, null, "arrived-exact");
+            if (canSearchHere)
+                return (true, 0, null, "arrived-search-tile");
             int? adjDir = FindAdjacentFacingDir(startX, startY, targetX, targetY);
             if (adjDir is int fd)
                 return (true, fd, fd, "arrived-adj");

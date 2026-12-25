@@ -109,6 +109,30 @@ public sealed class LogicalInputStateTests
         Assert.False(input.HasAnyLogicalEdge);
     }
 
+    [Theory]
+    [InlineData(LogicalKey.Down, ExplorationMenuKey.Down, LogicalDirection.South)]
+    [InlineData(LogicalKey.Right, ExplorationMenuKey.Right, LogicalDirection.East)]
+    [InlineData(LogicalKey.Up, ExplorationMenuKey.Up, LogicalDirection.North)]
+    [InlineData(LogicalKey.Left, ExplorationMenuKey.Left, LogicalDirection.West)]
+    public void Exploration_distinguishes_the_winning_direction_tap_from_a_held_fallback(
+        LogicalKey tap, ExplorationMenuKey action, LogicalDirection direction)
+    {
+        var input = new LogicalInputState();
+        input.Press(LogicalInputSlot.KeyboardPrimary, LogicalKey.Right);
+        input.ClearEdges();
+        input.Press(LogicalInputSlot.Touch(0), tap);
+        input.Release(LogicalInputSlot.Touch(0), tap);
+        input.RecordEdge(LogicalInputSource.Keyboard, LogicalKey.Cancel);
+        input.RecordEdge(LogicalInputSource.Touch, LogicalKey.Confirm);
+        Assert.Equal(action, input.ConsumeExplorationAction(out var pressed));
+        Assert.Equal(direction, pressed);
+        Assert.False(input.HasAnyLogicalEdge);
+        Assert.Equal(LogicalDirection.East, input.CurrentDirection);
+        input.RecordEdge(LogicalInputSource.Keyboard, LogicalKey.Cancel);
+        Assert.Equal(ExplorationMenuKey.Cancel, input.ConsumeExplorationAction(out pressed));
+        Assert.Null(pressed);
+    }
+
     [Fact]
     public void ConsumeBattleAction_prioritizes_all_eight_shortcuts_in_attack_menu_and_ignores_them_in_submenus()
     {

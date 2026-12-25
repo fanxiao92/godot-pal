@@ -36,16 +36,18 @@ public sealed class CutscenePrepareProcessTests : IDisposable
         var result = await Editor("--cutscene-input", Input, "--cutscene-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "rng=1;fbp=2;mgo=2;", result.Text);
-        Assert.Equal(new[] { "Fbp", "PalCutsceneManifest.tres", "Rng", "Sprites" }, TopLevel(output));
+        Assert.Equal(new[] { "Fbp", "PalCutsceneManifest.res", "Rng", "Sprites" }, TopLevel(output));
         Assert.Equal(new[]
         {
             "Fbp/fbp_0002.res",
             "Fbp/fbp_0003.res",
-            "PalCutsceneManifest.tres",
+            "PalCutsceneManifest.res",
             "Rng/rng_0006.res",
             "Sprites/mgo_0071.res",
             "Sprites/mgo_0073.res",
         }, Files(output));
+        foreach (string relative in Files(output))
+            Assert.True(File.ReadAllBytes(Path.Combine(output, relative)).AsSpan().StartsWith("RSCC"u8), relative);
         Assert.Equal(before, Snapshot(Input));
 
         string[] published = Snapshot(output);
@@ -123,7 +125,7 @@ public sealed class CutscenePrepareProcessTests : IDisposable
         Assert.True(prepared.ExitCode == 0, prepared.Text);
         Assert.Contains(Marker + "rng=1;fbp=2;mgo=2;", prepared.Text);
         Assert.Contains("Prepared native Godot cutscene resources.", prepared.Text);
-        Assert.Equal(new[] { "Fbp", "PalCutsceneManifest.tres", "Rng", "Sprites" }, TopLevel(output));
+        Assert.Equal(new[] { "Fbp", "PalCutsceneManifest.res", "Rng", "Sprites" }, TopLevel(output));
         string[] published = Snapshot(output);
         Assert.Equal(before, Snapshot(Input));
 

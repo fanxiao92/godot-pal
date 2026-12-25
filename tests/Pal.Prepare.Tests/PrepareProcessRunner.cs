@@ -28,6 +28,7 @@ internal static class PrepareProcessRunner
         string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host)
             ? host
             : (OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        bool isCutsceneVideos = args is ["assets", "prepare", "--domain", "cutscene-videos", ..];
         // Pal.Build's default summary path is shared by all calls to the same command within a second.
         if (!args.Any(arg => arg == "--out" || arg.StartsWith("--out=", StringComparison.Ordinal)))
         {
@@ -36,7 +37,9 @@ internal static class PrepareProcessRunner
                 "prepare-cli", Guid.NewGuid().ToString("N"));
             args = ["--out", summaryDir, .. args];
         }
-        return RunWithEnv(dotnet, environment, [PalCliDllPath, .. args]);
+        Task<Result> Start() => RunWithEnv(dotnet, environment, [PalCliDllPath, .. args]);
+        // Video transcoding uses ffmpeg only. Other prepare domains and pack can launch Godot.
+        return isCutsceneVideos ? Start() : WithGameProject(Start);
     }
 
     private static readonly object PruneLock = new();
@@ -67,10 +70,42 @@ internal static class PrepareProcessRunner
         }
     }
 
-    internal static Task<Result> Run(string file, params string[] args) =>
-        RunWithEnv(file, environment: null, args);
+    internal static async Task CreateDirectoryLink(string link, string target)
+    {
+        if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
+        var result = await Run("cmd.exe", "/c", "mklink", "/J", link, target);
+        Xunit.Assert.True(result.ExitCode == 0, result.Text);
+    }
 
-    internal static async Task<Result> RunWithEnv(
+    internal static void DeleteDirectoryLink(string link)
+    {
+        if (OperatingSystem.IsWindows()) Directory.Delete(link, recursive: false);
+        else File.Delete(link);
+    }
+
+    internal static Task<Result> Run(string file, params string[] args)
+    {
+        Task<Result> Start() => RunWithEnv(file, environment: null, args);
+        return file == "cmd.exe" && args is ["/c", "mklink", "/J", _, _] ? Start() : WithGameProject(Start);
+    }
+
+    // Pal.Build owns the worktree lock for the test host, not for each parallel xUnit class.
+    private static readonly SemaphoreSlim GameProject = new(1, 1);
+
+    internal static async Task<Result> WithGameProject(Func<Task<Result>> start)
+    {
+        await GameProject.WaitAsync();
+        try
+        {
+            return await start();
+        }
+        finally
+        {
+            GameProject.Release();
+        }
+    }
+
+    private static async Task<Result> RunWithEnv(
         string file,
         IReadOnlyDictionary<string, string>? environment,
         params string[] args)

@@ -10,6 +10,7 @@ public partial class PalIndexedDrawLayer : Node2D
     private (Texture2D Texture, Vector2 Position)[] commands = Array.Empty<(Texture2D, Vector2)>();
 
     public int CommandCount => commands.Length;
+    internal ReadOnlySpan<(Texture2D Texture, Vector2 Position)> Commands => commands;
 
     public void SetCommands((Texture2D Texture, Vector2 Position)[] resolvedCommands)
     {

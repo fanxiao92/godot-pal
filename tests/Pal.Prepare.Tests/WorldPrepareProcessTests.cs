@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Pal.Extract;
 using Pal.TestFixtures;
 using Pal.Tests.Fixtures;
 using Xunit;
@@ -84,7 +86,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
     {
         string link = kind == "output-ancestor" ? output : kind == "input-descendant" ? Path.Combine(Input, "linked") : Path.Combine(root, "linked");
         Directory.CreateDirectory(Path.GetDirectoryName(link)!);
-        await CreateDirectoryLink(link, kind == "input-descendant" ? root : Input);
+        await PrepareProcessRunner.CreateDirectoryLink(link, kind == "input-descendant" ? root : Input);
         try
         {
             var result = await RunPrepare(
@@ -92,9 +94,9 @@ public sealed class WorldPrepareProcessTests : IDisposable
                 kind == "output-ancestor" ? Path.Combine(link, "new") : output);
             Assert.Equal(1, result.ExitCode);
             Assert.Contains("link", result.Text, StringComparison.OrdinalIgnoreCase);
-            Assert.False(File.Exists(Path.Combine(output, "WorldManifest.tres")));
+            Assert.False(File.Exists(Path.Combine(output, "WorldManifest.res")));
         }
-        finally { DeleteDirectoryLink(link); }
+        finally { PrepareProcessRunner.DeleteDirectoryLink(link); }
     }
 
     [Fact]
@@ -137,7 +139,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
 
         var first = await RunPrepare(Input, output, "--events", EventsInput);
         Assert.True(first.ExitCode == 0, first.Text);
-        Assert.True(File.Exists(Path.Combine(output, "WorldManifest.tres")), first.Text);
+        Assert.True(File.Exists(Path.Combine(output, "WorldManifest.res")), first.Text);
         Assert.True(File.Exists(Path.Combine(output, "GlobalEventObjects.res")), first.Text);
         Assert.True(File.Exists(Path.Combine(output, "EventArchive.res")), first.Text);
         Assert.Empty(Directory.GetFiles(output, "*.json", SearchOption.AllDirectories));
@@ -151,9 +153,11 @@ public sealed class WorldPrepareProcessTests : IDisposable
         var second = await RunPrepare(Input, outputSecond, "--events", EventsInput);
         Assert.True(second.ExitCode == 0, second.Text);
 
-        string[] filesA = Directory.GetFiles(output, "*.tres", SearchOption.AllDirectories)
+        Assert.Empty(Directory.GetFiles(output, "*.tres", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(outputSecond, "*.tres", SearchOption.AllDirectories));
+        string[] filesA = Directory.GetFiles(output, "*.res", SearchOption.AllDirectories)
             .Select(p => Path.GetRelativePath(output, p).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
-        string[] filesB = Directory.GetFiles(outputSecond, "*.tres", SearchOption.AllDirectories)
+        string[] filesB = Directory.GetFiles(outputSecond, "*.res", SearchOption.AllDirectories)
             .Select(p => Path.GetRelativePath(outputSecond, p).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(filesA, filesB);
 
@@ -161,8 +165,8 @@ public sealed class WorldPrepareProcessTests : IDisposable
         string uriB = "res://" + Path.GetRelativePath(Path.Combine(repo, "src", "Pal.Game"), outputSecond).Replace('\\', '/');
         foreach (string rel in filesA)
         {
-            string normalizedA = NormalizeTres(File.ReadAllText(Path.Combine(output, rel)), uriA);
-            string normalizedB = NormalizeTres(File.ReadAllText(Path.Combine(outputSecond, rel)), uriB);
+            string normalizedA = NormalizeResource(Path.Combine(output, rel), uriA);
+            string normalizedB = NormalizeResource(Path.Combine(outputSecond, rel), uriB);
             Assert.Equal(normalizedA, normalizedB);
         }
 
@@ -173,7 +177,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
         Assert.Contains("new or empty", collision.Text);
         Assert.Equal(published, Snapshot(output));
 
-        // Separate Godot process loads only native .tres resources with source inputs removed.
+        // Separate Godot process loads only native .res resources with source inputs removed.
         Directory.Move(Input, Input + "-offline");
         Directory.Move(EventsInput, EventsInput + "-offline");
         var loaded = await PrepareProcessRunner.Run(Godot,
@@ -195,16 +199,21 @@ public sealed class WorldPrepareProcessTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
-    private static string NormalizeTres(string text, string rootUri)
+    private static string NormalizeResource(string path, string rootUri)
     {
-        string normalized = text.Replace(rootUri, "res://<ROOT>", StringComparison.Ordinal)
-            .Replace("\r\n", "\n", StringComparison.Ordinal);
-        normalized = System.Text.RegularExpressions.Regex.Replace(normalized, @"uid=""uid://[^""]+""", @"uid=""uid://<UID>""");
-        normalized = System.Text.RegularExpressions.Regex.Replace(normalized, @"id=""(\d+)_[a-z0-9]+""", @"id=""$1_<ID>""");
-        normalized = System.Text.RegularExpressions.Regex.Replace(normalized, @"ExtResource\(""(\d+)_[a-z0-9]+""\)", @"ExtResource(""$1_<ID>"")");
-        normalized = System.Text.RegularExpressions.Regex.Replace(normalized, @"id=""Resource_[a-z0-9]+""", @"id=""Resource_<ID>""");
-        normalized = System.Text.RegularExpressions.Regex.Replace(normalized, @"SubResource\(""Resource_[a-z0-9]+""\)", @"SubResource(""Resource_<ID>"")");
-        return normalized;
+        byte[] bytes = File.ReadAllBytes(path);
+        Assert.True(bytes.AsSpan().StartsWith("RSCC"u8), Path.GetFileName(path));
+        var resource = GodotBinaryResourceReader.Read(bytes);
+        // Resource UIDs and local subresource names vary between saves. References are
+        // table indices, so preserve order, types and every property in both tables.
+        return JsonSerializer.Serialize(new
+        {
+            resource.FormatVersion,
+            resource.ResourceType,
+            resource.ScriptClass,
+            External = resource.ExternalResources.Select(item => new { item.Type, item.Path }),
+            Internal = resource.InternalResources.Select(item => new { item.Type, item.Properties }),
+        }).Replace(rootUri, "res://<ROOT>", StringComparison.Ordinal);
     }
 
     private Task<PrepareProcessRunner.Result> RunPrepare(string inputPath, string outputPath, params string[] extra) =>
@@ -217,19 +226,6 @@ public sealed class WorldPrepareProcessTests : IDisposable
         .Order(StringComparer.Ordinal)
         .Select(p => $"{Path.GetRelativePath(directory, p)}:{SyntheticWorldBundle.Hash(File.ReadAllBytes(p))}")
         .ToArray();
-
-    private static async Task CreateDirectoryLink(string link, string target)
-    {
-        if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
-        var result = await ProcessOutputCapture.RunJunctionAsync(link, target);
-        Assert.True(result.ExitCode == 0, $"mklink /J failed with exit code {result.ExitCode}.");
-    }
-
-    private static void DeleteDirectoryLink(string link)
-    {
-        if (OperatingSystem.IsWindows()) Directory.Delete(link);
-        else File.Delete(link);
-    }
 
     public void Dispose()
     {

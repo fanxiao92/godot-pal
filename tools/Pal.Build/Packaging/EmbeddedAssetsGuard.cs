@@ -252,31 +252,45 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
 
     private static int CopyAllowedDomains(string stagingDir, string targetAssetsDir)
     {
-        var copiedCount = 0;
-        foreach (var domainSubdir in AllowedDomainSubdirs)
+        try
         {
-            var srcDomainDir = Path.Combine(stagingDir, domainSubdir);
-            if (!Directory.Exists(srcDomainDir))
+            var copiedCount = 0;
+            foreach (var domainSubdir in AllowedDomainSubdirs)
             {
-                continue;
+                var srcDomainDir = Path.Combine(stagingDir, domainSubdir);
+                if (!Directory.Exists(srcDomainDir))
+                {
+                    continue;
+                }
+
+                var dstDomainDir = Path.Combine(targetAssetsDir, domainSubdir);
+                copiedCount += CopyDirectoryFiltered(stagingDir, srcDomainDir, dstDomainDir);
             }
 
-            var dstDomainDir = Path.Combine(targetAssetsDir, domainSubdir);
-            copiedCount += CopyDirectoryFiltered(srcDomainDir, dstDomainDir);
+            return copiedCount;
         }
-
-        return copiedCount;
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException("Cannot copy prepared assets for embedding. Run `make assets-stage`.");
+        }
     }
 
-    private static int CopyDirectoryFiltered(string sourceDir, string destinationDir)
+    private static int CopyDirectoryFiltered(string stagingDir, string sourceDir, string destinationDir)
     {
+        if ((File.GetAttributes(sourceDir) & FileAttributes.ReparsePoint) != 0) return 0;
         Directory.CreateDirectory(destinationDir);
         var copiedCount = 0;
 
         foreach (var filePath in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
         {
             var fileName = Path.GetFileName(filePath);
-            if (IsSkippedFile(fileName))
+            if (Pal.Core.ExternalAssetPackPolicy.IsResourceRemap(fileName))
+            {
+                string relative = Path.GetRelativePath(stagingDir, filePath).Replace('\\', '/');
+                string display = Pal.Core.ExternalAssetPackPolicy.DiagnosticResourcePath(relative);
+                throw new InvalidOperationException($"Forbidden resource remap '{display}' in staged assets. Run `make assets-stage`.");
+            }
+            if (IsSkippedFile(fileName) || (File.GetAttributes(filePath) & FileAttributes.ReparsePoint) != 0)
             {
                 continue;
             }
@@ -294,7 +308,7 @@ public sealed partial class EmbeddedAssetsGuard : IDisposable
                 continue;
             }
 
-            copiedCount += CopyDirectoryFiltered(subDir, Path.Combine(destinationDir, dirName));
+            copiedCount += CopyDirectoryFiltered(stagingDir, subDir, Path.Combine(destinationDir, dirName));
         }
 
         return copiedCount;

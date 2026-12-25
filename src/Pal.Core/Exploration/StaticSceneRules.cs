@@ -78,22 +78,33 @@ public sealed class StaticSceneRules
         BuildPlan(leader, leaderFrameIndex, extraPartyActors: null, anchorX: AnchorX, anchorY: AnchorY);
 
     public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex,
-        IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX = AnchorX, int anchorY = AnchorY)
+        IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX, int anchorY) =>
+        BuildPlan(leader, leaderFrameIndex, extraPartyActors, anchorX, anchorY, previousPlan: null);
+
+    public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex,
+        IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX = AnchorX, int anchorY = AnchorY,
+        StaticScenePlan? previousPlan = null)
     {
         if (leader.Direction is < 0 or > 3 || leader.StepPhase is < 0 or > 3)
             throw new ArgumentOutOfRangeException(nameof(leader), "Direction and step phase must be 0..3.");
         int cameraX = unchecked((short)(leader.X - anchorX));
         int cameraY = unchecked((short)(leader.Y - anchorY));
         int frameIndex = leaderFrameIndex;
+        var inputs = new SceneForegroundInputs(leader, frameIndex, anchorX, anchorY, Objects, extraPartyActors ?? []);
+        if (previousPlan?.Commands is SceneDrawLayers layers && layers.Batch.Window.Map == map && layers.Inputs.Matches(inputs))
+            return new(cameraX, cameraY, frameIndex, leader.StepPhase, layers);
+
         var frame = leader.Sprite.Frames.TryGetValue(frameIndex, out var found) ? found
             : throw new InvalidOperationException($"Leader sprite {leader.Sprite.SpriteId} is missing frame {frameIndex}.");
         var sprites = new List<Pending>();
         AddSprite(sprites, new(SceneDrawSource.Leader, leader.Sprite.SpriteId, frame,
             Pack(anchorX - frame.Width / 2), Pack(anchorY + leader.Layer + 10), leader.Layer + 6));
-        AddCover(sprites, sprites[^1], cameraX, cameraY);
+        AddCover(sprites, sprites[^1], cameraX, cameraY, leader.IsIntermediateSample);
         if (extraPartyActors is not null)
         {
-            foreach (var actor in extraPartyActors)
+            // The host may refill its actor list. Keep exactly the ordered poses used to build this batch.
+            inputs = inputs with { Party = Array.AsReadOnly(extraPartyActors.ToArray()) };
+            foreach (var actor in inputs.Party)
             {
                 if (!actor.Sprite.Frames.TryGetValue(actor.FrameIndex, out var actorFrame))
                     throw new InvalidOperationException($"Party/follower sprite {actor.SpriteId} is missing frame {actor.FrameIndex}.");
@@ -101,12 +112,12 @@ public sealed class StaticSceneRules
                 int sortY = Pack(actor.Y) - cameraY + actor.Layer + 10;
                 AddSprite(sprites, new(SceneDrawSource.Leader, actor.SpriteId, actorFrame,
                     Pack(left), Pack(sortY), actor.Layer + 6));
-                AddCover(sprites, sprites[^1], cameraX, cameraY);
+                AddCover(sprites, sprites[^1], cameraX, cameraY, leader.IsIntermediateSample);
             }
         }
         foreach (var obj in Objects)
         {
-            if (obj.State <= 0 || obj.VanishTime > 0 || obj.Sprite is null) continue;
+            if (SceneForegroundInputs.DrawableSprite(obj) is not { } sprite) continue;
             int current = obj.CurrentFrame;
             if (obj.SpriteFrames == 3)
             {
@@ -114,21 +125,30 @@ public sealed class StaticSceneRules
                 if (current == 3) current = 2;
             }
             int index = obj.Direction * obj.SpriteFrames + current;
-            if (!obj.Sprite.Frames.TryGetValue(index, out var objectFrame))
-                throw new MissingSceneObjectFrameException(obj.Id, obj.Sprite.SpriteId, index);
+            if (!sprite.Frames.TryGetValue(index, out var objectFrame))
+                throw new MissingSceneObjectFrameException(obj.Id, sprite.SpriteId, index);
             int x = Pack(obj.X) - cameraX - objectFrame.Width / 2;
             int y = Pack(obj.Y) - cameraY + obj.Layer * 8 + 9;
             int vy = y - objectFrame.Height - obj.Layer * 8 + 2;
             if (x >= 320 || x < -objectFrame.Width || vy >= 200 || vy < -objectFrame.Height) continue;
-            AddSprite(sprites, new(SceneDrawSource.Object, obj.Sprite.SpriteId, objectFrame,
+            AddSprite(sprites, new(SceneDrawSource.Object, sprite.SpriteId, objectFrame,
                 Pack(x), Pack(y), obj.Layer * 8 + 2, obj.Id));
             AddCover(sprites, sprites[^1], cameraX, cameraY);
         }
+        var foreground = sprites.OrderBy(s => s.SortY).Select(s => new SceneDrawCommand(s.Source,
+            s.ResourceId, s.Frame.Index, s.Left, Pack(s.SortY - s.Frame.Height - s.Layer), s.SortY, s.Layer, s.ObjectId));
+        var window = (Map: map, Left: cameraX / 32 - 1, Right: (cameraX + 320) / 32 + 2,
+            Top: cameraY / 16 - 1, Bottom: (cameraY + 200) / 16 + 2);
+        StaticScenePlan Compose(SceneBackgroundBatch batch) => new(cameraX, cameraY, frameIndex, leader.StepPhase,
+            new SceneDrawLayers(batch, cameraX, cameraY, inputs, foreground));
+        if (previousPlan?.Commands is SceneDrawLayers previous && previous.Batch.Window == window)
+            return Compose(previous.Batch);
+
         var commands = new List<SceneDrawCommand>();
         for (int layer = 0; layer < 2; layer++)
-        for (int y = cameraY / 16 - 1; y < (cameraY + 200) / 16 + 2; y++)
+        for (int y = window.Top; y < window.Bottom; y++)
         for (int h = 0; h < 2; h++)
-        for (int x = cameraX / 32 - 1; x < (cameraX + 320) / 32 + 2; x++)
+        for (int x = window.Left; x < window.Right; x++)
         {
             var tile = Tile(x, y, h, layer);
             if (tile is null && layer == 0) tile = Tile(0, 0, 0, 0);
@@ -137,39 +157,64 @@ public sealed class StaticSceneRules
             int top = Pack(y * 16 + h * 8 - 8 - cameraY);
             commands.Add(new(SceneDrawSource.Background, map.MapId, tile.Index, left, top, top, layer));
         }
-        commands.AddRange(sprites.OrderBy(s => s.SortY).Select(s => new SceneDrawCommand(s.Source,
-            s.ResourceId, s.Frame.Index, s.Left, Pack(s.SortY - s.Frame.Height - s.Layer), s.SortY, s.Layer, s.ObjectId)));
-        return new(cameraX, cameraY, frameIndex, leader.StepPhase, commands.AsReadOnly());
+        return Compose(new SceneBackgroundBatch(window, commands.AsReadOnly(), cameraX, cameraY));
     }
 
     // Keep the reference's five-candidate scan, C division/remainder, BYTE queries and duplicates.
-    private void AddCover(List<Pending> sprites, Pending actor, int cameraX, int cameraY)
+    private void AddCover(List<Pending> sprites, Pending actor, int cameraX, int cameraY, bool intermediate = false)
     {
         int sx = cameraX + actor.Left - actor.Layer / 2;
         int sy = cameraY + actor.SortY - actor.Layer;
         int sh = sx % 32 != 0 ? 1 : 0;
         int firstX = (sx - actor.Frame.Width / 2) / 32;
+        int lastX = (sx + actor.Frame.Width / 2) / 32;
+        int firstY = (sy - actor.Frame.Height - 15) / 16;
+        int lastY = sy / 16;
+        bool fillGaps = intermediate && sh == 0;
         int dx = 0, dy = 0, dh = 0;
-        for (int y = (sy - actor.Frame.Height - 15) / 16; y <= sy / 16; y++)
-        for (int x = firstX; x <= (sx + actor.Frame.Width / 2) / 32; x++)
-        for (int i = x == firstX ? 0 : 3; i < 5; i++)
+        for (int y = firstY; y <= lastY; y++)
         {
-            switch (i)
+            for (int x = firstX; x <= lastX; x++)
+            for (int i = x == firstX ? 0 : 3; i < 5; i++)
             {
-                case 0: dx = x; dy = y; dh = sh; break;
-                case 1: dx = x - 1; break;
-                case 2: dx = sh != 0 ? x : x - 1; dy = sh != 0 ? y + 1 : y; dh = 1 - sh; break;
-                case 3: dx = x + 1; dy = y; dh = sh; break;
-                case 4: dx = sh != 0 ? x + 1 : x; dy = sh != 0 ? y + 1 : y; dh = 1 - sh; break;
+                switch (i)
+                {
+                    case 0: dx = x; dy = y; dh = sh; break;
+                    case 1: dx = x - 1; break;
+                    case 2: dx = sh != 0 ? x : x - 1; dy = sh != 0 ? y + 1 : y; dh = 1 - sh; break;
+                    case 3: dx = x + 1; dy = y; dh = sh; break;
+                    case 4: dx = sh != 0 ? x + 1 : x; dy = sh != 0 ? y + 1 : y; dh = 1 - sh; break;
+                }
+                AddCandidate(dx, dy, dh, requireOverlap: false);
             }
+
+            // At sh == 0 case 4 stops at lastX. Draw the missing half tile before
+            // the next row's whole tiles: equal depths keep insertion order.
+            if (fillGaps)
+                AddCandidate(lastX + 1, y, 1, requireOverlap: true);
+        }
+
+        if (fillGaps)
+        {
+            for (int x = firstX; x <= lastX + 1; x++)
+                AddCandidate(x, lastY + 1, 0, requireOverlap: true);
+        }
+
+        void AddCandidate(int x, int y, int half, bool requireOverlap)
+        {
             for (int layer = 0; layer < 2; layer++)
             {
-                var tile = Tile(dx, dy, dh, layer);
-                int height = TileHeight(dx, dy, dh, layer);
-                if (tile is null || height <= 0 || (dy + height) * 16 + dh * 8 < sy) continue;
-                AddSprite(sprites, new(SceneDrawSource.Cover, map.MapId, tile,
-                    Pack(dx * 32 + dh * 16 - 16 - cameraX),
-                    Pack(dy * 16 + dh * 8 + 7 + layer + height * 8 - cameraY), height * 8 + layer));
+                var tile = Tile(x, y, half, layer);
+                int height = TileHeight(x, y, half, layer);
+                if (tile is null || height <= 0 || (y + height) * 16 + half * 8 < sy) continue;
+                int left = Pack(x * 32 + half * 16 - 16 - cameraX);
+                int bottom = y * 16 + half * 8 + 7 - cameraY;
+                int sortY = Pack(bottom + layer + height * 8);
+                if (requireOverlap && (sortY < actor.SortY
+                    || left >= actor.Left + actor.Frame.Width || left + tile.Width <= actor.Left
+                    || bottom - tile.Height >= actor.SortY - actor.Layer
+                    || bottom <= actor.SortY - actor.Layer - actor.Frame.Height)) continue;
+                AddSprite(sprites, new(SceneDrawSource.Cover, map.MapId, tile, left, sortY, height * 8 + layer));
             }
         }
     }
@@ -177,16 +222,17 @@ public sealed class StaticSceneRules
     private int TileHeight(int x, int y, int h, int layer)
     {
         x = unchecked((byte)x); y = unchecked((byte)y); h = unchecked((byte)h);
-        return x >= 64 || y >= 128 || h > 1 ? 0
-            : (int)((map.RawCells[(y * 64 + x) * 2 + h] >> (layer * 16 + 8)) & 15);
+        if (x >= 64 || y >= 128 || h > 1) return 0;
+        var cell = new SceneMapCell(map.RawCells[(y * 64 + x) * 2 + h]);
+        return layer == 0 ? cell.BottomHeight : cell.TopHeight;
     }
 
     private SceneFrame? Tile(int x, int y, int h, int layer)
     {
         x = unchecked((byte)x); y = unchecked((byte)y); h = unchecked((byte)h);
         if (x >= 64 || y >= 128 || h > 1) return null;
-        uint cell = map.RawCells[(y * 64 + x) * 2 + h] >> (layer * 16);
-        int index = (int)((cell & 0xff) | ((cell >> 4) & 0x100)) - layer;
+        var cell = new SceneMapCell(map.RawCells[(y * 64 + x) * 2 + h]);
+        int index = layer == 0 ? cell.BottomFrame : cell.TopFrame;
         if (index < 0) return null;
         return map.TileFrames.TryGetValue(index, out var frame) ? frame
             : throw new InvalidOperationException($"Map {map.MapId} is missing tile frame {index}.");
@@ -224,7 +270,7 @@ public sealed class StaticSceneRules
         }
         x = unchecked((byte)x);
         y = unchecked((byte)y);
-        if (x >= 64 || y >= 128 || (map.RawCells[(y * 64 + x) * 2 + h] & 0x2000) != 0)
+        if (x >= 64 || y >= 128 || new SceneMapCell(map.RawCells[(y * 64 + x) * 2 + h]).Blocked)
             return true;
         return checkObjects && Objects.Any(o => o.Id != selfObjectId && o.State >= 2 &&
             Math.Abs(o.X - px) + Math.Abs(o.Y - py) * 2 < 16);

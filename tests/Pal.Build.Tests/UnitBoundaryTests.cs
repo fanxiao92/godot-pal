@@ -1,3 +1,4 @@
+using Pal.Build.Arch;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
 
@@ -9,11 +10,13 @@ public sealed class UnitBoundaryTests : IDisposable
 
     public UnitBoundaryTests()
     {
-        _root = Path.Combine(Path.GetTempPath(), "unit 边界 godot-pal " + Guid.NewGuid().ToString("N"));
+        _root = Path.Combine(AppContext.BaseDirectory, "unit 边界 godot-pal " + Guid.NewGuid().ToString("N"));
         ResetFixture();
     }
 
-    public void Dispose()
+    public void Dispose() => CleanFixture();
+
+    private void CleanFixture()
     {
         try
         {
@@ -22,9 +25,9 @@ public sealed class UnitBoundaryTests : IDisposable
                 Directory.Delete(_root, recursive: true);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Best effort cleanup.
+            throw new AggregateException("Failed to remove unit boundary fixture.", new IOException(ex.GetType().Name));
         }
     }
 
@@ -36,11 +39,7 @@ public sealed class UnitBoundaryTests : IDisposable
 
     private void ResetFixture()
     {
-        if (Directory.Exists(_root))
-        {
-            Directory.Delete(_root, recursive: true);
-        }
-
+        CleanFixture();
         Directory.CreateDirectory(_root);
         Put("src/Pal.Core/Pal.Core.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
         Put("tools/Pal.Extract/Pal.Extract.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
@@ -293,6 +292,55 @@ public sealed class UnitBoundaryTests : IDisposable
     }
 
     [Fact]
+    public async Task FileAttributesDirectoryEnum_IsAllowedWhileDirectoryCallsAndLookalikesRemainRejected()
+    {
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs",
+            """
+            using System.IO;
+            class C
+            {
+                static FileAttributes A(bool d) => d ? FileAttributes.Directory : FileAttributes.Normal;
+                static FileAttributes B => System.IO.FileAttributes.Directory;
+                static FileAttributes G => global::System.IO.FileAttributes.Directory;
+                static FileAttributes R() { return FileAttributes.Directory; }
+                static FileAttributes T(bool d) => d?FileAttributes.Normal:FileAttributes.Directory;
+            }
+            """);
+        var okRes = await RunBoundaryAsync("core");
+        Assert.Equal(0, okRes.ExitCode);
+
+        string[] rejected =
+        [
+            "using System.IO;\nclass C {\n    FileAttributes A = FileAttributes.Directory;\n    bool Leak = Directory.Exists(\"x\");\n}",
+            "using FileAttributes = System.IO;\nclass C { bool Leak = FileAttributes.Directory.Exists(\"x\"); }",
+            "using FileAttributes = System.IO;\nclass C { bool Leak = FileAttributes.Directory/**/.Exists(\"x\"); }",
+            "using FileAttributes = System.IO;\nclass C { object Leak = typeof(FileAttributes.Directory); }",
+            "class C { object Leak = FakeFileAttributes.Directory; }",
+            "class C { object Leak = Fake.FileAttributes.Directory; }",
+            "class C { object Leak = Fake. FileAttributes.Directory; }",
+            "class C { object Leak = Fake./**/FileAttributes.Directory; }",
+            "class C { object Leak = Fake. System.IO.FileAttributes.Directory; }",
+            "class C { object Leak = alias::FileAttributes.Directory; }",
+            "class C { object Leak = alias:: FileAttributes.Directory; }",
+            "class C { object Leak = alias::/**/FileAttributes.Directory; }",
+            "class C { bool Leak = System.IO.Directory.Exists(\"x\"); }",
+            "using static System.IO.Directory;\nclass C {}",
+        ];
+        foreach (var source in rejected)
+        {
+            Put("tests/Pal.Core.UnitTests/人工 Tests.cs", source);
+            var badRes = await RunBoundaryAsync("core");
+            Assert.Equal(1, badRes.ExitCode);
+            Assert.Contains("[boundary:source-forbidden]", CombinedOutput(badRes), StringComparison.Ordinal);
+            Assert.Contains("forbidden unit fixture token: Directory", CombinedOutput(badRes), StringComparison.Ordinal);
+        }
+
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs", rejected[0]);
+        var lineRes = await RunBoundaryAsync("core");
+        Assert.Contains("人工 Tests.cs:4 forbidden unit fixture token: Directory", CombinedOutput(lineRes), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task SelectionValidation_AndSourceLinkRules_Enforced()
     {
         Assert.Contains("[boundary:selection]", CombinedOutput(await RunBoundaryAsync("integration")), StringComparison.Ordinal);
@@ -397,5 +445,371 @@ public sealed class UnitBoundaryTests : IDisposable
         var badRes = await RunBoundaryAsync("core");
         Assert.Equal(1, badRes.ExitCode);
         Assert.Contains("[boundary:source-forbidden]", CombinedOutput(badRes), StringComparison.Ordinal);
+    }
+
+    private const string BuildProject = "tools/Pal.Build/Pal.Build.csproj";
+    private const string ExtractProject = "tools/Pal.Extract/Pal.Extract.csproj";
+    private const string GameProject = "src/Pal.Game/Pal.Game.csproj";
+    private const string GameTestsProject = "tests/Pal.Game.Tests/Pal.Game.Tests.csproj";
+    private const string PrepareProject = "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj";
+    private const string GameSdk = "Godot.NET.Sdk/4.7.2";
+    private const string DotNetSdk = "Microsoft.NET.Sdk";
+    private static string ProjectSdk(string path) => path is GameProject or GameTestsProject ? GameSdk : DotNetSdk;
+    private const string ExtractReference = "<ProjectReference Include='../Pal.Extract/Pal.Extract.csproj' />";
+    private const string CompressionPackage = "<PackageReference Include='ZstdSharp.Port' Version='0.9.1' />";
+
+    private void PutOfflineProjects(string buildItems = ExtractReference, string extractItems = CompressionPackage)
+    {
+        Put(ExtractProject, $"<Project Sdk='Microsoft.NET.Sdk'><ItemGroup>{extractItems}</ItemGroup></Project>");
+        Put(BuildProject, $"<Project Sdk='Microsoft.NET.Sdk'><ItemGroup>{buildItems}</ItemGroup></Project>");
+    }
+
+    [Theory]
+    [InlineData(BuildProject, CompressionPackage)]
+    [InlineData(BuildProject, "<packagereference Include='zStDsHaRp.PoRt' Version='0.9.1' />")]
+    [InlineData(BuildProject, "<PackageReference Include='$(Codec)' />")]
+    [InlineData("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", CompressionPackage)]
+    [InlineData("tools/Pal.Analyzers/Pal.Analyzers.csproj", CompressionPackage)]
+    [InlineData("tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj", "<PackageReference Include='ZSTDSHARP.PORT' />")]
+    public void OfflineOwnership_OnlyExtractMayDeclareCompression(string project, string item)
+    {
+        PutOfflineProjects();
+        UnitBoundaryChecker.Verify(_root);
+        string reference = project == BuildProject ? ExtractReference : "";
+        Put(project, $"<Project Sdk='Microsoft.NET.Sdk'><ItemGroup>{reference}{item}</ItemGroup></Project>");
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root));
+        Assert.Equal("offline-package", error.Code);
+        Assert.DoesNotContain(_root, error.Message);
+    }
+
+    [Theory]
+    [InlineData("", CompressionPackage)]
+    [InlineData(ExtractReference + ExtractReference, CompressionPackage)]
+    [InlineData("<ProjectReference Include='../Pal.Extract/Pal.Extract.csproj' ReferenceOutputAssembly='false' />", CompressionPackage)]
+    [InlineData(ExtractReference, CompressionPackage + CompressionPackage)]
+    [InlineData(ExtractReference, "")]
+    public void OfflineOwnership_BuildRequiresSingleTransitiveDependency(string references, string packages)
+    {
+        PutOfflineProjects(references, packages);
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root));
+        Assert.Equal("offline-package", error.Code);
+    }
+
+    [Theory]
+    [InlineData(GameProject, "AdditionalProperties='DirectoryBuildTargetsPath=PrivateMarker' />")]
+    [InlineData(GameProject, "SetConfiguration='Configuration=Debug;CustomAfterMicrosoftCommonTargets=PrivateMarker' />")]
+    [InlineData(GameTestsProject, "><AdditionalProperties>DirectoryBuildPropsPath=PrivateMarker</AdditionalProperties></ProjectReference>")]
+    [InlineData(PrepareProject, "SetTargetFramework='DirectoryPackagesPropsPath=PrivateMarker' />")]
+    [InlineData(PrepareProject, "Properties='CustomBeforeMicrosoftCommonTargets=PrivateMarker' />")]
+    [InlineData("tools/Extra/Extra.csproj", "SetConfiguration='Configuration=Release%3BDirectoryBuildTargetsPath=PrivateMarker' />")]
+    public void OfflineOwnership_RejectsForwardedProperties(string project, string metadata)
+    {
+        PutOfflineProjects();
+        Put(project, $"<Project Sdk='{ProjectSdk(project)}'><ItemGroup>" +
+            $"<ProjectReference Include='../../src/Pal.Core/Pal.Core.csproj' {metadata}</ItemGroup></Project>");
+        AssertBoundaryFailure(project == GameProject ? "game-package" : "offline-package");
+    }
+
+    [Theory]
+    [InlineData("AdditionalProperties='DirectoryBuildPropsPath=PrivateMarker' />")]
+    [InlineData("Condition='true' />")]
+    [InlineData("SetConfiguration='Configuration=Release' />")]
+    [InlineData("><AdditionalProperties>DirectoryBuildTargetsPath=PrivateMarker</AdditionalProperties></ProjectReference>")]
+    public void OfflineOwnership_BuildReferenceRemainsUnconditional(string metadata)
+    {
+        PutOfflineProjects($"<ProjectReference Include='../Pal.Extract/Pal.Extract.csproj' {metadata}");
+        AssertBoundaryFailure("offline-package");
+    }
+
+    [Fact]
+    public void OfflineOwnership_AllowsPrepareAndExportReferences()
+    {
+        PutOfflineProjects("<ProjectReference Include='../Pal.Extract/Pal.Extract.csproj' Private='true' ReferenceOutputAssembly='true' />");
+        Put(GameProject, """
+            <Project Sdk="Godot.NET.Sdk/4.7.2"><ItemGroup>
+              <ProjectReference Include="../Pal.Core/Pal.Core.csproj" SetConfiguration="Configuration=Debug" Condition="'$(Configuration)' == 'ExportDebug'" />
+              <ProjectReference Include="../Pal.Core/Pal.Core.csproj" SetConfiguration="Configuration=Release" Condition="'$(Configuration)' == 'ExportRelease'" />
+              <ProjectReference Include="../Pal.Core/Pal.Core.csproj" Condition="'$(Configuration)' != 'ExportDebug' and '$(Configuration)' != 'ExportRelease'" />
+            </ItemGroup></Project>
+            """);
+        Put(GameTestsProject, """
+            <Project Sdk="Godot.NET.Sdk/4.7.2"><ItemGroup>
+              <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+            </ItemGroup></Project>
+            """);
+        Put(PrepareProject, """
+            <Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
+              <ProjectReference Include="../../src/Pal.Game/Pal.Game.csproj" ReferenceOutputAssembly="false" Private="false" />
+              <ProjectReference Include="../Pal.Game.Tests/Pal.Game.Tests.csproj" ReferenceOutputAssembly="false" Private="false" />
+              <ProjectReference Include="../../tools/Pal.Build/Pal.Build.csproj" ReferenceOutputAssembly="false" Private="false" Condition="'$(PalSkipBuildPalBuild)' != 'true'" />
+              <ProjectReference Include="../../tools/Pal.Extract/Pal.Extract.csproj" />
+            </ItemGroup></Project>
+            """);
+        UnitBoundaryChecker.Verify(_root);
+    }
+
+    [Theory]
+    [InlineData(BuildProject, DotNetSdk + ";PrivateMarker")]
+    [InlineData(BuildProject, DotNetSdk, "<Sdk Name='PrivateMarker' />")]
+    [InlineData(GameProject, DotNetSdk)]
+    [InlineData(GameProject, GameSdk + ";PrivateMarker")]
+    [InlineData(GameProject, GameSdk, "<Sdk Name='PrivateMarker' />")]
+    [InlineData(GameTestsProject, "Godot.NET.Sdk/4.7.1")]
+    [InlineData(PrepareProject, DotNetSdk, "<sDk Name='PrivateMarker' />")]
+    [InlineData("tools/Extra/Extra.csproj", GameSdk)]
+    public void OfflineOwnership_RejectsUnapprovedSdk(string project, string sdk, string extra = "")
+    {
+        PutOfflineProjects();
+        var reference = project == BuildProject ? ExtractReference : "";
+        Put(project, $"<Project Sdk='{sdk}'>{extra}<ItemGroup>{reference}</ItemGroup></Project>");
+        AssertBoundaryFailure("project-shape");
+    }
+
+    private static string SolutionEntry(string project) =>
+        $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"Listed\", \"{project}\", \"{{11111111-1111-1111-1111-111111111111}}\"\nEndProject\n";
+
+    [Theory]
+    [InlineData("tools/deep/sub/Extra.csproj", "<ItemGroup>" + CompressionPackage + "</ItemGroup>")]
+    [InlineData("tests/Other/Extra.csproj", "<ItemGroup>" + CompressionPackage + "</ItemGroup>")]
+    [InlineData("src/deep/sub/Extra.CSPROJ", "<Import Project='PrivateMarker.targets' />")]
+    public void OfflineOwnership_InspectsListedProjects(string project, string item)
+    {
+        PutOfflineProjects();
+        Put("GodotPal.sln", SolutionEntry(project.Replace('/', '\\')));
+        Put(project, $"<Project Sdk='{DotNetSdk}'>{item}</Project>");
+        AssertBoundaryFailure("offline-package");
+    }
+
+    [Theory]
+    [InlineData("tools/deep/Directory.Build.targets")]
+    [InlineData("tools/deep/sub/Directory.Packages.props")]
+    public void OfflineOwnership_ListedProjectChecksAncestorImportsWithoutScanningOtherTrees(string import)
+    {
+        const string project = "tools/deep/sub/Extra.csproj";
+        Put("GodotPal.sln", SolutionEntry(project));
+        Put(project, $"<Project Sdk='{DotNetSdk}' />");
+        Put("tests/temporary/repo/Unlisted.csproj", "not project XML");
+        UnitBoundaryChecker.Verify(_root);
+        Put(import, "<Project />");
+        AssertBoundaryFailure("project-shape");
+    }
+
+    [Theory]
+    [InlineData("/PrivateMarker/Outside.csproj")]
+    [InlineData(@"C:\PrivateMarker\Outside.csproj")]
+    [InlineData(@"\\PrivateMarker\Outside.csproj")]
+    [InlineData("tools/PrivateMarker/../../src/Pal.Core/Pal.Core.csproj")]
+    [InlineData(@"tools\..\PrivateMarker.csproj")]
+    [InlineData("tests/PrivateMarker/Missing.csproj")]
+    [InlineData("tools/deep/PrivateMarker.csproj:Other.csproj")]
+    public void OfflineOwnership_RejectsUnsafeOrMissingSolutionProjects(string project)
+    {
+        Put("GodotPal.sln", SolutionEntry(project));
+        AssertBoundaryFailure("project-read");
+    }
+
+    [Fact]
+    public async Task OfflineOwnership_RejectsLinkedSolutionProjectAncestorBeforeReading()
+    {
+        using var fixture = new FixtureDirectory();
+        var root = fixture.CreateDirectory("repo");
+        var target = fixture.CreateDirectory("target");
+        fixture.WriteText("target/Listed.csproj", "<Project Sdk='Microsoft.NET.Sdk' />");
+        fixture.WriteText("repo/GodotPal.sln", SolutionEntry("tests/Other/PrivateMarker/Listed.csproj"));
+        await fixture.CreateDirectoryLinkAsync(Path.Combine(root, "tests", "Other", "PrivateMarker"), target);
+        AssertBoundaryFailure("project-read", root);
+    }
+
+    private void AssertBoundaryFailure(string code, string? root = null)
+    {
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(root ?? _root));
+        Assert.Equal(code, error.Code);
+        Assert.DoesNotContain(root ?? _root, error.ToString());
+        Assert.DoesNotContain("PrivateMarker", error.ToString());
+        Assert.Null(error.InnerException);
+    }
+
+    [Theory]
+    [InlineData("DirectoryBuildTargetsPath")]
+    [InlineData("dIrEcToRyBuIlDtArGeTsPaTh")]
+    [InlineData("DirectoryBuildPropsPath")]
+    [InlineData("DirectoryPackagesPropsPath")]
+    [InlineData("CustomAfterMicrosoftCommonTargets")]
+    [InlineData("CustomBeforeMicrosoftCommonTargets")]
+    [InlineData("MSBuildProjectExtensionsPath")]
+    public void OfflineOwnership_GamePropertyContract_RejectsImportRedirection(string property)
+    {
+        PutOfflineProjects();
+        const string approved = "<TargetFramework>net10.0</TargetFramework><EnableDynamicLoading>true</EnableDynamicLoading><Nullable>enable</Nullable>";
+        void Game(string extra) => Put(GameProject, $"<Project Sdk='Godot.NET.Sdk/4.7.2'><PropertyGroup>{approved}{extra}</PropertyGroup></Project>");
+        Put("src/Pal.Game/PrivateMarker.targets", $"<Project><ItemGroup>{CompressionPackage}</ItemGroup></Project>");
+        Game("");
+        UnitBoundaryChecker.Verify(_root);
+        Game($"<{property}>$(MSBuildProjectDirectory)/PrivateMarker.targets</{property}>");
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root));
+        Assert.Equal("game-package", error.Code);
+        Assert.DoesNotContain("PrivateMarker", error.ToString());
+        Assert.DoesNotContain(_root, error.ToString());
+    }
+
+    [Theory]
+    [InlineData(BuildProject, "<AssemblyName>Pal.Build</AssemblyName><RootNamespace>Pal.Build</RootNamespace>")]
+    [InlineData("tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj", "<IsTestProject>true</IsTestProject>")]
+    [InlineData("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", "<IsTestProject>true</IsTestProject>")]
+    [InlineData("tools/Pal.Analyzers/Pal.Analyzers.csproj", "<IsRoslynComponent>true</IsRoslynComponent><NoWarn>$(NoWarn);RS2008</NoWarn>")]
+    [InlineData("tests/Pal.Game.Tests/Pal.Game.Tests.csproj", "<EnableDynamicLoading>true</EnableDynamicLoading>")]
+    public void OfflineOwnership_EveryProjectRejectsConditionalImportRedirection(string project, string approved)
+    {
+        PutOfflineProjects();
+        var reference = project == BuildProject ? ExtractReference : "";
+        void Write(string extra) => Put(project, $"<Project Sdk='{ProjectSdk(project)}'><PropertyGroup>{approved}</PropertyGroup>" +
+            $"<ItemGroup>{reference}</ItemGroup>{extra}</Project>");
+        Write("");
+        UnitBoundaryChecker.Verify(_root);
+        foreach (var property in new[] { "DirectoryBuildTargetsPath", "dIrEcToRyBuIlDtArGeTsPaTh", "DirectoryBuildPropsPath",
+                     "DirectoryPackagesPropsPath", "CustomAfterMicrosoftCommonTargets", "CustomBeforeMicrosoftCommonTargets", "MSBuildProjectExtensionsPath" })
+        {
+            Write($"<Choose><When Condition='false'><PropertyGroup Condition='false'><{property}>PrivateMarker.targets</{property}></PropertyGroup></When></Choose>");
+            var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root));
+            Assert.Equal("offline-package", error.Code);
+            Assert.DoesNotContain("PrivateMarker", error.ToString());
+            Assert.DoesNotContain(_root, error.ToString());
+        }
+    }
+
+    [Theory]
+    [InlineData("<pRoPeRtYgRoUp><CustomAfterMicrosoftCommonTargets>PrivateMarker</CustomAfterMicrosoftCommonTargets></pRoPeRtYgRoUp>")]
+    [InlineData("<PropertyGroup><Nullable><DirectoryBuildTargetsPath>PrivateMarker</DirectoryBuildTargetsPath></Nullable></PropertyGroup>")]
+    [InlineData("<Target Name='T'><Task><Output PropertyName='MSBuildProjectExtensionsPath' TaskParameter='PrivateMarker'/></Task></Target>")]
+    public void OfflineOwnership_RejectsIndirectBuildPropertyWrites(string extra)
+    {
+        PutOfflineProjects();
+        Put(BuildProject, $"<Project Sdk='Microsoft.NET.Sdk'><ItemGroup>{ExtractReference}</ItemGroup>{extra}</Project>");
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root));
+        Assert.Equal("offline-package", error.Code);
+        Assert.DoesNotContain("PrivateMarker", error.ToString());
+        Assert.DoesNotContain(_root, error.ToString());
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Game/Directory.Build.props")]
+    [InlineData("src/Pal.Game/Directory.Build.targets")]
+    [InlineData("src/Pal.Game/Directory.Packages.props")]
+    [InlineData("src/Directory.Build.props")]
+    [InlineData("tools/Pal.Build/Directory.Build.targets")]
+    public void OfflineOwnership_RejectsImplicitImportsUpToRepositoryRoot(string file)
+    {
+        PutOfflineProjects();
+        Put(GameProject, "<Project Sdk='Godot.NET.Sdk/4.7.2' />");
+        Put(file, $"<Project><ItemGroup>{CompressionPackage}</ItemGroup></Project>");
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root, ["cli-unit"]));
+        Assert.Equal("project-shape", error.Code);
+        Assert.Contains(Path.GetFileName(file), error.Message);
+        Assert.DoesNotContain(_root, error.Message);
+    }
+
+    [Theory]
+    [InlineData(GameProject)]
+    [InlineData(ExtractProject)]
+    [InlineData(BuildProject)]
+    public void OfflineDiagnostics_RedactXmlErrors(string project)
+    {
+        Put(project, "<Project><PrivateMarker></Project>");
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root));
+        Assert.Equal("project-read", error.Code);
+        Assert.Contains(project, error.Message);
+        Assert.DoesNotContain(_root, error.Message);
+        Assert.DoesNotContain("PrivateMarker", error.Message);
+        Assert.Null(error.InnerException);
+    }
+
+    [Theory]
+    [InlineData(GameProject, "ProjectReference", "game-package")]
+    [InlineData(GameProject, "PackageReference", "game-package")]
+    [InlineData(ExtractProject, "PackageReference", "project-shape")]
+    [InlineData(ExtractProject, "ProjectReference", "project-reference")]
+    public void OfflineDiagnostics_UntrustedIncludesAreBoundedAndNeverEchoed(string project, string kind, string code)
+    {
+        var include = "C:/PrivateMarker/" + new string('x', 4096) + "|bad";
+        Put(project, $"<Project Sdk='{ProjectSdk(project)}'><ItemGroup><{kind} Include='{include}' /></ItemGroup></Project>");
+        var error = Assert.Throws<UnitBoundaryException>(() => UnitBoundaryChecker.Verify(_root));
+        Assert.Equal(code, error.Code);
+        Assert.DoesNotContain(_root, error.Message);
+        Assert.DoesNotContain("PrivateMarker", error.Message);
+        Assert.True(error.Message.Length < 256);
+    }
+
+    [Fact]
+    public void OfflineReader_UsesExtractAssemblyThroughBuild()
+    {
+        Assert.Equal("Pal.Extract", typeof(Pal.Extract.GodotBinaryResourceReader).Assembly.GetName().Name);
+        Assert.Throws<InvalidDataException>(() => Pal.Extract.GodotBinaryResourceReader.Read("invalid"u8));
+    }
+
+    [Theory]
+    [InlineData("<PackageReference Include='$(OfflinePackage)' />")]
+    [InlineData("<PackageReference Include='@(Tools)' />")]
+    [InlineData("<PackageReference Include='Offline.Wrapper' />")]
+    [InlineData("<Reference Include='ZstdSharp' />")]
+    [InlineData("<ProjectReference Include='../../tools/Pal.Build/Pal.Build.csproj' />")]
+    [InlineData("<ProjectReference Include='../../tools/Pal.Extract/Pal.Extract.csproj' />")]
+    [InlineData("<ProjectReference Include='$(MSBuildProjectDirectory)/../../tools/Pal.Extract/Pal.Extract.csproj' />")]
+    [InlineData("<ProjectReference Include='../../tools/*/*.csproj' />")]
+    [InlineData("<ProjectReference Include='../Wrapper/Wrapper.csproj' />")]
+    [InlineData("<ProjectReference Include='../../tools/Pal.Build/Pal.Build.csproj' OutputItemType='Analyzer' />")]
+    public async Task OfflineDependencies_RejectUntrustedGameReferences(string item)
+    {
+        Put("src/Wrapper/Wrapper.csproj", "<Project Sdk='Microsoft.NET.Sdk'><ItemGroup><ProjectReference Include='../../tools/Pal.Extract/Pal.Extract.csproj' /></ItemGroup></Project>");
+        Put("src/Pal.Game/Pal.Game.csproj", $"<Project Sdk='Godot.NET.Sdk/4.7.2'><ItemGroup>{item}</ItemGroup></Project>");
+        var result = await RunBoundaryAsync();
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("[boundary:game-package]", CombinedOutput(result), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OfflineDependencies_AllowConfiguredCoreAndAnalyzer()
+    {
+        Put("src/Pal.Game/Pal.Game.csproj", """
+            <Project Sdk="Godot.NET.Sdk/4.7.2"><ItemGroup>
+              <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              <ProjectReference Include="../Pal.Core/Pal.Core.csproj" SetConfiguration="Configuration=Release" Condition="'$(Configuration)' == 'ExportRelease'" />
+              <ProjectReference Include="../Pal.Core/Pal.Core.csproj" Condition="'$(Configuration)' != 'ExportRelease'" />
+              <PackageReference Include="Serilog" Version="4.4.2" />
+            </ItemGroup></Project>
+            """);
+        Assert.Equal(0, (await RunBoundaryAsync()).ExitCode);
+    }
+
+    [Fact]
+    public async Task OfflineCompressionPackages_AllowedInExtractHost_RejectedInCoreUnitTestsAndGame()
+    {
+        // Only the Extract host owns the package (#711).
+        Put("tools/Pal.Extract/Pal.Extract.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"ZstdSharp.Port\" Version=\"0.9.1\" /></ItemGroup></Project>");
+        Assert.Equal(0, (await RunBoundaryAsync("cli-unit")).ExitCode);
+
+        // Rejected in src/Pal.Core/Pal.Core.csproj.
+        ResetFixture();
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"ZstdSharp.Port\" Version=\"0.9.1\" /></ItemGroup></Project>");
+        var coreRes = await RunBoundaryAsync("core");
+        Assert.Equal(1, coreRes.ExitCode);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(coreRes), StringComparison.Ordinal);
+
+        // Rejected in tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj.
+        ResetFixture();
+        Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><PackageReference Include=\"ZstdSharp.Port\" Version=\"0.9.1\" /></ItemGroup></Project>");
+        var testRes = await RunBoundaryAsync("cli-unit");
+        Assert.Equal(1, testRes.ExitCode);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(testRes), StringComparison.Ordinal);
+
+        // Rejected in src/Pal.Game/Pal.Game.csproj (exported client must never pull offline Zstd).
+        ResetFixture();
+        Put("src/Pal.Game/Pal.Game.csproj",
+            "<Project Sdk=\"Godot.NET.Sdk/4.7.2\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"ZstdSharp.Port\" Version=\"0.9.1\" /></ItemGroup></Project>");
+        var gameRes = await RunBoundaryAsync();
+        Assert.Equal(1, gameRes.ExitCode);
+        Assert.Contains("[boundary:game-package]", CombinedOutput(gameRes), StringComparison.Ordinal);
     }
 }

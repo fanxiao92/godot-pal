@@ -45,7 +45,7 @@ public class WorldLoadObjectFrameTests
             sprite.Frames.Add(new PalFrame { Index = i, SourceOffset = image!.SourceOffset, Width = image.Width,
                 Height = image.Height, Indices = image.Pixels, Alpha = image.Alpha });
         }
-        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.tres")).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.res", ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://script-frame-{fixture.Guid}"));
         var main = host.Main;
         await host.AwaitUpdates(1);
@@ -82,7 +82,7 @@ public class WorldLoadObjectFrameTests
         // A prepared tail alias is addressable without extending the automatic animation cycle.
         var sprite = SyntheticIndexedFrame.CreateSprite(11, scenario == "tail alias" ? 2 : nominal, createRgbaTexture: true);
         sprite.FrameCount = nominal;
-        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.tres")).IsEqual(Error.Ok);
+        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.res", ResourceSaver.SaverFlags.Compress)).IsEqual(Error.Ok);
         string saves = $"user://world-load-frame-{Guid.NewGuid():N}";
         try
         {
@@ -135,25 +135,34 @@ public class WorldLoadObjectFrameTests
             // From raw pose 2, the first NPC step wraps modulo 3 only for the automatic fallback.
             if (scenario == "automatic three") AssertThat(obj.CurrentFrame).IsEqual(0);
             if (scenario == "directional three") AssertThat(obj.CurrentFrame).IsEqual(3);
-            int? firstStep = null;
-            void ObserveStep()
+            var mode = main.Dynamic!.MovementMode;
+            AssertThat(mode).IsEqual(ExplorationMovementMode.Classic);
+            var start = (world.Leader.X, world.Leader.Y);
+            AssertThat(start).IsEqual(((short)160, (short)112));
+            uint? releaseFrame = null;
+            (short X, short Y) first = default;
+            (uint Frame, short X, short Y, bool Walking)? next = null;
+            void ObserveAfterRelease()
             {
-                if (world.Leader.X != 160) firstStep ??= host.UpdateCount;
+                if (releaseFrame is { } released && world.FrameNumber != released)
+                    next ??= (world.FrameNumber, world.Leader.X, world.Leader.Y, world.IsPartyWalking);
             }
-            main.UpdateCompleted += ObserveStep;
+            main.UpdateCompleted += ObserveAfterRelease;
             try
             {
-                host.Press(Key.Right);
-                await host.WaitFor(() => world.Leader.X != 160, "first east step");
+                await host.FirstRightStep(tap: false, () =>
+                {
+                    first = (world.Leader.X, world.Leader.Y);
+                    releaseFrame = world.FrameNumber;
+                });
+                await host.WaitFor(() => next.HasValue, "world tick after releasing Right on the first east step");
             }
-            finally
-            {
-                main.UpdateCompleted -= ObserveStep;
-                host.Release(Key.Right);
-            }
-            AssertThat(firstStep).IsEqual(host.UpdateCount);
-            AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
-            await host.WaitFor(() => !world.IsPartyWalking, "end of east step");
+            finally { main.UpdateCompleted -= ObserveAfterRelease; }
+            string trace = $"{mode}: Right at {start}, first move and release at frame {releaseFrame}: {first}, next: {next}";
+            AssertThat(first).OverrideFailureMessage(trace).IsEqual(((short)176, (short)120));
+            AssertThat(next.GetValueOrDefault()).OverrideFailureMessage(trace)
+                .IsEqual((unchecked(releaseFrame.GetValueOrDefault() + 1u), (short)176, (short)120, false));
+            AssertThat(world.IsPartyWalking).OverrideFailureMessage(trace).IsFalse();
             AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
             if (!accepted)
             {

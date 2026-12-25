@@ -98,15 +98,17 @@ public sealed class DialogueFontUnionTests
         // Verify exact coverage of ExplorationSystemMenuLabels.Chinese & English without coupling to [BEGIN WORDS]
         IReadOnlySet<int> desktopCodepoints = DesktopExtensionUiStrings.CollectDesktopExtensionCodepoints();
         var zh = ExplorationSystemMenuLabels.Chinese;
-        string[] requiredZh =
+        string[] requiredLabels =
         [
             zh.MusicLabel, zh.SoundLabel, zh.MasterVolumeLabel, zh.BgmVolumeLabel, zh.SfxVolumeLabel,
             zh.OnLabel, zh.OffLabel, zh.ReturnToTitleLabel, zh.QuitGameLabel,
+            zh.ClassicMovementLabel, zh.SmoothMovementLabel,
+            ExplorationSystemMenuLabels.English.ClassicMovementLabel, ExplorationSystemMenuLabels.English.SmoothMovementLabel,
             "设置", "虚拟触控", "按键透明度", "触觉反馈", "画面缩放", "声音开关", "主音量",
             "自动", "隐藏", "等比铺满", "整数像素", "音乐:开", "音乐:关", "音效:开", "音效:关",
             "是否退出游戏？", "无可选项", "阵亡", "防毒疯定眠封", "上页", "下页", "买", "卖"
         ];
-        foreach (string label in requiredZh)
+        foreach (string label in requiredLabels)
         {
             foreach (Rune rune in label.EnumerateRunes())
                 Assert.Contains(rune.Value, desktopCodepoints);

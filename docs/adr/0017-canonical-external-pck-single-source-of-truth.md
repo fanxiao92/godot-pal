@@ -27,13 +27,14 @@ date: 2026-12-12
 
 ### 1. 统一虚拟根 `res://Assets` 与 12 域白名单
 
-- 外部资产包内全部原生资源统一位于 `res://Assets/`，原生包清单位于 `res://Assets/Packs/pal-{assets,audio}.manifest.tres`，移除 `FormatVersion` 历史版本字段与兼容分支（不保留旧虚拟根双轨兼容，子域缓存签名纳入虚拟根标识以自动淘汰旧中间态）。
+- 外部资产包内全部原生资源统一位于 `res://Assets/`，原生包清单位于 `res://Assets/Packs/pal-{assets,audio}.manifest.res`，由 Godot 原生压缩保存为 `RSCC`，移除 `FormatVersion` 历史版本字段与兼容分支（不保留旧虚拟根双轨兼容，子域缓存签名纳入虚拟根标识以自动淘汰旧中间态）。
+- [ADR-0019](0019-compressed-external-pack-manifests.md) 细化此契约：两个正式基础包全索引禁 `.tres` 和 `.remap`，清单必须由各自包提供；旧包与混版需用 `make assets-pack` 重建。补丁清单仍可缺省，提供时只接受规范压缩 `.manifest.res`。
 - `PackExternalAssets` 强制执行 12 域白名单（`pal-assets.pck` 含 `World`、`Dialogue`、`Cutscenes`、`CampaignData`、`UiSprite`、`EffectSprite`、`FireEffects`、`FighterSprites`、`EnemySprites`、`ItemBitmaps` 及条件域 `CutsceneVideos`；`pal-audio.pck` 含 `Audio`），拒绝任何非白名单目录或 `*.import` 残留（fail-closed）。
 
 ### 2. 单一离线准备与打包管线
 
 - 退役面向用户的 `assets prepare` 与 `--scope default|full`，彻底消除 worktree 内 `src/Pal.Game/Assets/T3Real` 目录链接。
-- `make assets-pack [OUT_DIR=<dir>] [ONLY=assets|audio|all]` 在内部暂存目录（`$LOCALAPPDATA/godot-pal-cache/staging/<rawHash>/`）完成增量转换后，强制执行层 A `CampaignClosureAuditor` 闭环审计；审计通过后才原子写出 `.pck`（默认 `.artifacts/asset-packs/`）。
+- `make assets-pack [OUT_DIR=<dir>] [ONLY=assets|audio|all]` 在内部暂存目录（`$LOCALAPPDATA/godot-pal-cache/staging/<rawHash>-rscc-v1/`）完成增量转换后，强制执行层 A `CampaignClosureAuditor` 闭环审计；审计通过后才原子写出 `.pck`（默认 `.artifacts/asset-packs/`）。
 - `CutsceneVideos` 采用“先扫描源 AVI（`1..6.avi`）、无源合法跳过、有源缺 `ffmpeg` 或转码失败立刻 fail-closed”的明确契约。
 - `make assets-audit [ASSETS_PCK_DIR=<dir>]` 改为纯 .NET GDPC 直读审计，直接核验外部双 `.pck` 索引与清单对 `PAL_RAW_DATA_DIR` 的 100% 闭环覆盖；`make assets-status [ASSETS_PCK_DIR=<dir>]` 核验目标 `.pck` 完整度与签名。
 
@@ -63,5 +64,5 @@ date: 2026-12-12
 
 ## 后果与权衡
 
-- **收益**：客户端、编辑器、巡检脚本与 T3 E2E 共享唯一资产契约与启动路径，消除所有散文件回退与版本分叉；新 worktree 仅需复制约 77 MB 双 `.pck` 即可开箱运行全部实机测试；无版权 CI 与真实实料彻底解耦且共享同一 11 域结构约束。
+- **收益**：客户端、编辑器、巡检脚本与 T3 E2E 共享唯一资产契约与启动路径，消除所有散文件回退与版本分叉；新 worktree 仅需复制符合当前契约的双 `.pck` 即可开箱运行全部实机测试；无版权 CI 与真实实料彻底解耦且共享同一 11 域结构约束。
 - **约束**：本地实机运行与 T3 GPU E2E 必须先通过 `make assets-pack` 生成（或同步）外部双 `.pck`，不再支持直接从散文件缓存启动。

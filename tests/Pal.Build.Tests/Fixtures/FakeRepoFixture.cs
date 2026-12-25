@@ -7,9 +7,28 @@ public sealed class FakeRepoFixture : IDisposable
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    public FakeRepoFixture(bool createMinimalRepo = true)
+    private readonly FixtureDirectory? _linkedFixture;
+
+    public FakeRepoFixture(bool createMinimalRepo = true) : this(createMinimalRepo, null) { }
+
+    internal static FakeRepoFixture CreateWithLinks()
     {
-        RootDir = Path.Combine(Path.GetTempPath(), $"pal-cli-test-{Guid.NewGuid():N}");
+        var directory = new FixtureDirectory();
+        try
+        {
+            return new FakeRepoFixture(true, directory);
+        }
+        catch
+        {
+            directory.Dispose();
+            throw;
+        }
+    }
+
+    private FakeRepoFixture(bool createMinimalRepo, FixtureDirectory? linkedFixture)
+    {
+        _linkedFixture = linkedFixture;
+        RootDir = linkedFixture?.Root ?? Path.Combine(Path.GetTempPath(), $"pal-cli-test-{Guid.NewGuid():N}");
         RepoDir = Path.Combine(RootDir, "repo");
         BinDir = Path.Combine(RootDir, "bin");
         CallsLogPath = Path.Combine(RootDir, "calls.log");
@@ -276,8 +295,20 @@ public sealed class FakeRepoFixture : IDisposable
         File.WriteAllText(path, content, Utf8NoBom);
     }
 
+    internal Task CreateDirectoryLinkAsync(string link, string target)
+    {
+        if (_linkedFixture is null) throw new InvalidOperationException("Use CreateWithLinks for link tests.");
+        return _linkedFixture.CreateDirectoryLinkAsync(link, target);
+    }
+
     public void Dispose()
     {
+        if (_linkedFixture is not null)
+        {
+            _linkedFixture.Dispose();
+            return;
+        }
+
         try
         {
             if (Directory.Exists(RootDir))

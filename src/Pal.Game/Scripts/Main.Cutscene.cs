@@ -18,6 +18,7 @@ using Pal.Game.Logging;
 using Pal.Game.Map;
 using Pal.Game.Profiles;
 using Pal.Game.Rendering;
+using Pal.Game.Resources;
 
 namespace Pal.Game;
 
@@ -69,28 +70,23 @@ public partial class Main
         string[] requiredFiles =
         [
             selected.WorldManifest,
-            $"{dialogueDir}/Font.tres",
-            $"{dialogueDir}/Language.{selected.Language}.tres",
+            $"{dialogueDir}/Font.res",
+            $"{dialogueDir}/Language.{selected.Language}.res",
             selected.AudioManifest,
             selected.CutsceneManifest,
             selected.CampaignData,
+            $"{dialogueDir}/Prompt-00.res",
+            $"{dialogueDir}/Prompt-01.res",
+            $"{dialogueDir}/Prompt-02.res",
+            $"{selected.BattleUiSprites.TrimEnd('/')}/Sprites/9.res",
+            $"{selected.BattleEffectSprites.TrimEnd('/')}/Sprites/10.res",
         ];
         var missing = new List<string>();
         foreach (string uri in requiredFiles)
         {
-            if (!ResourceLoader.Exists(uri))
+            if (!NativeContentDependencies.HasDomainResource(uri))
                 missing.Add(uri);
         }
-
-        string uiSpriteRes = $"{selected.BattleUiSprites.TrimEnd('/')}/Sprites/9.res";
-        string uiSpriteTres = $"{selected.BattleUiSprites.TrimEnd('/')}/Sprites/9.tres";
-        if (!ResourceLoader.Exists(uiSpriteRes) && !ResourceLoader.Exists(uiSpriteTres))
-            missing.Add(uiSpriteRes);
-
-        string effectSpriteRes = $"{selected.BattleEffectSprites.TrimEnd('/')}/Sprites/10.res";
-        string effectSpriteTres = $"{selected.BattleEffectSprites.TrimEnd('/')}/Sprites/10.tres";
-        if (!ResourceLoader.Exists(effectSpriteRes) && !ResourceLoader.Exists(effectSpriteTres))
-            missing.Add(effectSpriteRes);
 
         string[] requiredSpriteDirs =
         [
@@ -101,8 +97,8 @@ public partial class Main
         ];
         foreach (string dirUri in requiredSpriteDirs)
         {
-            if (!HasSpriteResourcesInDirectory(dirUri))
-                missing.Add($"{dirUri}/*.res");
+            if (SpriteDirectoryFailure(dirUri, selected.AssetRootUri != GameSceneConfiguration.DefaultAssetRootUri) is { } failure)
+                missing.Add(failure);
         }
 
         if (missing.Count > 0)
@@ -114,39 +110,26 @@ public partial class Main
         }
     }
 
-    private static bool HasSpriteResourcesInDirectory(string dirUri)
+    private static string? SpriteDirectoryFailure(string dirUri, bool allowLoose)
     {
-        if (HasSpriteResourcesInOpenedDir(DirAccess.Open(dirUri)))
-            return true;
-        string globalPath = ProjectSettings.GlobalizePath(dirUri);
-        return !string.IsNullOrWhiteSpace(globalPath)
-            && !string.Equals(globalPath, dirUri, StringComparison.Ordinal)
-            && HasSpriteResourcesInOpenedDir(DirAccess.Open(globalPath));
-    }
-
-    private static bool HasSpriteResourcesInOpenedDir(DirAccess? dir)
-    {
-        if (dir is null)
-            return false;
-        dir.ListDirBegin();
-        try
+        string[] files = DirAccess.Open(dirUri)?.GetFiles() ?? [];
+        if (files.Length == 0 && allowLoose)
+            files = DirAccess.Open(ProjectSettings.GlobalizePath(dirUri))?.GetFiles() ?? [];
+        string? invalid = null;
+        foreach (string file in files)
         {
-            while (true)
+            string name = file.EndsWith(".res.remap", StringComparison.Ordinal) ? file[..^6] : file;
+            if (!name.EndsWith(".res", StringComparison.Ordinal)) continue;
+            // Always probe the logical URI: a patch may hide a valid base file.
+            string uri = $"{dirUri}/{name}";
+            try
             {
-                string fileName = dir.GetNext();
-                if (string.IsNullOrEmpty(fileName))
-                    return false;
-                if (dir.CurrentIsDir())
-                    continue;
-                if (fileName.EndsWith(".res", StringComparison.OrdinalIgnoreCase)
-                    || fileName.EndsWith(".tres", StringComparison.OrdinalIgnoreCase))
-                    return true;
+                if (NativeContentDependencies.HasDomainResource(uri)) return null;
             }
+            catch (InvalidDataException) { /* Other direct children can still satisfy this domain. */ }
+            invalid ??= $"{dirUri}/{Pal.Core.ExternalAssetPackPolicy.DiagnosticResourcePath(name)}";
         }
-        finally
-        {
-            dir.ListDirEnd();
-        }
+        return invalid is null ? $"{dirUri}/*.res" : $"{dirUri}/*.res (no usable RSCC; checked {invalid})";
     }
 
     private void InitializeWorldCutsceneAndTitle(
