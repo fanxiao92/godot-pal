@@ -286,9 +286,18 @@ public class ExportMapCliTests : IDisposable
     }
 
     [Theory]
-    [MemberData(nameof(InspectCliTests.InvalidArchives), MemberType = typeof(InspectCliTests))]
-    public async Task Export_map_uses_the_same_complete_mkf_validation_as_inspect(byte[] bytes, string error)
+    [InlineData("empty")]
+    [InlineData("short-header")]
+    [InlineData("zero-table")]
+    [InlineData("misaligned")]
+    [InlineData("short-table")]
+    [InlineData("decreasing")]
+    [InlineData("past-end")]
+    [InlineData("max-offset")]
+    [InlineData("trailing-byte")]
+    public async Task Export_map_uses_the_same_complete_mkf_validation_as_inspect(string scenario)
     {
+        var (bytes, error) = MkfFixture.InvalidArchive(scenario);
         File.WriteAllBytes(Path.Combine(input, "Map.mkf"), bytes);
         var result = await Export();
         Assert.Equal(1, result.ExitCode);

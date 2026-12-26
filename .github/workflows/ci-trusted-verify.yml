@@ -1,0 +1,106 @@
+name: CI Trusted Verify
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+  checks: read
+
+concurrency:
+  group: ci-trusted-verify-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  ci-verify:
+    name: ci-verify
+    if: github.event.workflow_run.path == '.github/workflows/ci.yml' && (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted default branch
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: lfs.fetchinclude
+          GIT_CONFIG_VALUE_0: 'src/**,tests/**,tools/**'
+        with:
+          ref: main
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: true
+      - name: Setup .NET SDK
+        id: sdk
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+      - name: Build Pal.Build from default branch
+        id: build_pal
+        run: dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1
+      - name: Verify target CI run against trusted GitHub API and main governance
+        id: verify
+        if: always() && !cancelled() && steps.build_pal.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PAL_CI_CANCELLED: ${{ job.status == 'cancelled' }}
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/pal-ci-verify.XXXXXXXX")
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci verify --out "$out" > "$RUNNER_TEMP/ci-verify.log" 2>&1
+      - name: Stage confirmed redacted verification evidence
+        id: evidence
+        if: always() && !cancelled() && steps.verify.outputs.out != ''
+        shell: bash
+        env:
+          VERIFY_OUT: ${{ steps.verify.outputs.out }}
+          VERIFY_RESULT: ${{ steps.verify.outcome }}
+          SHADOW_SHA256: ${{ steps.verify.outputs.shadow_sha256 }}
+        run: |
+          dir=$(mktemp -d "$RUNNER_TEMP/pal-trusted-upload.XXXXXXXX")
+          manifest="$VERIFY_OUT/ci-upload.sha256"
+          root="$VERIFY_OUT/public"
+          [[ "$VERIFY_OUT" == "$RUNNER_TEMP/pal-ci-verify."???????? && ${VERIFY_OUT##*.} =~ ^[A-Za-z0-9]{8}$ &&
+             ! -L "$VERIFY_OUT" && -f "$manifest" && ! -L "$manifest" && ! -L "$root" ]] || exit 1
+          expected_status="failed"
+          if [[ "$VERIFY_RESULT" == success ]]; then expected_status="passed"; fi
+          files=()
+          {
+            read -r status count && [[ "$status" == "$expected_status" && "$count" == 1 ]] || exit 1
+            read -r hash file extra
+            [[ "$hash" =~ ^[A-F0-9]{64}$ && -z "$extra" && "$file" == run-summary.json && -f "$root/$file" && ! -L "$root/$file" ]] || exit 1
+            cp -- "$root/$file" "$dir/$file" || exit 1
+            actual=$(sha256sum -- "$dir/$file") || exit 1
+            [[ ${actual%% *} == "${hash,,}" ]] || exit 1
+            files+=("$dir/$file")
+          } < "$manifest"
+          if [[ -n "$SHADOW_SHA256" ]]; then
+            [[ "$SHADOW_SHA256" =~ ^[A-F0-9]{64}$ && -f "$VERIFY_OUT/ci-shadow.json" && ! -L "$VERIFY_OUT/ci-shadow.json" ]] || exit 1
+            cp -- "$VERIFY_OUT/ci-shadow.json" "$dir/ci-shadow.json" || exit 1
+            actual_shadow=$(sha256sum -- "$dir/ci-shadow.json") || exit 1
+            [[ ${actual_shadow%% *} == "${SHADOW_SHA256,,}" ]] || exit 1
+            files+=("$dir/ci-shadow.json")
+          fi
+          {
+            echo "files<<PAL_EOF"
+            printf '%s\n' "${files[@]}"
+            echo "PAL_EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Upload confirmed trusted verification summary
+        id: upload
+        if: always() && !cancelled() && steps.evidence.outcome == 'success' && steps.evidence.outputs.files != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: trusted-verify-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+          if-no-files-found: error
+          path: ${{ steps.evidence.outputs.files }}
+      - name: Require confirmed upload
+        if: always() && !cancelled() && (steps.upload.outcome != 'success' || steps.upload.outputs.artifact-id == '')
+        run: |
+          echo "Trusted verification evidence upload failed or did not return an artifact-id." >&2
+          exit 1

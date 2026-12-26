@@ -9,6 +9,8 @@ GODOT_PATH ?=
 PLATFORM ?= auto
 DESTINATION ?=
 CATEGORY ?=
+SETS ?=
+COMPARE_FULL ?=
 SCENARIO ?=
 PANEL ?= all
 PHASE ?=
@@ -61,6 +63,11 @@ ifneq ($(strip $(CATEGORY)),)
 CATEGORY_ARG := --category "$(CATEGORY)"
 else
 CATEGORY_ARG :=
+endif
+
+GAME_SET_ARGS := $(foreach set,$(SETS),--set "$(set)")
+ifneq ($(strip $(COMPARE_FULL)),)
+GAME_SET_ARGS += --compare-full "$(COMPARE_FULL)"
 endif
 
 ifneq ($(strip $(SCENARIO)),)
@@ -162,7 +169,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -172,18 +179,23 @@ help:
 	$(info   make lint                     Rebuild Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine))
 	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|gas|analyzers|extract|solver|build))
 	$(info   make integration              Run integration tests (PROJECT=extract|solver|build|prepare))
-	$(info   make game                     Run Pal.Game.Tests under mandatory lint, engine lock, and user:// isolation)
+	$(info   make game                     Run Pal.Game.Tests with lint and engine lock; ARGS=--export-manifest exports a full inventory)
 	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
 	$(info   make ui-qa                    Capture local UI review (PANEL=all|title|menu|status|equip|shop|system|slots|items|magic, ASSETS_PCK_DIR=<dir>))
 	$(info   make ui-qa-report             Rebuild local HTML and JSON from FROM=<ui-qa run dir>)
-	$(info   make full                     Run committable full suite (check-map + lint + unit + integration + game))
+	$(info   make full                     Run L3: preflight, ledger, solution build, resource lint, .NET, Prepare and Game)
 	$(info   make report                   Render Markdown report from run-summary.json & TRX (FROM=<dir>, FORMAT=pr-comment|summary))
-	$(info   make ci-dotnet                Run CI Job 1 (guards + unit with coverage + pure-.NET integration + JUnit/summary))
+	$(info   make ci-preflight             Check unit boundaries, repository hygiene including LFS, and affected map)
+	$(info   make ci-dotnet                Run CI Job 1 (guards + solution build + unit with coverage + pure-.NET integration + JUnit/summary))
 	$(info   make ci-prepare               Run CI Job 2 (Prepare integration tests with JUnit/summary))
 	$(info   make ci-game                  Run CI Job 3 (Pal.Game.Tests headless suite with JUnit/blame-hang/summary))
-	$(info   make affected                 Select and run affected tests from git diff (BASE=<ref>, ARGS=--explain))
+	$(info   make ci-shadow                Actions PR job only: write a shadow preview from FROM=<isolated download dir>)
+	$(info   make ci-gate                  Actions PR job only: strictly verify bound results from FROM=<isolated download dir>)
+	$(info   make ci-verify                Actions default-branch workflow_run only: verify latest run, monotone ci:full, recovery & shadow sources)
+	$(info   make ci-recovery              Preview restrictions only (ARGS="--affected Menu --incident ..."; never authorizes a merge))
+	$(info   make affected                 Plan and run impact checks (BASE=<ref>, OUT=<fresh-dir>, ARGS=--explain|--all))
 	$(info   make check-map                Verify MSBuild dependency graph and tests/affected-map.json)
-	$(info   make check-arch               Run project guardrails, repo hygiene, map self-check, ledger, and analyzer build)
+	$(info   make check-arch               Run project guardrails, repo hygiene, map self-check, ledger, analyzer tests, and solution build)
 	$(info   make check-ledger             Verify capability & asset ledgers have zero drift (ARGS=--update))
 	$(info   make lint-guard               Run Pal.Build resource-lint guard and self-tests)
 	$(info   make godot-install            Download and verify pinned Godot 4.7.2-stable mono)
@@ -209,9 +221,11 @@ help:
 	$(info   PROJECT=<name>         Scope unit or integration to a single test project)
 	$(info   FILTER=<expr>          Pass --filter "<expr>" to dotnet test / Pal.Build)
 	$(info   CATEGORY=<name>        Pass --category "<name>" to make game)
+	$(info   SETS="Smoke Menu"      Run a union of Game business sets; independent of CATEGORY)
+	$(info   COMPARE_FULL=<dir>     Compare SETS with a full inventory at the same clean commit)
 	$(info   SCENARIO=<name|path>   Pass --scenario "<name|path>" to make e2e)
 	$(info   PHASE=<index>          Pass --phase "<index>" to make e2e)
-	$(info   FROM=<dir>             Pass --from "<dir>" to make report)
+	$(info   FROM=<dir>             Pass --from "<dir>" to report / ci-shadow / ci-gate)
 	$(info   FORMAT=pr-comment|summary  Pass --format "<fmt>" to make report)
 	$(info   OUT=<path>             Pass --out "<path>" to Pal.Build / make report)
 	$(info   BASE=<ref>             Git base ref for make affected)
@@ -239,19 +253,19 @@ lint-guard:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test lint-guard $(ARGS)
 
 affected:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 check-map:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-map $(ARGS)
 
 check-arch:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-arch $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-arch $(OUT_ARG) $(ARGS)
 
 check-ledger:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-ledger $(ARGS)
 
 game:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test game $(CATEGORY_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test game $(CATEGORY_ARG) $(GAME_SET_ARGS) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 ui-qa:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test ui-qa --panel "$(PANEL)" $(GODOT_PATH_ARG) $(ASSETS_PCK_DIR_ARG) $(OUT_ARG) $(ARGS)
@@ -268,6 +282,9 @@ full:
 report:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- report $(FROM_ARG) $(FORMAT_ARG) $(OUT_ARG) $(ARGS)
 
+ci-preflight:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci preflight $(OUT_ARG) $(ARGS)
+
 ci-dotnet:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci dotnet $(OUT_ARG) $(ARGS)
 
@@ -276,6 +293,18 @@ ci-prepare:
 
 ci-game:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci game $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+
+ci-shadow:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci shadow $(FROM_ARG) $(OUT_ARG) $(ARGS)
+
+ci-gate:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci gate $(FROM_ARG) $(OUT_ARG) $(ARGS)
+
+ci-verify:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci verify $(OUT_ARG) $(ARGS)
+
+ci-recovery:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci recovery $(OUT_ARG) $(ARGS)
 
 godot-install:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot install --platform $(PLATFORM) $(DESTINATION_ARG) $(ARGS)

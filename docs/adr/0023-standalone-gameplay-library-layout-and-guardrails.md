@@ -3,7 +3,7 @@ status: Accepted
 date: 2026-12-25
 ---
 
-# ADR-0021：独立游戏子系统库（`Pal.Gameplay.*`）的仓内目录布局、命名与护栏隔离边界
+# ADR-0023：独立游戏子系统库（`Pal.Gameplay.*`）的仓内目录布局、命名与护栏隔离边界
 
 - **现状文档**：架构护栏与模块边界见 [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md)
 - **演进关系**：基于 [ADR-0020](0020-roslyn-semantic-guardrails-and-project-meta-check.md) 的 Roslyn 编译期护栏与 `ProjectGuardrailChecker` 工程元检查，为 Release 2.0 五个零相互依赖的独立库（GAS、Inventory、Interaction、Dialogue、World）确立首库样板。

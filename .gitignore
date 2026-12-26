@@ -7,6 +7,9 @@
 
 # Godot-specific ignores
 .import/
+# Godot 4 generated texture import sidecars for tracked project/Android icons
+src/Pal.Game/icon.svg.import
+src/Pal.Game/Icons/Android/*.png.import
 export.cfg
 export_credentials.cfg
 *.tmp

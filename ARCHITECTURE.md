@@ -27,7 +27,7 @@
 ## 2. Codemap
 
 - **`src/Pal.Core`**：纯 .NET 核心领域库。承载多场景世界状态（`DynamicEventWorld`）、`trigger`/`auto` 脚本解释器（`SharedScriptInterpreter` / `TriggerScriptSession`）、经典战斗状态机（`ClassicBattleSession` / `BattleSession`）、原版 LCG（`OriginalBattleRandom`）、跨场景稀疏增量存档（`PlayerSaveRestorePlan`）、RIX/OPL2 实时音频合成（`RixSequencer` / `Opl2Synth`）、RNG 过场解码及路径脱敏（`LogPathRedactor`）。
-- **`src/Pal.Gameplay.GAS`**：独立纯 .NET 游戏能力子系统库（`GameplayTag` / `GameplayTagSet` / `GameplayTagQuery` / `GameplayTagCatalog`、`AttributeSetDefinition` / `AttributeSet`、`AbilitySystem`），零 `GodotSharp` 与游戏业务工程依赖，作为独立子系统库布局与护栏样板（见 [ADR-0021](docs/adr/0021-standalone-gameplay-library-layout-and-guardrails.md)）。
+- **`src/Pal.Gameplay.GAS`**：独立纯 .NET 游戏能力子系统库（`GameplayTag` / `GameplayTagSet` / `GameplayTagQuery` / `GameplayTagCatalog`、`AttributeSetDefinition` / `AttributeSet`、`AbilitySystem`），零 `GodotSharp` 与游戏业务工程依赖，作为独立子系统库布局与护栏样板（见 [ADR-0023](docs/adr/0023-standalone-gameplay-library-layout-and-guardrails.md)）。
 - **`src/Pal.BattleSolver`**：纯 .NET 离线战斗求解库。复用 `Pal.Core` 无头战斗执行器进行确定性束搜索、生成近失轨迹诊断与离线装备换装假设推演。
 - **`src/Pal.Game`**：Godot .NET 运行时客户端。唯一命令行入口为 `GameStartup`；负责外部双 `.pck` 挂载与 11 域启动硬校验、320×200 索引调色板分层渲染（`PalLutPaletteController` / `PalUiBoxDrawer` / `PalIndexedTextBuffer`）、点阵字库渲染（`PalDialogueFont`）、音频输出、输入映射与 E2E 驱动。
 - **`tools/Pal.Build`**：跨平台统一工程前端。封装测试分层编排、多 worktree 并发护栏锁、架构与仓库卫生检查（`ProjectGuardrailChecker` / `RepoHygieneChecker`）、固定版 Godot 管理、资产打包/审计、纯 .NET 只读世界巡检与 Win64 空壳打包。
@@ -40,7 +40,7 @@
 
 以下是单读局部代码不易察觉、但全仓强制执行的架构不变量：
 
-1. **纯核心零引擎依赖**：`Pal.Core`、`Pal.BattleSolver`、独立游戏子系统库（`Pal.Gameplay.*`，如 `Pal.Gameplay.GAS`）及其纯 .NET 单元测试项目严禁引用 `GodotSharp` 或任何具体日志实现包（仅允许 `Microsoft.Extensions.Logging.Abstractions`）；`Pal.Gameplay.*` 纯核库额外禁止任何游戏业务工程引用与 `InternalsVisibleTo`，由 `ProjectGuardrailChecker`（工程拓扑与护栏防拆除）配合编译期 `RS0030`/`PAL0002`/`PAL0003`/`PAL0017` 在 CI 机械校验（见 [ADR-0020](docs/adr/0020-roslyn-semantic-guardrails-and-project-meta-check.md) 与 [ADR-0021](docs/adr/0021-standalone-gameplay-library-layout-and-guardrails.md)）。
+1. **纯核心零引擎依赖**：`Pal.Core`、`Pal.BattleSolver`、独立游戏子系统库（`Pal.Gameplay.*`，如 `Pal.Gameplay.GAS`）及其纯 .NET 单元测试项目严禁引用 `GodotSharp` 或任何具体日志实现包（仅允许 `Microsoft.Extensions.Logging.Abstractions`）；`Pal.Gameplay.*` 纯核库额外禁止任何游戏业务工程引用与 `InternalsVisibleTo`，由 `ProjectGuardrailChecker`（工程拓扑与护栏防拆除）配合编译期 `RS0030`/`PAL0002`/`PAL0003`/`PAL0017` 在 CI 机械校验（见 [ADR-0020](docs/adr/0020-roslyn-semantic-guardrails-and-project-meta-check.md) 与 [ADR-0023](docs/adr/0023-standalone-gameplay-library-layout-and-guardrails.md)）。
 2. **生产零原始 MKF 与零静默回退**：生产客户端以规范的外部只读双 `.pck`（`res://Assets`）纯引擎空壳模式为唯一可分发形态，并支持仅限本地个人自用的内嵌现代资产模式（`--embed-assets`，`#678`，严禁分发）；两种模式下 `Main` 启动时均硬校验全部 11 个必选资源域，缺字、缺包、显式覆盖路径不存在或清单异常一律 fail-closed，绝不静默回退至系统字体、占位纹理或旧格式分支。
 3. **单一入口与确定性战斗边界**：生产客户端仅 `GameStartup` 读取命令行参数且只接受 `--assets-pck-dir`（由 `PAL0013` 编译期锁死）；战斗核心仅消费显式构造的 `BattleSetup` 与规范固定数据（`BattleDataRepository`），战斗表现层与核心状态机解耦。
 4. **版权与参考源隔离**：仓库永不提交任何原版/派生素材、外部 `.pck` 或导出战斗快照；`reference/sdlpal/` 仅作只读规格参考，永不编译、永不进入构建或 CI 链路。
