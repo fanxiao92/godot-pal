@@ -31,6 +31,26 @@ public sealed class CiTrustedVerificationTests
         return new Guid(SHA1.HashData(Encoding.Unicode.GetBytes("executor://xunit/VsTestRunner3/netcore/" + id)).AsSpan(0, 16));
     }
 
+    [Fact]
+    public void CheckedInRecoveryLedger_ParsesUnderStrictGovernanceSchema()
+    {
+        var loaderType = BuildType("Testing.CiTrustedGovernanceLoader");
+        var ledgerRelPath = (string)loaderType.GetField("RecoveryLedgerPath", BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
+        var strictOptions = (JsonSerializerOptions)loaderType.GetField("StrictLedgerJson", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var docType = BuildType("Testing.RecoveryLedgerDocument");
+
+        var ledgerPath = Path.Combine(PalCliProcessRunner.FindRepositoryRoot(), ledgerRelPath);
+        Assert.True(File.Exists(ledgerPath), $"Expected checked-in governance ledger at {ledgerRelPath}.");
+
+        var bytes = File.ReadAllBytes(ledgerPath);
+        var doc = JsonSerializer.Deserialize(bytes, docType, strictOptions);
+        Assert.NotNull(doc);
+        Assert.Equal(1, (int)docType.GetProperty("Version")!.GetValue(doc)!);
+        Assert.NotNull(docType.GetProperty("Cases")!.GetValue(doc));
+        Assert.NotNull(docType.GetProperty("Admissions")!.GetValue(doc));
+        Assert.NotNull(docType.GetProperty("CandidateIndependentRuns")!.GetValue(doc));
+    }
+
     [Theory]
     [InlineData("none", false, "no-ci-full")]
     [InlineData("current", true, "ci:full-current")]
