@@ -18,7 +18,7 @@ public sealed class AbilityDefinition
         IEnumerable<string>? targetEffects = null,
         AbilityExecutionCallback? customExecution = null)
     {
-        if (!AttributeDefinition.IsValidIdentifier(abilityId))
+        if (!GasValueGuards.IsValidIdentifier(abilityId))
         {
             throw new ArgumentException(
                 "Ability id cannot be null, whitespace, or have leading/trailing whitespace.",
@@ -27,7 +27,7 @@ public sealed class AbilityDefinition
 
         AbilityId = abilityId;
         ActivationQuery = activationQuery;
-        Costs = FreezeCosts(costs);
+        Costs = GasCollectionHelpers.FreezeList(costs);
         CooldownEffectId = cooldownEffectId;
         SelfEffects = FreezeEffectIds(selfEffects, nameof(selfEffects));
         TargetEffects = FreezeEffectIds(targetEffects, nameof(targetEffects));
@@ -71,19 +71,6 @@ public sealed class AbilityDefinition
     {
         ArgumentNullException.ThrowIfNull(handler);
         return handler.Execute;
-    }
-
-    private static IReadOnlyList<AbilityCost> FreezeCosts(IEnumerable<AbilityCost>? costs)
-    {
-        if (costs is null)
-        {
-            return ReadOnlyCollection<AbilityCost>.Empty;
-        }
-
-        var copy = costs.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<AbilityCost>.Empty
-            : Array.AsReadOnly(copy);
     }
 
     private static IReadOnlyList<string> FreezeEffectIds(IEnumerable<string>? effectIds, string paramName)

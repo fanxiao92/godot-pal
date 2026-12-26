@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -24,8 +22,8 @@ public sealed class ActiveEffectInstanceSnapshot
         IsInfinite = isInfinite;
         RemainingSteps = remainingSteps;
         PeriodElapsedSteps = periodElapsedSteps;
-        ResolvedModifiers = FreezeList(resolvedModifiers);
-        ResolvedPeriodicChanges = FreezeList(resolvedPeriodicChanges);
+        ResolvedModifiers = GasCollectionHelpers.FreezeList(resolvedModifiers);
+        ResolvedPeriodicChanges = GasCollectionHelpers.FreezeList(resolvedPeriodicChanges);
     }
 
     public GrantSource Source { get; }
@@ -46,18 +44,5 @@ public sealed class ActiveEffectInstanceSnapshot
     {
         var duration = IsInfinite ? "Infinite" : $"Steps={RemainingSteps}";
         return $"{EffectId}({Source}, {duration}, PeriodElapsed={PeriodElapsedSteps})";
-    }
-
-    private static IReadOnlyList<T> FreezeList<T>(IEnumerable<T>? items)
-    {
-        if (items is null)
-        {
-            return ReadOnlyCollection<T>.Empty;
-        }
-
-        var copy = items.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<T>.Empty
-            : Array.AsReadOnly(copy);
     }
 }

@@ -484,7 +484,7 @@ public sealed class AbilityContainer
             {
                 var (attrIndex, totalCost) = aggregated[i];
                 var attrDef = _attributes.Definition.GetDefinitionByIndex(attrIndex);
-                _attributes.TryGetBaseValue(attrDef.AttributeId, out var currentBase);
+                var currentBase = _attributes.GetBaseValueByIndex(attrIndex);
                 var remaining = currentBase - totalCost;
                 var effectiveFloor = attrDef.MinValue.HasValue
                     ? Math.Max(0.0, attrDef.MinValue.Value)
@@ -541,33 +541,7 @@ public sealed class AbilityContainer
             : new EffectApplyOptions(parameters: context.Parameters);
 
     private IDisposable BeginCombinedBatch()
-    {
-        if (_sharedDispatchCoordinator is not null)
-        {
-            _tags.EnterExternalBatch();
-            _attributes.EnterExternalBatch();
-            return new GasBatchScope(ExitCombinedExternalBatch);
-        }
-
-        var tagBatch = _tags.BeginBatch();
-        var attributeBatch = _attributes.BeginBatch();
-        return new GasBatchScope(() =>
-        {
-            attributeBatch.Dispose();
-            tagBatch.Dispose();
-        });
-    }
-
-    private void ExitCombinedExternalBatch()
-    {
-        var items = new List<GasDispatchItem>();
-        _tags.ExitExternalBatch(items);
-        _attributes.ExitExternalBatch(items);
-        if (items.Count > 0)
-        {
-            _sharedDispatchCoordinator!.EnqueueAndDrain(items);
-        }
-    }
+        => GasBatchCoordinator.BeginCombinedBatch(_tags, _attributes, _sharedDispatchCoordinator);
 
     internal RestoreRollbackState CaptureRollbackState()
     {

@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -21,11 +19,11 @@ public sealed class GasRuntimeStateSnapshot
         IEnumerable<ActiveEffectInstanceSnapshot>? activeEffects = null,
         IEnumerable<AbilityGrantSnapshot>? abilityGrants = null)
     {
-        AttributeBaseValues = FreezeList(attributeBaseValues);
-        DirectTagGrants = FreezeList(directTagGrants);
-        DirectAttributeModifiers = FreezeList(directAttributeModifiers);
-        ActiveEffects = FreezeList(activeEffects);
-        AbilityGrants = FreezeList(abilityGrants);
+        AttributeBaseValues = GasCollectionHelpers.FreezeList(attributeBaseValues);
+        DirectTagGrants = GasCollectionHelpers.FreezeList(directTagGrants);
+        DirectAttributeModifiers = GasCollectionHelpers.FreezeList(directAttributeModifiers);
+        ActiveEffects = GasCollectionHelpers.FreezeList(activeEffects);
+        AbilityGrants = GasCollectionHelpers.FreezeList(abilityGrants);
     }
 
     public IReadOnlyList<AttributeBaseValueSnapshot> AttributeBaseValues { get; }
@@ -37,17 +35,4 @@ public sealed class GasRuntimeStateSnapshot
     public IReadOnlyList<ActiveEffectInstanceSnapshot> ActiveEffects { get; }
 
     public IReadOnlyList<AbilityGrantSnapshot> AbilityGrants { get; }
-
-    private static IReadOnlyList<T> FreezeList<T>(IEnumerable<T>? items)
-    {
-        if (items is null)
-        {
-            return ReadOnlyCollection<T>.Empty;
-        }
-
-        var copy = items.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<T>.Empty
-            : Array.AsReadOnly(copy);
-    }
 }

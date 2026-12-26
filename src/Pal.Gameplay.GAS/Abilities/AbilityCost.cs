@@ -10,7 +10,7 @@ public readonly record struct AbilityCost
     public AbilityCost(string attributeId, double amount)
     {
         AttributeId = attributeId ?? string.Empty;
-        Amount = double.IsFinite(amount) ? AttributeDefinition.NormalizeZero(amount) : amount;
+        Amount = double.IsFinite(amount) ? GasValueGuards.NormalizeZero(amount) : amount;
     }
 
     public string AttributeId { get; }
@@ -18,7 +18,7 @@ public readonly record struct AbilityCost
     public double Amount { get; }
 
     public bool IsValid
-        => AttributeDefinition.IsValidIdentifier(AttributeId)
+        => GasValueGuards.IsValidIdentifier(AttributeId)
             && double.IsFinite(Amount)
             && Amount > 0.0;
 }

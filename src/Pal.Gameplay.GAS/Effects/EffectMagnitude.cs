@@ -31,7 +31,7 @@ public readonly record struct EffectMagnitude
         => Kind switch
         {
             EffectMagnitudeKind.Constant => double.IsFinite(ConstantValue) && ParameterKey is null && DefaultValue is null,
-            EffectMagnitudeKind.Parameter => AttributeDefinition.IsValidIdentifier(ParameterKey)
+            EffectMagnitudeKind.Parameter => GasValueGuards.IsValidIdentifier(ParameterKey)
                 && (!DefaultValue.HasValue || double.IsFinite(DefaultValue.Value)),
             _ => false,
         };
@@ -45,14 +45,14 @@ public readonly record struct EffectMagnitude
 
         return new EffectMagnitude(
             EffectMagnitudeKind.Constant,
-            AttributeDefinition.NormalizeZero(value),
+            GasValueGuards.NormalizeZero(value),
             parameterKey: null,
             defaultValue: null);
     }
 
     public static EffectMagnitude FromParameter(string parameterKey, double? defaultValue = null)
     {
-        if (!AttributeDefinition.IsValidIdentifier(parameterKey))
+        if (!GasValueGuards.IsValidIdentifier(parameterKey))
         {
             throw new ArgumentException(
                 "Effect magnitude parameter key cannot be null, whitespace, or have leading/trailing whitespace.",
@@ -70,6 +70,6 @@ public readonly record struct EffectMagnitude
             EffectMagnitudeKind.Parameter,
             constantValue: 0.0,
             parameterKey: parameterKey,
-            defaultValue: defaultValue.HasValue ? AttributeDefinition.NormalizeZero(defaultValue.Value) : null);
+            defaultValue: defaultValue.HasValue ? GasValueGuards.NormalizeZero(defaultValue.Value) : null);
     }
 }

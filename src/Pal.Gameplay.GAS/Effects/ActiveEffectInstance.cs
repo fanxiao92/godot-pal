@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -32,7 +30,7 @@ public sealed class ActiveEffectInstance
             throw new ArgumentException("ActiveEffectInstance requires a valid GrantSource.", nameof(source));
         }
 
-        if (!AttributeDefinition.IsValidIdentifier(effectId))
+        if (!GasValueGuards.IsValidIdentifier(effectId))
         {
             throw new ArgumentException(
                 "Effect id cannot be null, whitespace, or have leading/trailing whitespace.",
@@ -86,8 +84,8 @@ public sealed class ActiveEffectInstance
         PeriodElapsedSteps = periodElapsedSteps;
         PeriodSteps = periodSteps;
         IsEffective = isEffective;
-        ResolvedModifiers = FreezeList(resolvedModifiers);
-        ResolvedPeriodicChanges = FreezeList(resolvedPeriodicChanges);
+        ResolvedModifiers = GasCollectionHelpers.FreezeList(resolvedModifiers);
+        ResolvedPeriodicChanges = GasCollectionHelpers.FreezeList(resolvedPeriodicChanges);
     }
 
     public GrantHandle Handle { get; }
@@ -119,18 +117,5 @@ public sealed class ActiveEffectInstance
         var duration = IsInfinite ? "Infinite" : $"Steps={RemainingSteps}";
         var state = IsEffective ? "Effective" : "Suppressed";
         return $"{EffectId}({Handle}, {Source}, {duration}, {state})";
-    }
-
-    private static IReadOnlyList<T> FreezeList<T>(IEnumerable<T>? items)
-    {
-        if (items is null)
-        {
-            return ReadOnlyCollection<T>.Empty;
-        }
-
-        var copy = items.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<T>.Empty
-            : Array.AsReadOnly(copy);
     }
 }

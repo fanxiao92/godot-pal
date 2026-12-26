@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -11,9 +9,6 @@ namespace Pal.Gameplay.GAS;
 /// </summary>
 public sealed class EffectApplyOptions
 {
-    private static readonly ReadOnlyDictionary<string, double> EmptyParameters =
-        new(new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase));
-
     private readonly Dictionary<string, double>? _parameterLookup;
 
     public EffectApplyOptions(
@@ -21,7 +16,7 @@ public sealed class EffectApplyOptions
         EffectDurationOverride? durationOverride = null)
     {
         DurationOverride = durationOverride;
-        _parameterLookup = FreezeParameters(
+        _parameterLookup = GasCollectionHelpers.FreezeParameters(
             parameters,
             out var readOnlyParameters,
             out var parameterError,
@@ -60,70 +55,5 @@ public sealed class EffectApplyOptions
         }
 
         return _parameterLookup.TryGetValue(key, out value);
-    }
-
-    private static Dictionary<string, double>? FreezeParameters(
-        IEnumerable<KeyValuePair<string, double>>? parameters,
-        out ReadOnlyDictionary<string, double> readOnlyParameters,
-        out GasFailureReason errorReason,
-        out string? errorMessage)
-    {
-        errorReason = GasFailureReason.None;
-        errorMessage = null;
-
-        if (parameters is null)
-        {
-            readOnlyParameters = EmptyParameters;
-            return null;
-        }
-
-        var lookup = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        var index = 0;
-        foreach (var entry in parameters)
-        {
-            if (!AttributeDefinition.IsValidIdentifier(entry.Key))
-            {
-                if (errorReason == GasFailureReason.None)
-                {
-                    errorReason = GasFailureReason.InvalidValue;
-                    errorMessage = $"Effect parameter key at index {index} cannot be null, whitespace, or padded.";
-                }
-
-                index++;
-                continue;
-            }
-
-            if (!double.IsFinite(entry.Value))
-            {
-                if (errorReason == GasFailureReason.None)
-                {
-                    errorReason = GasFailureReason.InvalidValue;
-                    errorMessage = $"Effect parameter '{entry.Key}' value must be a finite double.";
-                }
-
-                index++;
-                continue;
-            }
-
-            if (!lookup.TryAdd(entry.Key, AttributeDefinition.NormalizeZero(entry.Value)))
-            {
-                if (errorReason == GasFailureReason.None)
-                {
-                    errorReason = GasFailureReason.InvalidValue;
-                    errorMessage = $"Duplicate effect parameter key '{entry.Key}' (case-insensitive match).";
-                }
-            }
-
-            index++;
-        }
-
-        if (lookup.Count == 0)
-        {
-            readOnlyParameters = EmptyParameters;
-            return null;
-        }
-
-        readOnlyParameters = new ReadOnlyDictionary<string, double>(lookup);
-        return lookup;
     }
 }

@@ -384,7 +384,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 $"Base value for attribute '{Definition.GetDefinitionByIndex(index).AttributeId}' must be finite.");
         }
 
-        var normalized = AttributeDefinition.NormalizeZero(value);
+        var normalized = GasValueGuards.NormalizeZero(value);
         if (_deferRecalculation)
         {
             _baseValues[index] = normalized;
@@ -857,7 +857,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 var primaryModifierReason = addedSlots.Length > 0
                     ? AttributeChangeReason.ModifierAdded
                     : AttributeChangeReason.ModifierRevoked;
-                CollectNetDeltaChanges(oldBase, oldCurrent, modifierDirect, baseDirect, primaryModifierReason, ref changes);
+                CollectNetChanges(oldBase, oldCurrent, modifierDirect, primaryModifierReason, ref changes, baseDirect);
             },
             () =>
             {
@@ -1086,8 +1086,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             }
         }
 
-        addSum = AttributeDefinition.NormalizeZero(SaturateFinite(addSum));
-        multiplySum = AttributeDefinition.NormalizeZero(SaturateFinite(multiplySum));
+        addSum = GasValueGuards.NormalizeZero(SaturateFinite(addSum));
+        multiplySum = GasValueGuards.NormalizeZero(SaturateFinite(multiplySum));
 
         double rawValue;
         if (winningOverride.HasValue)
@@ -1101,7 +1101,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             rawValue = SaturateFinite(summedBase * factor);
         }
 
-        return AttributeDefinition.NormalizeZero(rawValue);
+        return GasValueGuards.NormalizeZero(rawValue);
     }
 
     private static double SaturateFinite(double value)
@@ -1148,7 +1148,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             }
         }
 
-        value = AttributeDefinition.NormalizeZero(value);
+        value = GasValueGuards.NormalizeZero(value);
 
         if (_clampPolicy is not null)
         {
@@ -1160,7 +1160,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                     $"IAttributeClampPolicy returned non-finite value ({value}) for attribute '{def.AttributeId}' ({target}).");
             }
 
-            value = AttributeDefinition.NormalizeZero(value);
+            value = GasValueGuards.NormalizeZero(value);
         }
 
         return value;
@@ -1195,7 +1195,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         double[] oldCurrent,
         bool[] isDirect,
         AttributeChangeReason primaryReason,
-        ref List<AttributeChangeCandidate>? changes)
+        ref List<AttributeChangeCandidate>? changes,
+        bool[]? baseDirectOverride = null)
     {
         var topo = Definition.GetTopologicalOrderIndices();
         for (var i = 0; i < topo.Length; i++)
@@ -1206,33 +1207,10 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 continue;
             }
 
-            var reason = isDirect[index] ? primaryReason : AttributeChangeReason.DynamicBoundChanged;
-            changes ??= [];
-            changes.Add(new AttributeChangeCandidate(index, oldBase[index], oldCurrent[index], reason));
-        }
-    }
-
-    private void CollectNetDeltaChanges(
-        double[] oldBase,
-        double[] oldCurrent,
-        bool[] modifierDirect,
-        bool[] baseDirect,
-        AttributeChangeReason primaryModifierReason,
-        ref List<AttributeChangeCandidate>? changes)
-    {
-        var topo = Definition.GetTopologicalOrderIndices();
-        for (var i = 0; i < topo.Length; i++)
-        {
-            var index = topo[i];
-            if (_baseValues[index] == oldBase[index] && _currentValues[index] == oldCurrent[index])
-            {
-                continue;
-            }
-
-            var reason = baseDirect[index]
+            var reason = baseDirectOverride is not null && baseDirectOverride[index]
                 ? AttributeChangeReason.BaseValueChanged
-                : modifierDirect[index]
-                    ? primaryModifierReason
+                : isDirect[index]
+                    ? primaryReason
                     : AttributeChangeReason.DynamicBoundChanged;
             changes ??= [];
             changes.Add(new AttributeChangeCandidate(index, oldBase[index], oldCurrent[index], reason));
@@ -1249,7 +1227,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             _ => throw new ArgumentOutOfRangeException(nameof(change), change.Operation, "Unsupported AttributeModifierOp."),
         };
 
-        return AttributeDefinition.NormalizeZero(next);
+        return GasValueGuards.NormalizeZero(next);
     }
 
     private void InsertModifierIntoTables(int attributeIndex, ActiveAttributeModifier active, GasGrantOrigin origin)

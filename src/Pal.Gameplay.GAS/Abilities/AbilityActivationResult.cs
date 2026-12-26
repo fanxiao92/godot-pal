@@ -64,7 +64,7 @@ public sealed class AbilityActivationResult
         IEnumerable<AbilityTargetExecutionResult>? targetResults,
         bool customExecutionInvoked)
     {
-        if (!AttributeDefinition.IsValidIdentifier(abilityId))
+        if (!GasValueGuards.IsValidIdentifier(abilityId))
         {
             throw new ArgumentException("Committed activation result requires a valid AbilityId.", nameof(abilityId));
         }

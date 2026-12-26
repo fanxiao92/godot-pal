@@ -11,7 +11,7 @@ public readonly record struct ResolvedBaseValueChange
         AttributeModifierOp operation,
         double magnitude)
     {
-        if (!AttributeDefinition.IsValidIdentifier(attributeId))
+        if (!GasValueGuards.IsValidIdentifier(attributeId))
         {
             throw new ArgumentException(
                 "Attribute id cannot be null, whitespace, or have leading/trailing whitespace.",
@@ -34,7 +34,7 @@ public readonly record struct ResolvedBaseValueChange
 
         AttributeId = attributeId;
         Operation = operation;
-        Magnitude = AttributeDefinition.NormalizeZero(magnitude);
+        Magnitude = GasValueGuards.NormalizeZero(magnitude);
     }
 
     public string AttributeId { get; }
@@ -44,7 +44,7 @@ public readonly record struct ResolvedBaseValueChange
     public double Magnitude { get; }
 
     public bool IsValid
-        => AttributeDefinition.IsValidIdentifier(AttributeId)
+        => GasValueGuards.IsValidIdentifier(AttributeId)
             && Enum.IsDefined(Operation)
             && double.IsFinite(Magnitude);
 }

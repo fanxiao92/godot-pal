@@ -330,7 +330,7 @@ internal static class GasDefinitionValidator
             var cost = ability.Costs[i];
             var costTarget = $"{prefix}.Costs[{i}]";
 
-            if (!AttributeDefinition.IsValidIdentifier(cost.AttributeId))
+            if (!GasValueGuards.IsValidIdentifier(cost.AttributeId))
             {
                 diagnostics.Add(new GasValidationDiagnostic(
                     GasValidationSeverity.Error,
@@ -372,7 +372,7 @@ internal static class GasDefinitionValidator
         if (ability.CooldownEffectId is not null)
         {
             var cooldownTarget = $"{prefix}.CooldownEffectId";
-            if (!AttributeDefinition.IsValidIdentifier(ability.CooldownEffectId))
+            if (!GasValueGuards.IsValidIdentifier(ability.CooldownEffectId))
             {
                 diagnostics.Add(new GasValidationDiagnostic(
                     GasValidationSeverity.Error,
@@ -413,7 +413,7 @@ internal static class GasDefinitionValidator
         {
             var effectId = effectIds[i];
             var targetId = $"{fieldPrefix}[{i}]";
-            if (!AttributeDefinition.IsValidIdentifier(effectId))
+            if (!GasValueGuards.IsValidIdentifier(effectId))
             {
                 diagnostics.Add(new GasValidationDiagnostic(
                     GasValidationSeverity.Error,

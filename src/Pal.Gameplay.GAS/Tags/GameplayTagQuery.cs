@@ -124,7 +124,7 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
     }
 
     public bool MatchesTags(ReadOnlySpan<GameplayTag> tags)
-        => EvaluateCore(tags);
+        => EvaluateCore(new SpanTagCandidateSource(tags));
 
     public bool MatchesTags(IEnumerable<GameplayTag> tags)
     {
@@ -132,16 +132,16 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
 
         if (tags is GameplayTag[] array)
         {
-            return EvaluateCore(array.AsSpan());
+            return EvaluateCore(new SpanTagCandidateSource(array.AsSpan()));
         }
 
         if (tags is IReadOnlyList<GameplayTag> list)
         {
-            return EvaluateCore(list);
+            return EvaluateCore(new ListTagCandidateSource(list));
         }
 
         var copy = CopyTags(tags);
-        return EvaluateCore(copy.AsSpan());
+        return EvaluateCore(new SpanTagCandidateSource(copy.AsSpan()));
     }
 
     public bool Equals(GameplayTagQuery? other)
@@ -244,23 +244,24 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
         }
     }
 
-    private bool EvaluateCore(ReadOnlySpan<GameplayTag> tags)
+    private bool EvaluateCore<TSource>(TSource candidates)
+        where TSource : ITagCandidateSource, allows ref struct
     {
         switch (Kind)
         {
             case GameplayTagQueryKind.AllTags:
-                return HasAll(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+                return HasAll(candidates, _tags, MatchMode == GameplayTagMatchMode.Exact);
 
             case GameplayTagQueryKind.AnyTags:
-                return HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+                return HasAny(candidates, _tags, MatchMode == GameplayTagMatchMode.Exact);
 
             case GameplayTagQueryKind.NoTags:
-                return !HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+                return !HasAny(candidates, _tags, MatchMode == GameplayTagMatchMode.Exact);
 
             case GameplayTagQueryKind.And:
                 for (var i = 0; i < _children.Length; i++)
                 {
-                    if (!_children[i].EvaluateCore(tags))
+                    if (!_children[i].EvaluateCore(candidates))
                     {
                         return false;
                     }
@@ -271,7 +272,7 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
             case GameplayTagQueryKind.Or:
                 for (var i = 0; i < _children.Length; i++)
                 {
-                    if (_children[i].EvaluateCore(tags))
+                    if (_children[i].EvaluateCore(candidates))
                     {
                         return true;
                     }
@@ -280,76 +281,15 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
                 return false;
 
             case GameplayTagQueryKind.Not:
-                return !_children[0].EvaluateCore(tags);
+                return !_children[0].EvaluateCore(candidates);
 
             default:
                 throw new InvalidOperationException($"Unsupported GameplayTagQueryKind '{Kind}'.");
         }
     }
 
-    private bool EvaluateCore(IReadOnlyList<GameplayTag> tags)
-    {
-        switch (Kind)
-        {
-            case GameplayTagQueryKind.AllTags:
-                return HasAll(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
-
-            case GameplayTagQueryKind.AnyTags:
-                return HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
-
-            case GameplayTagQueryKind.NoTags:
-                return !HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
-
-            case GameplayTagQueryKind.And:
-                for (var i = 0; i < _children.Length; i++)
-                {
-                    if (!_children[i].EvaluateCore(tags))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-
-            case GameplayTagQueryKind.Or:
-                for (var i = 0; i < _children.Length; i++)
-                {
-                    if (_children[i].EvaluateCore(tags))
-                    {
-                        return true;
-                    }
-                }
-
-                return false;
-
-            case GameplayTagQueryKind.Not:
-                return !_children[0].EvaluateCore(tags);
-
-            default:
-                throw new InvalidOperationException($"Unsupported GameplayTagQueryKind '{Kind}'.");
-        }
-    }
-
-    private static bool ContainsMatch(ReadOnlySpan<GameplayTag> candidates, GameplayTag required, bool exact)
-    {
-        if (!required.IsValid)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < candidates.Length; i++)
-        {
-            var candidate = candidates[i];
-            if (exact ? candidate.MatchesExact(required) : candidate.Matches(required))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ContainsMatch(IReadOnlyList<GameplayTag> candidates, GameplayTag required, bool exact)
+    private static bool ContainsMatch<TSource>(TSource candidates, GameplayTag required, bool exact)
+        where TSource : ITagCandidateSource, allows ref struct
     {
         if (!required.IsValid)
         {
@@ -369,7 +309,8 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
         return false;
     }
 
-    private static bool HasAll(ReadOnlySpan<GameplayTag> candidates, GameplayTag[] required, bool exact)
+    private static bool HasAll<TSource>(TSource candidates, GameplayTag[] required, bool exact)
+        where TSource : ITagCandidateSource, allows ref struct
     {
         for (var i = 0; i < required.Length; i++)
         {
@@ -382,20 +323,8 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
         return true;
     }
 
-    private static bool HasAll(IReadOnlyList<GameplayTag> candidates, GameplayTag[] required, bool exact)
-    {
-        for (var i = 0; i < required.Length; i++)
-        {
-            if (!ContainsMatch(candidates, required[i], exact))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool HasAny(ReadOnlySpan<GameplayTag> candidates, GameplayTag[] required, bool exact)
+    private static bool HasAny<TSource>(TSource candidates, GameplayTag[] required, bool exact)
+        where TSource : ITagCandidateSource, allows ref struct
     {
         for (var i = 0; i < required.Length; i++)
         {
@@ -408,17 +337,29 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
         return false;
     }
 
-    private static bool HasAny(IReadOnlyList<GameplayTag> candidates, GameplayTag[] required, bool exact)
+    private interface ITagCandidateSource
     {
-        for (var i = 0; i < required.Length; i++)
-        {
-            if (ContainsMatch(candidates, required[i], exact))
-            {
-                return true;
-            }
-        }
+        int Count { get; }
 
-        return false;
+        GameplayTag this[int index] { get; }
+    }
+
+    private readonly ref struct SpanTagCandidateSource(ReadOnlySpan<GameplayTag> tags) : ITagCandidateSource
+    {
+        private readonly ReadOnlySpan<GameplayTag> _tags = tags;
+
+        public int Count => _tags.Length;
+
+        public GameplayTag this[int index] => _tags[index];
+    }
+
+    private readonly struct ListTagCandidateSource(IReadOnlyList<GameplayTag> tags) : ITagCandidateSource
+    {
+        private readonly IReadOnlyList<GameplayTag> _tags = tags;
+
+        public int Count => _tags.Count;
+
+        public GameplayTag this[int index] => _tags[index];
     }
 
     private void AppendExpression(StringBuilder sb)

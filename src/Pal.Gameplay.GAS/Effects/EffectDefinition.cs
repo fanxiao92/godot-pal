@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -24,7 +22,7 @@ public sealed class EffectDefinition
         int? maxStacks = null,
         bool refreshDuration = false)
     {
-        if (!AttributeDefinition.IsValidIdentifier(effectId))
+        if (!GasValueGuards.IsValidIdentifier(effectId))
         {
             throw new ArgumentException(
                 "Effect id cannot be null, whitespace, or have leading/trailing whitespace.",
@@ -41,11 +39,11 @@ public sealed class EffectDefinition
         EffectId = effectId;
         DurationType = durationType;
         DurationSteps = durationSteps;
-        EffectTags = FreezeList(effectTags);
+        EffectTags = GasCollectionHelpers.FreezeList(effectTags);
         ApplicationQuery = applicationQuery;
-        InstantChanges = FreezeList(instantChanges);
-        Modifiers = FreezeList(modifiers);
-        GrantedTags = FreezeList(grantedTags);
+        InstantChanges = GasCollectionHelpers.FreezeList(instantChanges);
+        Modifiers = GasCollectionHelpers.FreezeList(modifiers);
+        GrantedTags = GasCollectionHelpers.FreezeList(grantedTags);
         ImmunityQuery = immunityQuery;
         Periodic = periodic;
         RemoveEffectsQuery = removeEffectsQuery;
@@ -78,17 +76,4 @@ public sealed class EffectDefinition
     public int? MaxStacks { get; }
 
     public bool RefreshDuration { get; }
-
-    private static IReadOnlyList<T> FreezeList<T>(IEnumerable<T>? items)
-    {
-        if (items is null)
-        {
-            return ReadOnlyCollection<T>.Empty;
-        }
-
-        var copy = items.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<T>.Empty
-            : Array.AsReadOnly(copy);
-    }
 }

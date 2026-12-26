@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
@@ -14,7 +12,7 @@ public sealed class EffectPeriodicSpec
         bool executePeriodicOnApplication = false)
     {
         PeriodSteps = periodSteps;
-        Changes = FreezeList(changes);
+        Changes = GasCollectionHelpers.FreezeList(changes);
         ExecutePeriodicOnApplication = executePeriodicOnApplication;
     }
 
@@ -23,17 +21,4 @@ public sealed class EffectPeriodicSpec
     public IReadOnlyList<EffectBaseValueChange> Changes { get; }
 
     public bool ExecutePeriodicOnApplication { get; }
-
-    private static IReadOnlyList<EffectBaseValueChange> FreezeList(IEnumerable<EffectBaseValueChange>? items)
-    {
-        if (items is null)
-        {
-            return ReadOnlyCollection<EffectBaseValueChange>.Empty;
-        }
-
-        var copy = items.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<EffectBaseValueChange>.Empty
-            : Array.AsReadOnly(copy);
-    }
 }

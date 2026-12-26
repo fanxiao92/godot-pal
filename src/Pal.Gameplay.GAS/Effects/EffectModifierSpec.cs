@@ -12,7 +12,7 @@ public readonly record struct EffectModifierSpec
         EffectMagnitude magnitude,
         int priority = 0)
     {
-        if (!AttributeDefinition.IsValidIdentifier(attributeId))
+        if (!GasValueGuards.IsValidIdentifier(attributeId))
         {
             throw new ArgumentException(
                 "Attribute id cannot be null, whitespace, or have leading/trailing whitespace.",
@@ -48,7 +48,7 @@ public readonly record struct EffectModifierSpec
     public int Priority { get; }
 
     public bool IsValid
-        => AttributeDefinition.IsValidIdentifier(AttributeId)
+        => GasValueGuards.IsValidIdentifier(AttributeId)
             && Enum.IsDefined(Operation)
             && Magnitude.IsValid;
 }

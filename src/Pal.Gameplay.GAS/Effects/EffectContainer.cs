@@ -9,7 +9,7 @@ namespace Pal.Gameplay.GAS;
 /// stacks through <see cref="EffectStackResolver"/>, mounting only effective derived modifiers and
 /// tags onto <see cref="AttributeSet"/> and <see cref="GameplayTagSet"/>.
 /// </summary>
-public sealed class EffectContainer
+public sealed partial class EffectContainer
 {
     private readonly GameplayTagSet _tags;
     private readonly AttributeSet _attributes;
@@ -91,112 +91,6 @@ public sealed class EffectContainer
         return prepared.IsInstant
             ? ApplyPreparedInstantEffect(prepared, source)
             : ApplyPreparedOngoingEffect(prepared, source);
-    }
-
-    public GasResult Revoke(GrantHandle handle)
-    {
-        if (!handle.IsValid)
-        {
-            return GasResult.Failure(GasFailureReason.InvalidHandle, "GrantHandle must be valid.");
-        }
-
-        if (!_instancesByHandle.TryGetValue(handle, out var entry))
-        {
-            return _revokedHandles.Contains(handle)
-                ? GasResult.Failure(GasFailureReason.AlreadyRevoked, $"GrantHandle {handle} was already revoked.")
-                : GasResult.Failure(GasFailureReason.InvalidHandle, $"GrantHandle {handle} is not recognized by this EffectContainer.");
-        }
-
-        RemoveEntriesCore([entry], triggerSource: entry.Source);
-        return GasResult.Success();
-    }
-
-    public EffectRevokeBySourceResult RevokeBySource(GrantSource source)
-    {
-        if (!source.IsValid)
-        {
-            return EffectRevokeBySourceResult.Failure(
-                GasFailureReason.InvalidSource,
-                "GrantSource must have a valid non-whitespace id.");
-        }
-
-        if (!_handlesBySource.TryGetValue(source, out var sourceHandles) || sourceHandles.Count == 0)
-        {
-            return EffectRevokeBySourceResult.Success(source, ReadOnlyCollection<ActiveEffectInstance>.Empty);
-        }
-
-        var entriesToRemove = new List<EffectInstanceEntry>(sourceHandles.Count);
-        for (var i = 0; i < sourceHandles.Count; i++)
-        {
-            entriesToRemove.Add(_instancesByHandle[sourceHandles[i]]);
-        }
-
-        entriesToRemove.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
-        var snapshots = new ActiveEffectInstance[entriesToRemove.Count];
-        for (var i = 0; i < entriesToRemove.Count; i++)
-        {
-            snapshots[i] = entriesToRemove[i].ToSnapshot();
-        }
-
-        RemoveEntriesCore(entriesToRemove, triggerSource: source);
-        return EffectRevokeBySourceResult.Success(source, snapshots);
-    }
-
-    public EffectDispelResult DispelEffects(GameplayTagQuery query, GrantSource? triggerSource = null)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-
-        if (triggerSource.HasValue && !triggerSource.Value.IsValid)
-        {
-            return EffectDispelResult.Failure(
-                GasFailureReason.InvalidSource,
-                "GrantSource must have a valid non-whitespace id.");
-        }
-
-        var entriesToRemove = CollectMatchingActiveEntries(query);
-        if (entriesToRemove is null || entriesToRemove.Count == 0)
-        {
-            return EffectDispelResult.Empty;
-        }
-
-        var snapshots = new ActiveEffectInstance[entriesToRemove.Count];
-        for (var i = 0; i < entriesToRemove.Count; i++)
-        {
-            snapshots[i] = entriesToRemove[i].ToSnapshot();
-        }
-
-        RemoveEntriesCore(entriesToRemove, triggerSource);
-        return EffectDispelResult.Success(snapshots);
-    }
-
-    public EffectStepResult AdvanceStep(int steps)
-    {
-        if (steps < 0)
-        {
-            return EffectStepResult.Failure(
-                GasFailureReason.InvalidStepCount,
-                $"Discrete logic step count must be non-negative (got {steps}).");
-        }
-
-        if (steps == 0)
-        {
-            return EffectStepResult.Empty;
-        }
-
-        var totalPeriodicExecutions = 0;
-        List<ActiveEffectInstance>? allExpiredSnapshots = null;
-
-        for (var step = 0; step < steps; step++)
-        {
-            AdvanceSingleStep(ref totalPeriodicExecutions, ref allExpiredSnapshots);
-        }
-
-        return EffectStepResult.Success(
-            steps,
-            totalPeriodicExecutions,
-            allExpiredSnapshots is null
-                ? ReadOnlyCollection<ActiveEffectInstance>.Empty
-                : allExpiredSnapshots);
     }
 
     public bool TryGetEffect(GrantHandle handle, [NotNullWhen(true)] out ActiveEffectInstance? instance)
@@ -359,147 +253,6 @@ public sealed class EffectContainer
         }
 
         return blockingEntry is not null;
-    }
-
-    private void AdvanceSingleStep(
-        ref int totalPeriodicExecutions,
-        ref List<ActiveEffectInstance>? allExpiredSnapshots)
-    {
-        using (BeginCombinedBatch())
-        {
-            // Phase 1: Execute periodic triggers on currently effective instances in ascending GrantHandle order.
-            List<EffectInstanceEntry>? periodicCandidates = null;
-            if (_effectiveEffectCount > 0)
-            {
-                foreach (var entry in _instancesByHandle.Values)
-                {
-                    if (entry.IsEffective && entry.Definition.Periodic is not null)
-                    {
-                        periodicCandidates ??= [];
-                        periodicCandidates.Add(entry);
-                    }
-                }
-            }
-
-            if (periodicCandidates is not null && periodicCandidates.Count > 0)
-            {
-                if (periodicCandidates.Count > 1)
-                {
-                    periodicCandidates.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
-                }
-
-                for (var i = 0; i < periodicCandidates.Count; i++)
-                {
-                    var candidate = periodicCandidates[i];
-                    if (!_instancesByHandle.TryGetValue(candidate.Handle, out var current)
-                        || !ReferenceEquals(current, candidate)
-                        || !current.IsEffective
-                        || current.Definition.Periodic is null)
-                    {
-                        continue;
-                    }
-
-                    var periodSteps = current.Definition.Periodic.PeriodSteps;
-                    var previousElapsed = current.PeriodElapsedSteps;
-                    var nextElapsed = previousElapsed + 1;
-                    if (nextElapsed < periodSteps)
-                    {
-                        current.PeriodElapsedSteps = nextElapsed;
-                        continue;
-                    }
-
-                    current.PeriodElapsedSteps = 0;
-                    var committed = false;
-                    try
-                    {
-                        var applyResult = _attributes.ApplyBaseValueChanges(
-                            current.ResolvedPeriodicChanges,
-                            current.Source);
-                        if (applyResult.IsFailure)
-                        {
-                            throw new InvalidOperationException(
-                                $"Internal periodic base-value application failed ({applyResult.FailureReason}): {applyResult.Message}");
-                        }
-
-                        committed = true;
-                    }
-                    finally
-                    {
-                        if (!committed)
-                        {
-                            current.PeriodElapsedSteps = previousElapsed;
-                        }
-                    }
-
-                    totalPeriodicExecutions++;
-                }
-            }
-
-            // Phase 2: Decrement RemainingSteps for all alive finite-duration instances (including suppressed),
-            // remove instances reaching 0, unmount expired derived grants, and promote suppressed survivors.
-            List<EffectInstanceEntry>? expiredEntries = null;
-            if (_instancesByHandle.Count > 0)
-            {
-                foreach (var entry in _instancesByHandle.Values)
-                {
-                    if (entry.IsInfinite || !entry.RemainingSteps.HasValue)
-                    {
-                        continue;
-                    }
-
-                    if (entry.RemainingSteps.Value <= 1)
-                    {
-                        expiredEntries ??= [];
-                        expiredEntries.Add(entry);
-                    }
-                    else
-                    {
-                        entry.RemainingSteps = entry.RemainingSteps.Value - 1;
-                    }
-                }
-            }
-
-            if (expiredEntries is not null && expiredEntries.Count > 0)
-            {
-                if (expiredEntries.Count > 1)
-                {
-                    expiredEntries.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
-                }
-
-                allExpiredSnapshots ??= new List<ActiveEffectInstance>(expiredEntries.Count);
-                for (var i = 0; i < expiredEntries.Count; i++)
-                {
-                    allExpiredSnapshots.Add(expiredEntries[i].ToSnapshot());
-                }
-
-                RemoveEntriesCore(expiredEntries, triggerSource: null);
-            }
-        }
-    }
-
-    private List<EffectInstanceEntry>? CollectMatchingActiveEntries(GameplayTagQuery query)
-    {
-        if (_instancesByHandle.Count == 0)
-        {
-            return null;
-        }
-
-        List<EffectInstanceEntry>? matches = null;
-        foreach (var entry in _instancesByHandle.Values)
-        {
-            if (query.MatchesTags(entry.Definition.EffectTags))
-            {
-                matches ??= [];
-                matches.Add(entry);
-            }
-        }
-
-        if (matches is not null && matches.Count > 1)
-        {
-            matches.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
-        }
-
-        return matches;
     }
 
     private bool TryPrepareApply(
@@ -733,6 +486,9 @@ public sealed class EffectContainer
             _entriesByEffectId.TryGetValue(definition.EffectId, out var existingGroup);
             var existingCount = existingGroup?.Count ?? 0;
 
+            // When RefreshDuration is enabled and the stack group is already at MaxStacks,
+            // refresh existing finite instances without creating a new instance (when the incoming
+            // override is Infinite, RefreshFiniteGroupInstances returns 0 -> RefreshedExisting(0)).
             if (definition.RefreshDuration
                 && definition.MaxStacks.HasValue
                 && existingCount >= definition.MaxStacks.Value)
@@ -757,42 +513,22 @@ public sealed class EffectContainer
 
             if (willBeEffective)
             {
-                var mounts = resolvedModifiers.Length == 0
-                    ? []
-                    : new AttributeSet.DerivedModifierMount[resolvedModifiers.Length];
-                for (var i = 0; i < resolvedModifiers.Length; i++)
-                {
-                    mounts[i] = new AttributeSet.DerivedModifierMount(resolvedModifiers[i], source);
-                }
-
                 ReadOnlySpan<ResolvedBaseValueChange> immediatePeriodic =
                     definition.Periodic is { ExecutePeriodicOnApplication: true }
                         ? resolvedPeriodicChanges
                         : default;
 
-                if (mounts.Length > 0 || !immediatePeriodic.IsEmpty)
+                var mountResult = TryMountDerivedModifiers(
+                    resolvedModifiers,
+                    source,
+                    immediatePeriodic,
+                    out mountedModifierHandles);
+                if (mountResult.IsFailure)
                 {
-                    var deltaResult = _attributes.ApplyDerivedModifierDelta(
-                        handlesToRemove: default,
-                        modifiersToAdd: mounts,
-                        triggerSource: source,
-                        out mountedModifierHandles,
-                        postMountBaseValueChanges: immediatePeriodic);
-                    if (deltaResult.IsFailure)
-                    {
-                        return EffectApplyResult.Failure(deltaResult.FailureReason, deltaResult.Message);
-                    }
+                    return EffectApplyResult.Failure(mountResult.FailureReason, mountResult.Message);
                 }
 
-                if (definition.GrantedTags.Count > 0)
-                {
-                    mountedTagHandles = new GrantHandle[definition.GrantedTags.Count];
-                    for (var i = 0; i < definition.GrantedTags.Count; i++)
-                    {
-                        var tagGrant = _tags.GrantDerived(definition.GrantedTags[i], source);
-                        mountedTagHandles[i] = tagGrant.Handle;
-                    }
-                }
+                mountedTagHandles = MountDerivedTags(definition.GrantedTags, source);
             }
 
             if (definition.RefreshDuration)
@@ -822,188 +558,6 @@ public sealed class EffectContainer
         }
 
         return EffectApplyResult.InstanceApplied(newHandle, willBeEffective, refreshedCount, dispelledCount);
-    }
-
-    private void RemoveEntriesCore(
-        List<EffectInstanceEntry> entriesToRemove,
-        GrantSource? triggerSource)
-    {
-        if (entriesToRemove.Count == 0)
-        {
-            return;
-        }
-
-        var removingSet = new HashSet<GrantHandle>(entriesToRemove.Count);
-        var affectedEffectIds = new List<string>();
-        var affectedEffectIdSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        for (var i = 0; i < entriesToRemove.Count; i++)
-        {
-            var entry = entriesToRemove[i];
-            removingSet.Add(entry.Handle);
-            if (affectedEffectIdSet.Add(entry.Definition.EffectId))
-            {
-                affectedEffectIds.Add(entry.Definition.EffectId);
-            }
-        }
-
-        var modifierHandlesToRemove = new List<GrantHandle>();
-        var tagHandlesToRemove = new List<GrantHandle>();
-        var promotedEntries = new List<EffectInstanceEntry>();
-        var modifiersToAdd = new List<AttributeSet.DerivedModifierMount>();
-        var promotedModifierCounts = new List<int>();
-
-        for (var i = 0; i < entriesToRemove.Count; i++)
-        {
-            var entry = entriesToRemove[i];
-            if (!entry.IsEffective)
-            {
-                continue;
-            }
-
-            for (var m = 0; m < entry.MountedModifierHandles.Length; m++)
-            {
-                modifierHandlesToRemove.Add(entry.MountedModifierHandles[m]);
-            }
-
-            for (var t = 0; t < entry.MountedTagHandles.Length; t++)
-            {
-                tagHandlesToRemove.Add(entry.MountedTagHandles[t]);
-            }
-        }
-
-        for (var g = 0; g < affectedEffectIds.Count; g++)
-        {
-            var effectId = affectedEffectIds[g];
-            if (!_entriesByEffectId.TryGetValue(effectId, out var group) || group.Count == 0)
-            {
-                continue;
-            }
-
-            var survivors = new List<EffectInstanceEntry>(group.Count);
-            var survivorHandles = new List<GrantHandle>(group.Count);
-            for (var i = 0; i < group.Count; i++)
-            {
-                var candidate = group[i];
-                if (!removingSet.Contains(candidate.Handle))
-                {
-                    survivors.Add(candidate);
-                    survivorHandles.Add(candidate.Handle);
-                }
-            }
-
-            if (survivors.Count == 0)
-            {
-                continue;
-            }
-
-            var groupDefinition = survivors[0].Definition;
-            var projection = EffectStackResolver.ResolveGroup(survivorHandles, groupDefinition.MaxStacks);
-
-            for (var i = 0; i < survivors.Count; i++)
-            {
-                var survivor = survivors[i];
-                if (!survivor.IsEffective && projection.IsEffective(survivor.Handle))
-                {
-                    promotedEntries.Add(survivor);
-                    promotedModifierCounts.Add(survivor.ResolvedModifiers.Length);
-                    for (var m = 0; m < survivor.ResolvedModifiers.Length; m++)
-                    {
-                        modifiersToAdd.Add(new AttributeSet.DerivedModifierMount(
-                            survivor.ResolvedModifiers[m],
-                            survivor.Source));
-                    }
-                }
-            }
-        }
-
-        using (BeginCombinedBatch())
-        {
-            GrantHandle[] addedModifierHandles = [];
-            if (modifierHandlesToRemove.Count > 0 || modifiersToAdd.Count > 0)
-            {
-                var deltaResult = _attributes.ApplyDerivedModifierDelta(
-                    modifierHandlesToRemove.ToArray(),
-                    modifiersToAdd.ToArray(),
-                    triggerSource,
-                    out addedModifierHandles);
-                if (deltaResult.IsFailure)
-                {
-                    throw new InvalidOperationException(
-                        $"Internal derived modifier synchronization failed ({deltaResult.FailureReason}): {deltaResult.Message}");
-                }
-            }
-
-            for (var i = 0; i < tagHandlesToRemove.Count; i++)
-            {
-                _tags.RevokeDerived(tagHandlesToRemove[i]);
-            }
-
-            var addedOffset = 0;
-            for (var i = 0; i < promotedEntries.Count; i++)
-            {
-                var promoted = promotedEntries[i];
-                var modCount = promotedModifierCounts[i];
-                GrantHandle[] promotedMods = modCount == 0 ? [] : new GrantHandle[modCount];
-                if (modCount > 0)
-                {
-                    Array.Copy(addedModifierHandles, addedOffset, promotedMods, 0, modCount);
-                    addedOffset += modCount;
-                }
-
-                GrantHandle[] promotedTags = promoted.Definition.GrantedTags.Count == 0
-                    ? []
-                    : new GrantHandle[promoted.Definition.GrantedTags.Count];
-                for (var t = 0; t < promoted.Definition.GrantedTags.Count; t++)
-                {
-                    promotedTags[t] = _tags.GrantDerived(promoted.Definition.GrantedTags[t], promoted.Source).Handle;
-                }
-
-                promoted.IsEffective = true;
-                promoted.MountedModifierHandles = promotedMods;
-                promoted.MountedTagHandles = promotedTags;
-                _effectiveEffectCount++;
-            }
-
-            for (var i = 0; i < entriesToRemove.Count; i++)
-            {
-                var removed = entriesToRemove[i];
-                if (removed.IsEffective)
-                {
-                    _effectiveEffectCount--;
-                }
-
-                removed.IsEffective = false;
-                removed.MountedModifierHandles = [];
-                removed.MountedTagHandles = [];
-                RemoveEntryFromIndices(removed);
-            }
-        }
-    }
-
-    private static int RefreshFiniteGroupInstances(
-        List<EffectInstanceEntry>? existingGroup,
-        bool incomingIsInfinite,
-        int? incomingDurationSteps)
-    {
-        if (existingGroup is null || existingGroup.Count == 0 || incomingIsInfinite || !incomingDurationSteps.HasValue)
-        {
-            return 0;
-        }
-
-        var refreshed = 0;
-        var targetSteps = incomingDurationSteps.Value;
-        for (var i = 0; i < existingGroup.Count; i++)
-        {
-            var entry = existingGroup[i];
-            if (!entry.IsInfinite)
-            {
-                entry.RemainingSteps = targetSteps;
-                refreshed++;
-            }
-        }
-
-        return refreshed;
     }
 
     private static bool TryResolveDuration(
@@ -1095,29 +649,22 @@ public sealed class EffectContainer
         for (var i = 0; i < specs.Count; i++)
         {
             var spec = specs[i];
-            if (!spec.IsValid)
-            {
-                resolved = [];
-                failureReason = GasFailureReason.InvalidDefinition;
-                failureMessage = $"Effect modifier spec at index {i} is invalid.";
-                return false;
-            }
-
-            if (!_attributes.Definition.TryGetIndex(spec.AttributeId, out var attrIndex))
-            {
-                resolved = [];
-                failureReason = GasFailureReason.UnknownAttribute;
-                failureMessage = $"Attribute '{spec.AttributeId}' is not declared in this AttributeSet.";
-                return false;
-            }
-
-            if (!TryResolveMagnitude(spec.Magnitude, options, out var magnitude, out failureReason, out failureMessage))
+            if (!TryResolveAttributeAndMagnitude(
+                    spec.IsValid,
+                    spec.AttributeId,
+                    spec.Magnitude,
+                    options,
+                    "modifier",
+                    i,
+                    out var canonicalId,
+                    out var magnitude,
+                    out failureReason,
+                    out failureMessage))
             {
                 resolved = [];
                 return false;
             }
 
-            var canonicalId = _attributes.Definition.GetDefinitionByIndex(attrIndex).AttributeId;
             buffer[i] = new AttributeModifier(canonicalId, spec.Operation, magnitude, spec.Priority);
         }
 
@@ -1146,35 +693,68 @@ public sealed class EffectContainer
         for (var i = 0; i < specs.Count; i++)
         {
             var spec = specs[i];
-            if (!spec.IsValid)
-            {
-                resolved = [];
-                failureReason = GasFailureReason.InvalidDefinition;
-                failureMessage = $"Effect base-value change spec at index {i} is invalid.";
-                return false;
-            }
-
-            if (!_attributes.Definition.TryGetIndex(spec.AttributeId, out var attrIndex))
-            {
-                resolved = [];
-                failureReason = GasFailureReason.UnknownAttribute;
-                failureMessage = $"Attribute '{spec.AttributeId}' is not declared in this AttributeSet.";
-                return false;
-            }
-
-            if (!TryResolveMagnitude(spec.Magnitude, options, out var magnitude, out failureReason, out failureMessage))
+            if (!TryResolveAttributeAndMagnitude(
+                    spec.IsValid,
+                    spec.AttributeId,
+                    spec.Magnitude,
+                    options,
+                    "base-value change",
+                    i,
+                    out var canonicalId,
+                    out var magnitude,
+                    out failureReason,
+                    out failureMessage))
             {
                 resolved = [];
                 return false;
             }
 
-            var canonicalId = _attributes.Definition.GetDefinitionByIndex(attrIndex).AttributeId;
             buffer[i] = new ResolvedBaseValueChange(canonicalId, spec.Operation, magnitude);
         }
 
         resolved = buffer;
         failureReason = GasFailureReason.None;
         failureMessage = null;
+        return true;
+    }
+
+    private bool TryResolveAttributeAndMagnitude(
+        bool isValid,
+        string attributeId,
+        EffectMagnitude magnitudeSpec,
+        EffectApplyOptions options,
+        string specKindLabel,
+        int index,
+        out string canonicalId,
+        out double magnitude,
+        out GasFailureReason failureReason,
+        out string? failureMessage)
+    {
+        if (!isValid)
+        {
+            canonicalId = string.Empty;
+            magnitude = 0.0;
+            failureReason = GasFailureReason.InvalidDefinition;
+            failureMessage = $"Effect {specKindLabel} spec at index {index} is invalid.";
+            return false;
+        }
+
+        if (!_attributes.Definition.TryGetIndex(attributeId, out var attrIndex))
+        {
+            canonicalId = string.Empty;
+            magnitude = 0.0;
+            failureReason = GasFailureReason.UnknownAttribute;
+            failureMessage = $"Attribute '{attributeId}' is not declared in this AttributeSet.";
+            return false;
+        }
+
+        if (!TryResolveMagnitude(magnitudeSpec, options, out magnitude, out failureReason, out failureMessage))
+        {
+            canonicalId = string.Empty;
+            return false;
+        }
+
+        canonicalId = _attributes.Definition.GetDefinitionByIndex(attrIndex).AttributeId;
         return true;
     }
 
@@ -1211,7 +791,7 @@ public sealed class EffectContainer
                 return false;
             }
 
-            value = AttributeDefinition.NormalizeZero(supplied);
+            value = GasValueGuards.NormalizeZero(supplied);
             failureReason = GasFailureReason.None;
             failureMessage = null;
             return true;
@@ -1231,322 +811,63 @@ public sealed class EffectContainer
         return false;
     }
 
-    private void InsertEntry(EffectInstanceEntry entry)
+    private GasResult TryMountDerivedModifiers(
+        AttributeModifier[] resolvedModifiers,
+        GrantSource source,
+        ReadOnlySpan<ResolvedBaseValueChange> postMountBaseValueChanges,
+        out GrantHandle[] mountedModifierHandles)
     {
-        _instancesByHandle.Add(entry.Handle, entry);
-
-        if (!_entriesByEffectId.TryGetValue(entry.Definition.EffectId, out var group))
+        if (resolvedModifiers.Length == 0 && postMountBaseValueChanges.IsEmpty)
         {
-            group = [];
-            _entriesByEffectId.Add(entry.Definition.EffectId, group);
+            mountedModifierHandles = [];
+            return GasResult.Success();
         }
 
-        var insertAt = group.Count;
-        while (insertAt > 0 && group[insertAt - 1].Handle > entry.Handle)
-        {
-            insertAt--;
-        }
-
-        group.Insert(insertAt, entry);
-
-        if (!_handlesBySource.TryGetValue(entry.Source, out var sourceHandles))
-        {
-            sourceHandles = [];
-            _handlesBySource.Add(entry.Source, sourceHandles);
-        }
-
-        sourceHandles.Add(entry.Handle);
+        var mounts = BuildDerivedModifierMounts(resolvedModifiers, source);
+        return _attributes.ApplyDerivedModifierDelta(
+            handlesToRemove: default,
+            modifiersToAdd: mounts,
+            triggerSource: source,
+            out mountedModifierHandles,
+            postMountBaseValueChanges: postMountBaseValueChanges);
     }
 
-    private void RemoveEntryFromIndices(EffectInstanceEntry entry)
+    private static AttributeSet.DerivedModifierMount[] BuildDerivedModifierMounts(
+        AttributeModifier[] resolvedModifiers,
+        GrantSource source)
     {
-        _instancesByHandle.Remove(entry.Handle);
-        _revokedHandles.Add(entry.Handle);
-
-        if (_entriesByEffectId.TryGetValue(entry.Definition.EffectId, out var group))
+        if (resolvedModifiers.Length == 0)
         {
-            group.Remove(entry);
-            if (group.Count == 0)
-            {
-                _entriesByEffectId.Remove(entry.Definition.EffectId);
-            }
+            return [];
         }
 
-        if (_handlesBySource.TryGetValue(entry.Source, out var sourceHandles))
+        var mounts = new AttributeSet.DerivedModifierMount[resolvedModifiers.Length];
+        for (var i = 0; i < resolvedModifiers.Length; i++)
         {
-            sourceHandles.Remove(entry.Handle);
-            if (sourceHandles.Count == 0)
-            {
-                _handlesBySource.Remove(entry.Source);
-            }
+            mounts[i] = new AttributeSet.DerivedModifierMount(resolvedModifiers[i], source);
         }
+
+        return mounts;
+    }
+
+    private GrantHandle[] MountDerivedTags(
+        IReadOnlyList<GameplayTag> grantedTags,
+        GrantSource source)
+    {
+        if (grantedTags.Count == 0)
+        {
+            return [];
+        }
+
+        var handles = new GrantHandle[grantedTags.Count];
+        for (var i = 0; i < grantedTags.Count; i++)
+        {
+            handles[i] = _tags.GrantDerived(grantedTags[i], source).Handle;
+        }
+
+        return handles;
     }
 
     private IDisposable BeginCombinedBatch()
-    {
-        if (_sharedDispatchCoordinator is not null)
-        {
-            _tags.EnterExternalBatch();
-            _attributes.EnterExternalBatch();
-            return new GasBatchScope(ExitCombinedExternalBatch);
-        }
-
-        var tagBatch = _tags.BeginBatch();
-        var attributeBatch = _attributes.BeginBatch();
-        return new GasBatchScope(() =>
-        {
-            attributeBatch.Dispose();
-            tagBatch.Dispose();
-        });
-    }
-
-    private void ExitCombinedExternalBatch()
-    {
-        var items = new List<GasDispatchItem>();
-        _tags.ExitExternalBatch(items);
-        _attributes.ExitExternalBatch(items);
-        if (items.Count > 0)
-        {
-            _sharedDispatchCoordinator!.EnqueueAndDrain(items);
-        }
-    }
-
-    internal RestoreRollbackState CaptureRollbackState()
-    {
-        var entriesByEffectIdCopy = new Dictionary<string, List<EffectInstanceEntry>>(
-            _entriesByEffectId.Count,
-            StringComparer.OrdinalIgnoreCase);
-        foreach (var pair in _entriesByEffectId)
-        {
-            entriesByEffectIdCopy.Add(pair.Key, new List<EffectInstanceEntry>(pair.Value));
-        }
-
-        var handlesBySourceCopy = new Dictionary<GrantSource, List<GrantHandle>>(_handlesBySource.Count);
-        foreach (var pair in _handlesBySource)
-        {
-            handlesBySourceCopy.Add(pair.Key, new List<GrantHandle>(pair.Value));
-        }
-
-        return new RestoreRollbackState(
-            new Dictionary<GrantHandle, EffectInstanceEntry>(_instancesByHandle),
-            entriesByEffectIdCopy,
-            handlesBySourceCopy,
-            new HashSet<GrantHandle>(_revokedHandles),
-            _effectiveEffectCount);
-    }
-
-    internal void ApplyRollbackState(RestoreRollbackState rollback)
-    {
-        _instancesByHandle.Clear();
-        foreach (var pair in rollback.InstancesByHandle)
-        {
-            _instancesByHandle.Add(pair.Key, pair.Value);
-        }
-
-        _entriesByEffectId.Clear();
-        foreach (var pair in rollback.EntriesByEffectId)
-        {
-            _entriesByEffectId.Add(pair.Key, new List<EffectInstanceEntry>(pair.Value));
-        }
-
-        _handlesBySource.Clear();
-        foreach (var pair in rollback.HandlesBySource)
-        {
-            _handlesBySource.Add(pair.Key, new List<GrantHandle>(pair.Value));
-        }
-
-        _revokedHandles.Clear();
-        foreach (var handle in rollback.RevokedHandles)
-        {
-            _revokedHandles.Add(handle);
-        }
-
-        _effectiveEffectCount = rollback.EffectiveEffectCount;
-    }
-
-    internal void RestoreInstances(ReadOnlySpan<EffectRestoreItem> items)
-    {
-        _instancesByHandle.Clear();
-        _entriesByEffectId.Clear();
-        _handlesBySource.Clear();
-        _revokedHandles.Clear();
-        _effectiveEffectCount = 0;
-
-        if (items.Length == 0)
-        {
-            return;
-        }
-
-        var restoredEntries = new EffectInstanceEntry[items.Length];
-        for (var i = 0; i < items.Length; i++)
-        {
-            var item = items[i];
-            var handle = _handleGenerator.Next();
-            var entry = new EffectInstanceEntry(
-                handle,
-                item.Source,
-                item.Definition,
-                item.IsInfinite,
-                item.RemainingSteps,
-                item.ResolvedModifiers,
-                item.ResolvedPeriodicChanges)
-            {
-                PeriodElapsedSteps = item.PeriodElapsedSteps,
-            };
-
-            restoredEntries[i] = entry;
-            InsertEntry(entry);
-        }
-
-        var effectiveHandles = new HashSet<GrantHandle>();
-        foreach (var group in _entriesByEffectId.Values)
-        {
-            if (group.Count == 0)
-            {
-                continue;
-            }
-
-            var groupHandles = new GrantHandle[group.Count];
-            for (var i = 0; i < group.Count; i++)
-            {
-                groupHandles[i] = group[i].Handle;
-            }
-
-            var projection = EffectStackResolver.ResolveGroup(groupHandles, group[0].Definition.MaxStacks);
-            for (var i = 0; i < group.Count; i++)
-            {
-                var handle = group[i].Handle;
-                if (projection.IsEffective(handle))
-                {
-                    effectiveHandles.Add(handle);
-                }
-            }
-        }
-
-        // Mount derived modifiers and tags strictly in original snapshot order so cross-effect
-        // tie-breaking (such as same-priority Override modifiers) matches uninterrupted execution.
-        for (var i = 0; i < restoredEntries.Length; i++)
-        {
-            var entry = restoredEntries[i];
-            if (!effectiveHandles.Contains(entry.Handle))
-            {
-                continue;
-            }
-
-            GrantHandle[] mountedModifierHandles = [];
-            if (entry.ResolvedModifiers.Length > 0)
-            {
-                var mounts = new AttributeSet.DerivedModifierMount[entry.ResolvedModifiers.Length];
-                for (var m = 0; m < entry.ResolvedModifiers.Length; m++)
-                {
-                    mounts[m] = new AttributeSet.DerivedModifierMount(entry.ResolvedModifiers[m], entry.Source);
-                }
-
-                var deltaResult = _attributes.ApplyDerivedModifierDelta(
-                    handlesToRemove: default,
-                    modifiersToAdd: mounts,
-                    triggerSource: entry.Source,
-                    out mountedModifierHandles);
-                if (deltaResult.IsFailure)
-                {
-                    throw new InvalidOperationException(
-                        $"Internal derived modifier restore failed ({deltaResult.FailureReason}): {deltaResult.Message}");
-                }
-            }
-
-            GrantHandle[] mountedTagHandles = entry.Definition.GrantedTags.Count == 0
-                ? []
-                : new GrantHandle[entry.Definition.GrantedTags.Count];
-            for (var t = 0; t < entry.Definition.GrantedTags.Count; t++)
-            {
-                mountedTagHandles[t] = _tags.GrantDerived(entry.Definition.GrantedTags[t], entry.Source).Handle;
-            }
-
-            entry.IsEffective = true;
-            entry.MountedModifierHandles = mountedModifierHandles;
-            entry.MountedTagHandles = mountedTagHandles;
-            _effectiveEffectCount++;
-        }
-    }
-
-    private readonly record struct PreparedEffectApplication(
-        EffectDefinition Definition,
-        bool IsInstant,
-        bool IsInfinite,
-        int? DurationSteps,
-        ResolvedBaseValueChange[] ResolvedInstantChanges,
-        AttributeModifier[] ResolvedModifiers,
-        ResolvedBaseValueChange[] ResolvedPeriodicChanges);
-
-    internal readonly record struct EffectRestoreItem(
-        GrantSource Source,
-        EffectDefinition Definition,
-        bool IsInfinite,
-        int? RemainingSteps,
-        int PeriodElapsedSteps,
-        AttributeModifier[] ResolvedModifiers,
-        ResolvedBaseValueChange[] ResolvedPeriodicChanges);
-
-    internal sealed record RestoreRollbackState(
-        Dictionary<GrantHandle, EffectInstanceEntry> InstancesByHandle,
-        Dictionary<string, List<EffectInstanceEntry>> EntriesByEffectId,
-        Dictionary<GrantSource, List<GrantHandle>> HandlesBySource,
-        HashSet<GrantHandle> RevokedHandles,
-        int EffectiveEffectCount);
-
-    internal sealed class EffectInstanceEntry
-    {
-        public EffectInstanceEntry(
-            GrantHandle handle,
-            GrantSource source,
-            EffectDefinition definition,
-            bool isInfinite,
-            int? remainingSteps,
-            AttributeModifier[] resolvedModifiers,
-            ResolvedBaseValueChange[] resolvedPeriodicChanges)
-        {
-            Handle = handle;
-            Source = source;
-            Definition = definition;
-            IsInfinite = isInfinite;
-            RemainingSteps = remainingSteps;
-            ResolvedModifiers = resolvedModifiers;
-            ResolvedPeriodicChanges = resolvedPeriodicChanges;
-        }
-
-        public GrantHandle Handle { get; }
-
-        public GrantSource Source { get; }
-
-        public EffectDefinition Definition { get; }
-
-        public bool IsInfinite { get; }
-
-        public int? RemainingSteps { get; set; }
-
-        public int PeriodElapsedSteps { get; set; }
-
-        public bool IsEffective { get; set; }
-
-        public AttributeModifier[] ResolvedModifiers { get; }
-
-        public ResolvedBaseValueChange[] ResolvedPeriodicChanges { get; }
-
-        public GrantHandle[] MountedModifierHandles { get; set; } = [];
-
-        public GrantHandle[] MountedTagHandles { get; set; } = [];
-
-        public ActiveEffectInstance ToSnapshot()
-            => new(
-                Handle,
-                Source,
-                Definition.EffectId,
-                IsInfinite,
-                RemainingSteps,
-                PeriodElapsedSteps,
-                Definition.Periodic?.PeriodSteps,
-                IsEffective,
-                ResolvedModifiers,
-                ResolvedPeriodicChanges);
-    }
+        => GasBatchCoordinator.BeginCombinedBatch(_tags, _attributes, _sharedDispatchCoordinator);
 }

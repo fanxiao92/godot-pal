@@ -9,9 +9,6 @@ namespace Pal.Gameplay.GAS;
 /// </summary>
 public sealed class AbilityActivationContext
 {
-    private static readonly ReadOnlyDictionary<string, double> EmptyParameters =
-        new(new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase));
-
     private readonly Dictionary<string, double>? _parameterLookup;
 
     public AbilityActivationContext(
@@ -28,7 +25,10 @@ public sealed class AbilityActivationContext
         }
 
         Targets = FreezeTargets(targets);
-        _parameterLookup = FreezeParameters(parameters, out var readOnlyParameters);
+        _parameterLookup = GasCollectionHelpers.FreezeParametersOrThrow(
+            parameters,
+            nameof(parameters),
+            out var readOnlyParameters);
         Parameters = readOnlyParameters;
         UserContext = userContext;
         ActivationSource = activationSource;
@@ -78,53 +78,5 @@ public sealed class AbilityActivationContext
         return list.Count == 0
             ? ReadOnlyCollection<AbilitySystem>.Empty
             : Array.AsReadOnly(list.ToArray());
-    }
-
-    private static Dictionary<string, double>? FreezeParameters(
-        IEnumerable<KeyValuePair<string, double>>? parameters,
-        out ReadOnlyDictionary<string, double> readOnlyParameters)
-    {
-        if (parameters is null)
-        {
-            readOnlyParameters = EmptyParameters;
-            return null;
-        }
-
-        var lookup = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        var index = 0;
-        foreach (var entry in parameters)
-        {
-            if (!AttributeDefinition.IsValidIdentifier(entry.Key))
-            {
-                throw new ArgumentException(
-                    $"Parameter key at index {index} cannot be null, whitespace, or have leading/trailing whitespace.",
-                    nameof(parameters));
-            }
-
-            if (!double.IsFinite(entry.Value))
-            {
-                throw new ArgumentException(
-                    $"Parameter '{entry.Key}' value must be a finite double.",
-                    nameof(parameters));
-            }
-
-            if (!lookup.TryAdd(entry.Key, AttributeDefinition.NormalizeZero(entry.Value)))
-            {
-                throw new ArgumentException(
-                    $"Duplicate parameter key '{entry.Key}' (case-insensitive match).",
-                    nameof(parameters));
-            }
-
-            index++;
-        }
-
-        if (lookup.Count == 0)
-        {
-            readOnlyParameters = EmptyParameters;
-            return null;
-        }
-
-        readOnlyParameters = new ReadOnlyDictionary<string, double>(lookup);
-        return lookup;
     }
 }
