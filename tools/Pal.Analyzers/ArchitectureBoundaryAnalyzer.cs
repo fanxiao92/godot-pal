@@ -65,7 +65,7 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeCompilationAttributes(CompilationAnalysisContext context)
     {
         string assemblyName = context.Compilation.AssemblyName ?? string.Empty;
-        if (assemblyName is not ("Pal.Core" or "Pal.Game")) return;
+        if (!IsGuardedProductionAssembly(assemblyName)) return;
 
         foreach (AttributeData attr in context.Compilation.Assembly.GetAttributes())
         {
@@ -106,6 +106,16 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
                     friend,
                     "Pal.Core 友元白名单仅允许离线工具 Pal.Extract，禁止向测试或引擎层开放内部实现。",
                     "请移除该 InternalsVisibleTo 声明，或将需要被测试/引擎消费的契约提升为显式 public API。"));
+            }
+            else if (IsStandaloneGameplayProductionAssembly(assemblyName))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    FriendAssemblyViolationRule,
+                    location,
+                    assemblyName,
+                    friend,
+                    "独立游戏子系统库（Pal.Gameplay.*）遵循公开契约黑盒边界（ADR-0023），禁止通过 InternalsVisibleTo 向测试或其他程序集暴露内部实现。",
+                    "请移除该 InternalsVisibleTo 声明，仅通过显式 public API 暴露契约并开展测试。"));
             }
         }
     }
@@ -235,7 +245,7 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeProductionSymbol(SymbolAnalysisContext context)
     {
         string assemblyName = context.Compilation.AssemblyName ?? string.Empty;
-        if (assemblyName is not ("Pal.Core" or "Pal.Game")) return;
+        if (!IsGuardedProductionAssembly(assemblyName)) return;
 
         ISymbol symbol = context.Symbol;
         if (symbol.IsImplicitlyDeclared) return;
@@ -265,7 +275,7 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeEnvironmentVariableInvocation(SyntaxNodeAnalysisContext context)
     {
         string assemblyName = context.Compilation.AssemblyName ?? string.Empty;
-        if (assemblyName is not ("Pal.Core" or "Pal.Game")) return;
+        if (!IsGuardedProductionAssembly(assemblyName)) return;
 
         var invocation = (InvocationExpressionSyntax)context.Node;
         if (context.SemanticModel.GetOperation(invocation, context.CancellationToken) is not IInvocationOperation op)
@@ -303,6 +313,15 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
         name.IndexOf("Test", StringComparison.OrdinalIgnoreCase) >= 0
         || name.IndexOf("Mock", StringComparison.OrdinalIgnoreCase) >= 0
         || name.IndexOf("Stub", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    private static bool IsStandaloneGameplayProductionAssembly(string assemblyName) =>
+        assemblyName.StartsWith("Pal.Gameplay.", StringComparison.Ordinal)
+        && !assemblyName.EndsWith(".UnitTests", StringComparison.Ordinal)
+        && !assemblyName.EndsWith(".Tests", StringComparison.Ordinal);
+
+    private static bool IsGuardedProductionAssembly(string assemblyName) =>
+        assemblyName is "Pal.Core" or "Pal.Game"
+        || IsStandaloneGameplayProductionAssembly(assemblyName);
 
     private static bool IsUpperCoreNamespace(string ns, bool allowState) =>
         (ns == "Pal.Core" || AnalyzerSymbolHelpers.IsInNamespace(ns, "Pal.Core"))

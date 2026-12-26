@@ -196,6 +196,7 @@ public sealed class MakefileSmokeTests
         var allResult = await RunMakeAsync("-n", "unit");
         Assert.Equal(0, allResult.ExitCode);
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
@@ -208,6 +209,11 @@ public sealed class MakefileSmokeTests
         Assert.DoesNotContain("Pal.Extract.UnitTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--filter \"FullyQualifiedName~Smoke\"", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--no-build", scopedResult.StdOut, StringComparison.Ordinal);
+
+        var gasScopedResult = await RunMakeAsync("-n", "unit", "PROJECT=gas");
+        Assert.Equal(0, gasScopedResult.ExitCode);
+        Assert.Contains("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", gasScopedResult.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Core.UnitTests.csproj", gasScopedResult.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -246,6 +252,7 @@ public sealed class MakefileSmokeTests
         var defaultUnit = await RunMakeWithOuterEnvironmentAsync(outerMakeEnv, "-n", "unit");
         Assert.Equal(0, defaultUnit.ExitCode);
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);

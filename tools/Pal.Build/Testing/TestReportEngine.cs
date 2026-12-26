@@ -508,7 +508,7 @@ public static class TestReportEngine
     {
         var name = TryGetString(step, "name");
         if (name is "Build: resource lint" or "Pal.Analyzers.Tests" or "Pal.Build.Tests" or "Pal.Build.Tests.ResourceLint" or "Pal.Core.UnitTests"
-            or "Pal.Extract.UnitTests" or "Pal.BattleSolver.UnitTests" or "Pal.Extract.IntegrationTests"
+            or "Pal.Gameplay.GAS.UnitTests" or "Pal.Extract.UnitTests" or "Pal.BattleSolver.UnitTests" or "Pal.Extract.IntegrationTests"
             or "Pal.BattleSolver.IntegrationTests" or "Pal.Prepare.Tests" or "Pal.Game.Tests"
             or "Game regression inventory" or CiJobBinding.PrStep or CiJobBinding.MainStep) return name;
         if (name != null && name.StartsWith("e2e-", StringComparison.Ordinal) && IsReportIdentifier(name)) return name;

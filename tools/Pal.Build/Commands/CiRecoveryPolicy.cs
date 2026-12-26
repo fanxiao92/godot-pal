@@ -41,7 +41,7 @@ internal sealed record RecoveryDecision(MergeRestriction Merge, IncidentId[] Ope
 internal static class CiRecoveryPolicy
 {
     internal static bool IsModule(string id) => id is "Menu" or "Inventory" or "Shop" or "Dialogue" or "Exploration" or
-        "Battle" or "Mobile" or "Audio" or "SaveLoad" or "Extract" or "BattleSolver";
+        "Battle" or "Mobile" or "Audio" or "SaveLoad" or "Extract" or "BattleSolver" or "GAS";
 
     internal static bool IsCommit(string sha) => sha is { Length: 40 } && sha.All(char.IsAsciiHexDigitLower) && sha.Any(c => c != '0');
 

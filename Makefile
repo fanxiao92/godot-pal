@@ -159,6 +159,7 @@ TEMPLATES_DIR_ARG :=
 endif
 
 UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
+UNIT_PROJ_gas := tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj
 UNIT_PROJ_analyzers := tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj
 UNIT_PROJ_extract := tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj
 UNIT_PROJ_solver := tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj
@@ -176,7 +177,7 @@ help:
 	$(info Targets:)
 	$(info   make help                     Show this task directory)
 	$(info   make lint                     Rebuild Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine))
-	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|analyzers|extract|solver|build))
+	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|gas|analyzers|extract|solver|build))
 	$(info   make integration              Run integration tests (PROJECT=extract|solver|build|prepare))
 	$(info   make game                     Run Pal.Game.Tests with lint and engine lock; ARGS=--export-manifest exports a full inventory)
 	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
@@ -359,6 +360,7 @@ android-doctor:
 ifeq ($(strip $(PROJECT)),)
 unit:
 	$(DOTNET) test $(UNIT_PROJ_core) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
+	$(DOTNET) test $(UNIT_PROJ_gas) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_analyzers) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_extract) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_solver) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
@@ -367,7 +369,7 @@ else
 UNIT_SELECTED := $(UNIT_PROJ_$(PROJECT))
 ifeq ($(strip $(UNIT_SELECTED)),)
 unit:
-	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, analyzers, extract, solver, build)
+	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, gas, analyzers, extract, solver, build)
 else
 unit:
 	$(DOTNET) test $(UNIT_SELECTED) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)

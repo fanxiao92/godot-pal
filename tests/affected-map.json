@@ -7,6 +7,7 @@
   ],
   "testProjects": {
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
+    "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
     "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj": "extract-integration",
     "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj": "prepare",
@@ -189,6 +190,48 @@
     {
       "name": "save-eligibility", "paths": ["src/Pal.Core/Save/ExplorationSaveGate.cs"],
       "project": "src/Pal.Core/Pal.Core.csproj", "modules": ["SaveLoad"], "sets": ["SaveLoad"]
+    },
+    {
+      "name": "project-pal-gameplay-gas",
+      "paths": [
+        "src/Pal.Gameplay.GAS/GasBatchScope.cs", "src/Pal.Gameplay.GAS/GasDispatchCoordinator.cs",
+        "src/Pal.Gameplay.GAS/GasEventHub.cs", "src/Pal.Gameplay.GAS/GasFailureReason.cs",
+        "src/Pal.Gameplay.GAS/GasFailureReasonGuard.cs", "src/Pal.Gameplay.GAS/GasReentrancyLimitExceededException.cs",
+        "src/Pal.Gameplay.GAS/GasResult.cs", "src/Pal.Gameplay.GAS/GasValidationDiagnostic.cs",
+        "src/Pal.Gameplay.GAS/GasValidationReport.cs", "src/Pal.Gameplay.GAS/GasValidationSeverity.cs",
+        "src/Pal.Gameplay.GAS/GasValidationStatus.cs", "src/Pal.Gameplay.GAS/GrantHandle.cs",
+        "src/Pal.Gameplay.GAS/GrantHandleGenerator.cs", "src/Pal.Gameplay.GAS/GrantResult.cs",
+        "src/Pal.Gameplay.GAS/GrantSource.cs",
+        "src/Pal.Gameplay.GAS/AbilitySystem/AbilitySystem.cs", "src/Pal.Gameplay.GAS/AbilitySystem/AbilitySystemDefinition.cs",
+        "src/Pal.Gameplay.GAS/AbilitySystem/AbilitySystemGrantKind.cs", "src/Pal.Gameplay.GAS/AbilitySystem/AbilitySystemGrantRecord.cs",
+        "src/Pal.Gameplay.GAS/AbilitySystem/AbilitySystemProvenanceSnapshot.cs", "src/Pal.Gameplay.GAS/AbilitySystem/AbilitySystemRevocationResult.cs",
+        "src/Pal.Gameplay.GAS/Attributes/ActiveAttributeModifier.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeBreakdown.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeBreakdownResult.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeChangeReason.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeChangedEvent.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeClampContext.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeClampTarget.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeDefinition.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeDefinitionDescriptor.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeModifier.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeModifierOp.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeRevocationResult.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeSet.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeSetDefinition.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeSetValidator.cs", "src/Pal.Gameplay.GAS/Attributes/AttributeValidationCodes.cs",
+        "src/Pal.Gameplay.GAS/Attributes/AttributeValueResult.cs", "src/Pal.Gameplay.GAS/Attributes/IAttributeClampPolicy.cs",
+        "src/Pal.Gameplay.GAS/Attributes/IReadOnlyAttributeSet.cs",
+        "src/Pal.Gameplay.GAS/Tags/GameplayTag.cs", "src/Pal.Gameplay.GAS/Tags/GameplayTagCatalog.cs",
+        "src/Pal.Gameplay.GAS/Tags/GameplayTagMatchMode.cs", "src/Pal.Gameplay.GAS/Tags/GameplayTagQuery.cs",
+        "src/Pal.Gameplay.GAS/Tags/GameplayTagQueryKind.cs", "src/Pal.Gameplay.GAS/Tags/GameplayTagSet.cs",
+        "src/Pal.Gameplay.GAS/Tags/GameplayTagValidationCodes.cs", "src/Pal.Gameplay.GAS/Tags/TagChangedEvent.cs",
+        "src/Pal.Gameplay.GAS/Tags/TagGrantRecord.cs", "src/Pal.Gameplay.GAS/Tags/TagRevokeBySourceResult.cs"
+      ],
+      "project": "src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "modules": ["GAS"], "sets": ["GAS"]
+    },
+    {
+      "name": "tests-gas-unit",
+      "paths": [
+        "tests/Pal.Gameplay.GAS.UnitTests/**/*.cs"
+      ],
+      "modules": ["GAS"],
+      "targets": [
+        "gas-unit"
+      ]
     },
     {
       "name": "project-pal-extract",

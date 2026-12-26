@@ -132,7 +132,7 @@ public sealed class TestOrchestrationTests
         Assert.Single(calls, c => c.Contains("export-asset-consumption-ledger"));
         Assert.Single(calls, c => c.StartsWith("dotnet build") && c.Contains("GodotPal.sln"));
         Assert.Single(calls, c => c.StartsWith("dotnet build") && c.Contains("WarningsAsErrors=PAL0007") && c.Contains("Lint.targets"));
-        var suites = new[] { "Pal.Analyzers.Tests", "Pal.Core.UnitTests", "Pal.Extract.UnitTests", "Pal.BattleSolver.UnitTests", "Pal.Build.Tests", "Pal.Extract.IntegrationTests", "Pal.BattleSolver.IntegrationTests", "Pal.Prepare.Tests", "Pal.Game.Tests" };
+        var suites = new[] { "Pal.Analyzers.Tests", "Pal.Core.UnitTests", "Pal.Gameplay.GAS.UnitTests", "Pal.Extract.UnitTests", "Pal.BattleSolver.UnitTests", "Pal.Build.Tests", "Pal.Extract.IntegrationTests", "Pal.BattleSolver.IntegrationTests", "Pal.Prepare.Tests", "Pal.Game.Tests" };
         foreach (var suite in suites)
             Assert.Single(calls, c => c.StartsWith("dotnet test") && c.Contains(suite + ".csproj"));
         var game = Assert.Single(calls, c => c.StartsWith("dotnet test") && c.Contains("Pal.Game.Tests.csproj"));
@@ -147,14 +147,14 @@ public sealed class TestOrchestrationTests
         Assert.Equal(sha, run.GetProperty("testedCommit").GetString());
         Assert.Empty(run.GetProperty("unverified").EnumerateArray());
         var executed = run.GetProperty("executed").EnumerateArray().ToArray();
-        Assert.Equal(15, executed.Length);
-        Assert.Equal(15, executed.Select(x => x.GetProperty("id").GetString()).Distinct().Count());
+        Assert.Equal(16, executed.Length);
+        Assert.Equal(16, executed.Select(x => x.GetProperty("id").GetString()).Distinct().Count());
         Assert.All(executed, x => Assert.Equal("passed", x.GetProperty("status").GetString()));
     }
 
     [Theory]
     [InlineData("test", "check-arch", 1)]
-    [InlineData("ci", "dotnet", 7)]
+    [InlineData("ci", "dotnet", 8)]
     [InlineData("ci", "prepare", 1)]
     [InlineData("ci", "game", 1)]
     public async Task VerificationProfiles_KeepScopedResponsibilitiesAndNeverReuseOtherJobs(string group, string command, int suites)
@@ -187,7 +187,7 @@ public sealed class TestOrchestrationTests
         Assert.Equal(sha, run.GetProperty("testedCommit").GetString());
         Assert.Equal($"{group} {command}", run.GetProperty("plan").GetProperty("scope").GetString());
         Assert.Empty(run.GetProperty("unverified").EnumerateArray());
-        Assert.Equal(command == "dotnet" ? 4 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
+        Assert.Equal(command == "dotnet" ? 5 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
         Assert.DoesNotContain(calls, c => c.Contains("Pal.Build.Tests") && c.Contains("--collect:XPlat Code Coverage"));
         Assert.Equal(command is "check-arch" or "dotnet" ? 1 : 0, calls.Count(c => c.StartsWith("dotnet build") && c.Contains("GodotPal.sln")));
         Assert.Equal(command is "game" or "prepare", calls.Any(c => c.Contains("Lint.targets")));
@@ -324,7 +324,7 @@ public sealed class TestOrchestrationTests
         var run = doc.RootElement.GetProperty("verification");
         Assert.Contains("build-unit", run.GetProperty("unverified").ToString());
         var inventories = run.GetProperty("declaredRows").EnumerateArray().ToArray();
-        Assert.Equal(9, inventories.Length);
+        Assert.Equal(10, inventories.Length);
         var inventory = Assert.Single(inventories, item => item.GetProperty("check").GetString() == "build-unit");
         Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(dll))), inventory.GetProperty("assemblySha256").GetString());
         Assert.All(inventories.Where(item => item.GetProperty("check").GetString() != "build-unit"), item =>
@@ -378,7 +378,7 @@ public sealed class TestOrchestrationTests
         var summary = doc.RootElement;
         Assert.Equal("error", summary.GetProperty("status").GetString());
         Assert.Equal(1, summary.GetProperty("exitCode").GetInt32());
-        Assert.Equal(7, summary.GetProperty("trxFiles").GetArrayLength());
+        Assert.Equal(8, summary.GetProperty("trxFiles").GetArrayLength());
         Assert.Contains("summary", summary.GetProperty("errorMsg").GetString());
         Assert.Contains($"PAL_SUMMARY_JSON={path}", result.StdOut);
         Assert.DoesNotContain(fixture.RootDir, result.StdErr + summary.GetProperty("errorMsg").GetString());
@@ -697,7 +697,7 @@ public sealed class TestOrchestrationTests
         Assert.Equal(passing ? 0 : 1, ci.ExitCode);
         var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output, "--format", "summary"], fixture.RepoDir, env);
         Assert.Equal(0, report.ExitCode);
-        Assert.Contains(passing ? "用例累计 `0.7s`" : "用例累计 `0.2s`", report.StdOut);
+        Assert.Contains(passing ? "用例累计 `0.8s`" : "用例累计 `0.2s`", report.StdOut);
         Assert.DoesNotContain("Boom assertion failed", report.StdOut);
         Assert.Equal(File.ReadAllText(Path.Combine(output, "summary.md")).ReplaceLineEndings(), report.StdOut.ReplaceLineEndings());
     }
@@ -910,7 +910,7 @@ public sealed class TestOrchestrationTests
             }));
         Assert.True(result.ExitCode == 0, result.StdErr);
         var calls = fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).ToArray();
-        Assert.Equal(9, calls.Length);
+        Assert.Equal(10, calls.Length);
         var game = Assert.Single(calls, c => c.Contains("Pal.Game.Tests.csproj"));
         Assert.DoesNotContain("TestCategory=Map", game);
         Assert.DoesNotContain(calls, c => c.Contains("FullyQualifiedName~PassingCase"));
@@ -1017,7 +1017,7 @@ public sealed class TestOrchestrationTests
             }));
         Assert.Equal(expected, result.ExitCode);
         var tests = fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).ToArray();
-        Assert.Equal(expected == 0 ? 9 : 1, tests.Length);
+        Assert.Equal(expected == 0 ? 10 : 1, tests.Length);
         Assert.Contains("Pal.Core.UnitTests", Assert.Single(tests, c => c.Contains("Pal.Core.UnitTests.csproj")));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var summary = doc.RootElement;

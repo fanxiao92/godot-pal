@@ -399,6 +399,9 @@ public static class TestOrchestrator
                 }
 
                 break;
+            case "gas":
+                selected.Add(("Pal.Gameplay.GAS.UnitTests", "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "Pal.Gameplay.GAS"));
+                break;
             case "analyzers":
                 selected.Add(("Pal.Analyzers.Tests", "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", "Pal.Analyzers"));
                 break;
@@ -413,6 +416,7 @@ public static class TestOrchestrator
                 break;
             case "":
                 selected.Add(("Pal.Core.UnitTests", "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "Pal.Core"));
+                selected.Add(("Pal.Gameplay.GAS.UnitTests", "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "Pal.Gameplay.GAS"));
                 selected.Add(("Pal.Analyzers.Tests", "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", "Pal.Analyzers"));
                 selected.Add(("Pal.Extract.UnitTests", "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", "Pal.Extract"));
                 selected.Add(("Pal.BattleSolver.UnitTests", "tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", "Pal.BattleSolver"));
@@ -420,7 +424,7 @@ public static class TestOrchestrator
                 break;
             default:
                 throw new InvalidOperationException(
-                    $"Unknown unit project '{projectScope}'. Allowed: core, analyzers, extract, solver, build.");
+                    $"Unknown unit project '{projectScope}'. Allowed: core, gas, analyzers, extract, solver, build.");
         }
 
         if (context.Verification == null)
