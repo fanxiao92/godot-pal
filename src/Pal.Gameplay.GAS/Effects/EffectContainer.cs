@@ -189,6 +189,36 @@ public sealed class EffectContainer
         return EffectDispelResult.Success(snapshots);
     }
 
+    public EffectStepResult AdvanceStep(int steps)
+    {
+        if (steps < 0)
+        {
+            return EffectStepResult.Failure(
+                GasFailureReason.InvalidStepCount,
+                $"Discrete logic step count must be non-negative (got {steps}).");
+        }
+
+        if (steps == 0)
+        {
+            return EffectStepResult.Empty;
+        }
+
+        var totalPeriodicExecutions = 0;
+        List<ActiveEffectInstance>? allExpiredSnapshots = null;
+
+        for (var step = 0; step < steps; step++)
+        {
+            AdvanceSingleStep(ref totalPeriodicExecutions, ref allExpiredSnapshots);
+        }
+
+        return EffectStepResult.Success(
+            steps,
+            totalPeriodicExecutions,
+            allExpiredSnapshots is null
+                ? ReadOnlyCollection<ActiveEffectInstance>.Empty
+                : allExpiredSnapshots);
+    }
+
     public bool TryGetEffect(GrantHandle handle, [NotNullWhen(true)] out ActiveEffectInstance? instance)
     {
         if (handle.IsValid && _instancesByHandle.TryGetValue(handle, out var entry))
@@ -349,6 +379,122 @@ public sealed class EffectContainer
         }
 
         return blockingEntry is not null;
+    }
+
+    private void AdvanceSingleStep(
+        ref int totalPeriodicExecutions,
+        ref List<ActiveEffectInstance>? allExpiredSnapshots)
+    {
+        using (BeginCombinedBatch())
+        {
+            // Phase 1: Execute periodic triggers on currently effective instances in ascending GrantHandle order.
+            List<EffectInstanceEntry>? periodicCandidates = null;
+            if (_effectiveEffectCount > 0)
+            {
+                foreach (var entry in _instancesByHandle.Values)
+                {
+                    if (entry.IsEffective && entry.Definition.Periodic is not null)
+                    {
+                        periodicCandidates ??= [];
+                        periodicCandidates.Add(entry);
+                    }
+                }
+            }
+
+            if (periodicCandidates is not null && periodicCandidates.Count > 0)
+            {
+                if (periodicCandidates.Count > 1)
+                {
+                    periodicCandidates.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
+                }
+
+                for (var i = 0; i < periodicCandidates.Count; i++)
+                {
+                    var candidate = periodicCandidates[i];
+                    if (!_instancesByHandle.TryGetValue(candidate.Handle, out var current)
+                        || !ReferenceEquals(current, candidate)
+                        || !current.IsEffective
+                        || current.Definition.Periodic is null)
+                    {
+                        continue;
+                    }
+
+                    var periodSteps = current.Definition.Periodic.PeriodSteps;
+                    var previousElapsed = current.PeriodElapsedSteps;
+                    var nextElapsed = previousElapsed + 1;
+                    if (nextElapsed < periodSteps)
+                    {
+                        current.PeriodElapsedSteps = nextElapsed;
+                        continue;
+                    }
+
+                    current.PeriodElapsedSteps = 0;
+                    var committed = false;
+                    try
+                    {
+                        var applyResult = _attributes.ApplyBaseValueChanges(
+                            current.ResolvedPeriodicChanges,
+                            current.Source);
+                        if (applyResult.IsFailure)
+                        {
+                            throw new InvalidOperationException(
+                                $"Internal periodic base-value application failed ({applyResult.FailureReason}): {applyResult.Message}");
+                        }
+
+                        committed = true;
+                    }
+                    finally
+                    {
+                        if (!committed)
+                        {
+                            current.PeriodElapsedSteps = previousElapsed;
+                        }
+                    }
+
+                    totalPeriodicExecutions++;
+                }
+            }
+
+            // Phase 2: Decrement RemainingSteps for all alive finite-duration instances (including suppressed),
+            // remove instances reaching 0, unmount expired derived grants, and promote suppressed survivors.
+            List<EffectInstanceEntry>? expiredEntries = null;
+            if (_instancesByHandle.Count > 0)
+            {
+                foreach (var entry in _instancesByHandle.Values)
+                {
+                    if (entry.IsInfinite || !entry.RemainingSteps.HasValue)
+                    {
+                        continue;
+                    }
+
+                    if (entry.RemainingSteps.Value <= 1)
+                    {
+                        expiredEntries ??= [];
+                        expiredEntries.Add(entry);
+                    }
+                    else
+                    {
+                        entry.RemainingSteps = entry.RemainingSteps.Value - 1;
+                    }
+                }
+            }
+
+            if (expiredEntries is not null && expiredEntries.Count > 0)
+            {
+                if (expiredEntries.Count > 1)
+                {
+                    expiredEntries.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
+                }
+
+                allExpiredSnapshots ??= new List<ActiveEffectInstance>(expiredEntries.Count);
+                for (var i = 0; i < expiredEntries.Count; i++)
+                {
+                    allExpiredSnapshots.Add(expiredEntries[i].ToSnapshot());
+                }
+
+                RemoveEntriesCore(expiredEntries, triggerSource: null, recordRevokedHistory: true);
+            }
+        }
     }
 
     private List<EffectInstanceEntry>? CollectMatchingActiveEntries(GameplayTagQuery query)
