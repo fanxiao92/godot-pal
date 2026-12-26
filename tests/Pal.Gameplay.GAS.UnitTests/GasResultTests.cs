@@ -21,6 +21,20 @@ public sealed class GasResultTests
     [InlineData(GasFailureReason.AlreadyRevoked)]
     [InlineData(GasFailureReason.InvalidValue)]
     [InlineData(GasFailureReason.InvalidSource)]
+    [InlineData(GasFailureReason.UnknownEffect)]
+    [InlineData(GasFailureReason.UnknownAbility)]
+    [InlineData(GasFailureReason.DuplicateDefinition)]
+    [InlineData(GasFailureReason.MissingRegistry)]
+    [InlineData(GasFailureReason.ApplicationRequirementNotMet)]
+    [InlineData(GasFailureReason.BlockedByImmunity)]
+    [InlineData(GasFailureReason.MissingParameter)]
+    [InlineData(GasFailureReason.InvalidDuration)]
+    [InlineData(GasFailureReason.InvalidStepCount)]
+    [InlineData(GasFailureReason.AbilityNotGranted)]
+    [InlineData(GasFailureReason.ActivationRequirementNotMet)]
+    [InlineData(GasFailureReason.InsufficientCost)]
+    [InlineData(GasFailureReason.InvalidSnapshot)]
+    [InlineData(GasFailureReason.InvalidDefinition)]
     public void GasResult_Failure_PreservesReasonAndMessage(GasFailureReason reason)
     {
         var result = GasResult.Failure(reason, "operation rejected");
@@ -29,6 +43,17 @@ public sealed class GasResultTests
         Assert.True(result.IsFailure);
         Assert.Equal(reason, result.FailureReason);
         Assert.Equal("operation rejected", result.Message);
+    }
+
+    [Fact]
+    public void GasFailureReason_PreservesGasCoreNumericValues()
+    {
+        Assert.Equal(0, (int)GasFailureReason.None);
+        Assert.Equal(1, (int)GasFailureReason.UnknownAttribute);
+        Assert.Equal(2, (int)GasFailureReason.InvalidHandle);
+        Assert.Equal(3, (int)GasFailureReason.AlreadyRevoked);
+        Assert.Equal(4, (int)GasFailureReason.InvalidValue);
+        Assert.Equal(5, (int)GasFailureReason.InvalidSource);
     }
 
     [Theory]
