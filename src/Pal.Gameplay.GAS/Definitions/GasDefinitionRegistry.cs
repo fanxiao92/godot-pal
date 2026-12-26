@@ -100,6 +100,16 @@ public sealed class GasDefinitionRegistry
         throw new KeyNotFoundException($"Ability '{abilityId}' is not registered in this GasDefinitionRegistry.");
     }
 
+    /// <summary>
+    /// Runs offline/static validation on all registered effect and ability definitions without
+    /// requiring Godot Editor. Omitting <paramref name="attributes"/> or <paramref name="tagCatalog"/>
+    /// marks the resulting report as <see cref="GasValidationStatus.Unverified"/> (unless errors are present).
+    /// </summary>
+    public GasValidationReport Validate(
+        AttributeSetDefinition? attributes = null,
+        GameplayTagCatalog? tagCatalog = null)
+        => GasDefinitionValidator.Validate(this, attributes, tagCatalog);
+
     public static bool TryCreate(
         IEnumerable<EffectDefinition>? effects,
         IEnumerable<AbilityDefinition>? abilities,
