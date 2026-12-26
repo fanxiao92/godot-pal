@@ -22,6 +22,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
     private readonly List<ActiveAttributeModifier>[] _modifiersByAttribute;
     private readonly Dictionary<GrantHandle, ModifierSlot> _activeModifiersByHandle = [];
     private readonly HashSet<GrantHandle> _revokedHandles = [];
+    private int _directModifierCount;
 
     private BatchAttributeSnapshot[]? _batchSnapshots;
     private int _batchTouchedCount;
@@ -75,6 +76,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
     public AttributeSetDefinition Definition { get; }
 
     public int ActiveModifierCount => _activeModifiersByHandle.Count;
+
+    internal int DirectModifierCount => _directModifierCount;
 
     public IDisposable Subscribe(Action<AttributeChangedEvent> handler)
         => _eventHub.Subscribe(handler);
@@ -200,6 +203,31 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 
         modifier = default;
         return false;
+    }
+
+    internal bool IsDerivedModifier(GrantHandle handle)
+        => handle.IsValid
+            && _activeModifiersByHandle.TryGetValue(handle, out var slot)
+            && slot.Origin == GasGrantOrigin.Derived;
+
+    internal IReadOnlyList<ActiveAttributeModifier> GetDirectModifiers()
+    {
+        if (_directModifierCount == 0)
+        {
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
+        }
+
+        var list = new List<ActiveAttributeModifier>(_directModifierCount);
+        foreach (var slot in _activeModifiersByHandle.Values)
+        {
+            if (slot.Origin == GasGrantOrigin.Direct)
+            {
+                list.Add(slot.ActiveModifier);
+            }
+        }
+
+        list.Sort(static (left, right) => left.Handle.CompareTo(right.Handle));
+        return Array.AsReadOnly(list.ToArray());
     }
 
     public IReadOnlyList<ActiveAttributeModifier> GetAllActiveModifiers()
@@ -404,6 +432,13 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                     $"GrantHandle {handle} does not belong to an active modifier in this AttributeSet.");
         }
 
+        if (slot.Origin != GasGrantOrigin.Direct)
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidHandle,
+                $"GrantHandle {handle} is managed internally and cannot be revoked directly.");
+        }
+
         var oldRootBase = _baseValues[slot.AttributeIndex];
         var oldRootCurrent = _currentValues[slot.AttributeIndex];
         List<AttributeChangeCandidate>? changes = null;
@@ -423,7 +458,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             () =>
             {
                 _revokedHandles.Remove(handle);
-                InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
+                InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier, slot.Origin);
             });
 
         PublishChanges(changes, slot.ActiveModifier.Source);
@@ -442,7 +477,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         List<ModifierSlot>? toRevoke = null;
         foreach (var slot in _activeModifiersByHandle.Values)
         {
-            if (slot.ActiveModifier.Source == source)
+            if (slot.Origin == GasGrantOrigin.Direct && slot.ActiveModifier.Source == source)
             {
                 toRevoke ??= [];
                 toRevoke.Add(slot);
@@ -483,12 +518,247 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 {
                     var slot = toRevoke[i];
                     _revokedHandles.Remove(slot.ActiveModifier.Handle);
-                    InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier);
+                    InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier, slot.Origin);
                 }
             });
 
         PublishChanges(changes, source);
         return AttributeRevocationResult.Success(revokedHandles);
+    }
+
+    internal GasResult ApplyBaseValueChanges(
+        ReadOnlySpan<ResolvedBaseValueChange> baseValueChanges,
+        GrantSource triggerSource)
+    {
+        if (!triggerSource.IsValid)
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidSource,
+                "GrantSource must have a valid non-whitespace id.");
+        }
+
+        if (baseValueChanges.IsEmpty)
+        {
+            return GasResult.Success();
+        }
+
+        var indexedChanges = new (int Index, ResolvedBaseValueChange Change)[baseValueChanges.Length];
+        for (var i = 0; i < baseValueChanges.Length; i++)
+        {
+            var change = baseValueChanges[i];
+            if (!change.IsValid)
+            {
+                return GasResult.Failure(
+                    GasFailureReason.InvalidValue,
+                    "ResolvedBaseValueChange must contain a valid attribute id, operation, and finite magnitude.");
+            }
+
+            if (!Definition.TryGetIndex(change.AttributeId, out var index))
+            {
+                return GasResult.Failure(
+                    GasFailureReason.UnknownAttribute,
+                    $"Attribute '{change.AttributeId}' is not declared in this AttributeSet.");
+            }
+
+            indexedChanges[i] = (index, change);
+        }
+
+        var oldBase = (double[])_baseValues.Clone();
+        var oldCurrent = (double[])_currentValues.Clone();
+        var dirty = new bool[Definition.Count];
+        var isDirect = new bool[Definition.Count];
+        List<AttributeChangeCandidate>? changes = null;
+
+        ExecuteWithClampRollback(() =>
+        {
+            for (var i = 0; i < indexedChanges.Length; i++)
+            {
+                var (idx, change) = indexedChanges[i];
+                _baseValues[idx] = ComputeModifiedBaseValue(_baseValues[idx], change);
+                dirty[idx] = true;
+                isDirect[idx] = true;
+            }
+
+            RecalculateDirtyAttributes(dirty);
+            CollectNetChanges(oldBase, oldCurrent, isDirect, AttributeChangeReason.BaseValueChanged, ref changes);
+        });
+
+        PublishChanges(changes, triggerSource);
+        return GasResult.Success();
+    }
+
+    internal GasResult ApplyDerivedModifierDelta(
+        ReadOnlySpan<GrantHandle> handlesToRemove,
+        ReadOnlySpan<DerivedModifierMount> modifiersToAdd,
+        GrantSource? triggerSource,
+        out GrantHandle[] addedHandles,
+        ReadOnlySpan<ResolvedBaseValueChange> postMountBaseValueChanges = default)
+    {
+        addedHandles = [];
+
+        var slotsToRemove = handlesToRemove.IsEmpty ? [] : new ModifierSlot[handlesToRemove.Length];
+        for (var i = 0; i < handlesToRemove.Length; i++)
+        {
+            var handle = handlesToRemove[i];
+            if (!handle.IsValid || !_activeModifiersByHandle.TryGetValue(handle, out var slot) || slot.Origin != GasGrantOrigin.Derived)
+            {
+                return GasResult.Failure(
+                    GasFailureReason.InvalidHandle,
+                    $"GrantHandle {handle} does not belong to an active derived modifier in this AttributeSet.");
+            }
+
+            slotsToRemove[i] = slot;
+        }
+
+        var addIndices = modifiersToAdd.IsEmpty ? [] : new int[modifiersToAdd.Length];
+        for (var i = 0; i < modifiersToAdd.Length; i++)
+        {
+            var mount = modifiersToAdd[i];
+            if (!mount.Source.IsValid)
+            {
+                return GasResult.Failure(
+                    GasFailureReason.InvalidSource,
+                    "GrantSource must have a valid non-whitespace id.");
+            }
+
+            if (!mount.Modifier.IsValid)
+            {
+                return GasResult.Failure(
+                    GasFailureReason.InvalidValue,
+                    "AttributeModifier is uninitialized or contains invalid values.");
+            }
+
+            if (!Definition.TryGetIndex(mount.Modifier.AttributeId, out var index))
+            {
+                return GasResult.Failure(
+                    GasFailureReason.UnknownAttribute,
+                    $"Attribute '{mount.Modifier.AttributeId}' is not declared in this AttributeSet.");
+            }
+
+            addIndices[i] = index;
+        }
+
+        var indexedBaseChanges = postMountBaseValueChanges.IsEmpty
+            ? []
+            : new (int Index, ResolvedBaseValueChange Change)[postMountBaseValueChanges.Length];
+        for (var i = 0; i < postMountBaseValueChanges.Length; i++)
+        {
+            var change = postMountBaseValueChanges[i];
+            if (!change.IsValid)
+            {
+                return GasResult.Failure(
+                    GasFailureReason.InvalidValue,
+                    "ResolvedBaseValueChange must contain a valid attribute id, operation, and finite magnitude.");
+            }
+
+            if (!Definition.TryGetIndex(change.AttributeId, out var index))
+            {
+                return GasResult.Failure(
+                    GasFailureReason.UnknownAttribute,
+                    $"Attribute '{change.AttributeId}' is not declared in this AttributeSet.");
+            }
+
+            indexedBaseChanges[i] = (index, change);
+        }
+
+        if (slotsToRemove.Length == 0 && modifiersToAdd.Length == 0 && indexedBaseChanges.Length == 0)
+        {
+            return GasResult.Success();
+        }
+
+        var addedSlots = modifiersToAdd.IsEmpty ? [] : new ModifierSlot[modifiersToAdd.Length];
+        var allocatedHandles = modifiersToAdd.IsEmpty ? [] : new GrantHandle[modifiersToAdd.Length];
+        for (var i = 0; i < modifiersToAdd.Length; i++)
+        {
+            var mount = modifiersToAdd[i];
+            var idx = addIndices[i];
+            var canonicalId = Definition.GetDefinitionByIndex(idx).AttributeId;
+            var canonicalModifier = new AttributeModifier(
+                canonicalId,
+                mount.Modifier.Operation,
+                mount.Modifier.Magnitude,
+                mount.Modifier.Priority);
+            var handle = _handleGenerator.Next();
+            allocatedHandles[i] = handle;
+            addedSlots[i] = new ModifierSlot(
+                idx,
+                new ActiveAttributeModifier(handle, mount.Source, canonicalModifier),
+                GasGrantOrigin.Derived);
+        }
+
+        var oldBase = (double[])_baseValues.Clone();
+        var oldCurrent = (double[])_currentValues.Clone();
+        var modifierDirect = new bool[Definition.Count];
+        var baseDirect = new bool[Definition.Count];
+        List<AttributeChangeCandidate>? changes = null;
+
+        var removedCount = 0;
+        var addedCount = 0;
+
+        ExecuteWithClampRollback(
+            () =>
+            {
+                if (slotsToRemove.Length > 0 || addedSlots.Length > 0)
+                {
+                    var dirtyModifiers = new bool[Definition.Count];
+                    for (var i = 0; i < slotsToRemove.Length; i++)
+                    {
+                        var slot = slotsToRemove[i];
+                        RemoveModifierFromTables(slot.ActiveModifier.Handle, slot);
+                        removedCount++;
+                        dirtyModifiers[slot.AttributeIndex] = true;
+                        modifierDirect[slot.AttributeIndex] = true;
+                    }
+
+                    for (var i = 0; i < addedSlots.Length; i++)
+                    {
+                        var slot = addedSlots[i];
+                        InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier, GasGrantOrigin.Derived);
+                        addedCount++;
+                        dirtyModifiers[slot.AttributeIndex] = true;
+                        modifierDirect[slot.AttributeIndex] = true;
+                    }
+
+                    RecalculateDirtyAttributes(dirtyModifiers);
+                }
+
+                if (indexedBaseChanges.Length > 0)
+                {
+                    var dirtyBase = new bool[Definition.Count];
+                    for (var i = 0; i < indexedBaseChanges.Length; i++)
+                    {
+                        var (idx, change) = indexedBaseChanges[i];
+                        _baseValues[idx] = ComputeModifiedBaseValue(_baseValues[idx], change);
+                        dirtyBase[idx] = true;
+                        baseDirect[idx] = true;
+                    }
+
+                    RecalculateDirtyAttributes(dirtyBase);
+                }
+
+                var primaryModifierReason = addedSlots.Length > 0
+                    ? AttributeChangeReason.ModifierAdded
+                    : AttributeChangeReason.ModifierRevoked;
+                CollectNetDeltaChanges(oldBase, oldCurrent, modifierDirect, baseDirect, primaryModifierReason, ref changes);
+            },
+            () =>
+            {
+                for (var i = addedCount - 1; i >= 0; i--)
+                {
+                    var slot = addedSlots[i];
+                    RemoveModifierFromTables(slot.ActiveModifier.Handle, slot);
+                }
+
+                for (var i = removedCount - 1; i >= 0; i--)
+                {
+                    var slot = slotsToRemove[i];
+                    InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier, slot.Origin);
+                }
+            });
+
+        addedHandles = allocatedHandles;
+        PublishChanges(changes, triggerSource);
+        return GasResult.Success();
     }
 
     private GrantResult AddModifierCore(
@@ -509,7 +779,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         ExecuteWithClampRollback(
             () =>
             {
-                InsertModifierIntoTables(attributeIndex, active);
+                InsertModifierIntoTables(attributeIndex, active, GasGrantOrigin.Direct);
                 RecalculateFromSingleIndex(
                     attributeIndex,
                     oldRootBase,
@@ -517,7 +787,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                     AttributeChangeReason.ModifierAdded,
                     ref changes);
             },
-            () => RemoveModifierFromTables(handle, new ModifierSlot(attributeIndex, active)));
+            () => RemoveModifierFromTables(handle, new ModifierSlot(attributeIndex, active, GasGrantOrigin.Direct)));
 
         PublishChanges(changes, source);
         return GrantResult.Success(handle);
@@ -772,9 +1042,99 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         return value;
     }
 
-    private void InsertModifierIntoTables(int attributeIndex, ActiveAttributeModifier active)
+    private void RecalculateDirtyAttributes(bool[] dirty)
     {
-        _activeModifiersByHandle.Add(active.Handle, new ModifierSlot(attributeIndex, active));
+        var topo = Definition.GetTopologicalOrderIndices();
+        for (var i = 0; i < topo.Length; i++)
+        {
+            var index = topo[i];
+            if (!dirty[index])
+            {
+                continue;
+            }
+
+            if (!RecalculateSingleIndex(index))
+            {
+                continue;
+            }
+
+            var dependents = Definition.GetDirectDependentIndices(index);
+            for (var d = 0; d < dependents.Length; d++)
+            {
+                dirty[dependents[d]] = true;
+            }
+        }
+    }
+
+    private void CollectNetChanges(
+        double[] oldBase,
+        double[] oldCurrent,
+        bool[] isDirect,
+        AttributeChangeReason primaryReason,
+        ref List<AttributeChangeCandidate>? changes)
+    {
+        var topo = Definition.GetTopologicalOrderIndices();
+        for (var i = 0; i < topo.Length; i++)
+        {
+            var index = topo[i];
+            if (_baseValues[index] == oldBase[index] && _currentValues[index] == oldCurrent[index])
+            {
+                continue;
+            }
+
+            var reason = isDirect[index] ? primaryReason : AttributeChangeReason.DynamicBoundChanged;
+            changes ??= [];
+            changes.Add(new AttributeChangeCandidate(index, oldBase[index], oldCurrent[index], reason));
+        }
+    }
+
+    private void CollectNetDeltaChanges(
+        double[] oldBase,
+        double[] oldCurrent,
+        bool[] modifierDirect,
+        bool[] baseDirect,
+        AttributeChangeReason primaryModifierReason,
+        ref List<AttributeChangeCandidate>? changes)
+    {
+        var topo = Definition.GetTopologicalOrderIndices();
+        for (var i = 0; i < topo.Length; i++)
+        {
+            var index = topo[i];
+            if (_baseValues[index] == oldBase[index] && _currentValues[index] == oldCurrent[index])
+            {
+                continue;
+            }
+
+            var reason = baseDirect[index]
+                ? AttributeChangeReason.BaseValueChanged
+                : modifierDirect[index]
+                    ? primaryModifierReason
+                    : AttributeChangeReason.DynamicBoundChanged;
+            changes ??= [];
+            changes.Add(new AttributeChangeCandidate(index, oldBase[index], oldCurrent[index], reason));
+        }
+    }
+
+    private static double ComputeModifiedBaseValue(double currentBase, ResolvedBaseValueChange change)
+    {
+        var next = change.Operation switch
+        {
+            AttributeModifierOp.Add => SaturateFinite(currentBase + change.Magnitude),
+            AttributeModifierOp.Multiply => SaturateFinite(currentBase * SaturateFinite(1.0 + change.Magnitude)),
+            AttributeModifierOp.Override => change.Magnitude,
+            _ => throw new ArgumentOutOfRangeException(nameof(change), change.Operation, "Unsupported AttributeModifierOp."),
+        };
+
+        return AttributeDefinition.NormalizeZero(next);
+    }
+
+    private void InsertModifierIntoTables(int attributeIndex, ActiveAttributeModifier active, GasGrantOrigin origin)
+    {
+        _activeModifiersByHandle.Add(active.Handle, new ModifierSlot(attributeIndex, active, origin));
+        if (origin == GasGrantOrigin.Direct)
+        {
+            _directModifierCount++;
+        }
 
         var list = _modifiersByAttribute[attributeIndex];
         var insertAt = list.Count;
@@ -788,7 +1148,10 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 
     private void RemoveModifierFromTables(GrantHandle handle, ModifierSlot slot)
     {
-        _activeModifiersByHandle.Remove(handle);
+        if (_activeModifiersByHandle.Remove(handle) && slot.Origin == GasGrantOrigin.Direct)
+        {
+            _directModifierCount--;
+        }
 
         var list = _modifiersByAttribute[slot.AttributeIndex];
         for (var i = 0; i < list.Count; i++)
@@ -934,7 +1297,12 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         return definition;
     }
 
-    private readonly record struct ModifierSlot(int AttributeIndex, ActiveAttributeModifier ActiveModifier);
+    internal readonly record struct DerivedModifierMount(AttributeModifier Modifier, GrantSource Source);
+
+    private readonly record struct ModifierSlot(
+        int AttributeIndex,
+        ActiveAttributeModifier ActiveModifier,
+        GasGrantOrigin Origin);
 
     private readonly record struct AttributeChangeCandidate(
         int Index,
