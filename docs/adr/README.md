@@ -18,6 +18,7 @@
 | ADR-0019 | [正式基础包全索引禁用文本资源，顶层清单统一为压缩 `.res`](0019-compressed-external-pack-manifests.md) | 2026-12-25 | [assets-and-pck.md](../design/assets-and-pck.md) |
 | ADR-0020 | [编译期 Roslyn 语义护栏与 MSBuild 工程元检查职责边界](0020-roslyn-semantic-guardrails-and-project-meta-check.md) | 2026-12-25 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[testing.md](../testing.md) |
 | ADR-0021 | [独立游戏子系统库（`Pal.Gameplay.*`）的仓内目录布局、命名与护栏隔离边界](0021-standalone-gameplay-library-layout-and-guardrails.md) | 2026-12-25 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md) |
+| ADR-0024 | [GAS 效果采用独立效果实例与纯投影生效集/压制模型](0024-gas-independent-effect-instances-and-stack-projection.md) | 2026-12-26 | [GLOSSARY.md](../../GLOSSARY.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 
