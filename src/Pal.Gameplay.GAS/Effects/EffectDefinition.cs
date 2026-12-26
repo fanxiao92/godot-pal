@@ -75,5 +75,13 @@ public sealed class EffectDefinition
 
     public int? MaxStacks { get; }
 
+    /// <summary>
+    /// When <see langword="true"/>, applying an instance refreshes <c>RemainingSteps</c> on
+    /// existing finite instances in the same <see cref="EffectId"/> group to the incoming finite
+    /// duration. When the group is already at <see cref="MaxStacks"/>, no new instance is created
+    /// and the call returns <see cref="EffectApplyResult.RefreshedExisting"/> (supplying
+    /// <see cref="EffectDurationOverride.Infinite"/> when full yields <c>RefreshedExisting(0)</c>
+    /// because an infinite override does not specify a finite step count to refresh).
+    /// </summary>
     public bool RefreshDuration { get; }
 }

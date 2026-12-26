@@ -5,8 +5,10 @@ namespace Pal.Gameplay.GAS;
 /// <summary>
 /// Immutable options controlling <see cref="AbilitySystem.ExportState"/>, enabling uniform
 /// exclusion of grants whose <see cref="GrantSource.Category"/> belongs to an external single
-/// source of truth (such as <c>"Equipment"</c>). Category matching uses
-/// <see cref="StringComparison.OrdinalIgnoreCase"/>.
+/// source of truth (such as <c>"Equipment"</c>). Category exclusion trims configured names and
+/// matches using <see cref="StringComparison.OrdinalIgnoreCase"/> for ergonomics at export
+/// boundaries, whereas container provenance queries (<c>Get*ByCategory</c>) match canonical
+/// <see cref="GrantSource.Category"/> values with <see cref="StringComparison.Ordinal"/>.
 /// </summary>
 public sealed class GasStateExportOptions
 {
