@@ -64,6 +64,129 @@ public sealed class EffectContainer
 
     public int EffectiveEffectCount => _effectiveEffectCount;
 
+    internal GasResult CanApplyEffect(
+        string effectId,
+        EffectApplyOptions? options = null)
+    {
+        if (string.IsNullOrWhiteSpace(effectId) || !Registry.TryGetEffect(effectId, out var definition))
+        {
+            return GasResult.Failure(
+                GasFailureReason.UnknownEffect,
+                $"Effect '{effectId}' is not registered in this GasDefinitionRegistry.");
+        }
+
+        var effectiveOptions = options ?? EffectApplyOptions.Empty;
+        if (effectiveOptions.ParameterValidationError != GasFailureReason.None)
+        {
+            return GasResult.Failure(
+                effectiveOptions.ParameterValidationError,
+                effectiveOptions.ParameterValidationMessage);
+        }
+
+        if (definition.ApplicationQuery is not null && !definition.ApplicationQuery.Matches(_tags))
+        {
+            return GasResult.Failure(
+                GasFailureReason.ApplicationRequirementNotMet,
+                $"Target tags do not satisfy ApplicationQuery for effect '{definition.EffectId}'.");
+        }
+
+        if (TryFindBlockingImmunity(definition, out var blockingEntry))
+        {
+            return GasResult.Failure(
+                GasFailureReason.BlockedByImmunity,
+                $"Effect '{definition.EffectId}' was blocked by active immunity from effect '{blockingEntry.Definition.EffectId}' ({blockingEntry.Handle}).");
+        }
+
+        if (definition.DurationType == EffectDurationType.Instant)
+        {
+            if (definition.InstantChanges.Count == 0 && definition.RemoveEffectsQuery is null)
+            {
+                return GasResult.Failure(
+                    GasFailureReason.InvalidDefinition,
+                    $"Instant effect '{definition.EffectId}' must declare at least one instant base-value change or RemoveEffectsQuery.");
+            }
+
+            if (definition.InstantChanges.Count > 0
+                && !TryResolveBaseValueChanges(
+                    definition.InstantChanges,
+                    effectiveOptions,
+                    out _,
+                    out var instantFailureReason,
+                    out var instantFailureMessage))
+            {
+                return GasResult.Failure(instantFailureReason, instantFailureMessage);
+            }
+
+            return GasResult.Success();
+        }
+
+        if (definition.InstantChanges.Count > 0)
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidDefinition,
+                $"Ongoing effect '{definition.EffectId}' cannot declare InstantChanges.");
+        }
+
+        if (definition.MaxStacks.HasValue && definition.MaxStacks.Value <= 0)
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidDefinition,
+                $"Effect '{definition.EffectId}' declares invalid MaxStacks ({definition.MaxStacks.Value}).");
+        }
+
+        if (definition.Periodic is not null
+            && (definition.Periodic.PeriodSteps <= 0 || definition.Periodic.Changes.Count == 0))
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidDefinition,
+                $"Effect '{definition.EffectId}' declares invalid Periodic configuration.");
+        }
+
+        if (!TryResolveDuration(
+                definition,
+                effectiveOptions.DurationOverride,
+                out _,
+                out _,
+                out var durationFailureReason,
+                out var durationFailureMessage))
+        {
+            return GasResult.Failure(durationFailureReason, durationFailureMessage);
+        }
+
+        for (var i = 0; i < definition.GrantedTags.Count; i++)
+        {
+            if (!definition.GrantedTags[i].IsValid)
+            {
+                return GasResult.Failure(
+                    GasFailureReason.InvalidDefinition,
+                    $"Effect '{definition.EffectId}' contains an invalid GrantedTag at index {i}.");
+            }
+        }
+
+        if (!TryResolveModifiers(
+                definition.Modifiers,
+                effectiveOptions,
+                out _,
+                out var modFailureReason,
+                out var modFailureMessage))
+        {
+            return GasResult.Failure(modFailureReason, modFailureMessage);
+        }
+
+        if (definition.Periodic is not null
+            && !TryResolveBaseValueChanges(
+                definition.Periodic.Changes,
+                effectiveOptions,
+                out _,
+                out var periodicFailureReason,
+                out var periodicFailureMessage))
+        {
+            return GasResult.Failure(periodicFailureReason, periodicFailureMessage);
+        }
+
+        return GasResult.Success();
+    }
+
     public EffectApplyResult ApplyEffect(
         string effectId,
         GrantSource source,

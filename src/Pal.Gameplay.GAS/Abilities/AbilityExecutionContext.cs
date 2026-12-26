@@ -13,7 +13,8 @@ public sealed class AbilityExecutionContext
         AbilityActivationContext activationContext,
         GameplayTagSet casterTags,
         AttributeSet casterAttributes,
-        AbilitySystem? caster = null)
+        AbilitySystem? caster = null,
+        EffectContainer? casterEffects = null)
     {
         ArgumentNullException.ThrowIfNull(ability);
         ArgumentNullException.ThrowIfNull(activationContext);
@@ -33,6 +34,7 @@ public sealed class AbilityExecutionContext
         CasterTags = casterTags;
         CasterAttributes = casterAttributes;
         Caster = caster;
+        CasterEffects = casterEffects ?? caster?.Effects;
     }
 
     public AbilityDefinition Ability { get; }
@@ -46,6 +48,8 @@ public sealed class AbilityExecutionContext
     public AttributeSet CasterAttributes { get; }
 
     public AbilitySystem? Caster { get; }
+
+    public EffectContainer? CasterEffects { get; }
 
     public IReadOnlyList<AbilitySystem> Targets => ActivationContext.Targets;
 
