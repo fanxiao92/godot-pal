@@ -123,6 +123,27 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
         return EvaluateCore(tagSet);
     }
 
+    public bool MatchesTags(ReadOnlySpan<GameplayTag> tags)
+        => EvaluateCore(tags);
+
+    public bool MatchesTags(IEnumerable<GameplayTag> tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+
+        if (tags is GameplayTag[] array)
+        {
+            return EvaluateCore(array.AsSpan());
+        }
+
+        if (tags is IReadOnlyList<GameplayTag> list)
+        {
+            return EvaluateCore(list);
+        }
+
+        var copy = CopyTags(tags);
+        return EvaluateCore(copy.AsSpan());
+    }
+
     public bool Equals(GameplayTagQuery? other)
     {
         if (other is null)
@@ -221,6 +242,183 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
             default:
                 throw new InvalidOperationException($"Unsupported GameplayTagQueryKind '{Kind}'.");
         }
+    }
+
+    private bool EvaluateCore(ReadOnlySpan<GameplayTag> tags)
+    {
+        switch (Kind)
+        {
+            case GameplayTagQueryKind.AllTags:
+                return HasAll(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.AnyTags:
+                return HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.NoTags:
+                return !HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.And:
+                for (var i = 0; i < _children.Length; i++)
+                {
+                    if (!_children[i].EvaluateCore(tags))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+
+            case GameplayTagQueryKind.Or:
+                for (var i = 0; i < _children.Length; i++)
+                {
+                    if (_children[i].EvaluateCore(tags))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+
+            case GameplayTagQueryKind.Not:
+                return !_children[0].EvaluateCore(tags);
+
+            default:
+                throw new InvalidOperationException($"Unsupported GameplayTagQueryKind '{Kind}'.");
+        }
+    }
+
+    private bool EvaluateCore(IReadOnlyList<GameplayTag> tags)
+    {
+        switch (Kind)
+        {
+            case GameplayTagQueryKind.AllTags:
+                return HasAll(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.AnyTags:
+                return HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.NoTags:
+                return !HasAny(tags, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.And:
+                for (var i = 0; i < _children.Length; i++)
+                {
+                    if (!_children[i].EvaluateCore(tags))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+
+            case GameplayTagQueryKind.Or:
+                for (var i = 0; i < _children.Length; i++)
+                {
+                    if (_children[i].EvaluateCore(tags))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+
+            case GameplayTagQueryKind.Not:
+                return !_children[0].EvaluateCore(tags);
+
+            default:
+                throw new InvalidOperationException($"Unsupported GameplayTagQueryKind '{Kind}'.");
+        }
+    }
+
+    private static bool ContainsMatch(ReadOnlySpan<GameplayTag> candidates, GameplayTag required, bool exact)
+    {
+        if (!required.IsValid)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            var candidate = candidates[i];
+            if (exact ? candidate.MatchesExact(required) : candidate.Matches(required))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsMatch(IReadOnlyList<GameplayTag> candidates, GameplayTag required, bool exact)
+    {
+        if (!required.IsValid)
+        {
+            return false;
+        }
+
+        var count = candidates.Count;
+        for (var i = 0; i < count; i++)
+        {
+            var candidate = candidates[i];
+            if (exact ? candidate.MatchesExact(required) : candidate.Matches(required))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasAll(ReadOnlySpan<GameplayTag> candidates, GameplayTag[] required, bool exact)
+    {
+        for (var i = 0; i < required.Length; i++)
+        {
+            if (!ContainsMatch(candidates, required[i], exact))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasAll(IReadOnlyList<GameplayTag> candidates, GameplayTag[] required, bool exact)
+    {
+        for (var i = 0; i < required.Length; i++)
+        {
+            if (!ContainsMatch(candidates, required[i], exact))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasAny(ReadOnlySpan<GameplayTag> candidates, GameplayTag[] required, bool exact)
+    {
+        for (var i = 0; i < required.Length; i++)
+        {
+            if (ContainsMatch(candidates, required[i], exact))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasAny(IReadOnlyList<GameplayTag> candidates, GameplayTag[] required, bool exact)
+    {
+        for (var i = 0; i < required.Length; i++)
+        {
+            if (ContainsMatch(candidates, required[i], exact))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void AppendExpression(StringBuilder sb)

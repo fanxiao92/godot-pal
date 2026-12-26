@@ -269,4 +269,63 @@ public sealed class GameplayTagQueryTests
         Assert.Throws<ArgumentException>(() => GameplayTagQuery.Or(new GameplayTagQuery[] { q1, null! }.AsEnumerable()));
         Assert.Throws<ArgumentException>(() => GameplayTagQuery.AllTags((GameplayTagMatchMode)99, Status));
     }
+
+    [Fact]
+    public void MatchesSpanAndTagCollection_MirrorsTagSetSemanticsAcrossHierarchicalExactCompositeAndEdgeCases()
+    {
+        var query = GameplayTagQuery.And(
+            GameplayTagQuery.AllTags(StatusDebuff),
+            GameplayTagQuery.AnyTagsExact(StatusDebuffPoison, StatusDebuffBurn),
+            GameplayTagQuery.NoTags(InputBlock),
+            GameplayTagQuery.Not(GameplayTagQuery.AllTagsExact(StatusDebuff)));
+
+        GameplayTag[] matchingArray = [StatusDebuffPoison, CombatActionCast];
+        IReadOnlyList<GameplayTag> matchingList = Array.AsReadOnly(matchingArray);
+        GameplayTag[] parentOnlyArray = [StatusDebuff];
+        GameplayTag[] blockedArray = [StatusDebuffPoison, InputBlockExploration];
+        GameplayTag[] emptyArray = [];
+
+        Assert.True(query.MatchesTags(matchingArray.AsSpan()));
+        Assert.True(query.MatchesTags(matchingList));
+        Assert.True(query.MatchesTags(matchingArray.Select(static t => t)));
+
+        Assert.False(query.MatchesTags(parentOnlyArray.AsSpan()));
+        Assert.False(query.MatchesTags(parentOnlyArray));
+        Assert.False(query.MatchesTags(blockedArray.AsSpan()));
+        Assert.False(query.MatchesTags(blockedArray));
+        Assert.False(query.MatchesTags(emptyArray.AsSpan()));
+        Assert.False(query.MatchesTags(emptyArray));
+
+        // Hierarchical parent query matches descendant tag; descendant query does not match parent-only tag
+        var debuffQuery = GameplayTagQuery.AnyTags(StatusDebuff);
+        var poisonQuery = GameplayTagQuery.AnyTags(StatusDebuffPoison);
+        Assert.True(debuffQuery.MatchesTags(matchingArray.AsSpan()));
+        Assert.False(poisonQuery.MatchesTags(parentOnlyArray.AsSpan()));
+
+        // Empty and invalid tag edge cases match GameplayTagSet identity rules
+        Assert.True(GameplayTagQuery.AllTags().MatchesTags(emptyArray.AsSpan()));
+        Assert.False(GameplayTagQuery.AnyTags().MatchesTags(emptyArray.AsSpan()));
+        Assert.True(GameplayTagQuery.NoTags().MatchesTags(emptyArray.AsSpan()));
+        Assert.True(GameplayTagQuery.And().MatchesTags(emptyArray.AsSpan()));
+        Assert.False(GameplayTagQuery.Or().MatchesTags(emptyArray.AsSpan()));
+        Assert.False(GameplayTagQuery.AnyTags(GameplayTag.Invalid).MatchesTags(matchingArray.AsSpan()));
+        Assert.False(GameplayTagQuery.AnyTags(StatusDebuff).MatchesTags([GameplayTag.Invalid]));
+
+        Assert.Throws<ArgumentNullException>(() => query.MatchesTags((IEnumerable<GameplayTag>)null!));
+
+        // Hot-path zero allocation on both ReadOnlySpan and IReadOnlyList
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var count = 0;
+        for (var i = 0; i < 1000; i++)
+        {
+            if (query.MatchesTags(matchingArray.AsSpan()) && query.MatchesTags(matchingList))
+            {
+                count++;
+            }
+        }
+
+        var after = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal(1000, count);
+        Assert.Equal(0, after - before);
+    }
 }

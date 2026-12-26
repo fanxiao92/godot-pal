@@ -91,6 +91,20 @@ public sealed class EffectContainer
                 effectiveOptions.ParameterValidationMessage);
         }
 
+        if (definition.ApplicationQuery is not null && !definition.ApplicationQuery.Matches(_tags))
+        {
+            return EffectApplyResult.Failure(
+                GasFailureReason.ApplicationRequirementNotMet,
+                $"Target tags do not satisfy ApplicationQuery for effect '{definition.EffectId}'.");
+        }
+
+        if (TryFindBlockingImmunity(definition, out var blockingEntry))
+        {
+            return EffectApplyResult.Failure(
+                GasFailureReason.BlockedByImmunity,
+                $"Effect '{definition.EffectId}' was blocked by active immunity from effect '{blockingEntry.Definition.EffectId}' ({blockingEntry.Handle}).");
+        }
+
         if (definition.DurationType == EffectDurationType.Instant)
         {
             return ApplyInstantEffect(definition, source, effectiveOptions);
@@ -281,6 +295,33 @@ public sealed class EffectContainer
         }
 
         return false;
+    }
+
+    private bool TryFindBlockingImmunity(
+        EffectDefinition incomingDefinition,
+        [NotNullWhen(true)] out EffectInstanceEntry? blockingEntry)
+    {
+        blockingEntry = null;
+        if (_effectiveEffectCount == 0)
+        {
+            return false;
+        }
+
+        foreach (var entry in _instancesByHandle.Values)
+        {
+            if (!entry.IsEffective || entry.Definition.ImmunityQuery is null)
+            {
+                continue;
+            }
+
+            if (entry.Definition.ImmunityQuery.MatchesTags(incomingDefinition.EffectTags)
+                && (blockingEntry is null || entry.Handle < blockingEntry.Handle))
+            {
+                blockingEntry = entry;
+            }
+        }
+
+        return blockingEntry is not null;
     }
 
     private EffectApplyResult ApplyInstantEffect(
