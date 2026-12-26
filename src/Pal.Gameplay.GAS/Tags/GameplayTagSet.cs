@@ -447,6 +447,63 @@ public sealed class GameplayTagSet
         return Array.AsReadOnly(result);
     }
 
+    internal IReadOnlyList<TagGrantRecord> GetDirectGrantsBySource(GrantSource source)
+    {
+        if (!source.IsValid
+            || _directGrantCount == 0
+            || !_handlesBySource.TryGetValue(source, out var handles)
+            || handles.Count == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        List<TagGrantRecord>? matches = null;
+        for (var i = 0; i < handles.Count; i++)
+        {
+            var entry = _activeGrants[handles[i]];
+            if (entry.Origin == GasGrantOrigin.Direct)
+            {
+                matches ??= [];
+                matches.Add(entry.Record);
+            }
+        }
+
+        if (matches is null || matches.Count == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        matches.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
+        return Array.AsReadOnly(matches.ToArray());
+    }
+
+    internal IReadOnlyList<TagGrantRecord> GetDirectGrantsByCategory(string category)
+    {
+        if (string.IsNullOrWhiteSpace(category) || _directGrantCount == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        List<TagGrantRecord>? matches = null;
+        foreach (var entry in _activeGrants.Values)
+        {
+            if (entry.Origin == GasGrantOrigin.Direct
+                && string.Equals(entry.Record.Source.Category, category, StringComparison.Ordinal))
+            {
+                matches ??= [];
+                matches.Add(entry.Record);
+            }
+        }
+
+        if (matches is null || matches.Count == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        matches.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
+        return Array.AsReadOnly(matches.ToArray());
+    }
+
     public IReadOnlyList<TagGrantRecord> GetActiveGrants()
     {
         if (_activeGrants.Count == 0)

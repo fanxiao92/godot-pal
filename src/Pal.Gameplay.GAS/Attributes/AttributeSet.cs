@@ -230,6 +230,59 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         return Array.AsReadOnly(list.ToArray());
     }
 
+    internal IReadOnlyList<ActiveAttributeModifier> GetDirectModifiersBySource(GrantSource source)
+    {
+        if (!source.IsValid || _directModifierCount == 0)
+        {
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
+        }
+
+        List<ActiveAttributeModifier>? list = null;
+        foreach (var slot in _activeModifiersByHandle.Values)
+        {
+            if (slot.Origin == GasGrantOrigin.Direct && slot.ActiveModifier.Source == source)
+            {
+                list ??= [];
+                list.Add(slot.ActiveModifier);
+            }
+        }
+
+        if (list is null || list.Count == 0)
+        {
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
+        }
+
+        list.Sort(static (left, right) => left.Handle.CompareTo(right.Handle));
+        return Array.AsReadOnly(list.ToArray());
+    }
+
+    internal IReadOnlyList<ActiveAttributeModifier> GetDirectModifiersByCategory(string category)
+    {
+        if (string.IsNullOrWhiteSpace(category) || _directModifierCount == 0)
+        {
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
+        }
+
+        List<ActiveAttributeModifier>? list = null;
+        foreach (var slot in _activeModifiersByHandle.Values)
+        {
+            if (slot.Origin == GasGrantOrigin.Direct
+                && string.Equals(slot.ActiveModifier.Source.Category, category, StringComparison.Ordinal))
+            {
+                list ??= [];
+                list.Add(slot.ActiveModifier);
+            }
+        }
+
+        if (list is null || list.Count == 0)
+        {
+            return ReadOnlyCollection<ActiveAttributeModifier>.Empty;
+        }
+
+        list.Sort(static (left, right) => left.Handle.CompareTo(right.Handle));
+        return Array.AsReadOnly(list.ToArray());
+    }
+
     public IReadOnlyList<ActiveAttributeModifier> GetAllActiveModifiers()
     {
         if (_activeModifiersByHandle.Count == 0)

@@ -8,4 +8,6 @@ public enum AbilitySystemGrantKind
 {
     Tag = 1,
     AttributeModifier = 2,
+    Effect = 3,
+    Ability = 4,
 }

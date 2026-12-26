@@ -3,14 +3,16 @@ namespace Pal.Gameplay.GAS;
 /// <summary>
 /// Immutable, shareable static configuration for constructing <see cref="AbilitySystem"/> instances.
 /// Encapsulates the schema-first <see cref="AttributeSetDefinition"/> together with optional pure
-/// clamping policy and bounded reentrancy configuration without holding any mutable runtime state.
+/// clamping policy, bounded reentrancy configuration, and optional <see cref="GasDefinitionRegistry"/>
+/// without holding any mutable runtime state.
 /// </summary>
 public sealed class AbilitySystemDefinition
 {
     public AbilitySystemDefinition(
         AttributeSetDefinition attributes,
         IAttributeClampPolicy? clampPolicy = null,
-        int maxReentrancyRounds = GasReentrancyLimitExceededException.DefaultMaxRounds)
+        int maxReentrancyRounds = GasReentrancyLimitExceededException.DefaultMaxRounds,
+        GasDefinitionRegistry? registry = null)
     {
         ArgumentNullException.ThrowIfNull(attributes);
 
@@ -25,6 +27,7 @@ public sealed class AbilitySystemDefinition
         Attributes = attributes;
         ClampPolicy = clampPolicy;
         MaxReentrancyRounds = maxReentrancyRounds;
+        Registry = registry ?? GasDefinitionRegistry.Empty;
     }
 
     public AttributeSetDefinition Attributes { get; }
@@ -32,4 +35,6 @@ public sealed class AbilitySystemDefinition
     public IAttributeClampPolicy? ClampPolicy { get; }
 
     public int MaxReentrancyRounds { get; }
+
+    public GasDefinitionRegistry Registry { get; }
 }
