@@ -1387,6 +1387,161 @@ public sealed class EffectContainer
         }
     }
 
+    internal RestoreRollbackState CaptureRollbackState()
+    {
+        var entriesByEffectIdCopy = new Dictionary<string, List<EffectInstanceEntry>>(
+            _entriesByEffectId.Count,
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in _entriesByEffectId)
+        {
+            entriesByEffectIdCopy.Add(pair.Key, new List<EffectInstanceEntry>(pair.Value));
+        }
+
+        var handlesBySourceCopy = new Dictionary<GrantSource, List<GrantHandle>>(_handlesBySource.Count);
+        foreach (var pair in _handlesBySource)
+        {
+            handlesBySourceCopy.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        return new RestoreRollbackState(
+            new Dictionary<GrantHandle, EffectInstanceEntry>(_instancesByHandle),
+            entriesByEffectIdCopy,
+            handlesBySourceCopy,
+            new HashSet<GrantHandle>(_revokedHandles),
+            _effectiveEffectCount);
+    }
+
+    internal void ApplyRollbackState(RestoreRollbackState rollback)
+    {
+        _instancesByHandle.Clear();
+        foreach (var pair in rollback.InstancesByHandle)
+        {
+            _instancesByHandle.Add(pair.Key, pair.Value);
+        }
+
+        _entriesByEffectId.Clear();
+        foreach (var pair in rollback.EntriesByEffectId)
+        {
+            _entriesByEffectId.Add(pair.Key, new List<EffectInstanceEntry>(pair.Value));
+        }
+
+        _handlesBySource.Clear();
+        foreach (var pair in rollback.HandlesBySource)
+        {
+            _handlesBySource.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        _revokedHandles.Clear();
+        foreach (var handle in rollback.RevokedHandles)
+        {
+            _revokedHandles.Add(handle);
+        }
+
+        _effectiveEffectCount = rollback.EffectiveEffectCount;
+    }
+
+    internal void RestoreInstances(ReadOnlySpan<EffectRestoreItem> items)
+    {
+        _instancesByHandle.Clear();
+        _entriesByEffectId.Clear();
+        _handlesBySource.Clear();
+        _revokedHandles.Clear();
+        _effectiveEffectCount = 0;
+
+        for (var i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            var handle = _handleGenerator.Next();
+            var entry = new EffectInstanceEntry(
+                handle,
+                item.Source,
+                item.Definition,
+                item.IsInfinite,
+                item.RemainingSteps,
+                item.ResolvedModifiers,
+                item.ResolvedPeriodicChanges)
+            {
+                PeriodElapsedSteps = item.PeriodElapsedSteps,
+            };
+
+            InsertEntry(entry);
+        }
+
+        foreach (var group in _entriesByEffectId.Values)
+        {
+            if (group.Count == 0)
+            {
+                continue;
+            }
+
+            var groupHandles = new GrantHandle[group.Count];
+            for (var i = 0; i < group.Count; i++)
+            {
+                groupHandles[i] = group[i].Handle;
+            }
+
+            var projection = EffectStackResolver.ResolveGroup(groupHandles, group[0].Definition.MaxStacks);
+            for (var i = 0; i < group.Count; i++)
+            {
+                var entry = group[i];
+                if (!projection.IsEffective(entry.Handle))
+                {
+                    continue;
+                }
+
+                GrantHandle[] mountedModifierHandles = [];
+                if (entry.ResolvedModifiers.Length > 0)
+                {
+                    var mounts = new AttributeSet.DerivedModifierMount[entry.ResolvedModifiers.Length];
+                    for (var m = 0; m < entry.ResolvedModifiers.Length; m++)
+                    {
+                        mounts[m] = new AttributeSet.DerivedModifierMount(entry.ResolvedModifiers[m], entry.Source);
+                    }
+
+                    var deltaResult = _attributes.ApplyDerivedModifierDelta(
+                        handlesToRemove: default,
+                        modifiersToAdd: mounts,
+                        triggerSource: entry.Source,
+                        out mountedModifierHandles);
+                    if (deltaResult.IsFailure)
+                    {
+                        throw new InvalidOperationException(
+                            $"Internal derived modifier restore failed ({deltaResult.FailureReason}): {deltaResult.Message}");
+                    }
+                }
+
+                GrantHandle[] mountedTagHandles = entry.Definition.GrantedTags.Count == 0
+                    ? []
+                    : new GrantHandle[entry.Definition.GrantedTags.Count];
+                for (var t = 0; t < entry.Definition.GrantedTags.Count; t++)
+                {
+                    mountedTagHandles[t] = _tags.GrantDerived(entry.Definition.GrantedTags[t], entry.Source).Handle;
+                }
+
+                entry.IsEffective = true;
+                entry.MountedModifierHandles = mountedModifierHandles;
+                entry.MountedTagHandles = mountedTagHandles;
+                _effectiveEffectCount++;
+            }
+        }
+    }
+
+    internal readonly record struct EffectRestoreItem(
+        GrantSource Source,
+        EffectDefinition Definition,
+        bool IsInfinite,
+        int? RemainingSteps,
+        int PeriodElapsedSteps,
+        AttributeModifier[] ResolvedModifiers,
+        ResolvedBaseValueChange[] ResolvedPeriodicChanges);
+
+    internal sealed record RestoreRollbackState(
+        Dictionary<GrantHandle, EffectInstanceEntry> InstancesByHandle,
+        Dictionary<string, List<EffectInstanceEntry>> EntriesByEffectId,
+        Dictionary<GrantSource, List<GrantHandle>> HandlesBySource,
+        HashSet<GrantHandle> RevokedHandles,
+        int EffectiveEffectCount);
+
     internal sealed class EffectInstanceEntry
     {
         public EffectInstanceEntry(

@@ -569,6 +569,79 @@ public sealed class AbilityContainer
         }
     }
 
+    internal RestoreRollbackState CaptureRollbackState()
+    {
+        var handlesByAbilityIdCopy = new Dictionary<string, List<GrantHandle>>(
+            _handlesByAbilityId.Count,
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in _handlesByAbilityId)
+        {
+            handlesByAbilityIdCopy.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        var handlesBySourceCopy = new Dictionary<GrantSource, List<GrantHandle>>(_handlesBySource.Count);
+        foreach (var pair in _handlesBySource)
+        {
+            handlesBySourceCopy.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        return new RestoreRollbackState(
+            new Dictionary<GrantHandle, AbilityGrantRecord>(_grantsByHandle),
+            handlesByAbilityIdCopy,
+            handlesBySourceCopy,
+            new HashSet<GrantHandle>(_revokedHandles));
+    }
+
+    internal void ApplyRollbackState(RestoreRollbackState rollback)
+    {
+        _grantsByHandle.Clear();
+        foreach (var pair in rollback.GrantsByHandle)
+        {
+            _grantsByHandle.Add(pair.Key, pair.Value);
+        }
+
+        _handlesByAbilityId.Clear();
+        foreach (var pair in rollback.HandlesByAbilityId)
+        {
+            _handlesByAbilityId.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        _handlesBySource.Clear();
+        foreach (var pair in rollback.HandlesBySource)
+        {
+            _handlesBySource.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        _revokedHandles.Clear();
+        foreach (var handle in rollback.RevokedHandles)
+        {
+            _revokedHandles.Add(handle);
+        }
+    }
+
+    internal void RestoreGrants(ReadOnlySpan<AbilityGrantRestoreItem> items)
+    {
+        _grantsByHandle.Clear();
+        _handlesByAbilityId.Clear();
+        _handlesBySource.Clear();
+        _revokedHandles.Clear();
+
+        for (var i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            var handle = _handleGenerator.Next();
+            InsertRecord(new AbilityGrantRecord(handle, item.CanonicalAbilityId, item.Source));
+        }
+    }
+
+    internal readonly record struct AbilityGrantRestoreItem(string CanonicalAbilityId, GrantSource Source);
+
+    internal sealed record RestoreRollbackState(
+        Dictionary<GrantHandle, AbilityGrantRecord> GrantsByHandle,
+        Dictionary<string, List<GrantHandle>> HandlesByAbilityId,
+        Dictionary<GrantSource, List<GrantHandle>> HandlesBySource,
+        HashSet<GrantHandle> RevokedHandles);
+
     private void InsertRecord(AbilityGrantRecord record)
     {
         _grantsByHandle.Add(record.Handle, record);

@@ -1,0 +1,573 @@
+using Xunit;
+
+namespace Pal.Gameplay.GAS.UnitTests;
+
+public sealed class GasRuntimeStateRestoreTests
+{
+    private static readonly GameplayTag TagEquipPlate = GameplayTag.Parse("Equip.Armor.Plate");
+    private static readonly GameplayTag TagBuffFocus = GameplayTag.Parse("Status.Buff.Focus");
+    private static readonly GameplayTag TagDebuffPoison = GameplayTag.Parse("Status.Debuff.Poison");
+    private static readonly GameplayTag TagCooldownFireball = GameplayTag.Parse("Cooldown.Fireball");
+
+    private static AbilitySystemDefinition CreateRpgDefinition(IAttributeClampPolicy? clampPolicy = null)
+    {
+        var attrs = new AttributeSetDefinition(
+        [
+            new AttributeDefinition("MaxHP", defaultBaseValue: 100.0, minValue: 1.0),
+            new AttributeDefinition("HP", defaultBaseValue: 100.0, minValue: 0.0, maxAttributeId: "MaxHP", clampBaseValue: true),
+            new AttributeDefinition("MP", defaultBaseValue: 50.0, minValue: 0.0),
+            new AttributeDefinition("Attack", defaultBaseValue: 20.0, minValue: 0.0),
+        ]);
+
+        var instantHeal = new EffectDefinition(
+            effectId: "Effect.InstantHeal",
+            durationType: EffectDurationType.Instant,
+            instantChanges: [new EffectBaseValueChange("HP", EffectMagnitude.Constant(25.0), AttributeModifierOp.Add)]);
+
+        var poisonImmediate = new EffectDefinition(
+            effectId: "Effect.PoisonImmediate",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 4,
+            grantedTags: [TagDebuffPoison],
+            periodic: new EffectPeriodicSpec(
+                periodSteps: 2,
+                changes: [new EffectBaseValueChange("HP", EffectMagnitude.Constant(-10.0), AttributeModifierOp.Add)],
+                executePeriodicOnApplication: true));
+
+        var armorAura = new EffectDefinition(
+            effectId: "Effect.ArmorAura",
+            durationType: EffectDurationType.Infinite,
+            modifiers: [new EffectModifierSpec("MaxHP", AttributeModifierOp.Add, EffectMagnitude.Constant(30.0))],
+            grantedTags: [TagEquipPlate],
+            maxStacks: 1,
+            refreshDuration: false);
+
+        var focusBuff = new EffectDefinition(
+            effectId: "Effect.Focus",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 3,
+            modifiers: [new EffectModifierSpec("Attack", AttributeModifierOp.Add, EffectMagnitude.Constant(8.0))],
+            grantedTags: [TagBuffFocus],
+            maxStacks: 1,
+            refreshDuration: false);
+
+        var cooldownEffect = new EffectDefinition(
+            effectId: "Effect.Cooldown.Fireball",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 2,
+            grantedTags: [TagCooldownFireball]);
+
+        var fireball = new AbilityDefinition(
+            abilityId: "Ability.Fireball",
+            activationQuery: GameplayTagQuery.NoTags([TagCooldownFireball]),
+            costs: [new AbilityCost("MP", 15.0)],
+            cooldownEffectId: "Effect.Cooldown.Fireball",
+            selfEffects: ["Effect.Focus"]);
+
+        var guard = new AbilityDefinition("Ability.Guard");
+
+        Assert.True(GasDefinitionRegistry.TryCreate(
+            [instantHeal, poisonImmediate, armorAura, focusBuff, cooldownEffect],
+            [fireball, guard],
+            out var registry,
+            out _));
+
+        return new AbilitySystemDefinition(attrs, clampPolicy, registry: registry);
+    }
+
+    public static IEnumerable<object[]> InvalidSnapshots()
+    {
+        var validSrc = new GrantSource("src.valid", "Buff");
+
+        yield return ["NullSnapshot", null!];
+        yield return
+        [
+            "UnknownAttribute",
+            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("Luck", 10.0)]),
+        ];
+        yield return
+        [
+            "DuplicateAttributeCaseInsensitive",
+            new GasRuntimeStateSnapshot(attributeBaseValues:
+            [
+                new AttributeBaseValueSnapshot("HP", 80.0),
+                new AttributeBaseValueSnapshot("hp", 90.0),
+            ]),
+        ];
+        yield return
+        [
+            "NaNBaseValue",
+            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.NaN)]),
+        ];
+        yield return
+        [
+            "PositiveInfinityBaseValue",
+            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.PositiveInfinity)]),
+        ];
+        yield return
+        [
+            "NegativeInfinityBaseValue",
+            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.NegativeInfinity)]),
+        ];
+        yield return
+        [
+            "InvalidDirectTag",
+            new GasRuntimeStateSnapshot(directTagGrants: [new DirectTagGrantSnapshot(default, validSrc)]),
+        ];
+        yield return
+        [
+            "InvalidDirectTagSource",
+            new GasRuntimeStateSnapshot(directTagGrants: [new DirectTagGrantSnapshot(TagBuffFocus, default)]),
+        ];
+        yield return
+        [
+            "UnknownDirectModifierAttribute",
+            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Luck", AttributeModifierOp.Add, 5.0, 0, validSrc)]),
+        ];
+        yield return
+        [
+            "InvalidDirectModifierOp",
+            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", (AttributeModifierOp)99, 5.0, 0, validSrc)]),
+        ];
+        yield return
+        [
+            "NaNDirectModifierMagnitude",
+            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", AttributeModifierOp.Add, double.NaN, 0, validSrc)]),
+        ];
+        yield return
+        [
+            "InvalidDirectModifierSource",
+            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", AttributeModifierOp.Add, 5.0, 0, default)]),
+        ];
+        yield return
+        [
+            "NullActiveEffectEntry",
+            new GasRuntimeStateSnapshot(activeEffects: [null!]),
+        ];
+        yield return
+        [
+            "InvalidActiveEffectSource",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(default, "Effect.Focus", false, 2, 0)]),
+        ];
+        yield return
+        [
+            "UnknownActiveEffectId",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.DoesNotExist", false, 2, 0)]),
+        ];
+        yield return
+        [
+            "InstantEffectInActiveEffects",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.InstantHeal", false, 1, 0)]),
+        ];
+        yield return
+        [
+            "InfiniteEffectWithRemainingStepsZero",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.ArmorAura", true, 0, 0)]),
+        ];
+        yield return
+        [
+            "InfiniteEffectWithRemainingStepsPositive",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.ArmorAura", true, 3, 0)]),
+        ];
+        yield return
+        [
+            "FiniteEffectWithNullRemainingSteps",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, null, 0)]),
+        ];
+        yield return
+        [
+            "FiniteEffectWithZeroRemainingSteps",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, 0, 0)]),
+        ];
+        yield return
+        [
+            "FiniteEffectWithNegativeRemainingSteps",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, -2, 0)]),
+        ];
+        yield return
+        [
+            "NegativePeriodElapsedSteps",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.PoisonImmediate", false, 3, -1)]),
+        ];
+        yield return
+        [
+            "PeriodElapsedStepsEqualsPeriodSteps",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.PoisonImmediate", false, 3, 2)]),
+        ];
+        yield return
+        [
+            "NonZeroPeriodElapsedOnNonPeriodicEffect",
+            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, 2, 1)]),
+        ];
+        yield return
+        [
+            "ResolvedPeriodicChangesOnNonPeriodicEffect",
+            new GasRuntimeStateSnapshot(activeEffects:
+            [
+                new ActiveEffectInstanceSnapshot(
+                    validSrc,
+                    "Effect.Focus",
+                    false,
+                    2,
+                    0,
+                    resolvedPeriodicChanges: [new ResolvedBaseValueChange("HP", AttributeModifierOp.Add, -1.0)]),
+            ]),
+        ];
+        yield return
+        [
+            "DefaultInvalidResolvedModifierInActiveEffect",
+            new GasRuntimeStateSnapshot(activeEffects:
+            [
+                new ActiveEffectInstanceSnapshot(
+                    validSrc,
+                    "Effect.Focus",
+                    false,
+                    2,
+                    0,
+                    resolvedModifiers: [default]),
+            ]),
+        ];
+        yield return
+        [
+            "UnknownAttributeInEffectResolvedModifier",
+            new GasRuntimeStateSnapshot(activeEffects:
+            [
+                new ActiveEffectInstanceSnapshot(
+                    validSrc,
+                    "Effect.Focus",
+                    false,
+                    2,
+                    0,
+                    resolvedModifiers: [new AttributeModifier("Luck", AttributeModifierOp.Add, 5.0)]),
+            ]),
+        ];
+        yield return
+        [
+            "DefaultInvalidResolvedPeriodicChangeInActiveEffect",
+            new GasRuntimeStateSnapshot(activeEffects:
+            [
+                new ActiveEffectInstanceSnapshot(
+                    validSrc,
+                    "Effect.PoisonImmediate",
+                    false,
+                    2,
+                    0,
+                    resolvedPeriodicChanges: [default]),
+            ]),
+        ];
+        yield return
+        [
+            "UnknownAttributeInEffectResolvedPeriodicChange",
+            new GasRuntimeStateSnapshot(activeEffects:
+            [
+                new ActiveEffectInstanceSnapshot(
+                    validSrc,
+                    "Effect.PoisonImmediate",
+                    false,
+                    2,
+                    0,
+                    resolvedPeriodicChanges: [new ResolvedBaseValueChange("Luck", AttributeModifierOp.Add, -5.0)]),
+            ]),
+        ];
+        yield return
+        [
+            "UnknownAbilityId",
+            new GasRuntimeStateSnapshot(abilityGrants: [new AbilityGrantSnapshot("Ability.Missing", validSrc)]),
+        ];
+        yield return
+        [
+            "InvalidAbilityGrantSource",
+            new GasRuntimeStateSnapshot(abilityGrants: [new AbilityGrantSnapshot("Ability.Fireball", default)]),
+        ];
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidSnapshots))]
+    public void RestoreState_InvalidSnapshot_ReturnsInvalidSnapshotWithZeroMutationAndZeroEvents(
+        string caseName,
+        GasRuntimeStateSnapshot invalidSnapshot)
+    {
+        _ = caseName;
+        var system = new AbilitySystem("hero.1", CreateRpgDefinition());
+        var existingSrc = new GrantSource("existing.1", "Buff");
+
+        Assert.True(system.Attributes.SetBaseValue("HP", 77.0).IsSuccess);
+        var tagGrant = system.Tags.Grant(TagBuffFocus, existingSrc);
+        var modGrant = system.Attributes.AddModifier("Attack", AttributeModifierOp.Add, 6.0, existingSrc);
+        var effGrant = system.Effects.ApplyEffect("Effect.Focus", existingSrc);
+        var abilGrant = system.Abilities.GrantAbility("Ability.Guard", existingSrc);
+        Assert.True(tagGrant.IsSuccess && modGrant.IsSuccess && effGrant.IsSuccess && abilGrant.IsSuccess);
+
+        var attrEvents = new List<AttributeChangedEvent>();
+        var tagEvents = new List<TagChangedEvent>();
+        system.Attributes.AttributeChanged += attrEvents.Add;
+        system.Tags.TagChanged += tagEvents.Add;
+
+        var callbackInvoked = false;
+        var result = system.RestoreState(invalidSnapshot, _ => callbackInvoked = true);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(GasFailureReason.InvalidSnapshot, result.FailureReason);
+        Assert.False(callbackInvoked);
+        Assert.Empty(attrEvents);
+        Assert.Empty(tagEvents);
+
+        // Pre-existing state is 100% untouched
+        Assert.Equal(77.0, system.Attributes.GetBaseValue("HP").Value);
+        Assert.Equal(34.0, system.Attributes.GetCurrentValue("Attack").Value); // 20 + 6 (direct) + 8 (Effect.Focus)
+        Assert.Equal(2, system.Tags.GetTagCount(TagBuffFocus)); // 1 direct + 1 derived
+        Assert.Equal(1, system.Effects.ActiveEffectCount);
+        Assert.True(system.Abilities.HasAbility("Ability.Guard"));
+        Assert.True(system.TryGetGrant(tagGrant.Handle, out _));
+        Assert.True(system.TryGetGrant(modGrant.Handle, out _));
+        Assert.True(system.TryGetGrant(effGrant.Handle, out _));
+        Assert.True(system.TryGetGrant(abilGrant.Handle, out _));
+    }
+
+    [Fact]
+    public void RestoreState_WithRebuildExternalGrantsInSingleBatch_PreservesOverNakedMaxHpWithoutDoubleStackingOrReplayingSideEffects()
+    {
+        var def = CreateRpgDefinition();
+        var original = new AbilitySystem("hero.1", def);
+
+        var ring = new GrantSource("equip.ring", "Equipment");
+        var armor = new GrantSource("equip.armor", "Equipment");
+        var innate = new GrantSource("innate.mage", "Progression");
+        var enemy = new GrantSource("enemy.viper", "Debuff");
+
+        // Equip ring (+20 MaxHP direct modifier) + armor (+30 MaxHP via Infinite effect + TagEquipPlate + Guard ability) => MaxHP = 150
+        void RebuildEquipment(AbilitySystem target)
+        {
+            Assert.True(target.Attributes.AddModifier("MaxHP", AttributeModifierOp.Add, 20.0, ring).IsSuccess);
+            Assert.True(target.Effects.ApplyEffect("Effect.ArmorAura", armor).IsSuccess);
+            Assert.True(target.Abilities.GrantAbility("Ability.Guard", armor).IsSuccess);
+        }
+
+        RebuildEquipment(original);
+        Assert.Equal(150.0, original.Attributes.GetCurrentValue("MaxHP").Value);
+
+        // Heal to 150, apply immediate-tick poison (ticks -10 immediately on application -> HP = 140),
+        // cast Fireball (pays 15 MP -> MP = 35, applies 2-step cooldown + 3-step Focus)
+        Assert.True(original.Attributes.SetBaseValue("HP", 150.0).IsSuccess);
+        Assert.True(original.Effects.ApplyEffect("Effect.PoisonImmediate", enemy).IsSuccess);
+        Assert.Equal(140.0, original.Attributes.GetBaseValue("HP").Value);
+        Assert.Equal(140.0, original.Attributes.GetCurrentValue("HP").Value);
+
+        Assert.True(original.Abilities.GrantAbility("Ability.Fireball", innate).IsSuccess);
+        var castResult = original.Abilities.ActivateAbility("Ability.Fireball");
+        Assert.True(castResult.IsSuccess);
+        Assert.Equal(35.0, original.Attributes.GetBaseValue("MP").Value);
+
+        // Export excluding Equipment category
+        var snapshot = original.ExportState(new GasStateExportOptions(["Equipment"]));
+        Assert.DoesNotContain(snapshot.DirectAttributeModifiers, m => m.Source.Category == "Equipment");
+        Assert.DoesNotContain(snapshot.ActiveEffects, e => e.Source.Category == "Equipment");
+        Assert.DoesNotContain(snapshot.AbilityGrants, a => a.Source.Category == "Equipment");
+
+        // Restore into a brand-new AbilitySystem (naked MaxHP = 100!)
+        var restored = new AbilitySystem("hero.1", def);
+        var attrEvents = new List<AttributeChangedEvent>();
+        var tagEvents = new List<TagChangedEvent>();
+        restored.Attributes.AttributeChanged += attrEvents.Add;
+        restored.Tags.TagChanged += tagEvents.Add;
+
+        var restoreResult = restored.RestoreState(snapshot, RebuildEquipment);
+        Assert.True(restoreResult.IsSuccess);
+
+        // HP = 140 preserved intact (NOT truncated to naked 100 or intermediate ring-only 120!)
+        Assert.Equal(150.0, restored.Attributes.GetCurrentValue("MaxHP").Value);
+        Assert.Equal(140.0, restored.Attributes.GetBaseValue("HP").Value);
+        Assert.Equal(140.0, restored.Attributes.GetCurrentValue("HP").Value);
+
+        // Fireball cost (15 MP) was NOT deducted a second time, and PoisonImmediate ExecutePeriodicOnApplication did NOT tick again!
+        Assert.Equal(35.0, restored.Attributes.GetBaseValue("MP").Value);
+        Assert.Equal(28.0, restored.Attributes.GetCurrentValue("Attack").Value); // 20 + 8 (Focus)
+
+        // Equipment grants appear exactly ONCE (no double-stacking)
+        Assert.Equal(1, restored.Tags.GetTagCount(TagEquipPlate));
+        Assert.Single(restored.Effects.GetEffectsByCategory("Equipment"));
+        Assert.Single(restored.Abilities.GetAbilityGrants("Ability.Guard"));
+        Assert.True(restored.Tags.HasTag(TagCooldownFireball));
+        Assert.True(restored.Tags.HasTag(TagDebuffPoison));
+        Assert.True(restored.Tags.HasTag(TagBuffFocus));
+
+        // Single folded notification pass: at most one event per changed attribute
+        Assert.Equal(attrEvents.Count, attrEvents.Select(e => e.AttributeId).Distinct().Count());
+        Assert.All(attrEvents, e => Assert.Equal(AttributeChangeReason.BatchCommitted, e.Reason));
+    }
+
+    [Fact]
+    public void RestoreState_KeepsGrantHandlesStrictlyMonotonicAcrossRestores()
+    {
+        var def = CreateRpgDefinition();
+        var system = new AbilitySystem("hero.1", def);
+        var src = new GrantSource("buff.1", "Buff");
+
+        var oldTagHandle = system.Tags.Grant(TagBuffFocus, src).Handle;
+        var oldModHandle = system.Attributes.AddModifier("Attack", AttributeModifierOp.Add, 5.0, src).Handle;
+        var oldEffHandle = system.Effects.ApplyEffect("Effect.Focus", src).Handle;
+        var oldAbilHandle = system.Abilities.GrantAbility("Ability.Guard", src).Handle;
+        var maxOldHandle = new[] { oldTagHandle, oldModHandle, oldEffHandle, oldAbilHandle }.Max();
+
+        var snapshot = system.ExportState();
+        Assert.True(system.RestoreState(snapshot).IsSuccess);
+
+        // All newly minted handles must be strictly greater than all pre-restore handles
+        var newGrants = system.GetActiveGrants();
+        Assert.All(newGrants.TagGrants, g => Assert.True(g.Handle > maxOldHandle));
+        Assert.All(newGrants.AttributeModifiers, m => Assert.True(m.Handle > maxOldHandle));
+        Assert.All(newGrants.Effects, e => Assert.True(e.Handle > maxOldHandle));
+        Assert.All(newGrants.AbilityGrants, a => Assert.True(a.Handle > maxOldHandle));
+
+        // Stale pre-restore handles cannot revoke newly restored grants
+        Assert.Equal(GasFailureReason.InvalidHandle, system.Revoke(oldTagHandle).FailureReason);
+        Assert.Equal(GasFailureReason.InvalidHandle, system.Revoke(oldModHandle).FailureReason);
+        Assert.Equal(GasFailureReason.InvalidHandle, system.Revoke(oldEffHandle).FailureReason);
+        Assert.Equal(GasFailureReason.InvalidHandle, system.Revoke(oldAbilHandle).FailureReason);
+        Assert.Equal(4, system.ActiveGrantCount);
+    }
+
+    [Fact]
+    public void RestoreState_WhenRebuildCallbackOrClampPolicyThrows_RollsBackAllContainersCleanlyWithZeroEvents()
+    {
+        var policy = new ThrowingClampPolicy();
+        var def = CreateRpgDefinition(policy);
+        var system = new AbilitySystem("hero.1", def);
+        var src = new GrantSource("orig.1", "Buff");
+
+        Assert.True(system.Attributes.SetBaseValue("HP", 85.0).IsSuccess);
+        Assert.True(system.Tags.Grant(TagBuffFocus, src).IsSuccess);
+        Assert.True(system.Attributes.AddModifier("Attack", AttributeModifierOp.Add, 5.0, src).IsSuccess);
+        Assert.True(system.Effects.ApplyEffect("Effect.Focus", src).IsSuccess);
+        Assert.True(system.Abilities.GrantAbility("Ability.Guard", src).IsSuccess);
+
+        var targetSnapshot = new GasRuntimeStateSnapshot(
+            attributeBaseValues: [new AttributeBaseValueSnapshot("HP", 40.0)],
+            abilityGrants: [new AbilityGrantSnapshot("Ability.Fireball", new GrantSource("new.1", "Progression"))]);
+
+        var attrEvents = new List<AttributeChangedEvent>();
+        var tagEvents = new List<TagChangedEvent>();
+        system.Attributes.AttributeChanged += attrEvents.Add;
+        system.Tags.TagChanged += tagEvents.Add;
+
+        // 1. Throwing rebuildExternalGrants rolls back cleanly (standalone)
+        Assert.Throws<InvalidOperationException>(() =>
+            system.RestoreState(targetSnapshot, s =>
+            {
+                s.Tags.Grant(TagEquipPlate, new GrantSource("equip.broken", "Equipment"));
+                throw new InvalidOperationException("Simulated external rebuild failure.");
+            }));
+
+        Assert.Empty(attrEvents);
+        Assert.Empty(tagEvents);
+        Assert.Equal(85.0, system.Attributes.GetBaseValue("HP").Value);
+        Assert.Equal(33.0, system.Attributes.GetCurrentValue("Attack").Value); // 20 + 5 + 8
+        Assert.False(system.Tags.HasTag(TagEquipPlate));
+        Assert.Equal(2, system.Tags.GetTagCount(TagBuffFocus));
+        Assert.Equal(1, system.Effects.ActiveEffectCount);
+        Assert.True(system.Abilities.HasAbility("Ability.Guard"));
+        Assert.False(system.Abilities.HasAbility("Ability.Fireball"));
+
+        // 2. Throwing IAttributeClampPolicy during unified flush rolls back cleanly
+        policy.ShouldThrow = true;
+        Assert.Throws<InvalidOperationException>(() => system.RestoreState(targetSnapshot));
+        policy.ShouldThrow = false;
+
+        Assert.Empty(attrEvents);
+        Assert.Empty(tagEvents);
+        Assert.Equal(85.0, system.Attributes.GetBaseValue("HP").Value);
+        Assert.Equal(33.0, system.Attributes.GetCurrentValue("Attack").Value);
+        Assert.Equal(1, system.Effects.ActiveEffectCount);
+        Assert.True(system.Abilities.HasAbility("Ability.Guard"));
+        Assert.False(system.Abilities.HasAbility("Ability.Fireball"));
+
+        // 3. Throwing rebuildExternalGrants inside an outer BeginBatch preserves outer batch intact
+        using (system.BeginBatch())
+        {
+            Assert.True(system.Attributes.SetBaseValue("MP", 42.0).IsSuccess);
+            Assert.Throws<InvalidOperationException>(() =>
+                system.RestoreState(targetSnapshot, _ => throw new InvalidOperationException("Inner failure")));
+        }
+
+        Assert.Equal(42.0, system.Attributes.GetBaseValue("MP").Value);
+        Assert.Equal(85.0, system.Attributes.GetBaseValue("HP").Value);
+        var mpEvent = Assert.Single(attrEvents);
+        Assert.Equal("MP", mpEvent.AttributeId);
+        Assert.Equal(50.0, mpEvent.OldBaseValue);
+        Assert.Equal(42.0, mpEvent.NewBaseValue);
+    }
+
+    [Fact]
+    public void RestoreState_EmptySnapshot_ResetsAttributesToDefaultsAndClearsAllFourContainers()
+    {
+        var system = new AbilitySystem("hero.1", CreateRpgDefinition());
+        var src = new GrantSource("src.1", "Buff");
+
+        Assert.True(system.Attributes.SetBaseValue("HP", 33.0).IsSuccess);
+        Assert.True(system.Tags.Grant(TagBuffFocus, src).IsSuccess);
+        Assert.True(system.Attributes.AddModifier("Attack", AttributeModifierOp.Add, 10.0, src).IsSuccess);
+        Assert.True(system.Effects.ApplyEffect("Effect.Focus", src).IsSuccess);
+        Assert.True(system.Abilities.GrantAbility("Ability.Guard", src).IsSuccess);
+
+        var result = system.RestoreState(GasRuntimeStateSnapshot.Empty);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(100.0, system.Attributes.GetBaseValue("HP").Value);
+        Assert.Equal(20.0, system.Attributes.GetCurrentValue("Attack").Value);
+        Assert.Equal(0, system.ActiveGrantCount);
+        Assert.Equal(0, system.Tags.ActiveGrantCount);
+        Assert.Equal(0, system.Attributes.ActiveModifierCount);
+        Assert.Equal(0, system.Effects.ActiveEffectCount);
+        Assert.Equal(0, system.Abilities.ActiveGrantCount);
+    }
+
+    [Fact]
+    public void RestoreState_WithoutRebuildingEquipment_ClampsOverNakedMaxHpOnBatchExit_AndSuppressesNetZeroNotifications()
+    {
+        var def = CreateRpgDefinition();
+        var system = new AbilitySystem("hero.1", def);
+        var srcBuff = new GrantSource("buff.1", "Buff");
+
+        // Pre-existing state has TagBuffFocus and Attack = 20
+        Assert.True(system.Tags.Grant(TagBuffFocus, srcBuff).IsSuccess);
+
+        // Snapshot has HP = 140 (from previously equipped state), Attack = 20 (unchanged), TagBuffFocus (unchanged)
+        var snapshot = new GasRuntimeStateSnapshot(
+            attributeBaseValues:
+            [
+                new AttributeBaseValueSnapshot("MaxHP", 100.0),
+                new AttributeBaseValueSnapshot("HP", 140.0),
+                new AttributeBaseValueSnapshot("MP", 50.0),
+                new AttributeBaseValueSnapshot("Attack", 20.0),
+            ],
+            directTagGrants: [new DirectTagGrantSnapshot(TagBuffFocus, srcBuff)]);
+
+        var attrEvents = new List<AttributeChangedEvent>();
+        var tagEvents = new List<TagChangedEvent>();
+        system.Attributes.AttributeChanged += attrEvents.Add;
+        system.Tags.TagChanged += tagEvents.Add;
+
+        // Restore WITHOUT rebuilding equipment: MaxHP stays 100, so HP clamps to 100 (net change from 100 -> 100 is zero!)
+        Assert.True(system.RestoreState(snapshot).IsSuccess);
+
+        Assert.Equal(100.0, system.Attributes.GetBaseValue("HP").Value);
+        Assert.Equal(100.0, system.Attributes.GetCurrentValue("HP").Value);
+        Assert.True(system.Tags.HasTag(TagBuffFocus));
+        Assert.Empty(attrEvents);
+        Assert.Empty(tagEvents);
+    }
+
+    private sealed class ThrowingClampPolicy : IAttributeClampPolicy
+    {
+        public bool ShouldThrow { get; set; }
+
+        public double Clamp(in AttributeClampContext context)
+        {
+            if (ShouldThrow)
+            {
+                throw new InvalidOperationException("Simulated clamp policy failure.");
+            }
+
+            return context.ClampedValue;
+        }
+    }
+}

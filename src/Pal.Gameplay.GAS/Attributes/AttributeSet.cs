@@ -27,6 +27,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
     private BatchAttributeSnapshot[]? _batchSnapshots;
     private int _batchTouchedCount;
     private int _batchDepth;
+    private bool _deferRecalculation;
 
     public AttributeSet(
         AttributeSetDefinition definition,
@@ -384,6 +385,12 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         }
 
         var normalized = AttributeDefinition.NormalizeZero(value);
+        if (_deferRecalculation)
+        {
+            _baseValues[index] = normalized;
+            return GasResult.Success();
+        }
+
         var oldRootBase = _baseValues[index];
         var oldRootCurrent = _currentValues[index];
         List<AttributeChangeCandidate>? changes = null;
@@ -494,6 +501,13 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 $"GrantHandle {handle} is managed internally and cannot be revoked directly.");
         }
 
+        if (_deferRecalculation)
+        {
+            RemoveModifierFromTables(handle, slot);
+            _revokedHandles.Add(handle);
+            return GasResult.Success();
+        }
+
         var oldRootBase = _baseValues[slot.AttributeIndex];
         var oldRootCurrent = _currentValues[slot.AttributeIndex];
         List<AttributeChangeCandidate>? changes = null;
@@ -547,6 +561,20 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         toRevoke.Sort(static (left, right) => left.ActiveModifier.Handle.CompareTo(right.ActiveModifier.Handle));
 
         var revokedHandles = new GrantHandle[toRevoke.Count];
+        if (_deferRecalculation)
+        {
+            for (var i = 0; i < toRevoke.Count; i++)
+            {
+                var slot = toRevoke[i];
+                var handle = slot.ActiveModifier.Handle;
+                revokedHandles[i] = handle;
+                RemoveModifierFromTables(handle, slot);
+                _revokedHandles.Add(handle);
+            }
+
+            return AttributeRevocationResult.Success(revokedHandles);
+        }
+
         var dirty = new bool[Definition.Count];
         var isDirect = new bool[Definition.Count];
         List<AttributeChangeCandidate>? changes = null;
@@ -616,6 +644,17 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
             }
 
             indexedChanges[i] = (index, change);
+        }
+
+        if (_deferRecalculation)
+        {
+            for (var i = 0; i < indexedChanges.Length; i++)
+            {
+                var (idx, change) = indexedChanges[i];
+                _baseValues[idx] = ComputeModifiedBaseValue(_baseValues[idx], change);
+            }
+
+            return GasResult.Success();
         }
 
         var oldBase = (double[])_baseValues.Clone();
@@ -741,6 +780,30 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
                 GasGrantOrigin.Derived);
         }
 
+        if (_deferRecalculation)
+        {
+            for (var i = 0; i < slotsToRemove.Length; i++)
+            {
+                var slot = slotsToRemove[i];
+                RemoveModifierFromTables(slot.ActiveModifier.Handle, slot);
+            }
+
+            for (var i = 0; i < addedSlots.Length; i++)
+            {
+                var slot = addedSlots[i];
+                InsertModifierIntoTables(slot.AttributeIndex, slot.ActiveModifier, GasGrantOrigin.Derived);
+            }
+
+            for (var i = 0; i < indexedBaseChanges.Length; i++)
+            {
+                var (idx, change) = indexedBaseChanges[i];
+                _baseValues[idx] = ComputeModifiedBaseValue(_baseValues[idx], change);
+            }
+
+            addedHandles = allocatedHandles;
+            return GasResult.Success();
+        }
+
         var oldBase = (double[])_baseValues.Clone();
         var oldCurrent = (double[])_currentValues.Clone();
         var modifierDirect = new bool[Definition.Count];
@@ -827,6 +890,12 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         var canonicalModifier = new AttributeModifier(canonicalId, operation, magnitude, priority);
         var handle = _handleGenerator.Next();
         var active = new ActiveAttributeModifier(handle, source, canonicalModifier);
+        if (_deferRecalculation)
+        {
+            InsertModifierIntoTables(attributeIndex, active, GasGrantOrigin.Direct);
+            return GrantResult.Success(handle);
+        }
+
         var oldRootBase = _baseValues[attributeIndex];
         var oldRootCurrent = _currentValues[attributeIndex];
         List<AttributeChangeCandidate>? changes = null;
@@ -1352,9 +1421,142 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         return definition;
     }
 
+    internal RestoreRollbackState CaptureRollbackState()
+    {
+        var modifiersByAttrCopy = new List<ActiveAttributeModifier>[_modifiersByAttribute.Length];
+        for (var i = 0; i < _modifiersByAttribute.Length; i++)
+        {
+            modifiersByAttrCopy[i] = new List<ActiveAttributeModifier>(_modifiersByAttribute[i]);
+        }
+
+        return new RestoreRollbackState(
+            (double[])_baseValues.Clone(),
+            (double[])_currentValues.Clone(),
+            modifiersByAttrCopy,
+            new Dictionary<GrantHandle, ModifierSlot>(_activeModifiersByHandle),
+            new HashSet<GrantHandle>(_revokedHandles),
+            _directModifierCount,
+            _batchSnapshots is null ? null : (BatchAttributeSnapshot[])_batchSnapshots.Clone(),
+            _batchTouchedCount,
+            _deferRecalculation);
+    }
+
+    internal void ApplyRollbackState(RestoreRollbackState rollback)
+    {
+        Array.Copy(rollback.BaseValues, _baseValues, _baseValues.Length);
+        Array.Copy(rollback.CurrentValues, _currentValues, _currentValues.Length);
+
+        for (var i = 0; i < _modifiersByAttribute.Length; i++)
+        {
+            _modifiersByAttribute[i].Clear();
+            _modifiersByAttribute[i].AddRange(rollback.ModifiersByAttribute[i]);
+        }
+
+        _activeModifiersByHandle.Clear();
+        foreach (var pair in rollback.ActiveModifiersByHandle)
+        {
+            _activeModifiersByHandle.Add(pair.Key, pair.Value);
+        }
+
+        _revokedHandles.Clear();
+        foreach (var handle in rollback.RevokedHandles)
+        {
+            _revokedHandles.Add(handle);
+        }
+
+        _directModifierCount = rollback.DirectModifierCount;
+        _batchSnapshots = rollback.BatchSnapshots is null
+            ? null
+            : (BatchAttributeSnapshot[])rollback.BatchSnapshots.Clone();
+        _batchTouchedCount = rollback.BatchTouchedCount;
+        _deferRecalculation = rollback.DeferRecalculation;
+    }
+
+    internal void BeginDeferredRestore(
+        double[] plannedBaseValues,
+        ReadOnlySpan<DirectModifierRestoreItem> directModifiers)
+    {
+        for (var i = 0; i < _baseValues.Length; i++)
+        {
+            RecordBatchTouch(i, _baseValues[i], _currentValues[i], source: null);
+        }
+
+        _activeModifiersByHandle.Clear();
+        for (var i = 0; i < _modifiersByAttribute.Length; i++)
+        {
+            _modifiersByAttribute[i].Clear();
+        }
+
+        _revokedHandles.Clear();
+        _directModifierCount = 0;
+
+        Array.Copy(plannedBaseValues, _baseValues, _baseValues.Length);
+
+        for (var i = 0; i < directModifiers.Length; i++)
+        {
+            var item = directModifiers[i];
+            var handle = _handleGenerator.Next();
+            var active = new ActiveAttributeModifier(handle, item.Source, item.CanonicalModifier);
+            InsertModifierIntoTables(item.AttributeIndex, active, GasGrantOrigin.Direct);
+        }
+
+        _deferRecalculation = true;
+    }
+
+    internal void EndDeferredRecalculationAndFlush()
+    {
+        _deferRecalculation = false;
+
+        var topo = Definition.GetTopologicalOrderIndices();
+        for (var i = 0; i < topo.Length; i++)
+        {
+            RecalculateSingleIndex(topo[i]);
+        }
+    }
+
+    internal readonly record struct DirectModifierRestoreItem(
+        int AttributeIndex,
+        AttributeModifier CanonicalModifier,
+        GrantSource Source);
+
+    internal sealed class RestoreRollbackState
+    {
+        internal RestoreRollbackState(
+            double[] baseValues,
+            double[] currentValues,
+            List<ActiveAttributeModifier>[] modifiersByAttribute,
+            Dictionary<GrantHandle, ModifierSlot> activeModifiersByHandle,
+            HashSet<GrantHandle> revokedHandles,
+            int directModifierCount,
+            BatchAttributeSnapshot[]? batchSnapshots,
+            int batchTouchedCount,
+            bool deferRecalculation)
+        {
+            BaseValues = baseValues;
+            CurrentValues = currentValues;
+            ModifiersByAttribute = modifiersByAttribute;
+            ActiveModifiersByHandle = activeModifiersByHandle;
+            RevokedHandles = revokedHandles;
+            DirectModifierCount = directModifierCount;
+            BatchSnapshots = batchSnapshots;
+            BatchTouchedCount = batchTouchedCount;
+            DeferRecalculation = deferRecalculation;
+        }
+
+        internal double[] BaseValues { get; }
+        internal double[] CurrentValues { get; }
+        internal List<ActiveAttributeModifier>[] ModifiersByAttribute { get; }
+        internal Dictionary<GrantHandle, ModifierSlot> ActiveModifiersByHandle { get; }
+        internal HashSet<GrantHandle> RevokedHandles { get; }
+        internal int DirectModifierCount { get; }
+        internal BatchAttributeSnapshot[]? BatchSnapshots { get; }
+        internal int BatchTouchedCount { get; }
+        internal bool DeferRecalculation { get; }
+    }
+
     internal readonly record struct DerivedModifierMount(AttributeModifier Modifier, GrantSource Source);
 
-    private readonly record struct ModifierSlot(
+    internal readonly record struct ModifierSlot(
         int AttributeIndex,
         ActiveAttributeModifier ActiveModifier,
         GasGrantOrigin Origin);
@@ -1365,7 +1567,7 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
         double OldCurrentValue,
         AttributeChangeReason Reason);
 
-    private struct BatchAttributeSnapshot
+    internal struct BatchAttributeSnapshot
     {
         public bool IsTouched;
         public double InitialBaseValue;
