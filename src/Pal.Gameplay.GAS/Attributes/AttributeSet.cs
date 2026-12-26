@@ -79,6 +79,8 @@ public sealed class AttributeSet : IReadOnlyAttributeSet
 
     internal int DirectModifierCount => _directModifierCount;
 
+    internal double GetBaseValueByIndex(int index) => _baseValues[index];
+
     public IDisposable Subscribe(Action<AttributeChangedEvent> handler)
         => _eventHub.Subscribe(handler);
 

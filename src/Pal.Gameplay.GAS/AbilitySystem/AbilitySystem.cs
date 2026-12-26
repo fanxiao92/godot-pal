@@ -68,6 +68,89 @@ public sealed class AbilitySystem
     public EffectStepResult AdvanceStep(int steps)
         => Effects.AdvanceStep(steps);
 
+    public GasRuntimeStateSnapshot ExportState(GasStateExportOptions? options = null)
+    {
+        var effectiveOptions = options ?? GasStateExportOptions.Default;
+
+        var attrCount = Attributes.Definition.Count;
+        var baseValues = attrCount == 0 ? [] : new AttributeBaseValueSnapshot[attrCount];
+        for (var i = 0; i < attrCount; i++)
+        {
+            var attrDef = Attributes.Definition.GetDefinitionByIndex(i);
+            baseValues[i] = new AttributeBaseValueSnapshot(attrDef.AttributeId, Attributes.GetBaseValueByIndex(i));
+        }
+
+        var directTags = Tags.GetDirectGrants();
+        List<DirectTagGrantSnapshot>? exportedTags = null;
+        for (var i = 0; i < directTags.Count; i++)
+        {
+            var grant = directTags[i];
+            if (effectiveOptions.IsCategoryExcluded(grant.Source.Category))
+            {
+                continue;
+            }
+
+            exportedTags ??= [];
+            exportedTags.Add(new DirectTagGrantSnapshot(grant.Tag, grant.Source));
+        }
+
+        var directModifiers = Attributes.GetDirectModifiers();
+        List<DirectAttributeModifierSnapshot>? exportedModifiers = null;
+        for (var i = 0; i < directModifiers.Count; i++)
+        {
+            var mod = directModifiers[i];
+            if (effectiveOptions.IsCategoryExcluded(mod.Source.Category))
+            {
+                continue;
+            }
+
+            exportedModifiers ??= [];
+            exportedModifiers.Add(new DirectAttributeModifierSnapshot(mod.Modifier, mod.Source));
+        }
+
+        var activeEffects = Effects.GetActiveEffects();
+        List<ActiveEffectInstanceSnapshot>? exportedEffects = null;
+        for (var i = 0; i < activeEffects.Count; i++)
+        {
+            var effect = activeEffects[i];
+            if (effectiveOptions.IsCategoryExcluded(effect.Source.Category))
+            {
+                continue;
+            }
+
+            exportedEffects ??= [];
+            exportedEffects.Add(new ActiveEffectInstanceSnapshot(
+                effect.Source,
+                effect.EffectId,
+                effect.IsInfinite,
+                effect.RemainingSteps,
+                effect.PeriodElapsedSteps,
+                effect.ResolvedModifiers,
+                effect.ResolvedPeriodicChanges));
+        }
+
+        var abilityGrants = Abilities.GetActiveGrants();
+        List<AbilityGrantSnapshot>? exportedAbilities = null;
+        for (var i = 0; i < abilityGrants.Count; i++)
+        {
+            var grant = abilityGrants[i];
+            if (effectiveOptions.IsCategoryExcluded(grant.Source.Category))
+            {
+                continue;
+            }
+
+            exportedAbilities ??= [];
+            exportedAbilities.Add(new AbilityGrantSnapshot(grant.AbilityId, grant.Source));
+        }
+
+        return new GasRuntimeStateSnapshot(
+            baseValues,
+            exportedTags,
+            exportedModifiers,
+            exportedEffects,
+            exportedAbilities);
+    }
+
     public IDisposable BeginBatch()
     {
         _batchDepth++;

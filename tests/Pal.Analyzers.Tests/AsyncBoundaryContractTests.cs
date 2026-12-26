@@ -19,7 +19,7 @@ public sealed class AsyncBoundaryContractTests
         "tests/Pal.Extract.UnitTests/Fixtures", "tests/Pal.Gameplay.GAS.UnitTests",
         "tests/Pal.Gameplay.GAS.UnitTests/Abilities", "tests/Pal.Gameplay.GAS.UnitTests/AbilitySystem",
         "tests/Pal.Gameplay.GAS.UnitTests/Attributes", "tests/Pal.Gameplay.GAS.UnitTests/Definitions",
-        "tests/Pal.Gameplay.GAS.UnitTests/Effects", "tests/Pal.Gameplay.GAS.UnitTests/Tags", "tests/Pal.Game.Tests", "tests/Pal.Game.Tests/E2E",
+        "tests/Pal.Gameplay.GAS.UnitTests/Effects", "tests/Pal.Gameplay.GAS.UnitTests/State", "tests/Pal.Gameplay.GAS.UnitTests/Tags", "tests/Pal.Game.Tests", "tests/Pal.Game.Tests/E2E",
         "tests/Pal.Game.Tests/Tests", "tests/Pal.Game.Tests/Tests/Mobile", "tests/Pal.Game.Tests/Tests/Synthetic",
         "tests/Pal.Prepare.Tests", "tools", "tools/Pal.Analyzers", "tools/Pal.BattleSolver.Cli", "tools/Pal.Build",
         "tools/Pal.Build/Arch", "tools/Pal.Build/Assets", "tools/Pal.Build/Cli", "tools/Pal.Build/Commands",
