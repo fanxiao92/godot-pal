@@ -162,6 +162,33 @@ public sealed class EffectContainer
         return EffectRevokeBySourceResult.Success(source, snapshots);
     }
 
+    public EffectDispelResult DispelEffects(GameplayTagQuery query, GrantSource? triggerSource = null)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        if (triggerSource.HasValue && !triggerSource.Value.IsValid)
+        {
+            return EffectDispelResult.Failure(
+                GasFailureReason.InvalidSource,
+                "GrantSource must have a valid non-whitespace id.");
+        }
+
+        var entriesToRemove = CollectMatchingActiveEntries(query);
+        if (entriesToRemove is null || entriesToRemove.Count == 0)
+        {
+            return EffectDispelResult.Empty;
+        }
+
+        var snapshots = new ActiveEffectInstance[entriesToRemove.Count];
+        for (var i = 0; i < entriesToRemove.Count; i++)
+        {
+            snapshots[i] = entriesToRemove[i].ToSnapshot();
+        }
+
+        RemoveEntriesCore(entriesToRemove, triggerSource, recordRevokedHistory: true);
+        return EffectDispelResult.Success(snapshots);
+    }
+
     public bool TryGetEffect(GrantHandle handle, [NotNullWhen(true)] out ActiveEffectInstance? instance)
     {
         if (handle.IsValid && _instancesByHandle.TryGetValue(handle, out var entry))
@@ -324,6 +351,31 @@ public sealed class EffectContainer
         return blockingEntry is not null;
     }
 
+    private List<EffectInstanceEntry>? CollectMatchingActiveEntries(GameplayTagQuery query)
+    {
+        if (_instancesByHandle.Count == 0)
+        {
+            return null;
+        }
+
+        List<EffectInstanceEntry>? matches = null;
+        foreach (var entry in _instancesByHandle.Values)
+        {
+            if (query.MatchesTags(entry.Definition.EffectTags))
+            {
+                matches ??= [];
+                matches.Add(entry);
+            }
+        }
+
+        if (matches is not null && matches.Count > 1)
+        {
+            matches.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
+        }
+
+        return matches;
+    }
+
     private EffectApplyResult ApplyInstantEffect(
         EffectDefinition definition,
         GrantSource source,
@@ -349,33 +401,49 @@ public sealed class EffectContainer
                 $"Instant effect '{definition.EffectId}' declares ongoing-only configuration fields.");
         }
 
-        if (definition.InstantChanges.Count == 0)
+        if (definition.InstantChanges.Count == 0 && definition.RemoveEffectsQuery is null)
         {
             return EffectApplyResult.Failure(
                 GasFailureReason.InvalidDefinition,
-                $"Instant effect '{definition.EffectId}' must declare at least one instant base-value change.");
+                $"Instant effect '{definition.EffectId}' must declare at least one instant base-value change or RemoveEffectsQuery.");
         }
 
-        if (!TryResolveBaseValueChanges(
+        ResolvedBaseValueChange[] resolvedChanges = [];
+        if (definition.InstantChanges.Count > 0
+            && !TryResolveBaseValueChanges(
                 definition.InstantChanges,
                 options,
-                out var resolvedChanges,
+                out resolvedChanges,
                 out var failureReason,
                 out var failureMessage))
         {
             return EffectApplyResult.Failure(failureReason, failureMessage);
         }
 
+        var dispelledCount = 0;
         using (BeginCombinedBatch())
         {
-            var applyResult = _attributes.ApplyBaseValueChanges(resolvedChanges, source);
-            if (applyResult.IsFailure)
+            if (definition.RemoveEffectsQuery is not null)
             {
-                return EffectApplyResult.Failure(applyResult.FailureReason, applyResult.Message);
+                var entriesToDispel = CollectMatchingActiveEntries(definition.RemoveEffectsQuery);
+                if (entriesToDispel is not null && entriesToDispel.Count > 0)
+                {
+                    dispelledCount = entriesToDispel.Count;
+                    RemoveEntriesCore(entriesToDispel, triggerSource: source, recordRevokedHistory: true);
+                }
+            }
+
+            if (resolvedChanges.Length > 0)
+            {
+                var applyResult = _attributes.ApplyBaseValueChanges(resolvedChanges, source);
+                if (applyResult.IsFailure)
+                {
+                    return EffectApplyResult.Failure(applyResult.FailureReason, applyResult.Message);
+                }
             }
         }
 
-        return EffectApplyResult.InstantApplied();
+        return EffectApplyResult.InstantApplied(dispelledCount);
     }
 
     private EffectApplyResult ApplyOngoingEffect(
@@ -448,34 +516,48 @@ public sealed class EffectContainer
             return EffectApplyResult.Failure(periodicFailureReason, periodicFailureMessage);
         }
 
-        _entriesByEffectId.TryGetValue(definition.EffectId, out var existingGroup);
-        var existingCount = existingGroup?.Count ?? 0;
-
-        if (definition.RefreshDuration
-            && definition.MaxStacks.HasValue
-            && existingCount >= definition.MaxStacks.Value)
-        {
-            var refreshedOnlyCount = RefreshFiniteGroupInstances(existingGroup, isInfinite, resolvedDurationSteps);
-            return EffectApplyResult.RefreshedExisting(refreshedOnlyCount);
-        }
-
-        var newHandle = _handleGenerator.Next();
-        var candidateHandles = new GrantHandle[existingCount + 1];
-        for (var i = 0; i < existingCount; i++)
-        {
-            candidateHandles[i] = existingGroup![i].Handle;
-        }
-
-        candidateHandles[existingCount] = newHandle;
-        var projection = EffectStackResolver.ResolveGroup(candidateHandles, definition.MaxStacks);
-        var willBeEffective = projection.IsEffective(newHandle);
-
-        GrantHandle[] mountedModifierHandles = [];
-        GrantHandle[] mountedTagHandles = [];
+        var dispelledCount = 0;
         var refreshedCount = 0;
+        GrantHandle newHandle;
+        bool willBeEffective;
 
         using (BeginCombinedBatch())
         {
+            if (definition.RemoveEffectsQuery is not null)
+            {
+                var entriesToDispel = CollectMatchingActiveEntries(definition.RemoveEffectsQuery);
+                if (entriesToDispel is not null && entriesToDispel.Count > 0)
+                {
+                    dispelledCount = entriesToDispel.Count;
+                    RemoveEntriesCore(entriesToDispel, triggerSource: source, recordRevokedHistory: true);
+                }
+            }
+
+            _entriesByEffectId.TryGetValue(definition.EffectId, out var existingGroup);
+            var existingCount = existingGroup?.Count ?? 0;
+
+            if (definition.RefreshDuration
+                && definition.MaxStacks.HasValue
+                && existingCount >= definition.MaxStacks.Value)
+            {
+                var refreshedOnlyCount = RefreshFiniteGroupInstances(existingGroup, isInfinite, resolvedDurationSteps);
+                return EffectApplyResult.RefreshedExisting(refreshedOnlyCount, dispelledCount);
+            }
+
+            newHandle = _handleGenerator.Next();
+            var candidateHandles = new GrantHandle[existingCount + 1];
+            for (var i = 0; i < existingCount; i++)
+            {
+                candidateHandles[i] = existingGroup![i].Handle;
+            }
+
+            candidateHandles[existingCount] = newHandle;
+            var projection = EffectStackResolver.ResolveGroup(candidateHandles, definition.MaxStacks);
+            willBeEffective = projection.IsEffective(newHandle);
+
+            GrantHandle[] mountedModifierHandles = [];
+            GrantHandle[] mountedTagHandles = [];
+
             if (willBeEffective)
             {
                 var mounts = resolvedModifiers.Length == 0
@@ -542,7 +624,7 @@ public sealed class EffectContainer
             }
         }
 
-        return EffectApplyResult.InstanceApplied(newHandle, willBeEffective, refreshedCount);
+        return EffectApplyResult.InstanceApplied(newHandle, willBeEffective, refreshedCount, dispelledCount);
     }
 
     private void RemoveEntriesCore(

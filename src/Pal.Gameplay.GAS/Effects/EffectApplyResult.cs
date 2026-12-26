@@ -11,6 +11,7 @@ public readonly record struct EffectApplyResult
         bool isEffective,
         bool wasInstant,
         int refreshedInstanceCount,
+        int dispelledCount,
         GasFailureReason failureReason,
         string? message)
     {
@@ -19,6 +20,7 @@ public readonly record struct EffectApplyResult
         IsEffective = isEffective;
         WasInstant = wasInstant;
         RefreshedInstanceCount = refreshedInstanceCount;
+        DispelledCount = dispelledCount;
         FailureReason = failureReason;
         Message = message;
     }
@@ -37,24 +39,38 @@ public readonly record struct EffectApplyResult
 
     public int RefreshedInstanceCount { get; }
 
+    public int DispelledCount { get; }
+
     public GasFailureReason FailureReason { get; }
 
     public string? Message { get; }
 
-    public static EffectApplyResult InstantApplied()
-        => new(
+    public static EffectApplyResult InstantApplied(int dispelledCount = 0)
+    {
+        if (dispelledCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(dispelledCount),
+                dispelledCount,
+                "Dispelled instance count cannot be negative.");
+        }
+
+        return new(
             isSuccess: true,
             handle: GrantHandle.Invalid,
             isEffective: false,
             wasInstant: true,
             refreshedInstanceCount: 0,
+            dispelledCount: dispelledCount,
             failureReason: GasFailureReason.None,
             message: null);
+    }
 
     public static EffectApplyResult InstanceApplied(
         GrantHandle handle,
         bool isEffective,
-        int refreshedInstanceCount = 0)
+        int refreshedInstanceCount = 0,
+        int dispelledCount = 0)
     {
         if (!handle.IsValid)
         {
@@ -69,17 +85,26 @@ public readonly record struct EffectApplyResult
                 "Refreshed instance count cannot be negative.");
         }
 
+        if (dispelledCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(dispelledCount),
+                dispelledCount,
+                "Dispelled instance count cannot be negative.");
+        }
+
         return new EffectApplyResult(
             isSuccess: true,
             handle: handle,
             isEffective: isEffective,
             wasInstant: false,
             refreshedInstanceCount: refreshedInstanceCount,
+            dispelledCount: dispelledCount,
             failureReason: GasFailureReason.None,
             message: null);
     }
 
-    public static EffectApplyResult RefreshedExisting(int refreshedInstanceCount)
+    public static EffectApplyResult RefreshedExisting(int refreshedInstanceCount, int dispelledCount = 0)
     {
         if (refreshedInstanceCount < 0)
         {
@@ -89,12 +114,21 @@ public readonly record struct EffectApplyResult
                 "Refreshed instance count cannot be negative.");
         }
 
+        if (dispelledCount < 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(dispelledCount),
+                dispelledCount,
+                "Dispelled instance count cannot be negative.");
+        }
+
         return new EffectApplyResult(
             isSuccess: true,
             handle: GrantHandle.Invalid,
             isEffective: false,
             wasInstant: false,
             refreshedInstanceCount: refreshedInstanceCount,
+            dispelledCount: dispelledCount,
             failureReason: GasFailureReason.None,
             message: null);
     }
@@ -108,6 +142,7 @@ public readonly record struct EffectApplyResult
             isEffective: false,
             wasInstant: false,
             refreshedInstanceCount: 0,
+            dispelledCount: 0,
             failureReason: reason,
             message: message);
     }
