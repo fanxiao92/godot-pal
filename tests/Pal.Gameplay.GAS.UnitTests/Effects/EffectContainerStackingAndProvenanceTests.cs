@@ -253,9 +253,13 @@ public sealed class EffectContainerStackingAndProvenanceTests
             "Effect.BadDuration",
             EffectDurationType.Duration,
             durationSteps: 0);
-        var badInstantDef = new EffectDefinition(
+        var emptyInstantDef = new EffectDefinition(
             "Effect.EmptyInstant",
             EffectDurationType.Instant);
+        var invalidInstantDef = new EffectDefinition(
+            "Effect.BadInstantWithMods",
+            EffectDurationType.Instant,
+            modifiers: [new EffectModifierSpec("ATK", AttributeModifierOp.Add, EffectMagnitude.Constant(5.0))]);
         var badMaxStacksDef = new EffectDefinition(
             "Effect.BadStacks",
             EffectDurationType.Infinite,
@@ -266,7 +270,8 @@ public sealed class EffectContainerStackingAndProvenanceTests
             instantEffect,
             unknownAttrEffect,
             badDurationDef,
-            badInstantDef,
+            emptyInstantDef,
+            invalidInstantDef,
             badMaxStacksDef,
         ]);
         var effects = new EffectContainer(tags, attrs, registry);
@@ -313,8 +318,23 @@ public sealed class EffectContainerStackingAndProvenanceTests
 
         // UnknownAttribute & InvalidDefinition
         Assert.Equal(GasFailureReason.UnknownAttribute, effects.ApplyEffect("Effect.BadAttr", validSource).FailureReason);
-        Assert.Equal(GasFailureReason.InvalidDefinition, effects.ApplyEffect("Effect.EmptyInstant", validSource).FailureReason);
+        Assert.Equal(GasFailureReason.InvalidDefinition, effects.ApplyEffect("Effect.BadInstantWithMods", validSource).FailureReason);
         Assert.Equal(GasFailureReason.InvalidDefinition, effects.ApplyEffect("Effect.BadStacks", validSource).FailureReason);
+
+        // Empty Instant effect aligns with GasDefinitionValidator Warning (IsValid == true) as a legal 0-change no-op
+        var validationReport = new GasDefinitionRegistry([emptyInstantDef]).Validate(
+            attrs.Definition,
+            new GameplayTagCatalog(Array.Empty<GameplayTag>()));
+        Assert.True(validationReport.IsValid);
+        Assert.Contains(validationReport.Diagnostics, d =>
+            d.Code == GasDefinitionValidationCodes.EmptyInstantEffect
+            && d.Severity == GasValidationSeverity.Warning);
+        var emptyInstantResult = effects.ApplyEffect("Effect.EmptyInstant", validSource);
+        Assert.True(emptyInstantResult.IsSuccess);
+        Assert.True(emptyInstantResult.WasInstant);
+        Assert.False(emptyInstantResult.Handle.IsValid);
+        Assert.Equal(0, emptyInstantResult.DispelledCount);
+        Assert.Equal(0, emptyInstantResult.RefreshedInstanceCount);
 
         // InvalidHandle & AlreadyRevoked
         Assert.Equal(GasFailureReason.InvalidHandle, effects.Revoke(GrantHandle.Invalid).FailureReason);

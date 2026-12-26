@@ -556,6 +556,156 @@ public sealed class GasRuntimeStateRestoreTests
         Assert.Empty(tagEvents);
     }
 
+    [Fact]
+    public void RestoreState_PreservesCrossEffectOriginalOrder_ForSamePriorityOverrideModifiers()
+    {
+        var attrs = new AttributeSetDefinition(
+        [
+            new AttributeDefinition("Attack", defaultBaseValue: 20.0, minValue: 0.0),
+        ]);
+
+        var overrideA = new EffectDefinition(
+            effectId: "Effect.OverrideA",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 5,
+            modifiers:
+            [
+                new EffectModifierSpec(
+                    "Attack",
+                    AttributeModifierOp.Override,
+                    EffectMagnitude.FromParameter("Value"),
+                    priority: 10),
+            ]);
+
+        var overrideB = new EffectDefinition(
+            effectId: "Effect.OverrideB",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 5,
+            modifiers:
+            [
+                new EffectModifierSpec(
+                    "Attack",
+                    AttributeModifierOp.Override,
+                    EffectMagnitude.FromParameter("Value"),
+                    priority: 10),
+            ]);
+
+        var registry = new GasDefinitionRegistry([overrideA, overrideB]);
+        var def = new AbilitySystemDefinition(attrs, registry: registry);
+
+        // Interleave Effect.OverrideA -> Effect.OverrideB -> Effect.OverrideA with identical Priority = 10:
+        // Grant order: A1 (50) < B1 (80) < A2 (60).
+        // Grouping by EffectId during restore would mount A1, A2 before B1 (making B1=80 win incorrectly).
+        var original = new AbilitySystem("hero.override", def);
+        var srcA1 = new GrantSource("src.a1", "Buff");
+        var srcB1 = new GrantSource("src.b1", "Buff");
+        var srcA2 = new GrantSource("src.a2", "Buff");
+
+        Assert.True(original.Effects.ApplyEffect("Effect.OverrideA", srcA1, EffectApplyOptions.WithParameters([new("Value", 50.0)])).IsSuccess);
+        Assert.True(original.Effects.ApplyEffect("Effect.OverrideB", srcB1, EffectApplyOptions.WithParameters([new("Value", 80.0)])).IsSuccess);
+        Assert.Equal(80.0, original.Attributes.GetCurrentValue("Attack").Value);
+
+        // Snapshot 1: [A1(50), B1(80)] => B1 wins (80)
+        var snap1 = original.ExportState();
+        var restored1 = new AbilitySystem("hero.override", def);
+        Assert.True(restored1.RestoreState(snap1).IsSuccess);
+        Assert.Equal(80.0, restored1.Attributes.GetCurrentValue("Attack").Value);
+
+        // Apply A2 (60) after B1 (80): now A2 wins (60)
+        Assert.True(original.Effects.ApplyEffect("Effect.OverrideA", srcA2, EffectApplyOptions.WithParameters([new("Value", 60.0)])).IsSuccess);
+        Assert.Equal(60.0, original.Attributes.GetCurrentValue("Attack").Value);
+
+        // Snapshot 2: [A1(50), B1(80), A2(60)] => A2 wins (60)
+        var snap2 = original.ExportState();
+        var restored2 = new AbilitySystem("hero.override", def);
+        Assert.True(restored2.RestoreState(snap2).IsSuccess);
+        Assert.Equal(60.0, restored2.Attributes.GetCurrentValue("Attack").Value);
+
+        // Revoking A2 on both original and restored2 must fall back identically to B1 (80)
+        Assert.True(original.RevokeBySource(srcA2).IsSuccess);
+        Assert.True(restored2.RevokeBySource(srcA2).IsSuccess);
+        Assert.Equal(80.0, original.Attributes.GetCurrentValue("Attack").Value);
+        Assert.Equal(80.0, restored2.Attributes.GetCurrentValue("Attack").Value);
+    }
+
+    [Fact]
+    public void RestoreState_RejectsInvalidEffectDefinitionInvariantsAndAsymmetricPeriodicSnapshot_WithZeroMutation()
+    {
+        var attrs = new AttributeSetDefinition(
+        [
+            new AttributeDefinition("HP", defaultBaseValue: 100.0, minValue: 0.0),
+        ]);
+
+        var badMaxStacksZero = new EffectDefinition(
+            effectId: "Effect.BadStacksZero",
+            durationType: EffectDurationType.Infinite,
+            maxStacks: 0);
+        var badMaxStacksNegative = new EffectDefinition(
+            effectId: "Effect.BadStacksNegative",
+            durationType: EffectDurationType.Infinite,
+            maxStacks: -2);
+        var invalidGrantedTag = new EffectDefinition(
+            effectId: "Effect.InvalidGrantedTag",
+            durationType: EffectDurationType.Infinite,
+            grantedTags: [default]);
+        var emptyPeriodicDef = new EffectDefinition(
+            effectId: "Effect.EmptyPeriodicDef",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 3,
+            periodic: new EffectPeriodicSpec(periodSteps: 1, changes: []));
+        var validPeriodicDef = new EffectDefinition(
+            effectId: "Effect.ValidPeriodic",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 3,
+            periodic: new EffectPeriodicSpec(
+                periodSteps: 1,
+                changes: [new EffectBaseValueChange("HP", EffectMagnitude.Constant(-5.0), AttributeModifierOp.Add)]));
+
+        var registry = new GasDefinitionRegistry(
+        [
+            badMaxStacksZero,
+            badMaxStacksNegative,
+            invalidGrantedTag,
+            emptyPeriodicDef,
+            validPeriodicDef,
+        ]);
+        var system = new AbilitySystem("hero.invariants", new AbilitySystemDefinition(attrs, registry: registry));
+
+        var keepSource = new GrantSource("keep.1", "Buff");
+        Assert.True(system.Attributes.SetBaseValue("HP", 65.0).IsSuccess);
+        var keptTag = system.Tags.Grant(TagBuffFocus, keepSource);
+        Assert.True(keptTag.IsSuccess);
+
+        var attrEvents = new List<AttributeChangedEvent>();
+        var tagEvents = new List<TagChangedEvent>();
+        system.Attributes.AttributeChanged += attrEvents.Add;
+        system.Tags.TagChanged += tagEvents.Add;
+
+        var src = new GrantSource("snap.1", "Buff");
+        GasRuntimeStateSnapshot[] invalidSnapshots =
+        [
+            new(activeEffects: [new ActiveEffectInstanceSnapshot(src, "Effect.BadStacksZero", true, null, 0)]),
+            new(activeEffects: [new ActiveEffectInstanceSnapshot(src, "Effect.BadStacksNegative", true, null, 0)]),
+            new(activeEffects: [new ActiveEffectInstanceSnapshot(src, "Effect.InvalidGrantedTag", true, null, 0)]),
+            new(activeEffects: [new ActiveEffectInstanceSnapshot(src, "Effect.EmptyPeriodicDef", false, 2, 0)]),
+            new(activeEffects: [new ActiveEffectInstanceSnapshot(src, "Effect.ValidPeriodic", false, 2, 0, resolvedPeriodicChanges: [])]),
+        ];
+
+        foreach (var badSnapshot in invalidSnapshots)
+        {
+            var result = system.RestoreState(badSnapshot);
+            Assert.True(result.IsFailure);
+            Assert.Equal(GasFailureReason.InvalidSnapshot, result.FailureReason);
+        }
+
+        // Zero exception, zero events, and pre-existing state is completely untouched
+        Assert.Empty(attrEvents);
+        Assert.Empty(tagEvents);
+        Assert.Equal(65.0, system.Attributes.GetBaseValue("HP").Value);
+        Assert.True(system.Tags.TryGetGrant(keptTag.Handle, out _));
+        Assert.Equal(1, system.ActiveGrantCount);
+    }
+
     private sealed class ThrowingClampPolicy : IAttributeClampPolicy
     {
         public bool ShouldThrow { get; set; }

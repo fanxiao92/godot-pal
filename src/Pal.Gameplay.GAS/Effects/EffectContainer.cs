@@ -67,125 +67,9 @@ public sealed class EffectContainer
     internal GasResult CanApplyEffect(
         string effectId,
         EffectApplyOptions? options = null)
-    {
-        if (string.IsNullOrWhiteSpace(effectId) || !Registry.TryGetEffect(effectId, out var definition))
-        {
-            return GasResult.Failure(
-                GasFailureReason.UnknownEffect,
-                $"Effect '{effectId}' is not registered in this GasDefinitionRegistry.");
-        }
-
-        var effectiveOptions = options ?? EffectApplyOptions.Empty;
-        if (effectiveOptions.ParameterValidationError != GasFailureReason.None)
-        {
-            return GasResult.Failure(
-                effectiveOptions.ParameterValidationError,
-                effectiveOptions.ParameterValidationMessage);
-        }
-
-        if (definition.ApplicationQuery is not null && !definition.ApplicationQuery.Matches(_tags))
-        {
-            return GasResult.Failure(
-                GasFailureReason.ApplicationRequirementNotMet,
-                $"Target tags do not satisfy ApplicationQuery for effect '{definition.EffectId}'.");
-        }
-
-        if (TryFindBlockingImmunity(definition, out var blockingEntry))
-        {
-            return GasResult.Failure(
-                GasFailureReason.BlockedByImmunity,
-                $"Effect '{definition.EffectId}' was blocked by active immunity from effect '{blockingEntry.Definition.EffectId}' ({blockingEntry.Handle}).");
-        }
-
-        if (definition.DurationType == EffectDurationType.Instant)
-        {
-            if (definition.InstantChanges.Count == 0 && definition.RemoveEffectsQuery is null)
-            {
-                return GasResult.Failure(
-                    GasFailureReason.InvalidDefinition,
-                    $"Instant effect '{definition.EffectId}' must declare at least one instant base-value change or RemoveEffectsQuery.");
-            }
-
-            if (definition.InstantChanges.Count > 0
-                && !TryResolveBaseValueChanges(
-                    definition.InstantChanges,
-                    effectiveOptions,
-                    out _,
-                    out var instantFailureReason,
-                    out var instantFailureMessage))
-            {
-                return GasResult.Failure(instantFailureReason, instantFailureMessage);
-            }
-
-            return GasResult.Success();
-        }
-
-        if (definition.InstantChanges.Count > 0)
-        {
-            return GasResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Ongoing effect '{definition.EffectId}' cannot declare InstantChanges.");
-        }
-
-        if (definition.MaxStacks.HasValue && definition.MaxStacks.Value <= 0)
-        {
-            return GasResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Effect '{definition.EffectId}' declares invalid MaxStacks ({definition.MaxStacks.Value}).");
-        }
-
-        if (definition.Periodic is not null
-            && (definition.Periodic.PeriodSteps <= 0 || definition.Periodic.Changes.Count == 0))
-        {
-            return GasResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Effect '{definition.EffectId}' declares invalid Periodic configuration.");
-        }
-
-        if (!TryResolveDuration(
-                definition,
-                effectiveOptions.DurationOverride,
-                out _,
-                out _,
-                out var durationFailureReason,
-                out var durationFailureMessage))
-        {
-            return GasResult.Failure(durationFailureReason, durationFailureMessage);
-        }
-
-        for (var i = 0; i < definition.GrantedTags.Count; i++)
-        {
-            if (!definition.GrantedTags[i].IsValid)
-            {
-                return GasResult.Failure(
-                    GasFailureReason.InvalidDefinition,
-                    $"Effect '{definition.EffectId}' contains an invalid GrantedTag at index {i}.");
-            }
-        }
-
-        if (!TryResolveModifiers(
-                definition.Modifiers,
-                effectiveOptions,
-                out _,
-                out var modFailureReason,
-                out var modFailureMessage))
-        {
-            return GasResult.Failure(modFailureReason, modFailureMessage);
-        }
-
-        if (definition.Periodic is not null
-            && !TryResolveBaseValueChanges(
-                definition.Periodic.Changes,
-                effectiveOptions,
-                out _,
-                out var periodicFailureReason,
-                out var periodicFailureMessage))
-        {
-            return GasResult.Failure(periodicFailureReason, periodicFailureMessage);
-        }
-
-        return GasResult.Success();
-    }
+        => TryPrepareApply(effectId, options, out _, out var failureReason, out var failureMessage)
+            ? GasResult.Success()
+            : GasResult.Failure(failureReason, failureMessage);
 
     public EffectApplyResult ApplyEffect(
         string effectId,
@@ -199,41 +83,14 @@ public sealed class EffectContainer
                 "GrantSource must have a valid non-whitespace id.");
         }
 
-        if (string.IsNullOrWhiteSpace(effectId) || !Registry.TryGetEffect(effectId, out var definition))
+        if (!TryPrepareApply(effectId, options, out var prepared, out var failureReason, out var failureMessage))
         {
-            return EffectApplyResult.Failure(
-                GasFailureReason.UnknownEffect,
-                $"Effect '{effectId}' is not registered in this GasDefinitionRegistry.");
+            return EffectApplyResult.Failure(failureReason, failureMessage);
         }
 
-        var effectiveOptions = options ?? EffectApplyOptions.Empty;
-        if (effectiveOptions.ParameterValidationError != GasFailureReason.None)
-        {
-            return EffectApplyResult.Failure(
-                effectiveOptions.ParameterValidationError,
-                effectiveOptions.ParameterValidationMessage);
-        }
-
-        if (definition.ApplicationQuery is not null && !definition.ApplicationQuery.Matches(_tags))
-        {
-            return EffectApplyResult.Failure(
-                GasFailureReason.ApplicationRequirementNotMet,
-                $"Target tags do not satisfy ApplicationQuery for effect '{definition.EffectId}'.");
-        }
-
-        if (TryFindBlockingImmunity(definition, out var blockingEntry))
-        {
-            return EffectApplyResult.Failure(
-                GasFailureReason.BlockedByImmunity,
-                $"Effect '{definition.EffectId}' was blocked by active immunity from effect '{blockingEntry.Definition.EffectId}' ({blockingEntry.Handle}).");
-        }
-
-        if (definition.DurationType == EffectDurationType.Instant)
-        {
-            return ApplyInstantEffect(definition, source, effectiveOptions);
-        }
-
-        return ApplyOngoingEffect(definition, source, effectiveOptions);
+        return prepared.IsInstant
+            ? ApplyPreparedInstantEffect(prepared, source)
+            : ApplyPreparedOngoingEffect(prepared, source);
     }
 
     public GasResult Revoke(GrantHandle handle)
@@ -250,7 +107,7 @@ public sealed class EffectContainer
                 : GasResult.Failure(GasFailureReason.InvalidHandle, $"GrantHandle {handle} is not recognized by this EffectContainer.");
         }
 
-        RemoveEntriesCore([entry], triggerSource: entry.Source, recordRevokedHistory: true);
+        RemoveEntriesCore([entry], triggerSource: entry.Source);
         return GasResult.Success();
     }
 
@@ -281,7 +138,7 @@ public sealed class EffectContainer
             snapshots[i] = entriesToRemove[i].ToSnapshot();
         }
 
-        RemoveEntriesCore(entriesToRemove, triggerSource: source, recordRevokedHistory: true);
+        RemoveEntriesCore(entriesToRemove, triggerSource: source);
         return EffectRevokeBySourceResult.Success(source, snapshots);
     }
 
@@ -308,7 +165,7 @@ public sealed class EffectContainer
             snapshots[i] = entriesToRemove[i].ToSnapshot();
         }
 
-        RemoveEntriesCore(entriesToRemove, triggerSource, recordRevokedHistory: true);
+        RemoveEntriesCore(entriesToRemove, triggerSource);
         return EffectDispelResult.Success(snapshots);
     }
 
@@ -615,7 +472,7 @@ public sealed class EffectContainer
                     allExpiredSnapshots.Add(expiredEntries[i].ToSnapshot());
                 }
 
-                RemoveEntriesCore(expiredEntries, triggerSource: null, recordRevokedHistory: true);
+                RemoveEntriesCore(expiredEntries, triggerSource: null);
             }
         }
     }
@@ -645,48 +502,179 @@ public sealed class EffectContainer
         return matches;
     }
 
-    private EffectApplyResult ApplyInstantEffect(
-        EffectDefinition definition,
-        GrantSource source,
-        EffectApplyOptions options)
+    private bool TryPrepareApply(
+        string effectId,
+        EffectApplyOptions? options,
+        out PreparedEffectApplication prepared,
+        out GasFailureReason failureReason,
+        out string? failureMessage)
     {
-        if (options.DurationOverride.HasValue)
+        prepared = default;
+
+        if (string.IsNullOrWhiteSpace(effectId) || !Registry.TryGetEffect(effectId, out var definition))
         {
-            return EffectApplyResult.Failure(
-                GasFailureReason.InvalidDuration,
-                $"Instant effect '{definition.EffectId}' cannot accept a duration override.");
+            failureReason = GasFailureReason.UnknownEffect;
+            failureMessage = $"Effect '{effectId}' is not registered in this GasDefinitionRegistry.";
+            return false;
         }
 
-        if (definition.DurationSteps.HasValue
-            || definition.Modifiers.Count > 0
-            || definition.GrantedTags.Count > 0
-            || definition.ImmunityQuery is not null
-            || definition.Periodic is not null
-            || definition.MaxStacks.HasValue
-            || definition.RefreshDuration)
+        var effectiveOptions = options ?? EffectApplyOptions.Empty;
+        if (effectiveOptions.ParameterValidationError != GasFailureReason.None)
         {
-            return EffectApplyResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Instant effect '{definition.EffectId}' declares ongoing-only configuration fields.");
+            failureReason = effectiveOptions.ParameterValidationError;
+            failureMessage = effectiveOptions.ParameterValidationMessage;
+            return false;
         }
 
-        if (definition.InstantChanges.Count == 0 && definition.RemoveEffectsQuery is null)
+        if (definition.ApplicationQuery is not null && !definition.ApplicationQuery.Matches(_tags))
         {
-            return EffectApplyResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Instant effect '{definition.EffectId}' must declare at least one instant base-value change or RemoveEffectsQuery.");
+            failureReason = GasFailureReason.ApplicationRequirementNotMet;
+            failureMessage = $"Target tags do not satisfy ApplicationQuery for effect '{definition.EffectId}'.";
+            return false;
         }
 
-        ResolvedBaseValueChange[] resolvedChanges = [];
-        if (definition.InstantChanges.Count > 0
+        if (TryFindBlockingImmunity(definition, out var blockingEntry))
+        {
+            failureReason = GasFailureReason.BlockedByImmunity;
+            failureMessage = $"Effect '{definition.EffectId}' was blocked by active immunity from effect '{blockingEntry.Definition.EffectId}' ({blockingEntry.Handle}).";
+            return false;
+        }
+
+        if (definition.DurationType == EffectDurationType.Instant)
+        {
+            if (effectiveOptions.DurationOverride.HasValue)
+            {
+                failureReason = GasFailureReason.InvalidDuration;
+                failureMessage = $"Instant effect '{definition.EffectId}' cannot accept a duration override.";
+                return false;
+            }
+
+            if (definition.DurationSteps.HasValue
+                || definition.Modifiers.Count > 0
+                || definition.GrantedTags.Count > 0
+                || definition.ImmunityQuery is not null
+                || definition.Periodic is not null
+                || definition.MaxStacks.HasValue
+                || definition.RefreshDuration)
+            {
+                failureReason = GasFailureReason.InvalidDefinition;
+                failureMessage = $"Instant effect '{definition.EffectId}' declares ongoing-only configuration fields.";
+                return false;
+            }
+
+            ResolvedBaseValueChange[] resolvedInstantChanges = [];
+            if (definition.InstantChanges.Count > 0
+                && !TryResolveBaseValueChanges(
+                    definition.InstantChanges,
+                    effectiveOptions,
+                    out resolvedInstantChanges,
+                    out failureReason,
+                    out failureMessage))
+            {
+                return false;
+            }
+
+            prepared = new PreparedEffectApplication(
+                definition,
+                IsInstant: true,
+                IsInfinite: false,
+                DurationSteps: null,
+                ResolvedInstantChanges: resolvedInstantChanges,
+                ResolvedModifiers: [],
+                ResolvedPeriodicChanges: []);
+            failureReason = GasFailureReason.None;
+            failureMessage = null;
+            return true;
+        }
+
+        if (definition.InstantChanges.Count > 0)
+        {
+            failureReason = GasFailureReason.InvalidDefinition;
+            failureMessage = $"Ongoing effect '{definition.EffectId}' cannot declare InstantChanges.";
+            return false;
+        }
+
+        if (definition.MaxStacks.HasValue && definition.MaxStacks.Value <= 0)
+        {
+            failureReason = GasFailureReason.InvalidDefinition;
+            failureMessage = $"Effect '{definition.EffectId}' declares invalid MaxStacks ({definition.MaxStacks.Value}).";
+            return false;
+        }
+
+        if (definition.Periodic is not null
+            && (definition.Periodic.PeriodSteps <= 0 || definition.Periodic.Changes.Count == 0))
+        {
+            failureReason = GasFailureReason.InvalidDefinition;
+            failureMessage = $"Effect '{definition.EffectId}' declares invalid Periodic configuration.";
+            return false;
+        }
+
+        if (!TryResolveDuration(
+                definition,
+                effectiveOptions.DurationOverride,
+                out var isInfinite,
+                out var resolvedDurationSteps,
+                out failureReason,
+                out failureMessage))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < definition.GrantedTags.Count; i++)
+        {
+            if (!definition.GrantedTags[i].IsValid)
+            {
+                failureReason = GasFailureReason.InvalidDefinition;
+                failureMessage = $"Effect '{definition.EffectId}' contains an invalid GrantedTag at index {i}.";
+                return false;
+            }
+        }
+
+        if (!TryResolveModifiers(
+                definition.Modifiers,
+                effectiveOptions,
+                out var resolvedModifiers,
+                out failureReason,
+                out failureMessage))
+        {
+            return false;
+        }
+
+        ResolvedBaseValueChange[] resolvedPeriodicChanges = [];
+        if (definition.Periodic is not null
             && !TryResolveBaseValueChanges(
-                definition.InstantChanges,
-                options,
-                out resolvedChanges,
-                out var failureReason,
-                out var failureMessage))
+                definition.Periodic.Changes,
+                effectiveOptions,
+                out resolvedPeriodicChanges,
+                out failureReason,
+                out failureMessage))
         {
-            return EffectApplyResult.Failure(failureReason, failureMessage);
+            return false;
+        }
+
+        prepared = new PreparedEffectApplication(
+            definition,
+            IsInstant: false,
+            IsInfinite: isInfinite,
+            DurationSteps: resolvedDurationSteps,
+            ResolvedInstantChanges: [],
+            ResolvedModifiers: resolvedModifiers,
+            ResolvedPeriodicChanges: resolvedPeriodicChanges);
+        failureReason = GasFailureReason.None;
+        failureMessage = null;
+        return true;
+    }
+
+    private EffectApplyResult ApplyPreparedInstantEffect(
+        in PreparedEffectApplication prepared,
+        GrantSource source)
+    {
+        var definition = prepared.Definition;
+        var resolvedChanges = prepared.ResolvedInstantChanges;
+
+        if (definition.RemoveEffectsQuery is null && resolvedChanges.Length == 0)
+        {
+            return EffectApplyResult.InstantApplied(0);
         }
 
         var dispelledCount = 0;
@@ -698,7 +686,7 @@ public sealed class EffectContainer
                 if (entriesToDispel is not null && entriesToDispel.Count > 0)
                 {
                     dispelledCount = entriesToDispel.Count;
-                    RemoveEntriesCore(entriesToDispel, triggerSource: source, recordRevokedHistory: true);
+                    RemoveEntriesCore(entriesToDispel, triggerSource: source);
                 }
             }
 
@@ -715,75 +703,15 @@ public sealed class EffectContainer
         return EffectApplyResult.InstantApplied(dispelledCount);
     }
 
-    private EffectApplyResult ApplyOngoingEffect(
-        EffectDefinition definition,
-        GrantSource source,
-        EffectApplyOptions options)
+    private EffectApplyResult ApplyPreparedOngoingEffect(
+        in PreparedEffectApplication prepared,
+        GrantSource source)
     {
-        if (definition.InstantChanges.Count > 0)
-        {
-            return EffectApplyResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Ongoing effect '{definition.EffectId}' cannot declare InstantChanges.");
-        }
-
-        if (definition.MaxStacks.HasValue && definition.MaxStacks.Value <= 0)
-        {
-            return EffectApplyResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Effect '{definition.EffectId}' declares invalid MaxStacks ({definition.MaxStacks.Value}).");
-        }
-
-        if (definition.Periodic is not null
-            && (definition.Periodic.PeriodSteps <= 0 || definition.Periodic.Changes.Count == 0))
-        {
-            return EffectApplyResult.Failure(
-                GasFailureReason.InvalidDefinition,
-                $"Effect '{definition.EffectId}' declares invalid Periodic configuration.");
-        }
-
-        if (!TryResolveDuration(
-                definition,
-                options.DurationOverride,
-                out var isInfinite,
-                out var resolvedDurationSteps,
-                out var durationFailureReason,
-                out var durationFailureMessage))
-        {
-            return EffectApplyResult.Failure(durationFailureReason, durationFailureMessage);
-        }
-
-        for (var i = 0; i < definition.GrantedTags.Count; i++)
-        {
-            if (!definition.GrantedTags[i].IsValid)
-            {
-                return EffectApplyResult.Failure(
-                    GasFailureReason.InvalidDefinition,
-                    $"Effect '{definition.EffectId}' contains an invalid GrantedTag at index {i}.");
-            }
-        }
-
-        if (!TryResolveModifiers(
-                definition.Modifiers,
-                options,
-                out var resolvedModifiers,
-                out var modFailureReason,
-                out var modFailureMessage))
-        {
-            return EffectApplyResult.Failure(modFailureReason, modFailureMessage);
-        }
-
-        ResolvedBaseValueChange[] resolvedPeriodicChanges = [];
-        if (definition.Periodic is not null
-            && !TryResolveBaseValueChanges(
-                definition.Periodic.Changes,
-                options,
-                out resolvedPeriodicChanges,
-                out var periodicFailureReason,
-                out var periodicFailureMessage))
-        {
-            return EffectApplyResult.Failure(periodicFailureReason, periodicFailureMessage);
-        }
+        var definition = prepared.Definition;
+        var isInfinite = prepared.IsInfinite;
+        var resolvedDurationSteps = prepared.DurationSteps;
+        var resolvedModifiers = prepared.ResolvedModifiers;
+        var resolvedPeriodicChanges = prepared.ResolvedPeriodicChanges;
 
         var dispelledCount = 0;
         var refreshedCount = 0;
@@ -798,7 +726,7 @@ public sealed class EffectContainer
                 if (entriesToDispel is not null && entriesToDispel.Count > 0)
                 {
                     dispelledCount = entriesToDispel.Count;
-                    RemoveEntriesCore(entriesToDispel, triggerSource: source, recordRevokedHistory: true);
+                    RemoveEntriesCore(entriesToDispel, triggerSource: source);
                 }
             }
 
@@ -898,8 +826,7 @@ public sealed class EffectContainer
 
     private void RemoveEntriesCore(
         List<EffectInstanceEntry> entriesToRemove,
-        GrantSource? triggerSource,
-        bool recordRevokedHistory)
+        GrantSource? triggerSource)
     {
         if (entriesToRemove.Count == 0)
         {
@@ -1049,7 +976,7 @@ public sealed class EffectContainer
                 removed.IsEffective = false;
                 removed.MountedModifierHandles = [];
                 removed.MountedTagHandles = [];
-                RemoveEntryFromIndices(removed, recordRevokedHistory);
+                RemoveEntryFromIndices(removed);
             }
         }
     }
@@ -1331,13 +1258,10 @@ public sealed class EffectContainer
         sourceHandles.Add(entry.Handle);
     }
 
-    private void RemoveEntryFromIndices(EffectInstanceEntry entry, bool recordRevokedHistory)
+    private void RemoveEntryFromIndices(EffectInstanceEntry entry)
     {
         _instancesByHandle.Remove(entry.Handle);
-        if (recordRevokedHistory)
-        {
-            _revokedHandles.Add(entry.Handle);
-        }
+        _revokedHandles.Add(entry.Handle);
 
         if (_entriesByEffectId.TryGetValue(entry.Definition.EffectId, out var group))
         {
@@ -1448,6 +1372,12 @@ public sealed class EffectContainer
         _revokedHandles.Clear();
         _effectiveEffectCount = 0;
 
+        if (items.Length == 0)
+        {
+            return;
+        }
+
+        var restoredEntries = new EffectInstanceEntry[items.Length];
         for (var i = 0; i < items.Length; i++)
         {
             var item = items[i];
@@ -1464,9 +1394,11 @@ public sealed class EffectContainer
                 PeriodElapsedSteps = item.PeriodElapsedSteps,
             };
 
+            restoredEntries[i] = entry;
             InsertEntry(entry);
         }
 
+        var effectiveHandles = new HashSet<GrantHandle>();
         foreach (var group in _entriesByEffectId.Values)
         {
             if (group.Count == 0)
@@ -1483,48 +1415,68 @@ public sealed class EffectContainer
             var projection = EffectStackResolver.ResolveGroup(groupHandles, group[0].Definition.MaxStacks);
             for (var i = 0; i < group.Count; i++)
             {
-                var entry = group[i];
-                if (!projection.IsEffective(entry.Handle))
+                var handle = group[i].Handle;
+                if (projection.IsEffective(handle))
                 {
-                    continue;
+                    effectiveHandles.Add(handle);
                 }
-
-                GrantHandle[] mountedModifierHandles = [];
-                if (entry.ResolvedModifiers.Length > 0)
-                {
-                    var mounts = new AttributeSet.DerivedModifierMount[entry.ResolvedModifiers.Length];
-                    for (var m = 0; m < entry.ResolvedModifiers.Length; m++)
-                    {
-                        mounts[m] = new AttributeSet.DerivedModifierMount(entry.ResolvedModifiers[m], entry.Source);
-                    }
-
-                    var deltaResult = _attributes.ApplyDerivedModifierDelta(
-                        handlesToRemove: default,
-                        modifiersToAdd: mounts,
-                        triggerSource: entry.Source,
-                        out mountedModifierHandles);
-                    if (deltaResult.IsFailure)
-                    {
-                        throw new InvalidOperationException(
-                            $"Internal derived modifier restore failed ({deltaResult.FailureReason}): {deltaResult.Message}");
-                    }
-                }
-
-                GrantHandle[] mountedTagHandles = entry.Definition.GrantedTags.Count == 0
-                    ? []
-                    : new GrantHandle[entry.Definition.GrantedTags.Count];
-                for (var t = 0; t < entry.Definition.GrantedTags.Count; t++)
-                {
-                    mountedTagHandles[t] = _tags.GrantDerived(entry.Definition.GrantedTags[t], entry.Source).Handle;
-                }
-
-                entry.IsEffective = true;
-                entry.MountedModifierHandles = mountedModifierHandles;
-                entry.MountedTagHandles = mountedTagHandles;
-                _effectiveEffectCount++;
             }
         }
+
+        // Mount derived modifiers and tags strictly in original snapshot order so cross-effect
+        // tie-breaking (such as same-priority Override modifiers) matches uninterrupted execution.
+        for (var i = 0; i < restoredEntries.Length; i++)
+        {
+            var entry = restoredEntries[i];
+            if (!effectiveHandles.Contains(entry.Handle))
+            {
+                continue;
+            }
+
+            GrantHandle[] mountedModifierHandles = [];
+            if (entry.ResolvedModifiers.Length > 0)
+            {
+                var mounts = new AttributeSet.DerivedModifierMount[entry.ResolvedModifiers.Length];
+                for (var m = 0; m < entry.ResolvedModifiers.Length; m++)
+                {
+                    mounts[m] = new AttributeSet.DerivedModifierMount(entry.ResolvedModifiers[m], entry.Source);
+                }
+
+                var deltaResult = _attributes.ApplyDerivedModifierDelta(
+                    handlesToRemove: default,
+                    modifiersToAdd: mounts,
+                    triggerSource: entry.Source,
+                    out mountedModifierHandles);
+                if (deltaResult.IsFailure)
+                {
+                    throw new InvalidOperationException(
+                        $"Internal derived modifier restore failed ({deltaResult.FailureReason}): {deltaResult.Message}");
+                }
+            }
+
+            GrantHandle[] mountedTagHandles = entry.Definition.GrantedTags.Count == 0
+                ? []
+                : new GrantHandle[entry.Definition.GrantedTags.Count];
+            for (var t = 0; t < entry.Definition.GrantedTags.Count; t++)
+            {
+                mountedTagHandles[t] = _tags.GrantDerived(entry.Definition.GrantedTags[t], entry.Source).Handle;
+            }
+
+            entry.IsEffective = true;
+            entry.MountedModifierHandles = mountedModifierHandles;
+            entry.MountedTagHandles = mountedTagHandles;
+            _effectiveEffectCount++;
+        }
     }
+
+    private readonly record struct PreparedEffectApplication(
+        EffectDefinition Definition,
+        bool IsInstant,
+        bool IsInfinite,
+        int? DurationSteps,
+        ResolvedBaseValueChange[] ResolvedInstantChanges,
+        AttributeModifier[] ResolvedModifiers,
+        ResolvedBaseValueChange[] ResolvedPeriodicChanges);
 
     internal readonly record struct EffectRestoreItem(
         GrantSource Source,

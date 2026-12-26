@@ -24,7 +24,6 @@ public sealed class GasResultTests
     [InlineData(GasFailureReason.UnknownEffect)]
     [InlineData(GasFailureReason.UnknownAbility)]
     [InlineData(GasFailureReason.DuplicateDefinition)]
-    [InlineData(GasFailureReason.MissingRegistry)]
     [InlineData(GasFailureReason.ApplicationRequirementNotMet)]
     [InlineData(GasFailureReason.BlockedByImmunity)]
     [InlineData(GasFailureReason.MissingParameter)]

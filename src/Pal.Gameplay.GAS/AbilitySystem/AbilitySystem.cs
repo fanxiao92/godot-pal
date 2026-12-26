@@ -249,33 +249,58 @@ public sealed class AbilitySystem
         TagRevokeBySourceResult tagResult;
         AbilityRevokeBySourceResult abilityResult;
 
+        var attrRollback = Attributes.CaptureRollbackState();
+        var tagRollback = Tags.CaptureRollbackState();
+        var effectRollback = Effects.CaptureRollbackState();
+        var abilityRollback = Abilities.CaptureRollbackState();
+
         using (BeginBatch())
         {
-            // Snapshot and revoke direct attribute modifiers and active effects first so if a custom
-            // IAttributeClampPolicy throws, rollback completes before direct tags or abilities mutate.
-            revokedModifiers = Attributes.GetDirectModifiersBySource(source);
-            var attributeResult = Attributes.RevokeBySource(source);
-            if (attributeResult.IsFailure)
+            try
             {
-                return AbilitySystemRevocationResult.Failure(attributeResult.FailureReason, attributeResult.Message);
-            }
+                revokedModifiers = Attributes.GetDirectModifiersBySource(source);
+                var attributeResult = Attributes.RevokeBySource(source);
+                if (attributeResult.IsFailure)
+                {
+                    Attributes.ApplyRollbackState(attrRollback);
+                    return AbilitySystemRevocationResult.Failure(attributeResult.FailureReason, attributeResult.Message);
+                }
 
-            effectResult = Effects.RevokeBySource(source);
-            if (effectResult.IsFailure)
-            {
-                return AbilitySystemRevocationResult.Failure(effectResult.FailureReason, effectResult.Message);
-            }
+                effectResult = Effects.RevokeBySource(source);
+                if (effectResult.IsFailure)
+                {
+                    Effects.ApplyRollbackState(effectRollback);
+                    Tags.ApplyRollbackState(tagRollback);
+                    Attributes.ApplyRollbackState(attrRollback);
+                    return AbilitySystemRevocationResult.Failure(effectResult.FailureReason, effectResult.Message);
+                }
 
-            tagResult = Tags.RevokeBySource(source);
-            if (tagResult.IsFailure)
-            {
-                return AbilitySystemRevocationResult.Failure(tagResult.FailureReason, tagResult.Message);
-            }
+                tagResult = Tags.RevokeBySource(source);
+                if (tagResult.IsFailure)
+                {
+                    Effects.ApplyRollbackState(effectRollback);
+                    Tags.ApplyRollbackState(tagRollback);
+                    Attributes.ApplyRollbackState(attrRollback);
+                    return AbilitySystemRevocationResult.Failure(tagResult.FailureReason, tagResult.Message);
+                }
 
-            abilityResult = Abilities.RevokeBySource(source);
-            if (abilityResult.IsFailure)
+                abilityResult = Abilities.RevokeBySource(source);
+                if (abilityResult.IsFailure)
+                {
+                    Abilities.ApplyRollbackState(abilityRollback);
+                    Effects.ApplyRollbackState(effectRollback);
+                    Tags.ApplyRollbackState(tagRollback);
+                    Attributes.ApplyRollbackState(attrRollback);
+                    return AbilitySystemRevocationResult.Failure(abilityResult.FailureReason, abilityResult.Message);
+                }
+            }
+            catch
             {
-                return AbilitySystemRevocationResult.Failure(abilityResult.FailureReason, abilityResult.Message);
+                Abilities.ApplyRollbackState(abilityRollback);
+                Effects.ApplyRollbackState(effectRollback);
+                Tags.ApplyRollbackState(tagRollback);
+                Attributes.ApplyRollbackState(attrRollback);
+                throw;
             }
         }
 
@@ -514,6 +539,23 @@ public sealed class AbilitySystem
                 return false;
             }
 
+            if (effectDef.MaxStacks.HasValue && effectDef.MaxStacks.Value <= 0)
+            {
+                plan = default;
+                failureMessage = $"Snapshot ActiveEffects[{i}] references effect '{effectDef.EffectId}' with invalid MaxStacks ({effectDef.MaxStacks.Value}).";
+                return false;
+            }
+
+            for (var t = 0; t < effectDef.GrantedTags.Count; t++)
+            {
+                if (!effectDef.GrantedTags[t].IsValid)
+                {
+                    plan = default;
+                    failureMessage = $"Snapshot ActiveEffects[{i}] references effect '{effectDef.EffectId}' with an invalid GrantedTag at index {t}.";
+                    return false;
+                }
+            }
+
             if (entry.IsInfinite)
             {
                 if (entry.RemainingSteps.HasValue)
@@ -553,11 +595,28 @@ public sealed class AbilitySystem
                     return false;
                 }
             }
-            else if (effectDef.Periodic.PeriodSteps <= 0 || entry.PeriodElapsedSteps >= effectDef.Periodic.PeriodSteps)
+            else
             {
-                plan = default;
-                failureMessage = $"Snapshot ActiveEffects[{i}] PeriodElapsedSteps ({entry.PeriodElapsedSteps}) must be strictly less than PeriodSteps ({effectDef.Periodic.PeriodSteps}).";
-                return false;
+                if (effectDef.Periodic.PeriodSteps <= 0 || effectDef.Periodic.Changes.Count == 0)
+                {
+                    plan = default;
+                    failureMessage = $"Snapshot ActiveEffects[{i}] references effect '{effectDef.EffectId}' with invalid Periodic configuration.";
+                    return false;
+                }
+
+                if (entry.PeriodElapsedSteps >= effectDef.Periodic.PeriodSteps)
+                {
+                    plan = default;
+                    failureMessage = $"Snapshot ActiveEffects[{i}] PeriodElapsedSteps ({entry.PeriodElapsedSteps}) must be strictly less than PeriodSteps ({effectDef.Periodic.PeriodSteps}).";
+                    return false;
+                }
+
+                if (entry.ResolvedPeriodicChanges.Count == 0)
+                {
+                    plan = default;
+                    failureMessage = $"Snapshot ActiveEffects[{i}] for periodic effect '{effectDef.EffectId}' must provide ResolvedPeriodicChanges.";
+                    return false;
+                }
             }
 
             var resolvedMods = entry.ResolvedModifiers.Count == 0

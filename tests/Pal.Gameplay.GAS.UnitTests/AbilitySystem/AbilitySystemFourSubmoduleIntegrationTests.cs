@@ -265,11 +265,78 @@ public sealed class AbilitySystemFourSubmoduleIntegrationTests
         Assert.Equal(15.0, hero.Attributes.GetCurrentValue("Defense").Value);
     }
 
+    [Fact]
+    public void RevokeBySource_RollsBackDirectAttributeModifiersAtomically_WhenSubsequentEffectRevocationThrowsInClampPolicy()
+    {
+        var policy = new AttributeTargetedFaultyClampPolicy();
+        var registry = CreateRegistry();
+        var hero = new AbilitySystem(
+            "hero.xiaoyao",
+            new AbilitySystemDefinition(CreateCombatAttributes(), clampPolicy: policy, registry: registry));
+
+        var relic = new GrantSource("equip.dual_relic", "Equipment");
+        var directMod = hero.Attributes.AddModifier("Attack", AttributeModifierOp.Add, 5.0, relic);
+        var effectGrant = hero.Effects.ApplyEffect("Effect.ArmorAura", relic);
+        var tagGrant = hero.Tags.Grant(GameplayTag.Parse("Status.Curse.Bound"), relic);
+        var abilityGrant = hero.Abilities.GrantAbility("Ability.Slash", relic);
+
+        Assert.True(directMod.IsSuccess);
+        Assert.True(effectGrant.IsSuccess);
+        Assert.True(tagGrant.IsSuccess);
+        Assert.True(abilityGrant.IsSuccess);
+        Assert.Equal(35.0, hero.Attributes.GetCurrentValue("Attack").Value); // 20 + 5 direct + 10 effect
+        Assert.Equal(15.0, hero.Attributes.GetCurrentValue("Defense").Value); // 10 + 5 effect
+
+        var eventsFired = 0;
+        hero.Tags.TagChanged += _ => eventsFired++;
+        hero.Attributes.AttributeChanged += _ => eventsFired++;
+
+        // Direct modifier revocation recalculates only Attack (succeeds), then Effect.ArmorAura revocation
+        // recalculates Defense and throws — direct Attack modifier MUST roll back atomically.
+        policy.ThrowOnAttributeId = "Defense";
+        Assert.Throws<InvalidOperationException>(() => hero.RevokeBySource(relic));
+        policy.ThrowOnAttributeId = null;
+
+        Assert.Equal(0, eventsFired);
+        Assert.Equal(4, hero.ActiveGrantCount);
+        Assert.True(hero.Attributes.TryGetModifier(directMod.Handle, out _));
+        Assert.True(hero.TryGetGrant(directMod.Handle, out _));
+        Assert.True(hero.Effects.TryGetEffect(effectGrant.Handle, out _));
+        Assert.True(hero.Tags.TryGetGrant(tagGrant.Handle, out _));
+        Assert.True(hero.Abilities.TryGetGrant(abilityGrant.Handle, out _));
+        Assert.Equal(35.0, hero.Attributes.GetCurrentValue("Attack").Value);
+        Assert.Equal(15.0, hero.Attributes.GetCurrentValue("Defense").Value);
+
+        // Once clamp policy stops throwing, RevokeBySource succeeds cleanly and removes all 4 grants.
+        var retry = hero.RevokeBySource(relic);
+        Assert.True(retry.IsSuccess);
+        Assert.Equal(4, retry.TotalRevokedCount);
+        Assert.Equal(0, hero.ActiveGrantCount);
+        Assert.Equal(20.0, hero.Attributes.GetCurrentValue("Attack").Value);
+        Assert.Equal(10.0, hero.Attributes.GetCurrentValue("Defense").Value);
+    }
+
     private sealed class ToggleableFaultyClampPolicy : IAttributeClampPolicy
     {
         public bool ReturnNonFinite { get; set; }
 
         public double Clamp(in AttributeClampContext context)
             => ReturnNonFinite ? double.NaN : context.ClampedValue;
+    }
+
+    private sealed class AttributeTargetedFaultyClampPolicy : IAttributeClampPolicy
+    {
+        public string? ThrowOnAttributeId { get; set; }
+
+        public double Clamp(in AttributeClampContext context)
+        {
+            if (ThrowOnAttributeId is not null
+                && string.Equals(context.Definition.AttributeId, ThrowOnAttributeId, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"Simulated clamp failure for {context.Definition.AttributeId}.");
+            }
+
+            return context.ClampedValue;
+        }
     }
 }
