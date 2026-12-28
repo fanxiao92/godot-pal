@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Reflection.Metadata;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -355,6 +358,145 @@ public sealed class TestOrchestrationTests
         var invalidArgs = Ids(nameof(SolveBattleCommandTests.SolveBattle_InvalidArgs_FailBeforeDotnet_AndPersistErrorSummary));
         Assert.Equal(16, invalidArgs.Length);
         Assert.Equal(16, invalidArgs.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task CiDotnet_DeclaresGasUnitFixedDependencyEnumInlineRows_AndRejectsUnlistedAssemblies()
+    {
+        using var fixture = new FakeRepoFixture();
+        var sha = await fixture.InitializeVerificationRepositoryAsync();
+        WriteFakeSmartDotnet(fixture);
+        File.AppendAllText(Path.Combine(fixture.RepoDir, ".git/info/exclude"), "\nbin/\n");
+
+        var binDir = Path.Combine(fixture.RepoDir, "tests/Pal.Gameplay.GAS.UnitTests/bin/Debug/net10.0");
+        Directory.CreateDirectory(binDir);
+
+        // Build minimal Pal.Gameplay.GAS.dll defining Pal.Gameplay.GAS.GasFailureReason (Int32-backed enum)
+        var gasEnumType = SaveMinimalInt32EnumAssembly(
+            Path.Combine(binDir, "Pal.Gameplay.GAS.dll"),
+            "Pal.Gameplay.GAS",
+            "Pal.Gameplay.GAS.GasFailureReason");
+        var foreignEnumType = SaveMinimalInt32EnumAssembly(
+            Path.Combine(binDir, "Untrusted.External.dll"),
+            "Untrusted.External",
+            "Untrusted.External.ForeignMode");
+
+        var testDllPath = Path.Combine(binDir, "Pal.Gameplay.GAS.UnitTests.dll");
+        SaveMinimalGasUnitTestsAssembly(testDllPath, gasEnumType, foreignEnumType: null);
+
+        var env = fixture.CreateMainJobEnv("dotnet", sha);
+        env["PAL_FAKE_TEST_EXIT"] = "7";
+        var output = fixture.CreateArtifactDir();
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
+        Assert.Equal(1, result.ExitCode);
+
+        using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json"))))
+        {
+            var inventories = doc.RootElement.GetProperty("verification").GetProperty("declaredRows").EnumerateArray().ToArray();
+            var gas = Assert.Single(inventories, item => item.GetProperty("check").GetString() == "gas-unit");
+            Assert.Equal(0, gas.GetProperty("unresolved").GetInt32());
+            var rows = gas.GetProperty("rows").EnumerateArray().ToArray();
+            Assert.Equal(9, rows.Length);
+
+            Guid[] Ids(string method) => rows.Where(r => r.GetProperty("method").GetString() == method)
+                .Select(r => r.GetProperty("adapterId").GetGuid()).Order().ToArray();
+
+            // Golden IDs from the pinned xUnit 2.9.3 / VsTestRunner3 TRX for GasResultTests.
+            Assert.Equal(
+                new[]
+                {
+                    Guid.Parse("0885f3c9-951b-34c7-a0b4-d5dc8723b03c"),
+                    Guid.Parse("12006a85-a09b-f1a5-0634-a454316de87c"),
+                    Guid.Parse("8be184a3-6aa4-2e8b-ffb8-3475844b8840"),
+                    Guid.Parse("9d483b82-d7d5-0496-5d44-44486e9d8e9f"),
+                    Guid.Parse("e95aed11-75ec-7145-0533-81ecdcd7020b"),
+                },
+                Ids("GasResult_Failure_PreservesReasonAndMessage"));
+            Assert.Equal(
+                new[]
+                {
+                    Guid.Parse("4f9d9f54-4150-2af9-bc38-771cc52f55c6"),
+                    Guid.Parse("a0f01a2e-cc1b-a785-a78f-90a3723d7e53"),
+                },
+                Ids("GasResult_Failure_WithNoneOrUndefinedReason_ThrowsArgumentException"));
+            Assert.Equal(
+                new[]
+                {
+                    Guid.Parse("1920d939-136b-b84a-8be5-bf46df1fc3f7"),
+                    Guid.Parse("671d44bf-ebf5-3cf0-f111-178c98136fad"),
+                },
+                Ids("GrantResult_Failure_WithNoneOrUndefinedReason_ThrowsArgumentException"));
+        }
+
+        // Unlisted external assembly enums must never be opened or resolved.
+        SaveMinimalGasUnitTestsAssembly(testDllPath, gasEnumType, foreignEnumType);
+        var output2 = fixture.CreateArtifactDir("unlisted");
+        var result2 = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output2], fixture.RepoDir, env);
+        Assert.Equal(1, result2.ExitCode);
+
+        using (var doc2 = JsonDocument.Parse(File.ReadAllText(Path.Combine(output2, "run-summary.json"))))
+        {
+            var inventories = doc2.RootElement.GetProperty("verification").GetProperty("declaredRows").EnumerateArray().ToArray();
+            var gas = Assert.Single(inventories, item => item.GetProperty("check").GetString() == "gas-unit");
+            Assert.Equal(1, gas.GetProperty("unresolved").GetInt32());
+            Assert.Equal(9, gas.GetProperty("rows").GetArrayLength());
+        }
+    }
+
+    private static Type SaveMinimalInt32EnumAssembly(string dllPath, string assemblyName, string fullEnumName)
+    {
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName(assemblyName), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule(assemblyName + ".dll");
+        var enumType = module.DefineType(fullEnumName, TypeAttributes.Public | TypeAttributes.Sealed, typeof(Enum));
+        enumType.DefineField("value__", typeof(int), FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName);
+        var created = enumType.CreateType();
+        assembly.Save(dllPath);
+        return created;
+    }
+
+    private static void SaveMinimalGasUnitTestsAssembly(string dllPath, Type gasEnumType, Type? foreignEnumType)
+    {
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName("Pal.Gameplay.GAS.UnitTests"), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule("Pal.Gameplay.GAS.UnitTests.dll");
+        var suite = module.DefineType("Pal.Gameplay.GAS.UnitTests.GasResultTests", TypeAttributes.Public | TypeAttributes.Sealed);
+        var theoryCtor = typeof(TheoryAttribute).GetConstructor(Type.EmptyTypes)!;
+        var inlineCtor = typeof(InlineDataAttribute).GetConstructor([typeof(object[])])!;
+
+        void AddEnumTheory(string methodName, Type enumType, string serializedEnumType, params int[] values)
+        {
+            var method = suite.DefineMethod(methodName, MethodAttributes.Public, typeof(void), [enumType]);
+            method.DefineParameter(1, ParameterAttributes.None, "reason");
+            method.GetILGenerator().Emit(OpCodes.Ret);
+            method.SetCustomAttribute(theoryCtor, [0x01, 0x00, 0x00, 0x00]);
+            foreach (var value in values)
+                method.SetCustomAttribute(inlineCtor, BuildSingleEnumInlineDataBlob(serializedEnumType, value));
+        }
+
+        const string gasEnumSerialized = "Pal.Gameplay.GAS.GasFailureReason, Pal.Gameplay.GAS, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+        AddEnumTheory("GasResult_Failure_PreservesReasonAndMessage", gasEnumType, gasEnumSerialized, 1, 2, 3, 4, 5);
+        AddEnumTheory("GasResult_Failure_WithNoneOrUndefinedReason_ThrowsArgumentException", gasEnumType, gasEnumSerialized, 0, 999);
+        AddEnumTheory("GrantResult_Failure_WithNoneOrUndefinedReason_ThrowsArgumentException", gasEnumType, gasEnumSerialized, 0, 999);
+
+        if (foreignEnumType != null)
+        {
+            const string foreignEnumSerialized = "Untrusted.External.ForeignMode, Untrusted.External, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+            AddEnumTheory("Foreign_Enum_Must_Stay_Unresolved", foreignEnumType, foreignEnumSerialized, 0);
+        }
+
+        suite.CreateType();
+        assembly.Save(dllPath);
+    }
+
+    private static byte[] BuildSingleEnumInlineDataBlob(string serializedEnumType, int value)
+    {
+        var blob = new BlobBuilder();
+        blob.WriteUInt16(1); // prolog
+        blob.WriteInt32(1); // params object[] length = 1
+        blob.WriteByte((byte)SerializationTypeCode.Enum);
+        blob.WriteSerializedString(serializedEnumType);
+        blob.WriteInt32(value);
+        blob.WriteUInt16(0); // named arguments count = 0
+        return blob.ToArray();
     }
 
     [Fact]

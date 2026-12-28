@@ -19,8 +19,14 @@ internal sealed class CiXunitRowId(MetadataReader metadata, string assembly, str
         return new Guid(SHA1.HashData(adapter).AsSpan(0, 16));
     }
 
+    private static readonly (string Name, string FileName)[] FixedEnumAssemblies =
+    [
+        ("Pal.Core", "Pal.Core.dll"),
+        ("Pal.Gameplay.GAS", "Pal.Gameplay.GAS.dll"),
+    ];
+
     private sealed record Parameter(string Type, bool Nullable, string? Default);
-    private HashSet<string>? coreEnums;
+    private Dictionary<string, HashSet<string>>? dependencyEnums;
 
     internal Guid[]? InlineRows(MethodDefinition method, string type, string name, IEnumerable<CustomAttribute> attributes)
     {
@@ -101,7 +107,7 @@ internal sealed class CiXunitRowId(MetadataReader metadata, string assembly, str
         return reader.StringComparer.Equals(type.Namespace, "System") && reader.StringComparer.Equals(type.Name, name);
     }
 
-    // Only Int32-backed enums from this module or its fixed Pal.Core dependency. Never open a path from an attribute.
+    // Only Int32-backed enums from this module or fixed repository dependencies. Never open a path from an attribute.
     private string? EnumName(EntityHandle handle)
     {
         if (handle.Kind == HandleKind.TypeDefinition)
@@ -119,21 +125,25 @@ internal sealed class CiXunitRowId(MetadataReader metadata, string assembly, str
         }
         if (handle.Kind != HandleKind.TypeReference) return null;
         var reference = metadata.GetTypeReference((TypeReferenceHandle)handle);
-        if (reference.ResolutionScope.Kind != HandleKind.AssemblyReference ||
-            !metadata.StringComparer.Equals(metadata.GetAssemblyReference((AssemblyReferenceHandle)reference.ResolutionScope).Name, "Pal.Core")) return null;
+        if (reference.ResolutionScope.Kind != HandleKind.AssemblyReference) return null;
+        var referenceName = metadata.GetAssemblyReference((AssemblyReferenceHandle)reference.ResolutionScope).Name;
+        var dependency = FixedEnumAssemblies.FirstOrDefault(item => metadata.StringComparer.Equals(referenceName, item.Name));
+        if (dependency.Name == null) return null;
         var fullName = metadata.GetString(reference.Namespace) + "." + metadata.GetString(reference.Name);
-        coreEnums ??= ReadCoreEnums();
-        return coreEnums.Contains(fullName) ? fullName + ", Pal.Core" : null;
+        dependencyEnums ??= new(StringComparer.Ordinal);
+        if (!dependencyEnums.TryGetValue(dependency.Name, out var enums))
+            dependencyEnums[dependency.Name] = enums = ReadDependencyEnums(dependency.Name, dependency.FileName);
+        return enums.Contains(fullName) ? $"{fullName}, {dependency.Name}" : null;
     }
 
-    private HashSet<string> ReadCoreEnums()
+    private HashSet<string> ReadDependencyEnums(string dependencyName, string fileName)
     {
-        var path = Path.Combine(directory, "Pal.Core.dll");
+        var path = Path.Combine(directory, fileName);
         if (!File.Exists(path)) return [];
         using var stream = File.OpenRead(path);
         using var image = new PEReader(stream);
         var reader = image.GetMetadataReader();
-        if (!reader.StringComparer.Equals(reader.GetAssemblyDefinition().Name, "Pal.Core")) return [];
+        if (!reader.StringComparer.Equals(reader.GetAssemblyDefinition().Name, dependencyName)) return [];
         return reader.TypeDefinitions.Select(reader.GetTypeDefinition).Where(t => !t.IsNested && Int32Enum(reader, t))
             .Select(t => reader.GetString(t.Namespace) + "." + reader.GetString(t.Name)).ToHashSet(StringComparer.Ordinal);
     }
