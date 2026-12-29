@@ -15,7 +15,7 @@
   - 离线求解器完整 CLI 契约见 [tools/Pal.BattleSolver.Cli/README.md](../tools/Pal.BattleSolver.Cli/README.md)
 - [渲染、字库与音视频管线](design/rendering-and-audio.md) — 索引调色板分层渲染与共享 256×1 LUT、四类点阵字库、RIX/OPL2 实时合成与 FBP/RNG/AVI 演出链路
 - [外部 `.pck` 与三层资产闭环](design/assets-and-pck.md) — 单一虚拟根 `res://Assets`、12 域离线打包管线与三层防遗漏资产闭环护栏
-- [现代 RPG 工具链与事件系统架构总览（Release 2.0）](design/modern-rpg-toolchain.md) — 四独立库（含 `Narrative` 纯文本剧本 DSL）、Luban 文本配表、战斗 `EncounterDirector` 与开发期提效插件全景
+- [现代 RPG 工具链与事件系统架构总览（Release 2.0）](design/modern-rpg-toolchain.md) — 四独立库（含 `Narrative` 纯文本剧本 DSL）、Luban 表驱动配表、战斗 `EncounterDirector` 与开发期提效插件全景
 
 ## 3. 开发与验证指南
 

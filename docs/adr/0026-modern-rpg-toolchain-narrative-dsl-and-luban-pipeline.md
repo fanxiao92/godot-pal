@@ -3,10 +3,10 @@ status: Accepted
 date: 2026-12-29
 ---
 
-# ADR-0026：现代 RPG 工具链架构——统一纯文本剧本 DSL、Luban 文本配表与战斗导演分层
+# ADR-0026：现代 RPG 工具链架构——统一纯文本剧本 DSL、Luban 表驱动配表与战斗导演分层
 
 - **现状文档**：系统工具链全景与模块契约见 [docs/design/modern-rpg-toolchain.md](../design/modern-rpg-toolchain.md)；独立子系统库护栏见 [ADR-0023](0023-standalone-gameplay-library-layout-and-guardrails.md) 与 [ARCHITECTURE.md](../../ARCHITECTURE.md)。
-- **演进关系**：基于 [ADR-0023](0023-standalone-gameplay-library-layout-and-guardrails.md) 确立的四独立纯 .NET 子系统库布局与零游戏耦合护栏，从第一性原理重新确立 Release 2.0 的创作源格式与研发提效工具链：以 `Pal.Gameplay.Narrative` 取代原纯对话节点图定位的 `Pal.Gameplay.Dialogue` 槽位；将数值/关系配置从手工 `.tres` 表单迁移至 Luban 文本源表驱动管线；补齐战斗内 `EncounterDirector`、场景点位索引、Cue 舞台预览与开发期章节书签工具链。
+- **演进关系**：基于 [ADR-0023](0023-standalone-gameplay-library-layout-and-guardrails.md) 确立的四独立纯 .NET 子系统库布局与零游戏耦合护栏，从第一性原理重新确立 Release 2.0 的创作源格式与研发提效工具链：以 `Pal.Gameplay.Narrative` 取代原纯对话节点图定位的 `Pal.Gameplay.Dialogue` 槽位；将数值/关系配置从手工 `.tres` 表单迁移至 Luban 表驱动配表管线（`Pal.Gameplay.TableData`）；补齐战斗内 `EncounterDirector`、场景点位索引、Cue 舞台预览与开发期章节书签工具链。
 
 ## 决策
 
@@ -15,7 +15,7 @@ date: 2026-12-29
 1. **创作源格式顺应内容本质，数据与表现分流**：
    - **95% 叙事与日常事件调度**（对白、条件、选项、角色走位/转身/表情、给扣物、写标记、切场景、进战斗）统一采用**纯文本剧本 DSL** 作为单一源格式，彻底消除“对话系统”与“事件脚本系统”两张皮；节点图降级为 Godot Editor 内的**只读流程图预览与试跑面板**，不再作为可腐烂的源格式。
    - **5% 复杂多轨过场演出**（多人卡点走位、运镜曲线、光影粒子）不自造 Timeline，直接复用 Godot 原生 `AnimationPlayer`，剧本通过异步过场指令等待其完成回执。
-   - **海量数值与关系密集型配置**（GAS 技能/效果/属性数值、物品/装备、角色成长、敌人、遭遇战与战斗导演规则、商店/掉落）统一采用 **.NET 原生 Luban 表驱动配表管线**（挂入 `Makefile` / `tools/Pal.Build`），全仓禁用二进制 `.xlsx`，按数据形状混用纯文本数据源：**扁平数值大表用 CSV，复杂嵌套/多态结构用 JSON/YAML**，离线生成强类型 C# 数据并执行跨表 `ref` 外键与资源 `path` 校验，取代海量手工 `.tres` 数值表单。
+   - **海量数值与关系密集型配置**（GAS 技能/效果/属性数值、物品/装备、角色成长、敌人、遭遇战与战斗导演规则、商店/掉落）统一采用 **.NET 10 原生 Luban 表驱动配表管线**（跨平台工具随仓托管于 `tools/Luban/` 并挂入 `Makefile` / `tools/Pal.Build`），按数据形状混用数据源：**扁平数值/公式/多 Sheet 大表优先用 `.xlsx`（简单扁平表亦可用 CSV），复杂嵌套/多态结构默认用 JSON**；离线生成只读强类型 C#（`Pal.Gameplay.TableData`）与确定性 JSON 导出物一并入库，配合本地 `.xlsx` `textconv`、入库导出 JSON Diff、双跑字节级确定性 CI 门禁及跨表 `ref` 外键、枚举/范围、稳定文本键与资源 `path` 校验，取代海量手工 `.tres` 数值表单。
    - **空间与视听表现资产**（关卡 `.tscn`、Sprite/Shader/VFX、Cue 预设、AnimationPlayer 过场）保留在 Godot 原生资产体系。
 
 2. **独立纯 .NET 库 `Pal.Gameplay.Narrative` 与双层校验契约**：
@@ -47,7 +47,8 @@ date: 2026-12-29
 
 - **坚持以 Godot `GraphEdit` 节点图作为对话源格式、并在外层另建一套事件序列系统**：在写长台词与高频“对白 + 走位 + 镜头”交织戏时需在两套工具间反复切换，节点图含坐标与连线 GUID 易产生 Git 合并冲突，AI Agent 难以高精度直接编辑，且自研维护手感良好的图形编辑器成本极高，故放弃作为源格式（保留为只读可视化视图）。
 - **直接集成第三方叙事引擎（Yarn Spinner / Ink）或 Godot GDScript 插件（Dialogic / Dialogue Manager）**：GDScript 插件与仓库纯 C# / `.NET 10` 纯核边界割裂；Yarn Spinner / Ink 虽成熟，但命令参数默认弱类型字符串，原生缺少 `parallel` 演出汇合块、战斗上下文白名单与跨 Luban/Scene Indexer 的编译期强类型校验，二次魔改与上游版本耦合成本高于自研约千行级极简纯 .NET DSL。
-- **所有数值配置继续手工维护为 Godot `.tres` 文件**：在 10 条数据时直观，但在上百条技能、物品、敌人、成长曲线下极难横向对比调平衡，且 AI 批量编辑 `.tres` 易破坏 `ExtResource`/UID 引用；改用 Luban 文本源可兼得批量编辑、Git Diff、AI 友好与工业级跨表外键校验。
+- **所有数值配置继续手工维护为 Godot `.tres` 文件**：在 10 条数据时直观，但在上百条技能、物品、敌人、成长曲线下极难横向对比调平衡，且 AI 批量编辑 `.tres` 易破坏 `ExtResource`/UID 引用；改用 Luban 表驱动源表（`.xlsx` / CSV + JSON）配入库导出 JSON 与本地 `textconv`，可兼得表格公式调优、纯文本 PR Diff、AI 友好与工业级跨表外键校验。
+- **全仓强制禁用 `.xlsx`、仅允许 CSV + JSON**：虽然避免了二进制源表，但 CSV 缺失电子表格公式、多 Sheet、筛选冻结与 Luban 复合列展开能力，在成长曲线与经济数值平衡期反而削弱了 Luban 的核心生产力；借助入库导出 JSON 提供 100% 生效数据的纯文本 PR 审阅面与双跑字节级确定性门禁，并辅以本地 `.xlsx` `textconv` 驱动即可兼得两者优势。
 - **战斗内使用全局静态 EventBus 或多播 C# `event` 驱动战中脚本**：全局静态总线会破坏离线多线程并发千场强度模拟的零共享状态前提，多播 `event` 的订阅顺序隐式依赖与回调重入风险会破坏确定性哈希回放，故改为归属单场战斗实例的显式同步 `EncounterDirector` 派发。
 
 ## 后果（Consequences）

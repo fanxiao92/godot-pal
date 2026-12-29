@@ -12,14 +12,15 @@
 
 ```text
 [离线 / 编辑期创作层]
-  ├── Luban 文本数据表（CSV 扁平数值表 + JSON/YAML 嵌套结构）──▶ 强类型 C# + ref/path 校验
-  ├── 纯文本剧本 DSL（.story：对白/分支/选项/走位/并行块）   ──▶ 纯 .NET 静态编译器 + IR
+  ├── Luban 表驱动源表（.xlsx / CSV 数值表 + JSON 嵌套多态结构）──▶ 强类型 C# + 确定性 JSON + ref/path 校验
+  ├── 纯文本剧本 DSL（.story：对白/分支/选项/走位/并行块）      ──▶ 纯 .NET 静态编译器 + IR
   └── Godot 原生空间与视听资产（.tscn 点位 / AnimationPlayer / Cue 预设）
             │
             ├── Scene Indexer 导出只读 Actor/Marker/Portal/Cutscene 清单喂给剧本编译器
             ▼
 [纯 .NET 10 确定性逻辑核（零 GodotSharp 依赖）]
   ├── 四个零耦合独立库（Pal.Gameplay.*）：GAS / Inventory / Interaction / Narrative
+  ├── 配表数据与显式投影库：Pal.Gameplay.TableData（单向引用独立库，零游戏业务依赖）
   └── 消费项目核心：角色养成推演 / BattleSession + EncounterDirector / 事件编排与存档
             │
             │ 单向只读事件流 / 异步动作请求 + 单调回执令牌
@@ -31,7 +32,7 @@
 ```
 
 核心不变量：
-1. **源格式顺应内容本质**：叙事/日常调度用纯文本剧本、重过场用 `AnimationPlayer`、海量数值用 Luban 文本表、空间/视听用 Godot 原生资产。
+1. **源格式顺应内容本质**：叙事/日常调度用纯文本剧本、重过场用 `AnimationPlayer`、海量数值用 Luban 结构化数据表（`.xlsx`/CSV + JSON）、空间/视听用 Godot 原生资产。
 2. **可视化工具优先做“只读视图、校验器、预览台、调试器”**：避免在图形编辑器上重复造低效的源码录入轮子。
 3. **确定性与离线可验**：全部逻辑核、跨表外键、场景点位断链与剧本编译均可在不启动游戏客户端的前提下离线验证。
 
@@ -52,11 +53,11 @@
 
 ### 2.2 四块高 ROI 开发期提效工具
 
-1. **Luban 表驱动配表管线**：
-   - 挂入 `Makefile` / `tools/Pal.Build`，全仓禁用二进制 `.xlsx`。
-   - **CSV** 承载扁平数值大表（物品、技能数值、敌人、成长曲线、商店），兼顾表格横向调优与 Git/AI 文本友好。
-   - **JSON / YAML** 承载嵌套/多态结构（GAS 复合效果、遭遇战与 `EncounterDirector` 规则、掉落池）。
-   - 离线自动生成强类型 C# 数据类并校验外键（`ref`）、枚举范围与资源路径（`path`）。
+1. **Luban 表驱动配表管线（`Pal.Gameplay.TableData`）**：
+   - 跨平台 Luban（`v5.3.0`）随仓托管于 `tools/Luban/` 并挂入 `Makefile` / `tools/Pal.Build`，源表置于顶层 `tabledata/`（与 1.0 版权保护区 `data/` 物理隔离）。
+   - **`.xlsx` / CSV** 承载扁平与数值/公式密集大表（物品、技能数值、敌人、成长曲线、商店、文本主表 `l10n.TbText`），保留公式与多 Sheet 调优体验；本地通过 `.gitattributes` + `Pal.Build tabledata textconv` 审阅完整公式与注释差异。
+   - **JSON** 作为嵌套/多态结构的默认源格式（GAS 复合效果、遭遇战与 `EncounterDirector` 6 钩子规则、掉落池）。
+   - 离线自动生成只读强类型 C#（`cs-dotnet-json`）与确定性 JSON 导出物一并入库，由 CI 双跑校验字节级确定性与零漂移，并强制执行跨表外键（`ref`）、枚举/范围、稳定文本键与资源 `path` 校验。
 2. **Godot Scene Indexer 与视口拓扑叠加层**：
    - 扫描关卡场景中的 `ActorAnchor`、`NamedMarker`、`ScenePortal`、`AnimationPlayer`，导出只读场景空间索引供 `Narrative` 编译器离线查断链。
    - Editor 视口可开关叠加显示触发区、点位名称、传送门去向箭头与断链红标。
