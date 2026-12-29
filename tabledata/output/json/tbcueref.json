@@ -1,0 +1,12 @@
+[
+  {
+    "id": "cue.combat.hit",
+    "name_key": "cue.combat.hit.name",
+    "asset_path": "cues/placeholder_hit.tres"
+  },
+  {
+    "id": "cue.combat.heal",
+    "name_key": "cue.combat.heal.name",
+    "asset_path": "cues/placeholder_heal.tres"
+  }
+]

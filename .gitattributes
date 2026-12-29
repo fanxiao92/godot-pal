@@ -1,6 +1,9 @@
 # Normalize EOL for all files that Git considers text files.
 * text=auto eol=lf
 
+# Spreadsheet sources for Luban TableData pipeline (never apply text EOL conversion)
+*.xlsx binary
+
 # Git LFS Tracking (Assets)
 
 # 3D Models

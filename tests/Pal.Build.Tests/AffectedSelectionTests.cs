@@ -288,6 +288,10 @@ public sealed class AffectedSelectionTests
             ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration", "game:Smoke"]),
             ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-unit", "game:Smoke"]),
             ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L2", ["tabledata-unit", "game:Smoke"]),
+            ("tests/Pal.Gameplay.TableData.UnitTests/TableDataLoaderTests.cs", "L1", ["tabledata-unit", "game:Smoke"]),
+            ("tabledata/data/cue_refs.csv", "L3", FullTargets),
+            ("tools/Luban/VERSION.json", "L3", FullTargets),
             ("tools/Pal.Extract/Program.cs", "L2", ["build-unit", "extract-unit", "extract-integration", "prepare", "solver-integration", "game:Smoke"]),
             ("tests/Fixtures/BattleContextTestFixture.cs", "L3", FullTargets),
             ("tests/Fixtures/OwnedFixtureDirectory.cs", "L3", FullTargets),
@@ -310,7 +314,7 @@ public sealed class AffectedSelectionTests
         }
     }
 
-    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "extract-unit", "extract-integration", "solver-unit",
+    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "tabledata-unit", "extract-unit", "extract-integration", "solver-unit",
         "solver-integration", "prepare", "game:*", "build-unit", "analyzers-unit"];
 
     [Fact]

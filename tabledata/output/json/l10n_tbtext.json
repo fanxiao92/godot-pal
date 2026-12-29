@@ -1,0 +1,26 @@
+[
+  {
+    "key": "tag.state.status.poison.name",
+    "zh_cn": "中毒"
+  },
+  {
+    "key": "tag.state.status.stun.name",
+    "zh_cn": "眩晕"
+  },
+  {
+    "key": "tag.ability.element.fire.name",
+    "zh_cn": "火系"
+  },
+  {
+    "key": "tag.ability.element.heal.name",
+    "zh_cn": "治疗"
+  },
+  {
+    "key": "cue.combat.hit.name",
+    "zh_cn": "受击提示"
+  },
+  {
+    "key": "cue.combat.heal.name",
+    "zh_cn": "治疗提示"
+  }
+]

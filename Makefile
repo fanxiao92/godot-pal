@@ -162,6 +162,7 @@ endif
 
 UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
 UNIT_PROJ_gas := tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj
+UNIT_PROJ_tabledata := tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj
 UNIT_PROJ_analyzers := tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj
 UNIT_PROJ_extract := tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj
 UNIT_PROJ_solver := tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj
@@ -171,7 +172,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger tabledata-gen check-tabledata godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -179,7 +180,7 @@ help:
 	$(info Targets:)
 	$(info   make help                     Show this task directory)
 	$(info   make lint                     Rebuild Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine))
-	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|gas|analyzers|extract|solver|build))
+	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|gas|tabledata|analyzers|extract|solver|build))
 	$(info   make integration              Run integration tests (PROJECT=extract|solver|build|prepare))
 	$(info   make game                     Run Pal.Game.Tests with lint and engine lock; ARGS=--export-manifest exports a full inventory)
 	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
@@ -199,6 +200,8 @@ help:
 	$(info   make check-map                Verify MSBuild dependency graph and tests/affected-map.json)
 	$(info   make check-arch               Run project guardrails, repo hygiene, map self-check, ledger, analyzer tests, and solution build)
 	$(info   make check-ledger             Verify capability & asset ledgers have zero drift (ARGS=--update))
+	$(info   make tabledata-gen            Generate C# code & JSON tables via vendored Luban (UTF-8 no-BOM, LF))
+	$(info   make check-tabledata          Verify double-run Luban determinism and zero drift against committed outputs)
 	$(info   make lint-guard               Run Pal.Build resource-lint guard and self-tests)
 	$(info   make godot-install            Download and verify pinned Godot 4.7.2-stable mono)
 	$(info   make godot-install-templates  Download and install pinned Godot 4.7.2-stable mono export templates)
@@ -265,6 +268,12 @@ check-arch:
 
 check-ledger:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test check-ledger $(ARGS)
+
+tabledata-gen:
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) tabledata gen $(OUT_ARG) $(ARGS)
+
+check-tabledata:
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) tabledata check $(OUT_ARG) $(ARGS)
 
 game:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test game $(CATEGORY_ARG) $(GAME_SET_ARGS) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
@@ -363,6 +372,7 @@ ifeq ($(strip $(PROJECT)),)
 unit:
 	$(DOTNET) test $(UNIT_PROJ_core) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_gas) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
+	$(DOTNET) test $(UNIT_PROJ_tabledata) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_analyzers) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_extract) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_solver) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
@@ -371,7 +381,7 @@ else
 UNIT_SELECTED := $(UNIT_PROJ_$(PROJECT))
 ifeq ($(strip $(UNIT_SELECTED)),)
 unit:
-	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, gas, analyzers, extract, solver, build)
+	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, gas, tabledata, analyzers, extract, solver, build)
 else
 unit:
 	$(DOTNET) test $(UNIT_SELECTED) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)

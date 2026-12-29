@@ -1,0 +1,7 @@
+##var,id,name_key
+##type,string,string
+##,标签ID,显示名称文本键
+,State.Status.Poison,tag.state.status.poison.name
+,State.Status.Stun,tag.state.status.stun.name
+,Ability.Element.Fire,tag.ability.element.fire.name
+,Ability.Element.Heal,tag.ability.element.heal.name

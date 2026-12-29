@@ -8,6 +8,7 @@
   "testProjects": {
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
     "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
+    "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj": "tabledata-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
     "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj": "extract-integration",
     "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj": "prepare",
@@ -24,7 +25,7 @@
         "*.sln", "*.slnx", "**/*.csproj", "**/*.props", "**/*.targets", "**/Directory.Build.rsp",
         ".editorconfig", "**/BannedSymbols*.txt", "global.json", "NuGet.Config", ".config/dotnet-tools.json",
         "**/*.runsettings", "**/project.godot", "src/Pal.Game/export_presets.cfg", "src/Pal.Game/addons/**",
-        ".gitattributes", ".gitignore", "Makefile", ".github/**", "tools/Pal.Analyzers/**", "tools/Pal.Build/**",
+        ".gitattributes", ".gitignore", "Makefile", ".github/**", "tools/Pal.Analyzers/**", "tools/Pal.Build/**", "tools/Luban/**",
         "tests/affected-map.json", "tests/Pal.Build.Tests/**", "tests/Pal.Analyzers.Tests/**",
         "src/Pal.Core/Logging/LogPathRedactor.cs"
       ],
@@ -231,6 +232,47 @@
       "modules": ["GAS"],
       "targets": [
         "gas-unit"
+      ]
+    },
+    {
+      "name": "tabledata-core",
+      "paths": [
+        "src/Pal.Gameplay.TableData/AssetPathHelper.cs",
+        "src/Pal.Gameplay.TableData/ITextResolver.cs",
+        "src/Pal.Gameplay.TableData/TableDatabase.cs",
+        "src/Pal.Gameplay.TableData/TableDataLoadException.cs",
+        "src/Pal.Gameplay.TableData/TableDataLoader.cs",
+        "src/Pal.Gameplay.TableData/Runtime/LubanRuntime.cs",
+        "src/Pal.Gameplay.TableData/Generated/CueRefRow.cs",
+        "src/Pal.Gameplay.TableData/Generated/GameplayTagRow.cs",
+        "src/Pal.Gameplay.TableData/Generated/Tables.cs",
+        "src/Pal.Gameplay.TableData/Generated/TbCueRef.cs",
+        "src/Pal.Gameplay.TableData/Generated/TbGameplayTag.cs",
+        "src/Pal.Gameplay.TableData/Generated/l10n/TbText.cs",
+        "src/Pal.Gameplay.TableData/Generated/l10n/TextRow.cs"
+      ],
+      "project": "src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", "modules": ["TableData"], "sets": ["TableData"]
+    },
+    {
+      "name": "tabledata-sources-and-outputs",
+      "paths": [
+        "tabledata/**"
+      ],
+      "action": "full",
+      "modules": ["TableData"],
+      "targets": [
+        "tabledata-unit"
+      ]
+    },
+    {
+      "name": "tests-tabledata-unit",
+      "paths": [
+        "tests/Pal.Gameplay.TableData.UnitTests/**/*.cs",
+        "tests/Pal.Gameplay.TableData.UnitTests/Fixtures/**/*.json"
+      ],
+      "modules": ["TableData"],
+      "targets": [
+        "tabledata-unit"
       ]
     },
     {

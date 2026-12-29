@@ -1,0 +1,18 @@
+[
+  {
+    "id": "State.Status.Poison",
+    "name_key": "tag.state.status.poison.name"
+  },
+  {
+    "id": "State.Status.Stun",
+    "name_key": "tag.state.status.stun.name"
+  },
+  {
+    "id": "Ability.Element.Fire",
+    "name_key": "tag.ability.element.fire.name"
+  },
+  {
+    "id": "Ability.Element.Heal",
+    "name_key": "tag.ability.element.heal.name"
+  }
+]

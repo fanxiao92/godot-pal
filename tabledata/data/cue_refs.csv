@@ -1,0 +1,5 @@
+##var,id,name_key,asset_path
+##type,string,string,string
+##,提示ID,名称文本键,占位资源相对路径
+,cue.combat.hit,cue.combat.hit.name,cues/placeholder_hit.tres
+,cue.combat.heal,cue.combat.heal.name,cues/placeholder_heal.tres

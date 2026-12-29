@@ -496,7 +496,7 @@ public static class TestReportEngine
 
     private static string CheckLabel(string? id)
     {
-        if (id is "unit-boundary" or "repo-hygiene" or "check-map" or "check-ledger" or "solution-build" or "resource-lint"
+        if (id is "unit-boundary" or "repo-hygiene" or "check-map" or "check-ledger" or "check-tabledata" or "solution-build" or "resource-lint"
             or "gpu-e2e" or "device-input" or "visual-review" or "game:*") return id;
         if (id is not { Length: > 0 and <= 256 }) return "未知";
         if (id.StartsWith("game:", StringComparison.Ordinal))
@@ -508,7 +508,7 @@ public static class TestReportEngine
     {
         var name = TryGetString(step, "name");
         if (name is "Build: resource lint" or "Pal.Analyzers.Tests" or "Pal.Build.Tests" or "Pal.Build.Tests.ResourceLint" or "Pal.Core.UnitTests"
-            or "Pal.Gameplay.GAS.UnitTests" or "Pal.Extract.UnitTests" or "Pal.BattleSolver.UnitTests" or "Pal.Extract.IntegrationTests"
+            or "Pal.Gameplay.GAS.UnitTests" or "Pal.Gameplay.TableData.UnitTests" or "Pal.Extract.UnitTests" or "Pal.BattleSolver.UnitTests" or "Pal.Extract.IntegrationTests"
             or "Pal.BattleSolver.IntegrationTests" or "Pal.Prepare.Tests" or "Pal.Game.Tests"
             or "Game regression inventory" or CiJobBinding.PrStep or CiJobBinding.MainStep) return name;
         if (name != null && name.StartsWith("e2e-", StringComparison.Ordinal) && IsReportIdentifier(name)) return name;
@@ -528,6 +528,7 @@ public static class TestReportEngine
             diagnostic = new VerificationStep(CheckLabel(TryGetString(step, "id")))
             {
                 FailedPhase = phase is "build" or "msbuild" or "export-capability-ledger" or "export-asset-consumption-ledger"
+                    or "luban-check-run1" or "luban-check-run2"
                     or "git-lfs-fsck" or "git-diff-index" or "git-grep-index" or "git-grep-checkout" or "git-ls-files"
                     or "git-status-reference" or "godot-import:src/Pal.Game" or "godot-import:tests/Pal.Game.Tests"
                     or "[hygiene:private-path]" or "[hygiene:lfs-storage]" or "[hygiene:lfs-checkout]"
@@ -575,6 +576,7 @@ public static class TestReportEngine
             if (TryGetProperty(summary, "verification", out _)) return "未知命令";
             return command is "test unit" or "test integration" or "test game" or "test e2e" or "test ui-qa" or "test ui-qa-report"
                 or "test check-boundary" or "test check-hygiene" or "test check-map" or "test check-ledger" or "test lint-guard"
+                or "tabledata gen" or "tabledata check"
                 or "lint" or "lint-guard" or "assets stage" or "assets prepare" or "assets pack" or "assets status" or "assets audit"
                 or "assets inspect" or "package win64" or "package android" or "android doctor" or "godot install" or "godot import"
                 or "godot install-templates" or "godot locate" or "oracle status" or "oracle sync-save" or "oracle compose-review"

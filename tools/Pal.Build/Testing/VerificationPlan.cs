@@ -46,8 +46,8 @@ internal sealed record VerificationPlan(
     public string[] Independent => ["gpu-e2e", "device-input", "visual-review"];
 
     private static readonly string[] Preflight = ["unit-boundary", "repo-hygiene", "check-map"];
-    private static readonly string[] Dotnet = ["core-unit", "gas-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration"];
-    private static readonly string[] Full = [.. Preflight, "check-ledger", "solution-build", "resource-lint", .. Dotnet, "prepare", "game:*"];
+    private static readonly string[] Dotnet = ["core-unit", "gas-unit", "tabledata-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration"];
+    private static readonly string[] Full = [.. Preflight, "check-ledger", "check-tabledata", "solution-build", "resource-lint", .. Dotnet, "prepare", "game:*"];
 
     internal static IEnumerable<string> FullTestChecks => Full.Where(RequiresTrx);
     public static bool RequiresTrx(string id) => TestProjectName(id) != null;
@@ -57,6 +57,7 @@ internal sealed record VerificationPlan(
     {
         "core-unit" => "Pal.Core.UnitTests",
         "gas-unit" => "Pal.Gameplay.GAS.UnitTests",
+        "tabledata-unit" => "Pal.Gameplay.TableData.UnitTests",
         "analyzers-unit" => "Pal.Analyzers.Tests",
         "build-unit" => "Pal.Build.Tests",
         "extract-unit" => "Pal.Extract.UnitTests",
@@ -78,7 +79,7 @@ internal sealed record VerificationPlan(
             "test check-arch" => [.. Preflight, "check-ledger", "analyzers-unit", "solution-build"],
             "ci preflight" => [.. Preflight],
             "ci dotnet" when version == 1 => [.. Preflight, "check-ledger", .. Dotnet],
-            "ci dotnet" => [.. Preflight, "check-ledger", "solution-build", .. Dotnet],
+            "ci dotnet" => [.. Preflight, "check-ledger", "check-tabledata", "solution-build", .. Dotnet],
             "ci prepare" => ["resource-lint", "prepare"],
             "ci game" => ["resource-lint", "game:*"],
             _ => throw new InvalidOperationException("Unknown verification scope."),
@@ -255,6 +256,7 @@ internal sealed record VerificationPlan(
             if (game.Any(t => t.Equals("game:E2E", StringComparison.OrdinalIgnoreCase) || t.Equals("game:RealAssets", StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("Local-only categories cannot be selected by the affected map.");
             if (selection.Targets.Contains("prepare") || game.Length > 0) required.Add("resource-lint");
+            if (selection.Targets.Contains("tabledata-unit")) required.Add("check-tabledata");
             if (selection.Targets.Contains("core-unit"))
             {
                 if (!options.Filtered) required.Add("analyzers-unit");

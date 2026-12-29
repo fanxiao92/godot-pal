@@ -93,6 +93,8 @@ public sealed class MakefileSmokeTests
         Assert.Contains("check-map", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("check-arch", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("check-ledger", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tabledata-gen", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("check-tabledata", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-install", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
@@ -589,5 +591,21 @@ public sealed class MakefileSmokeTests
         Pal.Build.Testing.TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(repoRoot, isolatedHostAssembly, isWindows: true);
         Pal.Build.Testing.TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(repoRoot, testCliAssembly, isWindows: true);
         Pal.Build.Testing.TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(repoRoot, solutionBinAssembly, isWindows: false);
+    }
+
+    [Fact]
+    public async Task MakeDryRun_TableDataTargetsAndUnitProject_DelegateCorrectly()
+    {
+        var genRes = await RunMakeAsync("-n", "tabledata-gen");
+        Assert.Equal(0, genRes.ExitCode);
+        Assert.Contains("-- tabledata gen", genRes.StdOut, StringComparison.Ordinal);
+
+        var checkRes = await RunMakeAsync("-n", "check-tabledata");
+        Assert.Equal(0, checkRes.ExitCode);
+        Assert.Contains("-- tabledata check", checkRes.StdOut, StringComparison.Ordinal);
+
+        var unitRes = await RunMakeAsync("-n", "unit", "PROJECT=tabledata");
+        Assert.Equal(0, unitRes.ExitCode);
+        Assert.Contains("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", unitRes.StdOut, StringComparison.Ordinal);
     }
 }
