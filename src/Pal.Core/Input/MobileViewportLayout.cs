@@ -123,6 +123,8 @@ public static class MobileViewportLayout
     private const float MinFallbackButtonSizePx = 16f;
     private const float MinJoystickOuterRadiusPx = 28f;
     private const float MinFallbackJoystickRadiusPx = 16f;
+    private const float MinJoystickPillarboxPaddingPx = 8f;
+    private const float MinJoystickRightHudGapPx = 8f;
     private const float KnobRadiusRatio = 0.36f;
     private const float MinKnobRadiusPx = 10f;
     private const float DeadzoneRadiusRatio = 0.27f;
@@ -225,7 +227,15 @@ public static class MobileViewportLayout
             MathF.Max(MinFallbackJoystickRadiusPx, (safe.Height - edgeMargin * 2f) * 0.5f));
         desiredOuterRadius = MathF.Min(desiredOuterRadius, maxRadiusByHeight);
 
-        MobileJoystickRegion joystickRegion = PlaceLeftJoystick(safe, gameRect, edgeMargin, desiredOuterRadius);
+        float rightHudLeft = MathF.Min(
+            settingsGearSlot.X,
+            MathF.Min(contextActionSlot.X, interactActionSlot.X));
+        MobileJoystickRegion joystickRegion = PlaceLeftJoystick(
+            safe,
+            gameRect,
+            edgeMargin,
+            desiredOuterRadius,
+            rightHudLeft);
 
         return new MobileViewportLayoutResult(
             ScreenWidth: clampedW,
@@ -255,47 +265,81 @@ public static class MobileViewportLayout
         LayoutRect safe,
         LayoutRect gameRect,
         float edgeMargin,
-        float desiredOuterRadius)
+        float desiredOuterRadius,
+        float rightHudLeft)
     {
         float leftPillarUsable = MathF.Max(0f, gameRect.X - safe.X);
+        float hudClearance = MathF.Min(edgeMargin, MinJoystickRightHudGapPx);
+        float maxRightX = MathF.Min(safe.Right, MathF.Max(safe.X, rightHudLeft - hudClearance));
+        float availableWidth = MathF.Max(0f, maxRightX - safe.X);
+
         float outerRadius;
         float defaultCenterX;
         float zoneLeft = safe.X;
         float zoneWidth;
 
-        if (leftPillarUsable >= MinJoystickOuterRadiusPx * 2f + 8f)
+        bool fitsInLeftPillarbox = leftPillarUsable >= desiredOuterRadius * 2f + MinJoystickPillarboxPaddingPx
+            && safe.X + leftPillarUsable <= maxRightX;
+
+        if (fitsInLeftPillarbox)
         {
-            float sidePad = MathF.Min(edgeMargin * 0.5f, MathF.Max(4f, (leftPillarUsable - MinJoystickOuterRadiusPx * 2f) * 0.5f));
-            outerRadius = MathF.Min(desiredOuterRadius, MathF.Floor((leftPillarUsable - sidePad * 2f) * 0.5f));
+            // Ample left pillarbox: keep full comfortable radius centered inside the pillarbox with zero GameRect overlap.
+            outerRadius = desiredOuterRadius;
             defaultCenterX = safe.X + leftPillarUsable * 0.5f;
-            zoneWidth = MathF.Min(safe.Width, MathF.Max(leftPillarUsable, outerRadius * 2f + sidePad * 2f));
+            zoneWidth = MathF.Min(availableWidth, leftPillarUsable);
         }
         else
         {
-            outerRadius = MathF.Min(desiredOuterRadius, MathF.Max(MinFallbackJoystickRadiusPx, (safe.Width - edgeMargin * 2f) * 0.25f));
-            defaultCenterX = safe.X + edgeMargin + outerRadius;
-            zoneWidth = MathF.Min(safe.Width * 0.38f, outerRadius * 3.2f + edgeMargin);
+            // Narrow pillarbox (18:9, deep cutout) or no pillarbox (16:10 / 4:3 tablet):
+            // keep comfortable DPI-driven radius without squishing into the narrow bar and allow clean left-edge overlay.
+            float maxRadiusByWidth = MathF.Max(
+                MinFallbackJoystickRadiusPx,
+                MathF.Min(
+                    (safe.Width - edgeMargin * 2f) * 0.25f,
+                    (availableWidth - edgeMargin) * 0.5f));
+            outerRadius = MathF.Min(desiredOuterRadius, maxRadiusByWidth);
+            float leftAnchorMargin = MathF.Min(edgeMargin, MathF.Max(0f, (availableWidth - outerRadius * 2f) * 0.5f));
+            defaultCenterX = safe.X + leftAnchorMargin + outerRadius;
+
+            float minZoneWidth = (defaultCenterX + outerRadius) - zoneLeft;
+            float desiredZoneWidth = MathF.Min(safe.Width * 0.38f, outerRadius * 3.2f + leftAnchorMargin);
+            zoneWidth = MathF.Min(availableWidth, MathF.Max(minZoneWidth, desiredZoneWidth));
         }
 
-        outerRadius = MathF.Max(1f, MathF.Min(outerRadius, MathF.Min(safe.Width, safe.Height) * 0.5f));
+        float maxRadiusByBounds = MathF.Min(safe.Width, safe.Height) * 0.5f;
+        if (availableWidth >= 2f)
+            maxRadiusByBounds = MathF.Min(maxRadiusByBounds, availableWidth * 0.5f);
+        outerRadius = MathF.Max(1f, MathF.Min(outerRadius, maxRadiusByBounds));
 
         float verticalLift = MathF.Round(safe.Height * 0.04f);
+        float minCenterY = safe.Y + outerRadius;
+        float maxCenterY = MathF.Max(minCenterY, safe.Bottom - outerRadius);
         float defaultCenterY = Math.Clamp(
             safe.Bottom - edgeMargin - outerRadius - verticalLift,
-            safe.Y + outerRadius,
-            safe.Bottom - outerRadius);
-        defaultCenterX = Math.Clamp(defaultCenterX, safe.X + outerRadius, safe.Right - outerRadius);
+            minCenterY,
+            maxCenterY);
+
+        float minCenterX = safe.X + outerRadius;
+        float maxCenterX = MathF.Min(safe.Right - outerRadius, maxRightX - outerRadius);
+        defaultCenterX = minCenterX <= maxCenterX
+            ? Math.Clamp(defaultCenterX, minCenterX, maxCenterX)
+            : Math.Clamp(defaultCenterX, minCenterX, MathF.Max(minCenterX, safe.Right - outerRadius));
+
+        float zoneRight = MathF.Min(safe.Right, MathF.Min(maxRightX, zoneLeft + zoneWidth));
+        zoneRight = MathF.Min(safe.Right, MathF.Max(zoneRight, defaultCenterX + outerRadius));
+        zoneWidth = MathF.Max(0f, zoneRight - zoneLeft);
 
         float zoneTop = MathF.Max(safe.Y, MathF.Min(safe.Y + safe.Height * 0.42f, defaultCenterY - outerRadius));
         float zoneHeight = MathF.Max(outerRadius * 2f, safe.Bottom - zoneTop);
         if (zoneTop + zoneHeight > safe.Bottom)
             zoneTop = MathF.Max(safe.Y, safe.Bottom - zoneHeight);
+        zoneHeight = MathF.Min(zoneHeight, safe.Bottom - zoneTop);
 
         float knobRadius = MathF.Max(MinKnobRadiusPx, MathF.Round(outerRadius * KnobRadiusRatio));
         float deadzoneRadius = MathF.Max(MinDeadzoneRadiusPx, MathF.Round(outerRadius * DeadzoneRadiusRatio));
 
         return new MobileJoystickRegion(
-            Zone: new LayoutRect(zoneLeft, zoneTop, MathF.Min(zoneWidth, safe.Right - zoneLeft), MathF.Min(zoneHeight, safe.Bottom - zoneTop)),
+            Zone: new LayoutRect(zoneLeft, zoneTop, zoneWidth, zoneHeight),
             DefaultCenter: new LayoutPoint(defaultCenterX, defaultCenterY),
             OuterRadius: outerRadius,
             KnobRadius: knobRadius,

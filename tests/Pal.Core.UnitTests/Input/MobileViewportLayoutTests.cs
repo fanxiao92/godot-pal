@@ -7,9 +7,10 @@ namespace Pal.Core.UnitTests.Input;
 public sealed class MobileViewportLayoutTests
 {
     [Fact]
-    public void Phone_19_5_by_9_with_left_cutout_centers_16_10_game_rect_and_places_controls_in_safe_pillarboxes()
+    public void Phone_19_5_by_9_with_left_cutout_centers_16_10_game_rect_and_overlays_joystick_when_pillarbox_narrow()
     {
         // Samsung S24-class 2340x1080 landscape with 110px left camera cutout and 40px bottom gesture bar.
+        // Left safe-area pillarbox is only 196px (306 - 110), narrower than comfortable joystick diameter.
         var safeArea = new MobileSafeArea(110, 0, 2230, 1040);
 
         MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
@@ -26,24 +27,19 @@ public sealed class MobileViewportLayoutTests
         Assert.Equal(1080f, layout.GameRect.Height, precision: 2);
         Assert.True(layout.HasSidePillarbox);
 
-        // Left joystick ring sits strictly inside left safe-area pillarbox (avoids 110px cutout, bottom bar, and game rect)
+        // Left joystick is NOT squished into the 196px cutout pillarbox: it retains comfortable radius
+        // and overlaps the left edge of GameRect while staying strictly inside SafeArea.
         MobileJoystickRegion joy = layout.LeftJoystick;
+        float dpScale = MobileViewportLayout.DefaultDpi / MobileViewportLayout.BaselineDpi;
+        Assert.InRange(joy.OuterRadius / dpScale, 58f, 92f);
         Assert.True(joy.DefaultCenter.X - joy.OuterRadius >= safeArea.X);
-        Assert.True(joy.DefaultCenter.X + joy.OuterRadius <= layout.GameRect.X);
-        Assert.True(joy.DefaultCenter.Y - joy.OuterRadius >= safeArea.Y);
-        Assert.True(joy.DefaultCenter.Y + joy.OuterRadius <= safeArea.Y + safeArea.Height);
-        Assert.True(joy.Zone.X >= safeArea.X);
-        Assert.True(joy.Zone.Bottom <= safeArea.Y + safeArea.Height);
+        Assert.True(joy.DefaultCenter.X + joy.OuterRadius > layout.GameRect.X);
+        AssertControlsInsideSafeArea(layout);
 
         // Right-side icon slots sit strictly inside right safe-area pillarbox, non-overlapping, and avoid bottom bar
-        AssertRectInside(layout.SettingsGearSlot, layout.SafeArea);
-        AssertRectInside(layout.ContextActionSlot, layout.SafeArea);
-        AssertRectInside(layout.InteractActionSlot, layout.SafeArea);
         Assert.True(layout.SettingsGearSlot.X >= layout.GameRect.Right);
         Assert.True(layout.ContextActionSlot.X >= layout.GameRect.Right);
         Assert.True(layout.InteractActionSlot.X >= layout.GameRect.Right);
-        Assert.True(layout.SettingsGearSlot.Bottom < layout.ContextActionSlot.Y);
-        Assert.True(layout.ContextActionSlot.Bottom < layout.InteractActionSlot.Y);
     }
 
     [Fact]
@@ -236,13 +232,13 @@ public sealed class MobileViewportLayoutTests
     }
 
     [Theory]
-    [InlineData(1600, 720, 0, 0, 1600, 690, 300f, false)]    // 720p compact phone
-    [InlineData(2400, 1080, 0, 0, 2400, 1040, 400f, true)]   // 1080p 20:9 phone
-    [InlineData(2340, 1080, 0, 0, 2340, 1040, 420f, false)]  // 1080p 19.5:9 phone
-    [InlineData(3200, 1440, 0, 0, 3200, 1400, 520f, true)]   // 2K 20:9 phone
-    [InlineData(2560, 1600, 0, 0, 2560, 1600, 280f, true)]   // 16:10 standard tablet
-    [InlineData(2048, 1536, 0, 32, 2048, 1472, 264f, true)]  // 4:3 tablet with bars
-    [InlineData(3000, 2000, 0, 0, 3000, 2000, 340f, true)]   // 3:2 high-DPI tablet
+    [InlineData(1600, 720, 0, 0, 1600, 690, 300f)]    // 720p compact phone
+    [InlineData(2400, 1080, 0, 0, 2400, 1040, 400f)]  // 1080p 20:9 phone
+    [InlineData(2340, 1080, 0, 0, 2340, 1040, 420f)]  // 1080p 19.5:9 phone
+    [InlineData(3200, 1440, 0, 0, 3200, 1400, 520f)]  // 2K 20:9 phone
+    [InlineData(2560, 1600, 0, 0, 2560, 1600, 280f)]  // 16:10 standard tablet
+    [InlineData(2048, 1536, 0, 32, 2048, 1472, 264f)] // 4:3 tablet with bars
+    [InlineData(3000, 2000, 0, 0, 3000, 2000, 340f)]  // 3:2 high-DPI tablet
     public void Multi_device_resolution_and_dpi_matrix_keeps_controls_in_comfortable_dp_range_and_safe_area(
         int width,
         int height,
@@ -250,8 +246,7 @@ public sealed class MobileViewportLayoutTests
         int safeY,
         int safeW,
         int safeH,
-        float dpi,
-        bool expectUnconstrainedJoystickDp)
+        float dpi)
     {
         float dpScale = dpi / 160f;
         var safeArea = new MobileSafeArea(safeX, safeY, safeW, safeH);
@@ -275,11 +270,9 @@ public sealed class MobileViewportLayoutTests
         Assert.True(layout.ContextActionSlot.Width <= safeShortSide * 0.16f + 0.5f);
         Assert.True(layout.LeftJoystick.OuterRadius * 2f <= safeShortSide * 0.34f + 1f);
 
-        if (expectUnconstrainedJoystickDp)
-        {
-            float joyRadiusDp = layout.LeftJoystick.OuterRadius / dpScale;
-            Assert.InRange(joyRadiusDp, 58f, 92f);
-        }
+        // Across all devices (including narrow-pillarbox phones), joystick stays in comfortable [58, 92] dp range
+        float joyRadiusDp = layout.LeftJoystick.OuterRadius / dpScale;
+        Assert.InRange(joyRadiusDp, 58f, 92f);
     }
 
     [Fact]
@@ -423,6 +416,167 @@ public sealed class MobileViewportLayoutTests
         }
     }
 
+    [Theory]
+    [InlineData(2520, 1080, 0, 0, 2520, 1040, 420f)]   // 21:9 1080p ultrawide (396px left pillarbox)
+    [InlineData(3360, 1440, 0, 0, 3360, 1400, 520f)]   // 21:9 2K ultrawide (528px left pillarbox)
+    [InlineData(1680, 720, 0, 0, 1680, 690, 300f)]     // 21:9 720p ultrawide (264px left pillarbox)
+    public void Ultrawide_with_ample_left_pillarbox_centers_joystick_inside_pillarbox_with_zero_game_rect_overlap(
+        int width,
+        int height,
+        int safeX,
+        int safeY,
+        int safeW,
+        int safeH,
+        float dpi)
+    {
+        var safeArea = new MobileSafeArea(safeX, safeY, safeW, safeH);
+        float dpScale = dpi / MobileViewportLayout.BaselineDpi;
+
+        MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+            width,
+            height,
+            safeArea,
+            MobileScaleMode.Fractional,
+            dpi: dpi);
+
+        Assert.True(layout.HasSidePillarbox);
+        AssertControlsInsideSafeArea(layout);
+
+        MobileJoystickRegion joy = layout.LeftJoystick;
+        float leftPillarUsable = layout.GameRect.X - layout.SafeArea.X;
+        Assert.Equal(layout.SafeArea.X + leftPillarUsable * 0.5f, joy.DefaultCenter.X, precision: 2);
+        Assert.True(joy.DefaultCenter.X + joy.OuterRadius <= layout.GameRect.X,
+            $"Ample pillarbox ({leftPillarUsable}px): joystick right edge {joy.DefaultCenter.X + joy.OuterRadius} must not overlap GameRect.X={layout.GameRect.X}");
+        Assert.True(joy.Zone.Right <= layout.GameRect.X + 0.01f,
+            $"Ample pillarbox: joystick zone right {joy.Zone.Right} must stay inside left pillarbox <= {layout.GameRect.X}");
+        Assert.InRange(joy.OuterRadius / dpScale, 58f, 92f);
+    }
+
+    [Theory]
+    [InlineData(2340, 1080, 110, 0, 2230, 1040, 420f)] // 19.5:9 1080p deep cutout (196px usable pillarbox)
+    [InlineData(2400, 1080, 140, 0, 2260, 1040, 400f)] // 20:9 1080p deep cutout (196px usable pillarbox)
+    [InlineData(3200, 1440, 180, 0, 3020, 1400, 520f)] // 20:9 2K deep cutout (268px usable pillarbox)
+    [InlineData(2160, 1080, 0, 0, 2160, 1040, 420f)]   // 18:9 1080p narrow pillarbox (216px usable pillarbox)
+    [InlineData(2160, 1080, 96, 0, 2064, 1040, 420f)]  // 18:9 1080p with left cutout (120px usable pillarbox)
+    [InlineData(1440, 720, 0, 0, 1440, 690, 300f)]     // 18:9 720p narrow pillarbox (144px usable pillarbox)
+    public void Deep_cutout_and_narrow_pillarbox_phones_preserve_comfortable_joystick_radius_and_overlap_game_left_edge_safely(
+        int width,
+        int height,
+        int safeX,
+        int safeY,
+        int safeW,
+        int safeH,
+        float dpi)
+    {
+        var safeArea = new MobileSafeArea(safeX, safeY, safeW, safeH);
+        float dpScale = dpi / MobileViewportLayout.BaselineDpi;
+
+        MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+            width,
+            height,
+            safeArea,
+            MobileScaleMode.Fractional,
+            dpi: dpi);
+
+        Assert.True(layout.HasSidePillarbox);
+        AssertControlsInsideSafeArea(layout);
+
+        MobileJoystickRegion joy = layout.LeftJoystick;
+        float leftPillarUsable = layout.GameRect.X - layout.SafeArea.X;
+
+        // Joystick must NOT be squished to fit inside the narrow left pillarbox
+        Assert.InRange(joy.OuterRadius / dpScale, 58f, 92f);
+        Assert.True(joy.OuterRadius * 2f > leftPillarUsable,
+            $"{width}x{height}@{dpi}dpi: expected semi-overlay where diameter {joy.OuterRadius * 2f} > leftPillarUsable {leftPillarUsable}");
+        Assert.True(joy.DefaultCenter.X + joy.OuterRadius > layout.GameRect.X,
+            $"{width}x{height}@{dpi}dpi: joystick ring should overlap GameRect left edge instead of being squished");
+
+        // GameRect screen <-> 320x200 coordinate mapping remains invariant
+        LayoutPoint centerScreen = layout.MapGameCanvasToScreen(160f, 100f);
+        Assert.True(layout.TryMapScreenToGameCanvas(centerScreen.X, centerScreen.Y, out LayoutPoint centerCanvas));
+        Assert.Equal(160f, centerCanvas.X, precision: 2);
+        Assert.Equal(100f, centerCanvas.Y, precision: 2);
+        Assert.False(layout.TryMapScreenToGameCanvas(layout.GameRect.X - 1f, centerScreen.Y, out _));
+    }
+
+    [Theory]
+    [InlineData(2560, 1600, 0, 0, 2560, 1600, 280f)]   // 16:10 standard tablet
+    [InlineData(2048, 1536, 0, 32, 2048, 1472, 264f)]  // 4:3 tablet with top/bottom system bars
+    public void No_pillarbox_tablets_keep_comfortable_joystick_inside_safe_area_and_preserve_canvas_mapping(
+        int width,
+        int height,
+        int safeX,
+        int safeY,
+        int safeW,
+        int safeH,
+        float dpi)
+    {
+        var safeArea = new MobileSafeArea(safeX, safeY, safeW, safeH);
+        float dpScale = dpi / MobileViewportLayout.BaselineDpi;
+
+        MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+            width,
+            height,
+            safeArea,
+            MobileScaleMode.Fractional,
+            dpi: dpi);
+
+        Assert.False(layout.HasSidePillarbox);
+        AssertControlsInsideSafeArea(layout);
+
+        MobileJoystickRegion joy = layout.LeftJoystick;
+        Assert.InRange(joy.OuterRadius / dpScale, 58f, 92f);
+
+        // Screen <-> 320x200 logical canvas mapping remains exact across the playfield
+        LayoutPoint topLeftScreen = layout.MapGameCanvasToScreen(0f, 0f);
+        Assert.True(layout.TryMapScreenToGameCanvas(topLeftScreen.X + 0.1f, topLeftScreen.Y + 0.1f, out LayoutPoint mappedTl));
+        Assert.InRange(mappedTl.X, 0f, 1f);
+        Assert.InRange(mappedTl.Y, 0f, 1f);
+
+        LayoutPoint midScreen = layout.MapGameCanvasToScreen(160f, 100f);
+        Assert.True(layout.TryMapScreenToGameCanvas(midScreen.X, midScreen.Y, out LayoutPoint mappedMid));
+        Assert.Equal(160f, mappedMid.X, precision: 2);
+        Assert.Equal(100f, mappedMid.Y, precision: 2);
+    }
+
+    [Fact]
+    public void Left_pillarbox_threshold_transition_preserves_radius_without_squishing_and_avoids_right_hud_on_narrow_windows()
+    {
+        // 2340x1080 @ 320 dpi -> GameRect.X = 306, desiredOuterRadius = 144 (diameter 288)
+        // Without cutout: leftPillarUsable = 306 >= 288 + 8 -> centered in pillarbox, zero GameRect overlap.
+        MobileViewportLayoutResult ample = MobileViewportLayout.Compute(
+            screenWidth: 2340,
+            screenHeight: 1080,
+            safeArea: new MobileSafeArea(0, 0, 2340, 1040),
+            scaleMode: MobileScaleMode.Fractional,
+            dpi: 320f);
+
+        // With 20px left cutout: leftPillarUsable = 286 < 296 -> keeps exact same radius, semi-overlays GameRect left edge.
+        MobileViewportLayoutResult tight = MobileViewportLayout.Compute(
+            screenWidth: 2340,
+            screenHeight: 1080,
+            safeArea: new MobileSafeArea(20, 0, 2320, 1040),
+            scaleMode: MobileScaleMode.Fractional,
+            dpi: 320f);
+
+        AssertControlsInsideSafeArea(ample);
+        AssertControlsInsideSafeArea(tight);
+        Assert.Equal(ample.LeftJoystick.OuterRadius, tight.LeftJoystick.OuterRadius, precision: 2);
+        Assert.Equal(153f, ample.LeftJoystick.DefaultCenter.X, precision: 2);
+        Assert.True(ample.LeftJoystick.DefaultCenter.X + ample.LeftJoystick.OuterRadius <= ample.GameRect.X);
+        Assert.True(tight.LeftJoystick.DefaultCenter.X + tight.LeftJoystick.OuterRadius > tight.GameRect.X);
+        Assert.True(tight.LeftJoystick.DefaultCenter.X - tight.LeftJoystick.OuterRadius >= 20f);
+
+        // Very narrow portrait/split window still avoids right-side HUD collision
+        MobileViewportLayoutResult narrowPortrait = MobileViewportLayout.Compute(
+            screenWidth: 200,
+            screenHeight: 600,
+            safeArea: null,
+            scaleMode: MobileScaleMode.Fractional,
+            dpi: 420f);
+        AssertControlsInsideSafeArea(narrowPortrait);
+    }
+
     private static bool RectsOverlap(LayoutRect a, LayoutRect b) =>
         a.X < b.Right - 0.01f && a.Right > b.X + 0.01f
         && a.Y < b.Bottom - 0.01f && a.Bottom > b.Y + 0.01f;
@@ -436,14 +590,37 @@ public sealed class MobileViewportLayoutTests
         Assert.True(layout.ContextActionSlot.Bottom < layout.InteractActionSlot.Y);
 
         MobileJoystickRegion joy = layout.LeftJoystick;
-        Assert.True(joy.DefaultCenter.X - joy.OuterRadius >= layout.SafeArea.X);
-        Assert.True(joy.DefaultCenter.X + joy.OuterRadius <= layout.SafeArea.Right);
-        Assert.True(joy.DefaultCenter.Y - joy.OuterRadius >= layout.SafeArea.Y);
-        Assert.True(joy.DefaultCenter.Y + joy.OuterRadius <= layout.SafeArea.Bottom);
-        Assert.True(joy.Zone.X >= layout.SafeArea.X);
-        Assert.True(joy.Zone.Y >= layout.SafeArea.Y);
-        Assert.True(joy.Zone.Right <= layout.SafeArea.Right);
-        Assert.True(joy.Zone.Bottom <= layout.SafeArea.Bottom);
+        Assert.True(joy.DefaultCenter.X - joy.OuterRadius >= layout.SafeArea.X - 0.01f);
+        Assert.True(joy.DefaultCenter.X + joy.OuterRadius <= layout.SafeArea.Right + 0.01f);
+        Assert.True(joy.DefaultCenter.Y - joy.OuterRadius >= layout.SafeArea.Y - 0.01f);
+        Assert.True(joy.DefaultCenter.Y + joy.OuterRadius <= layout.SafeArea.Bottom + 0.01f);
+        Assert.True(joy.Zone.X >= layout.SafeArea.X - 0.01f);
+        Assert.True(joy.Zone.Y >= layout.SafeArea.Y - 0.01f);
+        Assert.True(joy.Zone.Right <= layout.SafeArea.Right + 0.01f);
+        Assert.True(joy.Zone.Bottom <= layout.SafeArea.Bottom + 0.01f);
+
+        // Trigger hotzone contains the default joystick outer ring
+        Assert.True(joy.DefaultCenter.X - joy.OuterRadius >= joy.Zone.X - 0.01f,
+            $"Joystick left edge {joy.DefaultCenter.X - joy.OuterRadius} < Zone.X {joy.Zone.X}");
+        Assert.True(joy.DefaultCenter.X + joy.OuterRadius <= joy.Zone.Right + 0.01f,
+            $"Joystick right edge {joy.DefaultCenter.X + joy.OuterRadius} > Zone.Right {joy.Zone.Right}");
+        Assert.True(joy.DefaultCenter.Y - joy.OuterRadius >= joy.Zone.Y - 0.01f,
+            $"Joystick top edge {joy.DefaultCenter.Y - joy.OuterRadius} < Zone.Y {joy.Zone.Y}");
+        Assert.True(joy.DefaultCenter.Y + joy.OuterRadius <= joy.Zone.Bottom + 0.01f,
+            $"Joystick bottom edge {joy.DefaultCenter.Y + joy.OuterRadius} > Zone.Bottom {joy.Zone.Bottom}");
+
+        // Joystick ring and trigger zone must never collide with right-side HUD slots
+        var joyRingBounds = new LayoutRect(
+            joy.DefaultCenter.X - joy.OuterRadius,
+            joy.DefaultCenter.Y - joy.OuterRadius,
+            joy.OuterRadius * 2f,
+            joy.OuterRadius * 2f);
+        Assert.False(RectsOverlap(joyRingBounds, layout.SettingsGearSlot));
+        Assert.False(RectsOverlap(joyRingBounds, layout.ContextActionSlot));
+        Assert.False(RectsOverlap(joyRingBounds, layout.InteractActionSlot));
+        Assert.False(RectsOverlap(joy.Zone, layout.SettingsGearSlot));
+        Assert.False(RectsOverlap(joy.Zone, layout.ContextActionSlot));
+        Assert.False(RectsOverlap(joy.Zone, layout.InteractActionSlot));
     }
 
     private static void AssertRectInside(LayoutRect inner, LayoutRect outer)
