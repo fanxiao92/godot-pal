@@ -46,7 +46,8 @@ public sealed class GasEditorPluginLifecycleTests
         AssertThat(panel.IsQueuedForDeletion()).IsTrue();
         AssertThat(root.GetChildCount()).IsEqual(initialRootChildren);
 
-        plugin.QueueFree();
+        FreeDetached(panel);
+        FreeDetached(plugin);
     }
 
     [TestCase]
@@ -75,7 +76,17 @@ public sealed class GasEditorPluginLifecycleTests
         AssertThat(plugin.GetChildCount()).IsEqual(0);
         AssertThat(secondPanel.IsQueuedForDeletion()).IsTrue();
 
-        plugin.QueueFree();
+        FreeDetached(firstPanel);
+        FreeDetached(secondPanel);
+        FreeDetached(plugin);
+    }
+
+    private static void FreeDetached(Node? node)
+    {
+        if (node is not null && GodotObject.IsInstanceValid(node))
+        {
+            node.Free();
+        }
     }
 
     [TestCase]

@@ -18,6 +18,8 @@ public partial class GasEditorPlugin : EditorPlugin
 
     public Control? BottomPanel => _bottomPanel;
 
+    public GasBottomPanel? GasBottomPanel => _bottomPanel as GasBottomPanel;
+
     public bool IsBottomPanelMounted => _bottomPanel is not null && GodotObject.IsInstanceValid(_bottomPanel);
 
     public override void _EnterTree()
@@ -39,20 +41,10 @@ public partial class GasEditorPlugin : EditorPlugin
 
     protected virtual Control CreateBottomPanel()
     {
-        var panel = new VBoxContainer
+        return new GasBottomPanel
         {
             Name = BottomPanelNodeName,
-            CustomMinimumSize = new Vector2(0, 180),
         };
-
-        var header = new Label
-        {
-            Name = "GasBottomPanelHeader",
-            Text = "Pal Gameplay GAS",
-        };
-        panel.AddChild(header);
-
-        return panel;
     }
 
     private void MountBottomPanel(Control panel)
@@ -80,6 +72,11 @@ public partial class GasEditorPlugin : EditorPlugin
         EditorDock? dock = _editorDock;
         _bottomPanel = null;
         _editorDock = null;
+
+        if (panel is GasBottomPanel gasPanel && GodotObject.IsInstanceValid(gasPanel))
+        {
+            gasPanel.Cleanup();
+        }
 
         if (dock is not null && GodotObject.IsInstanceValid(dock))
         {
