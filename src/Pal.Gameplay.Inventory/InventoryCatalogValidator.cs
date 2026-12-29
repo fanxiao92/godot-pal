@@ -31,7 +31,13 @@ public static class InventoryCatalogValidator
 
         var diagnostics = new List<InventoryValidationDiagnostic>();
         ScanDescriptors(descriptors, diagnostics, out _, out var knownIds);
-        ValidateRawReferencesAgainstKnownIds(externalRawReferences, knownIds, source, diagnostics);
+        ValidateItemReferences(
+            externalRawReferences,
+            ParseRawReference,
+            id => knownIds.ContainsKey(id.Value),
+            source,
+            "the validated catalog entries",
+            diagnostics);
         return new InventoryValidationReport(diagnostics, isUnverified: false);
     }
 
@@ -46,7 +52,13 @@ public static class InventoryCatalogValidator
 
         var diagnostics = new List<InventoryValidationDiagnostic>();
         ScanDescriptors(descriptors, diagnostics, out _, out var knownIds);
-        ValidateTypedReferencesAgainstKnownIds(externalReferences, knownIds, source, diagnostics);
+        ValidateItemReferences(
+            externalReferences,
+            ParseTypedReference,
+            id => knownIds.ContainsKey(id.Value),
+            source,
+            "the validated catalog entries",
+            diagnostics);
         return new InventoryValidationReport(diagnostics, isUnverified: false);
     }
 
@@ -70,7 +82,13 @@ public static class InventoryCatalogValidator
 
         var diagnostics = new List<InventoryValidationDiagnostic>();
         ScanEntries(entries, diagnostics, out _, out var knownIds);
-        ValidateRawReferencesAgainstKnownIds(externalRawReferences, knownIds, source, diagnostics);
+        ValidateItemReferences(
+            externalRawReferences,
+            ParseRawReference,
+            id => knownIds.ContainsKey(id.Value),
+            source,
+            "the validated catalog entries",
+            diagnostics);
         return new InventoryValidationReport(diagnostics, isUnverified: false);
     }
 
@@ -85,7 +103,13 @@ public static class InventoryCatalogValidator
 
         var diagnostics = new List<InventoryValidationDiagnostic>();
         ScanEntries(entries, diagnostics, out _, out var knownIds);
-        ValidateTypedReferencesAgainstKnownIds(externalReferences, knownIds, source, diagnostics);
+        ValidateItemReferences(
+            externalReferences,
+            ParseTypedReference,
+            id => knownIds.ContainsKey(id.Value),
+            source,
+            "the validated catalog entries",
+            diagnostics);
         return new InventoryValidationReport(diagnostics, isUnverified: false);
     }
 
@@ -95,40 +119,7 @@ public static class InventoryCatalogValidator
         string? referenceSource = null)
     {
         ArgumentNullException.ThrowIfNull(references);
-        var source = ResolveReferenceSource(referenceSource);
-
-        var diagnostics = new List<InventoryValidationDiagnostic>();
-        var index = 0;
-        foreach (var itemId in references)
-        {
-            var targetId = $"{source}[{index}]";
-            if (!itemId.IsValid)
-            {
-                diagnostics.Add(new InventoryValidationDiagnostic(
-                    InventoryValidationSeverity.Error,
-                    InventoryCatalogValidationCodes.InvalidItemReference,
-                    targetId,
-                    $"Item reference at '{targetId}' is invalid ({itemId}); ItemId must be a positive integer."));
-            }
-            else if (catalog is not null && !catalog.Contains(itemId))
-            {
-                diagnostics.Add(new InventoryValidationDiagnostic(
-                    InventoryValidationSeverity.Error,
-                    InventoryCatalogValidationCodes.UnknownItemReference,
-                    targetId,
-                    $"Item reference {itemId} at '{targetId}' does not exist in the supplied item catalog."));
-            }
-
-            index++;
-        }
-
-        if (catalog is null)
-        {
-            diagnostics.Add(CreateUnverifiedDiagnostic(source));
-            return new InventoryValidationReport(diagnostics, isUnverified: true);
-        }
-
-        return new InventoryValidationReport(diagnostics, isUnverified: false);
+        return ValidateExternalReferences(references, ParseTypedReference, catalog, referenceSource);
     }
 
     public static InventoryValidationReport ValidateReferences(
@@ -137,40 +128,7 @@ public static class InventoryCatalogValidator
         string? referenceSource = null)
     {
         ArgumentNullException.ThrowIfNull(rawItemIds);
-        var source = ResolveReferenceSource(referenceSource);
-
-        var diagnostics = new List<InventoryValidationDiagnostic>();
-        var index = 0;
-        foreach (var rawId in rawItemIds)
-        {
-            var targetId = $"{source}[{index}]";
-            if (!ItemId.TryCreate(rawId, out var itemId))
-            {
-                diagnostics.Add(new InventoryValidationDiagnostic(
-                    InventoryValidationSeverity.Error,
-                    InventoryCatalogValidationCodes.InvalidItemReference,
-                    targetId,
-                    $"Item reference at '{targetId}' has invalid ItemId ({rawId}); ItemId must be a positive integer."));
-            }
-            else if (catalog is not null && !catalog.Contains(itemId))
-            {
-                diagnostics.Add(new InventoryValidationDiagnostic(
-                    InventoryValidationSeverity.Error,
-                    InventoryCatalogValidationCodes.UnknownItemReference,
-                    targetId,
-                    $"Item reference {itemId} at '{targetId}' does not exist in the supplied item catalog."));
-            }
-
-            index++;
-        }
-
-        if (catalog is null)
-        {
-            diagnostics.Add(CreateUnverifiedDiagnostic(source));
-            return new InventoryValidationReport(diagnostics, isUnverified: true);
-        }
-
-        return new InventoryValidationReport(diagnostics, isUnverified: false);
+        return ValidateExternalReferences(rawItemIds, ParseRawReference, catalog, referenceSource);
     }
 
     internal static bool ValidateAndBuild(
@@ -372,67 +330,74 @@ public static class InventoryCatalogValidator
         }
     }
 
-    private static void ValidateRawReferencesAgainstKnownIds(
-        IEnumerable<int> rawItemIds,
-        Dictionary<int, int> knownIds,
+    private static InventoryValidationReport ValidateExternalReferences<TReference>(
+        IEnumerable<TReference> references,
+        Func<TReference, (bool IsValid, ItemId ItemId, string InvalidDescription)> parseReference,
+        IItemCatalog? catalog,
+        string? referenceSource)
+    {
+        var source = ResolveReferenceSource(referenceSource);
+        var diagnostics = new List<InventoryValidationDiagnostic>();
+        ValidateItemReferences(
+            references,
+            parseReference,
+            catalog is null ? null : catalog.Contains,
+            source,
+            "the supplied item catalog",
+            diagnostics);
+
+        if (catalog is null)
+        {
+            diagnostics.Add(CreateUnverifiedDiagnostic(source));
+            return new InventoryValidationReport(diagnostics, isUnverified: true);
+        }
+
+        return new InventoryValidationReport(diagnostics, isUnverified: false);
+    }
+
+    private static void ValidateItemReferences<TReference>(
+        IEnumerable<TReference> references,
+        Func<TReference, (bool IsValid, ItemId ItemId, string InvalidDescription)> parseReference,
+        Func<ItemId, bool>? containsItemId,
         string source,
+        string missingCatalogDescription,
         List<InventoryValidationDiagnostic> diagnostics)
     {
         var index = 0;
-        foreach (var rawId in rawItemIds)
+        foreach (var reference in references)
         {
             var targetId = $"{source}[{index}]";
-            if (!ItemId.TryCreate(rawId, out var itemId))
+            var (isValid, itemId, invalidDescription) = parseReference(reference);
+            if (!isValid)
             {
                 diagnostics.Add(new InventoryValidationDiagnostic(
                     InventoryValidationSeverity.Error,
                     InventoryCatalogValidationCodes.InvalidItemReference,
                     targetId,
-                    $"Item reference at '{targetId}' has invalid ItemId ({rawId}); ItemId must be a positive integer."));
+                    $"Item reference at '{targetId}' {invalidDescription}; ItemId must be a positive integer."));
             }
-            else if (!knownIds.ContainsKey(itemId.Value))
+            else if (containsItemId is not null && !containsItemId(itemId))
             {
                 diagnostics.Add(new InventoryValidationDiagnostic(
                     InventoryValidationSeverity.Error,
                     InventoryCatalogValidationCodes.UnknownItemReference,
                     targetId,
-                    $"Item reference {itemId} at '{targetId}' does not exist in the validated catalog entries."));
+                    $"Item reference {itemId} at '{targetId}' does not exist in {missingCatalogDescription}."));
             }
 
             index++;
         }
     }
 
-    private static void ValidateTypedReferencesAgainstKnownIds(
-        IEnumerable<ItemId> references,
-        Dictionary<int, int> knownIds,
-        string source,
-        List<InventoryValidationDiagnostic> diagnostics)
-    {
-        var index = 0;
-        foreach (var itemId in references)
-        {
-            var targetId = $"{source}[{index}]";
-            if (!itemId.IsValid)
-            {
-                diagnostics.Add(new InventoryValidationDiagnostic(
-                    InventoryValidationSeverity.Error,
-                    InventoryCatalogValidationCodes.InvalidItemReference,
-                    targetId,
-                    $"Item reference at '{targetId}' is invalid ({itemId}); ItemId must be a positive integer."));
-            }
-            else if (!knownIds.ContainsKey(itemId.Value))
-            {
-                diagnostics.Add(new InventoryValidationDiagnostic(
-                    InventoryValidationSeverity.Error,
-                    InventoryCatalogValidationCodes.UnknownItemReference,
-                    targetId,
-                    $"Item reference {itemId} at '{targetId}' does not exist in the validated catalog entries."));
-            }
+    private static (bool IsValid, ItemId ItemId, string InvalidDescription) ParseRawReference(int rawId)
+        => ItemId.TryCreate(rawId, out var itemId)
+            ? (true, itemId, string.Empty)
+            : (false, default, $"has invalid ItemId ({rawId})");
 
-            index++;
-        }
-    }
+    private static (bool IsValid, ItemId ItemId, string InvalidDescription) ParseTypedReference(ItemId itemId)
+        => itemId.IsValid
+            ? (true, itemId, string.Empty)
+            : (false, itemId, $"is invalid ({itemId})");
 
     private static InventoryValidationDiagnostic CreateUnverifiedDiagnostic(string source)
         => new(

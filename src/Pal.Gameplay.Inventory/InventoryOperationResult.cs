@@ -32,7 +32,7 @@ public readonly record struct InventoryOperationResult
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit,
         string? message = null)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
         return new InventoryOperationResult(isSuccess: true, InventoryFailureReason.None, executionMode, message);
     }
 
@@ -41,8 +41,8 @@ public readonly record struct InventoryOperationResult
         string? message = null,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidFailure(reason);
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidFailure(reason);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
         return new InventoryOperationResult(isSuccess: false, reason, executionMode, message);
     }
 }

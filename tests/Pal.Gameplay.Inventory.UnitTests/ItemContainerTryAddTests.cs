@@ -178,7 +178,7 @@ public sealed class ItemContainerTryAddTests
         var bag = ItemContainer.CreateUnbounded(new ContainerId("HeroBag"));
 
         // 1. Shared immutable flyweight stackable prototype (zero cloning across splits/stacks).
-        var flyweightElixir = new FlyweightStackableItem(new ItemId(100), maxStack: 10, label: "Elixir");
+        var flyweightElixir = new TestVariantItem(new ItemId(100), maxStack: 10, variant: "Elixir");
         Assert.True(bag.TryAdd(flyweightElixir, 25, out _)); // slots 0(10), 1(10), 2(5)
         Assert.True(bag.TryAdd(flyweightElixir, 8, out _));  // slot 2(10), slot 3(3)
 
@@ -189,8 +189,8 @@ public sealed class ItemContainerTryAddTests
         }
 
         // 2. Two distinct non-stackable instances sharing the exact same ItemId.
-        var bladeA = new UniqueEquipmentItem(new ItemId(500), attackBonus: 12, name: "IronBlade+1");
-        var bladeB = new UniqueEquipmentItem(new ItemId(500), attackBonus: 25, name: "IronBlade+5");
+        var bladeA = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 12, name: "IronBlade+1");
+        var bladeB = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 25, name: "IronBlade+5");
         Assert.True(bag.TryAdd(bladeA, 1, out _)); // slot 4
         Assert.True(bag.TryAdd(bladeB, 1, out _)); // slot 5
 
@@ -207,9 +207,9 @@ public sealed class ItemContainerTryAddTests
         Assert.Equal(2, bag.GetTotalCount(new ItemId(500)));
 
         // 3. Custom CanStackWith (same ItemId & MaxStack > 1, compatibility governed by Quality).
-        var gemCommon1 = new QualityGemItem(new ItemId(700), maxStack: 10, quality: "Common");
-        var gemCommon2 = new QualityGemItem(new ItemId(700), maxStack: 10, quality: "Common");
-        var gemRare = new QualityGemItem(new ItemId(700), maxStack: 10, quality: "Rare");
+        var gemCommon1 = new TestVariantItem(new ItemId(700), maxStack: 10, variant: "Common");
+        var gemCommon2 = new TestVariantItem(new ItemId(700), maxStack: 10, variant: "Common");
+        var gemRare = new TestVariantItem(new ItemId(700), maxStack: 10, variant: "Rare");
 
         Assert.True(bag.TryAdd(gemCommon1, 4, out _)); // slot 6: Common(4)
         Assert.True(bag.TryAdd(gemRare, 3, out _));    // slot 7: Rare(3) (cannot stack with Common)
@@ -227,11 +227,11 @@ public sealed class ItemContainerTryAddTests
     {
         var bag = ItemContainer.CreateBounded(new ContainerId("LootBag"), capacity: 5);
         var potion = new SimpleInventoryItem(new ItemId(10), maxStack: 5);
-        var gemCommonA = new QualityGemItem(new ItemId(700), maxStack: 10, quality: "Common");
-        var gemCommonB = new QualityGemItem(new ItemId(700), maxStack: 10, quality: "Common");
-        var gemRare = new QualityGemItem(new ItemId(700), maxStack: 10, quality: "Rare");
-        var sword1 = new UniqueEquipmentItem(new ItemId(500), attackBonus: 10, name: "Sword1");
-        var sword2 = new UniqueEquipmentItem(new ItemId(500), attackBonus: 20, name: "Sword2");
+        var gemCommonA = new TestVariantItem(new ItemId(700), maxStack: 10, variant: "Common");
+        var gemCommonB = new TestVariantItem(new ItemId(700), maxStack: 10, variant: "Common");
+        var gemRare = new TestVariantItem(new ItemId(700), maxStack: 10, variant: "Rare");
+        var sword1 = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 10, name: "Sword1");
+        var sword2 = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 20, name: "Sword2");
 
         // Pre-seed slot 0 with 2 potions so batch merges into existing partial stack too.
         Assert.True(bag.TryAdd(potion, 2, out _));
@@ -273,9 +273,9 @@ public sealed class ItemContainerTryAddTests
     {
         var bag = ItemContainer.CreateBounded(new ContainerId("TightBag"), capacity: 2);
         var potion = new SimpleInventoryItem(new ItemId(10), maxStack: 5);
-        var existingSword = new UniqueEquipmentItem(new ItemId(500), attackBonus: 15, name: "Existing");
-        var freshSwordA = new UniqueEquipmentItem(new ItemId(500), attackBonus: 20, name: "FreshA");
-        var freshSwordB = new UniqueEquipmentItem(new ItemId(500), attackBonus: 25, name: "FreshB");
+        var existingSword = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 15, name: "Existing");
+        var freshSwordA = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 20, name: "FreshA");
+        var freshSwordB = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 25, name: "FreshB");
 
         Assert.True(bag.TryAdd(existingSword, 1, out _)); // slot 0 occupied, only slot 1 free.
 
@@ -350,10 +350,10 @@ public sealed class ItemContainerTryAddTests
         var bag = ItemContainer.CreateUnbounded(new ContainerId("StrictBag"));
         var validStackable = new SimpleInventoryItem(new ItemId(10), maxStack: 5);
         var validNonStackable = new SimpleInventoryItem(new ItemId(20), maxStack: 1);
-        var invalidIdItem = new MalformedItem(ItemId.Invalid, maxStack: 5);
-        var zeroMaxStackItem = new MalformedItem(new ItemId(30), maxStack: 0);
-        var negativeMaxStackItem = new MalformedItem(new ItemId(31), maxStack: -2);
-        var lyingNonStackable = new LyingNonStackableItem(new ItemId(40));
+        var invalidIdItem = new TestMalformedInventoryItem(ItemId.Invalid, maxStack: 5);
+        var zeroMaxStackItem = new TestMalformedInventoryItem(new ItemId(30), maxStack: 0);
+        var negativeMaxStackItem = new TestMalformedInventoryItem(new ItemId(31), maxStack: -2);
+        var lyingNonStackable = new TestMalformedInventoryItem(new ItemId(40), maxStack: 1, alwaysCanStack: true);
 
         Assert.False(bag.TryAdd(null!, 1, out var nullItem));
         Assert.Equal(InventoryFailureReason.InvalidItem, nullItem.FailureReason);
@@ -391,101 +391,5 @@ public sealed class ItemContainerTryAddTests
         // Container only holds the single valid lyingNonStackable added above.
         Assert.Equal(1, bag.OccupiedSlotCount);
         Assert.Equal(1, bag.GetTotalCount(lyingNonStackable.ItemId));
-    }
-
-    private sealed class FlyweightStackableItem : IInventoryItem
-    {
-        public FlyweightStackableItem(ItemId itemId, int maxStack, string label)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            Label = label;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack { get; }
-
-        public string Label { get; }
-
-        public bool CanStackWith(IInventoryItem other)
-            => ReferenceEquals(this, other)
-                || (other is FlyweightStackableItem otherFly
-                    && MaxStack > 1
-                    && ItemId == otherFly.ItemId
-                    && MaxStack == otherFly.MaxStack
-                    && string.Equals(Label, otherFly.Label, StringComparison.Ordinal));
-    }
-
-    private sealed class UniqueEquipmentItem : IInventoryItem
-    {
-        public UniqueEquipmentItem(ItemId itemId, int attackBonus, string name)
-        {
-            ItemId = itemId;
-            AttackBonus = attackBonus;
-            Name = name;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack => 1;
-
-        public int AttackBonus { get; }
-
-        public string Name { get; }
-
-        public bool CanStackWith(IInventoryItem other) => false;
-    }
-
-    private sealed class QualityGemItem : IInventoryItem
-    {
-        public QualityGemItem(ItemId itemId, int maxStack, string quality)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            Quality = quality;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack { get; }
-
-        public string Quality { get; }
-
-        public bool CanStackWith(IInventoryItem other)
-            => other is QualityGemItem otherGem
-                && MaxStack > 1
-                && ItemId == otherGem.ItemId
-                && MaxStack == otherGem.MaxStack
-                && string.Equals(Quality, otherGem.Quality, StringComparison.Ordinal);
-    }
-
-    private sealed class MalformedItem : IInventoryItem
-    {
-        public MalformedItem(ItemId itemId, int maxStack)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack { get; }
-
-        public bool CanStackWith(IInventoryItem other) => false;
-    }
-
-    private sealed class LyingNonStackableItem : IInventoryItem
-    {
-        public LyingNonStackableItem(ItemId itemId)
-        {
-            ItemId = itemId;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack => 1;
-
-        public bool CanStackWith(IInventoryItem other) => true;
     }
 }

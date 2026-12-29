@@ -14,7 +14,7 @@ public sealed partial class ItemContainer
         out InventoryOperationResult result,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         if (!IsValidSourceSlot(fromSlotIndex))
         {
@@ -25,13 +25,11 @@ public sealed partial class ItemContainer
             return false;
         }
 
-        if (!IsValidTargetSlot(toSlotIndex))
+        if (!TryValidateTargetSlot(toSlotIndex, out string? targetSlotError))
         {
             result = InventoryOperationResult.Failure(
                 InventoryFailureReason.SlotOutOfRange,
-                IsBounded
-                    ? "Target SlotIndex exceeds bounded container capacity."
-                    : "Target SlotIndex on an unbounded container must be in [0, SlotCount].",
+                targetSlotError,
                 executionMode);
             return false;
         }
@@ -78,6 +76,15 @@ public sealed partial class ItemContainer
             overlay.SetSlot(toSlotIndex, sourceCell);
         }
 
+        if (!overlay.HasWrites)
+        {
+            result = InventoryOperationResult.Failure(
+                InventoryFailureReason.NoChange,
+                "Source and target slots already hold identical stacks.",
+                executionMode);
+            return false;
+        }
+
         result = InventoryOperationResult.Success(executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
@@ -100,7 +107,7 @@ public sealed partial class ItemContainer
         int? targetSlotIndex = null,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         int safeRequested = count > 0 ? count : 0;
 
@@ -150,14 +157,12 @@ public sealed partial class ItemContainer
         if (targetSlotIndex.HasValue)
         {
             int toSlot = targetSlotIndex.Value;
-            if (!IsValidTargetSlot(toSlot))
+            if (!TryValidateTargetSlot(toSlot, out string? targetSlotError))
             {
                 result = InventoryQuantityResult.Failure(
                     InventoryFailureReason.SlotOutOfRange,
                     count,
-                    IsBounded
-                        ? "Target SlotIndex exceeds bounded container capacity."
-                        : "Target SlotIndex on an unbounded container must be in [0, SlotCount].",
+                    targetSlotError,
                     executionMode);
                 return false;
             }
@@ -241,7 +246,7 @@ public sealed partial class ItemContainer
         bool mergeCompatibleStacks = false,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         if (_occupiedSlotCount == 0)
         {
@@ -338,8 +343,8 @@ public sealed partial class ItemContainer
         InventoryPartialMode partialMode = InventoryPartialMode.AllOrNothing,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidPartialMode(partialMode);
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidPartialMode(partialMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         int safeRequested = count > 0 ? count : 0;
 
@@ -412,78 +417,25 @@ public sealed partial class ItemContainer
 
         if (targetSlotIndex.HasValue)
         {
-            int toSlot = targetSlotIndex.Value;
-            if (!target.IsValidTargetSlot(toSlot))
+            if (!target.TryStageAddToExplicitSlot(
+                targetOverlay,
+                item,
+                maxToApply: maxFromSource,
+                requiredForAllOrNothing: count,
+                slotIndex: targetSlotIndex.Value,
+                partialMode,
+                out applied,
+                out var failureReason,
+                out string? failureMessage))
             {
                 result = InventoryTransferResult.Failure(
-                    InventoryFailureReason.SlotOutOfRange,
+                    failureReason,
                     count,
                     partialMode,
-                    target.IsBounded
-                        ? "Target SlotIndex exceeds bounded container capacity."
-                        : "Target SlotIndex on an unbounded container must be in [0, SlotCount].",
+                    failureMessage,
                     executionMode);
                 return false;
             }
-
-            var existing = targetOverlay.GetSlot(toSlot);
-            long maxAllowedByTotal = int.MaxValue - targetOverlay.GetEffectiveTotalCount(item.ItemId);
-            int headroom;
-            IInventoryItem storedItem;
-            int baseCount;
-
-            if (existing.IsEmpty)
-            {
-                headroom = (int)Math.Min(item.MaxStack, Math.Max(0L, maxAllowedByTotal));
-                storedItem = item;
-                baseCount = 0;
-            }
-            else
-            {
-                if (!CanStack(existing.Item!, item))
-                {
-                    var reason = item.MaxStack == 1
-                        ? InventoryFailureReason.SlotOccupied
-                        : InventoryFailureReason.IncompatibleItems;
-                    result = InventoryTransferResult.Failure(
-                        reason,
-                        count,
-                        partialMode,
-                        "Target slot is occupied by an incompatible item.",
-                        executionMode);
-                    return false;
-                }
-
-                int stackHeadroom = existing.Item!.MaxStack - existing.Count;
-                headroom = (int)Math.Min(stackHeadroom, Math.Max(0L, maxAllowedByTotal));
-                storedItem = existing.Item!;
-                baseCount = existing.Count;
-            }
-
-            if (headroom <= 0)
-            {
-                result = InventoryTransferResult.Failure(
-                    InventoryFailureReason.InsufficientCapacity,
-                    count,
-                    partialMode,
-                    "Target slot has no remaining capacity.",
-                    executionMode);
-                return false;
-            }
-
-            applied = Math.Min(maxFromSource, headroom);
-            if (applied < count && partialMode == InventoryPartialMode.AllOrNothing)
-            {
-                result = InventoryTransferResult.Failure(
-                    InventoryFailureReason.InsufficientCapacity,
-                    count,
-                    partialMode,
-                    "Target slot cannot accommodate the full requested transfer quantity.",
-                    executionMode);
-                return false;
-            }
-
-            targetOverlay.SetSlot(toSlot, new SlotCell(storedItem, baseCount + applied));
         }
         else
         {
@@ -539,8 +491,8 @@ public sealed partial class ItemContainer
         InventoryPartialMode partialMode = InventoryPartialMode.AllOrNothing,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidPartialMode(partialMode);
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidPartialMode(partialMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         int safeRequested = count > 0 ? count : 0;
 
@@ -590,6 +542,7 @@ public sealed partial class ItemContainer
         int remaining = count;
         int applied = 0;
         bool encounteredDuplicateRef = false;
+        bool encounteredInsufficientCapacity = false;
 
         for (int i = candidateSlots.Count - 1; i >= 0 && remaining > 0; i--)
         {
@@ -609,6 +562,11 @@ public sealed partial class ItemContainer
 
             int want = Math.Min(remaining, cell.Count);
             int added = targetOverlay.SimulateAutoAdd(item, want);
+            if (added < want)
+            {
+                encounteredInsufficientCapacity = true;
+            }
+
             if (added <= 0)
             {
                 continue;
@@ -622,10 +580,11 @@ public sealed partial class ItemContainer
 
         if ((partialMode == InventoryPartialMode.AllOrNothing && applied < count) || applied == 0)
         {
-            var reason = encounteredDuplicateRef
+            bool reportDuplicateRef = encounteredDuplicateRef && !encounteredInsufficientCapacity;
+            var reason = reportDuplicateRef
                 ? InventoryFailureReason.DuplicateInstanceReference
                 : InventoryFailureReason.InsufficientCapacity;
-            string message = encounteredDuplicateRef
+            string message = reportDuplicateRef
                 ? "Target container already holds one or more matching non-stackable item instances."
                 : "Target container does not have enough capacity for the requested transfer.";
 
@@ -654,7 +613,7 @@ public sealed partial class ItemContainer
         int? targetSlotIndex = null,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         if (!TryValidateTransferTarget(
             target,
@@ -715,43 +674,25 @@ public sealed partial class ItemContainer
 
         if (targetSlotIndex.HasValue)
         {
-            int toSlot = targetSlotIndex.Value;
-            if (!target.IsValidTargetSlot(toSlot))
+            if (!target.TryStageAddToExplicitSlot(
+                targetOverlay,
+                item,
+                maxToApply: 1,
+                requiredForAllOrNothing: 1,
+                slotIndex: targetSlotIndex.Value,
+                InventoryPartialMode.AllOrNothing,
+                out _,
+                out var failureReason,
+                out string? failureMessage))
             {
                 result = InventoryTransferResult.Failure(
-                    InventoryFailureReason.SlotOutOfRange,
+                    failureReason,
                     requestedQuantity: 1,
                     InventoryPartialMode.AllOrNothing,
-                    target.IsBounded
-                        ? "Target SlotIndex exceeds bounded container capacity."
-                        : "Target SlotIndex on an unbounded container must be in [0, SlotCount].",
+                    failureMessage,
                     executionMode);
                 return false;
             }
-
-            if (!targetOverlay.GetSlot(toSlot).IsEmpty)
-            {
-                result = InventoryTransferResult.Failure(
-                    InventoryFailureReason.SlotOccupied,
-                    requestedQuantity: 1,
-                    InventoryPartialMode.AllOrNothing,
-                    "Target slot is already occupied.",
-                    executionMode);
-                return false;
-            }
-
-            if (targetOverlay.GetEffectiveTotalCount(item.ItemId) >= int.MaxValue)
-            {
-                result = InventoryTransferResult.Failure(
-                    InventoryFailureReason.InsufficientCapacity,
-                    requestedQuantity: 1,
-                    InventoryPartialMode.AllOrNothing,
-                    "Target container cannot exceed Int32.MaxValue total count for this ItemId.",
-                    executionMode);
-                return false;
-            }
-
-            targetOverlay.SetSlot(toSlot, new SlotCell(item, 1));
         }
         else
         {
@@ -818,53 +759,38 @@ public sealed partial class ItemContainer
         ItemContainer target,
         InventoryMutationOverlay targetOverlay)
     {
-        var (sourceDeltas, targetDeltas) = CommitDualOverlays(source, sourceOverlay, target, targetOverlay);
-        bool dispatchSource = sourceDeltas.Count > 0 && source.HasSubscribersInternal;
-        bool dispatchTarget = targetDeltas.Count > 0 && (target.HasSubscribersInternal || dispatchSource);
+        var sourceDeltas = source.CommitOverlay(sourceOverlay);
+        var targetDeltas = target.CommitOverlay(targetOverlay);
 
-        if (dispatchSource && dispatchTarget)
+        bool enqueueSource = sourceDeltas.Count > 0 && source.HasSubscribersInternal;
+        // Enqueue target whenever source is dispatched so listeners dynamically subscribed to target inside source's TransferOut callback still receive this TransferIn event.
+        bool enqueueTarget = targetDeltas.Count > 0 && (target.HasSubscribersInternal || enqueueSource);
+
+        if (enqueueSource && enqueueTarget)
         {
             var sourceEvent = InventoryChangedEvent.CreateTrusted(source.ContainerId, InventoryOperationKind.TransferOut, sourceDeltas);
             var targetEvent = InventoryChangedEvent.CreateTrusted(target.ContainerId, InventoryOperationKind.TransferIn, targetDeltas);
             InventoryDispatchCoordinator.EnqueueAndDrain(
+                source.MaxReentrancyRounds,
                 source.CreateDispatchItem(sourceEvent),
                 target.CreateDispatchItem(targetEvent));
         }
-        else if (dispatchSource)
+        else if (enqueueSource)
         {
             var sourceEvent = InventoryChangedEvent.CreateTrusted(source.ContainerId, InventoryOperationKind.TransferOut, sourceDeltas);
-            InventoryDispatchCoordinator.EnqueueAndDrain(source.CreateDispatchItem(sourceEvent));
+            InventoryDispatchCoordinator.EnqueueAndDrain(
+                source.MaxReentrancyRounds,
+                source.CreateDispatchItem(sourceEvent));
         }
-        else if (dispatchTarget)
+        else if (enqueueTarget)
         {
             var targetEvent = InventoryChangedEvent.CreateTrusted(target.ContainerId, InventoryOperationKind.TransferIn, targetDeltas);
-            InventoryDispatchCoordinator.EnqueueAndDrain(target.CreateDispatchItem(targetEvent));
+            InventoryDispatchCoordinator.EnqueueAndDrain(
+                source.MaxReentrancyRounds,
+                target.CreateDispatchItem(targetEvent));
         }
-    }
-
-    private static (IReadOnlyList<InventorySlotDelta> SourceDeltas, IReadOnlyList<InventorySlotDelta> TargetDeltas) CommitDualOverlays(
-        ItemContainer source,
-        InventoryMutationOverlay sourceOverlay,
-        ItemContainer target,
-        InventoryMutationOverlay targetOverlay)
-    {
-        var sourceDeltas = source.CommitOverlay(sourceOverlay);
-        var targetDeltas = target.CommitOverlay(targetOverlay);
-        return (sourceDeltas, targetDeltas);
     }
 
     private bool IsValidSourceSlot(int slotIndex)
         => slotIndex >= 0 && slotIndex < _slots.Count;
-
-    private bool IsValidTargetSlot(int slotIndex)
-    {
-        if (slotIndex < 0)
-        {
-            return false;
-        }
-
-        return IsBounded
-            ? slotIndex < Capacity!.Value
-            : slotIndex <= _slots.Count;
-    }
 }

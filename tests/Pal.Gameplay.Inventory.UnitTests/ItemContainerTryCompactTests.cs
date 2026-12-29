@@ -49,8 +49,8 @@ public sealed class ItemContainerTryCompactTests
     {
         var bag = ItemContainer.CreateUnbounded(new ContainerId("MergeCompactBag"));
         var potion = new SimpleInventoryItem(new ItemId(10), maxStack: 5);
-        var firePotion = new CustomVariantItem(new ItemId(30), maxStack: 5, "fire");
-        var icePotion = new CustomVariantItem(new ItemId(30), maxStack: 5, "ice");
+        var firePotion = new TestVariantItem(new ItemId(30), maxStack: 5, "fire");
+        var icePotion = new TestVariantItem(new ItemId(30), maxStack: 5, "ice");
         var sword = new SimpleInventoryItem(new ItemId(100), maxStack: 1);
 
         // Build scattered layout: [0: empty, 1: potion x3, 2: fire x2, 3: empty, 4: potion x4, 5: ice x3, 6: sword, 7: fire x4]
@@ -139,27 +139,5 @@ public sealed class ItemContainerTryCompactTests
         Assert.Equal(2, bag.GetSlot(0)!.Value.Count);
 
         Assert.Throws<ArgumentException>(() => bag.TryCompact(out _, executionMode: (InventoryExecutionMode)42));
-    }
-
-    private sealed class CustomVariantItem : IInventoryItem
-    {
-        public CustomVariantItem(ItemId itemId, int maxStack, string variant)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            Variant = variant;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack { get; }
-
-        public string Variant { get; }
-
-        public bool CanStackWith(IInventoryItem other)
-            => other is CustomVariantItem typed
-                && ItemId == typed.ItemId
-                && MaxStack == typed.MaxStack
-                && string.Equals(Variant, typed.Variant, StringComparison.Ordinal);
     }
 }

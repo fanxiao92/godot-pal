@@ -16,7 +16,7 @@ public sealed class InventoryChangedEvent
             throw new ArgumentException("ContainerId must be valid.", nameof(containerId));
         }
 
-        InventoryFailureReasonGuard.ThrowIfInvalidOperationKind(operationKind);
+        InventoryEnumGuards.ThrowIfInvalidOperationKind(operationKind);
         ArgumentNullException.ThrowIfNull(slotDeltas);
 
         var copy = CopyAndValidateDeltas(slotDeltas);

@@ -1,6 +1,6 @@
 namespace Pal.Gameplay.Inventory;
 
-internal static class InventoryFailureReasonGuard
+internal static class InventoryEnumGuards
 {
     internal static void ThrowIfInvalidFailure(InventoryFailureReason reason, string paramName = "reason")
     {

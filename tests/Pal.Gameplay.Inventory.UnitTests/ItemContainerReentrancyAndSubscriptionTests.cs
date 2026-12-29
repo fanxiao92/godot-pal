@@ -352,4 +352,71 @@ public sealed class ItemContainerReentrancyAndSubscriptionTests
 
         Assert.Equal(["Src:TransferOut", "Dst:TransferIn"], log);
     }
+
+    [Fact]
+    public void CustomMaxReentrancyRounds_AllowsExactLimitAndThrowsOnNextRoundForSingleAndCrossContainer()
+    {
+        var bag = ItemContainer.CreateUnbounded(ContainerId.Parse("CustomLimitBag"), maxReentrancyRounds: 3);
+        var herb = new SimpleInventoryItem(HerbId, maxStack: 50);
+
+        // Exactly 3 rounds pass cleanly (rounds 1 and 2 enqueue 1 more write each -> 3 total waves).
+        int exactDeliveries = 0;
+        using (bag.Subscribe(evt =>
+        {
+            exactDeliveries++;
+            if (exactDeliveries < 3)
+            {
+                Assert.True(bag.TryAdd(herb, 1, out _));
+            }
+        }))
+        {
+            Assert.True(bag.TryAdd(herb, 1, out _));
+        }
+
+        Assert.Equal(3, exactDeliveries);
+        Assert.Equal(3, bag.GetTotalCount(HerbId));
+
+        // 4th round throws with MaxRounds == 3.
+        int overDeliveries = 0;
+        using (bag.Subscribe(evt =>
+        {
+            overDeliveries++;
+            if (overDeliveries <= 3)
+            {
+                Assert.True(bag.TryAdd(herb, 1, out _));
+            }
+        }))
+        {
+            var ex = Assert.Throws<InventoryReentrancyLimitExceededException>(() => bag.TryAdd(herb, 1, out _));
+            Assert.Equal(3, ex.MaxRounds);
+            Assert.Contains("CustomLimitBag:Add", ex.InvolvedTargets);
+        }
+
+        Assert.Equal(3, overDeliveries);
+
+        // Cross-container transfer initiated by a container with custom limit 3 enforces MaxRounds == 3.
+        var src = ItemContainer.CreateBounded(ContainerId.Parse("CustomSrc"), capacity: 2, maxReentrancyRounds: 3);
+        var dst = ItemContainer.CreateBounded(ContainerId.Parse("DefaultDst"), capacity: 2);
+        Assert.True(src.TryAdd(herb, 5, out _));
+        Assert.True(dst.TryAdd(herb, 5, out _));
+
+        using var srcSub = src.Subscribe(e =>
+        {
+            if (e.OperationKind == InventoryOperationKind.TransferIn)
+            {
+                Assert.True(src.TryTransfer(dst, HerbId, 1, out _));
+            }
+        });
+        using var dstSub = dst.Subscribe(e =>
+        {
+            if (e.OperationKind == InventoryOperationKind.TransferIn)
+            {
+                Assert.True(dst.TryTransfer(src, HerbId, 1, out _));
+            }
+        });
+
+        var crossEx = Assert.Throws<InventoryReentrancyLimitExceededException>(() => src.TryTransfer(dst, HerbId, 1, out _));
+        Assert.Equal(3, crossEx.MaxRounds);
+        Assert.Equal(10, src.GetTotalCount(HerbId) + dst.GetTotalCount(HerbId));
+    }
 }

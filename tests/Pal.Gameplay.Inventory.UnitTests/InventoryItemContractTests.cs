@@ -53,7 +53,7 @@ public sealed class InventoryItemContractTests
         var potionB = new SimpleInventoryItem(new ItemId(10), maxStack: 99);
         var differentCap = new SimpleInventoryItem(new ItemId(10), maxStack: 20);
         var differentId = new SimpleInventoryItem(new ItemId(11), maxStack: 99);
-        var customSameId = new CustomStackableItem(new ItemId(10), maxStack: 99, quality: "Rare");
+        var customSameId = new TestVariantItem(new ItemId(10), maxStack: 99, variant: "Rare");
 
         Assert.True(potionA.IsStackable);
         Assert.True(potionA.CanStackWith(potionA));
@@ -95,8 +95,8 @@ public sealed class InventoryItemContractTests
         Assert.Equal(new ItemId(5), potionStack.ItemId);
         Assert.Equal(50, potionStack.Count);
 
-        var customWeapon1 = new CustomUniqueEquipment(new ItemId(500), attackBonus: 12);
-        var customWeapon2 = new CustomUniqueEquipment(new ItemId(500), attackBonus: 18);
+        var customWeapon1 = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 12);
+        var customWeapon2 = new TestUniqueEquipmentItem(new ItemId(500), attackBonus: 18);
         var stack1 = new InventoryItemStack(customWeapon1, 1);
         var stack2 = new InventoryItemStack(customWeapon2, 1);
 
@@ -105,9 +105,9 @@ public sealed class InventoryItemContractTests
         Assert.False(customWeapon1.CanStackWith(customWeapon2));
         Assert.NotEqual(stack1, stack2);
 
-        var customCommonA = new CustomStackableItem(new ItemId(600), maxStack: 10, quality: "Common");
-        var customCommonB = new CustomStackableItem(new ItemId(600), maxStack: 10, quality: "Common");
-        var customRare = new CustomStackableItem(new ItemId(600), maxStack: 10, quality: "Rare");
+        var customCommonA = new TestVariantItem(new ItemId(600), maxStack: 10, variant: "Common");
+        var customCommonB = new TestVariantItem(new ItemId(600), maxStack: 10, variant: "Common");
+        var customRare = new TestVariantItem(new ItemId(600), maxStack: 10, variant: "Rare");
         Assert.True(customCommonA.CanStackWith(customCommonB));
         Assert.False(customCommonA.CanStackWith(customRare));
     }
@@ -117,9 +117,9 @@ public sealed class InventoryItemContractTests
     {
         var validStackable = new SimpleInventoryItem(new ItemId(1), maxStack: 10);
         var validNonStackable = new SimpleInventoryItem(new ItemId(2), maxStack: 1);
-        var invalidIdItem = new MalformedInventoryItem(ItemId.Invalid, maxStack: 10);
-        var invalidMaxStackItem = new MalformedInventoryItem(new ItemId(3), maxStack: 0);
-        var negativeMaxStackItem = new MalformedInventoryItem(new ItemId(3), maxStack: -1);
+        var invalidIdItem = new TestMalformedInventoryItem(ItemId.Invalid, maxStack: 10);
+        var invalidMaxStackItem = new TestMalformedInventoryItem(new ItemId(3), maxStack: 0);
+        var negativeMaxStackItem = new TestMalformedInventoryItem(new ItemId(3), maxStack: -1);
 
         Assert.Throws<ArgumentNullException>(() => new InventoryItemStack(null!, 1));
         Assert.Throws<ArgumentException>(() => new InventoryItemStack(invalidIdItem, 1));
@@ -128,60 +128,5 @@ public sealed class InventoryItemContractTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new InventoryItemStack(validStackable, 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => new InventoryItemStack(validStackable, -3));
         Assert.Throws<ArgumentOutOfRangeException>(() => new InventoryItemStack(validNonStackable, 2));
-    }
-
-    private sealed class CustomStackableItem : IInventoryItem
-    {
-        public CustomStackableItem(ItemId itemId, int maxStack, string quality)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            Quality = quality;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack { get; }
-
-        public string Quality { get; }
-
-        public bool CanStackWith(IInventoryItem other)
-            => other is CustomStackableItem otherCustom
-                && MaxStack > 1
-                && ItemId == otherCustom.ItemId
-                && MaxStack == otherCustom.MaxStack
-                && string.Equals(Quality, otherCustom.Quality, StringComparison.Ordinal);
-    }
-
-    private sealed class CustomUniqueEquipment : IInventoryItem
-    {
-        public CustomUniqueEquipment(ItemId itemId, int attackBonus)
-        {
-            ItemId = itemId;
-            AttackBonus = attackBonus;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack => 1;
-
-        public int AttackBonus { get; }
-
-        public bool CanStackWith(IInventoryItem other) => false;
-    }
-
-    private sealed class MalformedInventoryItem : IInventoryItem
-    {
-        public MalformedInventoryItem(ItemId itemId, int maxStack)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack { get; }
-
-        public bool CanStackWith(IInventoryItem other) => false;
     }
 }

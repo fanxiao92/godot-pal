@@ -85,8 +85,8 @@ public sealed class ItemContainerTryMoveOrSwapTests
         var herb = new SimpleInventoryItem(new ItemId(20), maxStack: 5);
         var swordA = new SimpleInventoryItem(new ItemId(100), maxStack: 1);
         var swordB = new SimpleInventoryItem(new ItemId(100), maxStack: 1);
-        var taggedA = new TaggedStackableItem(new ItemId(30), maxStack: 5, "fire");
-        var taggedB = new TaggedStackableItem(new ItemId(30), maxStack: 5, "ice");
+        var taggedA = new TestVariantItem(new ItemId(30), maxStack: 5, "fire");
+        var taggedB = new TestVariantItem(new ItemId(30), maxStack: 5, "ice");
 
         Assert.True(bag.TryAdd(potion, 3, out _, targetSlotIndex: 0));
         Assert.True(bag.TryAdd(potion, 5, out _, targetSlotIndex: 1)); // full stack
@@ -203,25 +203,47 @@ public sealed class ItemContainerTryMoveOrSwapTests
         Assert.True(bag.IsEmpty);
     }
 
-    private sealed class TaggedStackableItem : IInventoryItem
+    [Fact]
+    public void TryMoveOrSwap_IdenticalFullFlyweightOrUnmergeableSameReferenceStacks_ReturnsNoChangeWithZeroEvents()
     {
-        public TaggedStackableItem(ItemId itemId, int maxStack, string tag)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            Tag = tag;
-        }
+        var bag = ItemContainer.CreateBounded(new ContainerId("NoOpSwapBag"), capacity: 4);
+        var potion = new SimpleInventoryItem(new ItemId(10), maxStack: 5);
+        var unmergeable = new TestUnmergeableStackableItem(new ItemId(20), maxStack: 5);
 
-        public ItemId ItemId { get; }
+        Assert.True(bag.TryAdd(potion, 5, out _, targetSlotIndex: 0));
+        Assert.True(bag.TryAdd(potion, 5, out _, targetSlotIndex: 1));
+        Assert.True(bag.TryAdd(unmergeable, 3, out _, targetSlotIndex: 2));
+        Assert.True(bag.TryAdd(unmergeable, 3, out _, targetSlotIndex: 3));
 
-        public int MaxStack { get; }
+        var events = new List<InventoryChangedEvent>();
+        using var sub = bag.Subscribe(events.Add);
 
-        public string Tag { get; }
+        // 1. Flyweight equal full stacks: Commit & Preview both return false + NoChange + 0 events
+        Assert.False(bag.TryMoveOrSwap(0, 1, out var flyPreview, InventoryExecutionMode.Preview));
+        Assert.False(flyPreview.IsSuccess);
+        Assert.Equal(InventoryFailureReason.NoChange, flyPreview.FailureReason);
+        Assert.Equal(InventoryExecutionMode.Preview, flyPreview.ExecutionMode);
 
-        public bool CanStackWith(IInventoryItem other)
-            => other is TaggedStackableItem typed
-                && ItemId == typed.ItemId
-                && MaxStack == typed.MaxStack
-                && string.Equals(Tag, typed.Tag, StringComparison.Ordinal);
+        Assert.False(bag.TryMoveOrSwap(0, 1, out var flyCommit, InventoryExecutionMode.Commit));
+        Assert.False(flyCommit.IsSuccess);
+        Assert.Equal(InventoryFailureReason.NoChange, flyCommit.FailureReason);
+        Assert.Equal(InventoryExecutionMode.Commit, flyCommit.ExecutionMode);
+
+        // 2. Same-reference equal unmergeable stacks: Commit & Preview both return false + NoChange + 0 events
+        Assert.False(bag.TryMoveOrSwap(2, 3, out var unmergePreview, InventoryExecutionMode.Preview));
+        Assert.False(unmergePreview.IsSuccess);
+        Assert.Equal(InventoryFailureReason.NoChange, unmergePreview.FailureReason);
+        Assert.Equal(InventoryExecutionMode.Preview, unmergePreview.ExecutionMode);
+
+        Assert.False(bag.TryMoveOrSwap(2, 3, out var unmergeCommit, InventoryExecutionMode.Commit));
+        Assert.False(unmergeCommit.IsSuccess);
+        Assert.Equal(InventoryFailureReason.NoChange, unmergeCommit.FailureReason);
+        Assert.Equal(InventoryExecutionMode.Commit, unmergeCommit.ExecutionMode);
+
+        Assert.Empty(events);
+        Assert.Equal(5, bag.GetSlot(0)!.Value.Count);
+        Assert.Equal(5, bag.GetSlot(1)!.Value.Count);
+        Assert.Equal(3, bag.GetSlot(2)!.Value.Count);
+        Assert.Equal(3, bag.GetSlot(3)!.Value.Count);
     }
 }

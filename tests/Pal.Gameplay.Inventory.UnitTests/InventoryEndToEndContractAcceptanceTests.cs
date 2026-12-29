@@ -45,11 +45,11 @@ public sealed class InventoryEndToEndContractAcceptanceTests
     [Fact]
     public void EndToEnd_LootTablePlaceholderPreviewBeforeDeterministicRollAndCommit()
     {
-        var herbProto = new FlyweightConsumableItem(HerbId, maxStack: 5, displayName: "HealingHerb");
+        var herbProto = new TestVariantItem(HerbId, maxStack: 5, variant: "HealingHerb");
         var bag = ItemContainer.CreateBounded(ContainerId.Parse("Hero.Bag"), capacity: 3);
 
         // Occupy slot 0 with 3 herbs (headroom 2) and slot 1 with 1 existing unique sword -> only 1 empty slot left.
-        var existingSword = new UniqueEquipmentInstance(SwordId, serialNumber: 1, bonusAttack: 10);
+        var existingSword = new TestUniqueEquipmentItem(SwordId, attackBonus: 10, serialNumber: 1);
         Assert.True(bag.TryAdd(herbProto, 3, out _));
         Assert.True(bag.TryAdd(existingSword, 1, out _));
 
@@ -61,8 +61,8 @@ public sealed class InventoryEndToEndContractAcceptanceTests
         InventoryItemStack[] placeholders =
         [
             new(herbProto, 2),
-            new(new LootPlaceholderItem(SwordId), 1),
-            new(new LootPlaceholderItem(SwordId), 1),
+            new(new TestUniqueEquipmentItem(SwordId), 1),
+            new(new TestUniqueEquipmentItem(SwordId), 1),
         ];
 
         // 1. Insufficient capacity: Preview rejects cleanly with ZERO RNG consumption and ZERO events.
@@ -84,15 +84,15 @@ public sealed class InventoryEndToEndContractAcceptanceTests
         Assert.Empty(events);
 
         // 3. Stale preview protection: another mutation takes a slot before Commit -> Commit re-validates and rejects.
-        var blocker = new UniqueEquipmentInstance(SwordId, serialNumber: 2, bonusAttack: 5);
+        var blocker = new TestUniqueEquipmentItem(SwordId, attackBonus: 5, serialNumber: 2);
         Assert.True(bag.TryAdd(blocker, 1, out _));
         events.Clear();
 
         var rolledBeforeStale = new InventoryItemStack[]
         {
             new(herbProto, 2),
-            new(new UniqueEquipmentInstance(SwordId, serialNumber: 10, bonusAttack: rng.NextBonusAttack()), 1),
-            new(new UniqueEquipmentInstance(SwordId, serialNumber: 11, bonusAttack: rng.NextBonusAttack()), 1),
+            new(new TestUniqueEquipmentItem(SwordId, attackBonus: rng.NextBonusAttack(), serialNumber: 10), 1),
+            new(new TestUniqueEquipmentItem(SwordId, attackBonus: rng.NextBonusAttack(), serialNumber: 11), 1),
         };
         Assert.False(bag.TryAdd(rolledBeforeStale, out var staleCommitFail, InventoryExecutionMode.Commit));
         Assert.Equal(InventoryFailureReason.InsufficientCapacity, staleCommitFail.FailureReason);
@@ -113,7 +113,7 @@ public sealed class InventoryEndToEndContractAcceptanceTests
     {
         var bag1 = ItemContainer.CreateBounded(ContainerId.Parse("Player1.Bag"), capacity: 4);
         var bag2 = ItemContainer.CreateBounded(ContainerId.Parse("Player2.Bag"), capacity: 4);
-        var herb = new FlyweightConsumableItem(HerbId, maxStack: 5, displayName: "Herb");
+        var herb = new TestVariantItem(HerbId, maxStack: 5, variant: "Herb");
 
         var events1 = new List<InventoryChangedEvent>();
         var events2 = new List<InventoryChangedEvent>();
@@ -150,12 +150,12 @@ public sealed class InventoryEndToEndContractAcceptanceTests
         var unverifiedReport = InventoryCatalogValidator.ValidateReferences([HerbId], catalog: null);
 
         // Step 2: External custom IInventoryItem instances (zero library changes)
-        var herb = new FlyweightConsumableItem(HerbId, maxStack: 5, displayName: "Healing Herb");
-        var fireGemA = new EnchantedGemItem(GemId, maxStack: 5, element: "Fire", tier: 1);
-        var fireGemB = new EnchantedGemItem(GemId, maxStack: 5, element: "Fire", tier: 1);
-        var iceGem = new EnchantedGemItem(GemId, maxStack: 5, element: "Ice", tier: 1);
-        var swordAlpha = new UniqueEquipmentInstance(SwordId, serialNumber: 101, bonusAttack: 18);
-        var swordBeta = new UniqueEquipmentInstance(SwordId, serialNumber: 102, bonusAttack: 24);
+        var herb = new TestVariantItem(HerbId, maxStack: 5, variant: "Healing Herb");
+        var fireGemA = new TestVariantItem(GemId, maxStack: 5, variant: "Fire", tier: 1);
+        var fireGemB = new TestVariantItem(GemId, maxStack: 5, variant: "Fire", tier: 1);
+        var iceGem = new TestVariantItem(GemId, maxStack: 5, variant: "Ice", tier: 1);
+        var swordAlpha = new TestUniqueEquipmentItem(SwordId, attackBonus: 18, serialNumber: 101);
+        var swordBeta = new TestUniqueEquipmentItem(SwordId, attackBonus: 24, serialNumber: 102);
 
         var bag = ItemContainer.CreateBounded(ContainerId.Parse("Hero.Bag"), capacity: 8);
         var vault = ItemContainer.CreateUnbounded(ContainerId.Parse("Inn.Vault"));
@@ -187,8 +187,8 @@ public sealed class InventoryEndToEndContractAcceptanceTests
 
         // Primitive 3: TryMoveOrSwap (swap FireGem at slot 6 with IceGem at slot 7 -> incompatible, swaps instead of merging!)
         Assert.True(bag.TryMoveOrSwap(6, 7, out _));
-        Assert.Equal("Ice", ((EnchantedGemItem)bag.GetSlot(6)!.Value.Item).Element);
-        Assert.Equal("Fire", ((EnchantedGemItem)bag.GetSlot(7)!.Value.Item).Element);
+        Assert.Equal("Ice", ((TestVariantItem)bag.GetSlot(6)!.Value.Item).Variant);
+        Assert.Equal("Fire", ((TestVariantItem)bag.GetSlot(7)!.Value.Item).Variant);
 
         // Primitive 4: TrySplit (split 2 herbs from slot 0 into lowest empty slot 5)
         Assert.True(bag.TrySplit(0, 2, out _));
@@ -219,7 +219,7 @@ public sealed class InventoryEndToEndContractAcceptanceTests
     private static LootGrantOutcome ExecuteDeterministicLootGrant(int seed)
     {
         var bag = ItemContainer.CreateBounded(ContainerId.Parse("LootBag"), capacity: 4);
-        var herbProto = new FlyweightConsumableItem(HerbId, maxStack: 5, displayName: "Herb");
+        var herbProto = new TestVariantItem(HerbId, maxStack: 5, variant: "Herb");
         Assert.True(bag.TryAdd(herbProto, 3, out _));
 
         var events = new List<InventoryChangedEvent>();
@@ -229,16 +229,16 @@ public sealed class InventoryEndToEndContractAcceptanceTests
         InventoryItemStack[] placeholders =
         [
             new(herbProto, 4),
-            new(new LootPlaceholderItem(SwordId), 1),
-            new(new LootPlaceholderItem(SwordId), 1),
+            new(new TestUniqueEquipmentItem(SwordId), 1),
+            new(new TestUniqueEquipmentItem(SwordId), 1),
         ];
 
         Assert.True(bag.TryAdd(placeholders, out _, InventoryExecutionMode.Preview));
         Assert.Equal(0, rng.RollCount);
         Assert.Empty(events);
 
-        var sword1 = new UniqueEquipmentInstance(SwordId, serialNumber: 1, bonusAttack: rng.NextBonusAttack());
-        var sword2 = new UniqueEquipmentInstance(SwordId, serialNumber: 2, bonusAttack: rng.NextBonusAttack());
+        var sword1 = new TestUniqueEquipmentItem(SwordId, attackBonus: rng.NextBonusAttack(), serialNumber: 1);
+        var sword2 = new TestUniqueEquipmentItem(SwordId, attackBonus: rng.NextBonusAttack(), serialNumber: 2);
         InventoryItemStack[] realLoot =
         [
             new(herbProto, 4),
@@ -251,7 +251,7 @@ public sealed class InventoryEndToEndContractAcceptanceTests
         Assert.Equal(6, commitRes.AppliedQuantity);
 
         return new LootGrantOutcome(
-            [sword1.BonusAttack, sword2.BonusAttack],
+            [sword1.AttackBonus, sword2.AttackBonus],
             FormatContainerState(bag),
             events.Count);
     }
@@ -280,9 +280,9 @@ public sealed class InventoryEndToEndContractAcceptanceTests
         var item = stack.Value.Item;
         string tag = item switch
         {
-            EnchantedGemItem g => $"Gem({g.Element}/T{g.Tier})",
-            UniqueEquipmentInstance u => $"Weapon(#{u.SerialNumber}/+{u.BonusAttack})",
-            FlyweightConsumableItem f => $"Consumable({f.DisplayName})",
+            TestVariantItem v when v.Tier > 0 => $"Gem({v.Variant}/T{v.Tier})",
+            TestVariantItem v => $"Consumable({v.Variant})",
+            TestUniqueEquipmentItem u => $"Weapon(#{u.SerialNumber}/+{u.AttackBonus})",
             _ => item.ItemId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
         return $"{tag}x{stack.Value.Count}";
@@ -302,77 +302,6 @@ public sealed class InventoryEndToEndContractAcceptanceTests
         int[] RolledBonuses,
         string SlotSignature,
         int EventCount);
-
-    private sealed class FlyweightConsumableItem : IInventoryItem
-    {
-        public FlyweightConsumableItem(ItemId itemId, int maxStack, string displayName)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            DisplayName = displayName;
-        }
-
-        public ItemId ItemId { get; }
-        public int MaxStack { get; }
-        public string DisplayName { get; }
-
-        public bool CanStackWith(IInventoryItem other)
-            => other is FlyweightConsumableItem otherConsumable
-                && otherConsumable.ItemId == ItemId
-                && otherConsumable.MaxStack == MaxStack;
-    }
-
-    private sealed class EnchantedGemItem : IInventoryItem
-    {
-        public EnchantedGemItem(ItemId itemId, int maxStack, string element, int tier)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            Element = element;
-            Tier = tier;
-        }
-
-        public ItemId ItemId { get; }
-        public int MaxStack { get; }
-        public string Element { get; }
-        public int Tier { get; }
-
-        public bool CanStackWith(IInventoryItem other)
-            => other is EnchantedGemItem otherGem
-                && otherGem.ItemId == ItemId
-                && otherGem.Tier == Tier
-                && string.Equals(otherGem.Element, Element, StringComparison.Ordinal);
-    }
-
-    private sealed class UniqueEquipmentInstance : IInventoryItem
-    {
-        public UniqueEquipmentInstance(ItemId itemId, int serialNumber, int bonusAttack)
-        {
-            ItemId = itemId;
-            SerialNumber = serialNumber;
-            BonusAttack = bonusAttack;
-        }
-
-        public ItemId ItemId { get; }
-        public int MaxStack => 1;
-        public int SerialNumber { get; }
-        public int BonusAttack { get; }
-
-        public bool CanStackWith(IInventoryItem other) => false;
-    }
-
-    private sealed class LootPlaceholderItem : IInventoryItem
-    {
-        public LootPlaceholderItem(ItemId itemId)
-        {
-            ItemId = itemId;
-        }
-
-        public ItemId ItemId { get; }
-        public int MaxStack => 1;
-
-        public bool CanStackWith(IInventoryItem other) => false;
-    }
 
     private sealed class DeterministicRollGenerator
     {

@@ -165,8 +165,6 @@ public sealed class ItemContainerNotificationTests
         Assert.True(container.TrySplit(0, 1, out _, targetSlotIndex: 0, executionMode: InventoryExecutionMode.Preview) == false);
 
         // Make a gap to preview TryCompact
-        using var silentContainerSub = ItemContainer.CreateBounded(ContainerId.Parse("PreviewCompact"), capacity: 3)
-            .Subscribe(events.Add);
         var compactTarget = ItemContainer.CreateBounded(ContainerId.Parse("PreviewCompact2"), capacity: 3);
         Assert.True(compactTarget.TryAdd(herb, 2, out _, targetSlotIndex: 2));
         using var compactSub = compactTarget.Subscribe(events.Add);
@@ -308,5 +306,82 @@ public sealed class ItemContainerNotificationTests
         Assert.Equal(5, events[0].SlotDeltas[0].Before!.Value.Count);
         Assert.Null(events[0].SlotDeltas[0].After);
         Assert.Equal(elixir, bag.GetSlot(1)!.Value.Item);
+    }
+
+    [Fact]
+    public void IntMaxValueStack_MoveSplitAndCompactToLowerSlot_CommitAtomicallyWithoutOverflowAndEmitCompleteEvents()
+    {
+        var goldId = new ItemId(777);
+        var gold = new SimpleInventoryItem(goldId, maxStack: int.MaxValue);
+
+        // 1. TryMoveOrSwap(1 -> 0) with int.MaxValue in slot 1 and empty slot 0
+        var moveBag = ItemContainer.CreateBounded(ContainerId.Parse("MaxMoveBag"), capacity: 2);
+        Assert.True(moveBag.TryAdd(gold, int.MaxValue, out _, targetSlotIndex: 1));
+        var moveEvents = new List<InventoryChangedEvent>();
+        using (moveBag.Subscribe(moveEvents.Add))
+        {
+            Assert.True(moveBag.TryMoveOrSwap(1, 0, out var moveRes));
+            Assert.True(moveRes.IsSuccess);
+        }
+
+        Assert.Equal(int.MaxValue, moveBag.GetTotalCount(goldId));
+        Assert.Equal(int.MaxValue, moveBag.GetSlot(0)!.Value.Count);
+        Assert.Null(moveBag.GetSlot(1));
+        var moveEvt = Assert.Single(moveEvents);
+        Assert.Equal(InventoryOperationKind.MoveOrSwap, moveEvt.OperationKind);
+        Assert.Equal(2, moveEvt.SlotDeltas.Count);
+        Assert.Equal(0, moveEvt.SlotDeltas[0].SlotIndex);
+        Assert.Null(moveEvt.SlotDeltas[0].Before);
+        Assert.Equal(int.MaxValue, moveEvt.SlotDeltas[0].After!.Value.Count);
+        Assert.Equal(1, moveEvt.SlotDeltas[1].SlotIndex);
+        Assert.Equal(int.MaxValue, moveEvt.SlotDeltas[1].Before!.Value.Count);
+        Assert.Null(moveEvt.SlotDeltas[1].After);
+
+        // 2. TrySplit(1, 1, targetSlotIndex: 0) with int.MaxValue in slot 1 and empty slot 0
+        var splitBag = ItemContainer.CreateBounded(ContainerId.Parse("MaxSplitBag"), capacity: 2);
+        Assert.True(splitBag.TryAdd(gold, int.MaxValue, out _, targetSlotIndex: 1));
+        var splitEvents = new List<InventoryChangedEvent>();
+        using (splitBag.Subscribe(splitEvents.Add))
+        {
+            Assert.True(splitBag.TrySplit(1, 1, out var splitRes, targetSlotIndex: 0));
+            Assert.True(splitRes.IsSuccess);
+            Assert.Equal(1, splitRes.AppliedQuantity);
+        }
+
+        Assert.Equal(int.MaxValue, splitBag.GetTotalCount(goldId));
+        Assert.Equal(1, splitBag.GetSlot(0)!.Value.Count);
+        Assert.Equal(int.MaxValue - 1, splitBag.GetSlot(1)!.Value.Count);
+        var splitEvt = Assert.Single(splitEvents);
+        Assert.Equal(InventoryOperationKind.Split, splitEvt.OperationKind);
+        Assert.Equal(2, splitEvt.SlotDeltas.Count);
+        Assert.Equal(0, splitEvt.SlotDeltas[0].SlotIndex);
+        Assert.Null(splitEvt.SlotDeltas[0].Before);
+        Assert.Equal(1, splitEvt.SlotDeltas[0].After!.Value.Count);
+        Assert.Equal(1, splitEvt.SlotDeltas[1].SlotIndex);
+        Assert.Equal(int.MaxValue, splitEvt.SlotDeltas[1].Before!.Value.Count);
+        Assert.Equal(int.MaxValue - 1, splitEvt.SlotDeltas[1].After!.Value.Count);
+
+        // 3. TryCompact() with int.MaxValue in slot 1 and empty slot 0
+        var compactBag = ItemContainer.CreateBounded(ContainerId.Parse("MaxCompactBag"), capacity: 2);
+        Assert.True(compactBag.TryAdd(gold, int.MaxValue, out _, targetSlotIndex: 1));
+        var compactEvents = new List<InventoryChangedEvent>();
+        using (compactBag.Subscribe(compactEvents.Add))
+        {
+            Assert.True(compactBag.TryCompact(out var compactRes));
+            Assert.True(compactRes.IsSuccess);
+        }
+
+        Assert.Equal(int.MaxValue, compactBag.GetTotalCount(goldId));
+        Assert.Equal(int.MaxValue, compactBag.GetSlot(0)!.Value.Count);
+        Assert.Null(compactBag.GetSlot(1));
+        var compactEvt = Assert.Single(compactEvents);
+        Assert.Equal(InventoryOperationKind.Compact, compactEvt.OperationKind);
+        Assert.Equal(2, compactEvt.SlotDeltas.Count);
+        Assert.Equal(0, compactEvt.SlotDeltas[0].SlotIndex);
+        Assert.Null(compactEvt.SlotDeltas[0].Before);
+        Assert.Equal(int.MaxValue, compactEvt.SlotDeltas[0].After!.Value.Count);
+        Assert.Equal(1, compactEvt.SlotDeltas[1].SlotIndex);
+        Assert.Equal(int.MaxValue, compactEvt.SlotDeltas[1].Before!.Value.Count);
+        Assert.Null(compactEvt.SlotDeltas[1].After);
     }
 }

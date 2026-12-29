@@ -51,6 +51,20 @@ public sealed class ItemContainerCoreTests
         Assert.Throws<ArgumentException>(() => ItemContainer.CreateUnbounded(ContainerId.Invalid));
         Assert.Throws<ArgumentOutOfRangeException>(() => ItemContainer.CreateBounded(new ContainerId("Bag"), 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => ItemContainer.CreateBounded(new ContainerId("Bag"), -3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ItemContainer.CreateBounded(new ContainerId("Bag"), 4, maxReentrancyRounds: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ItemContainer.CreateBounded(new ContainerId("Bag"), 4, maxReentrancyRounds: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ItemContainer.CreateUnbounded(new ContainerId("Bag"), maxReentrancyRounds: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ItemContainer.CreateUnbounded(new ContainerId("Bag"), maxReentrancyRounds: -5));
+
+        var defaultBounded = ItemContainer.CreateBounded(new ContainerId("DefaultBounded"), 2);
+        var defaultUnbounded = ItemContainer.CreateUnbounded(new ContainerId("DefaultUnbounded"));
+        var customBounded = ItemContainer.CreateBounded(new ContainerId("CustomBounded"), 2, maxReentrancyRounds: 5);
+        var customUnbounded = ItemContainer.CreateUnbounded(new ContainerId("CustomUnbounded"), maxReentrancyRounds: 3);
+
+        Assert.Equal(InventoryReentrancyLimitExceededException.DefaultMaxRounds, defaultBounded.MaxReentrancyRounds);
+        Assert.Equal(InventoryReentrancyLimitExceededException.DefaultMaxRounds, defaultUnbounded.MaxReentrancyRounds);
+        Assert.Equal(5, customBounded.MaxReentrancyRounds);
+        Assert.Equal(3, customUnbounded.MaxReentrancyRounds);
     }
 
     [Fact]

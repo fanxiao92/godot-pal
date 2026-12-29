@@ -18,16 +18,29 @@ public sealed partial class ItemContainer
     private readonly InventoryEventHub _eventHub = new();
     private int _occupiedSlotCount;
 
-    private ItemContainer(ContainerId containerId, InventoryCapacityMode capacityMode, int? capacity)
+    private ItemContainer(
+        ContainerId containerId,
+        InventoryCapacityMode capacityMode,
+        int? capacity,
+        int maxReentrancyRounds)
     {
         if (!containerId.IsValid)
         {
             throw new ArgumentException("ContainerId must be valid.", nameof(containerId));
         }
 
+        if (maxReentrancyRounds <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(maxReentrancyRounds),
+                maxReentrancyRounds,
+                "MaxReentrancyRounds must be greater than zero.");
+        }
+
         ContainerId = containerId;
         CapacityMode = capacityMode;
         Capacity = capacity;
+        MaxReentrancyRounds = maxReentrancyRounds;
 
         if (capacityMode == InventoryCapacityMode.Bounded)
         {
@@ -48,22 +61,27 @@ public sealed partial class ItemContainer
     /// <summary>
     /// Creates a fixed-capacity container whose stable slot indices span <c>0..capacity-1</c>.
     /// </summary>
-    public static ItemContainer CreateBounded(ContainerId containerId, int capacity)
+    public static ItemContainer CreateBounded(
+        ContainerId containerId,
+        int capacity,
+        int maxReentrancyRounds = InventoryReentrancyLimitExceededException.DefaultMaxRounds)
     {
         if (capacity < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "Bounded container capacity must be at least 1.");
         }
 
-        return new ItemContainer(containerId, InventoryCapacityMode.Bounded, capacity);
+        return new ItemContainer(containerId, InventoryCapacityMode.Bounded, capacity, maxReentrancyRounds);
     }
 
     /// <summary>
     /// Creates an unbounded container whose occupied slot indices remain stable and whose trailing
     /// empty slots are automatically trimmed upon slot clearance.
     /// </summary>
-    public static ItemContainer CreateUnbounded(ContainerId containerId)
-        => new(containerId, InventoryCapacityMode.Unbounded, capacity: null);
+    public static ItemContainer CreateUnbounded(
+        ContainerId containerId,
+        int maxReentrancyRounds = InventoryReentrancyLimitExceededException.DefaultMaxRounds)
+        => new(containerId, InventoryCapacityMode.Unbounded, capacity: null, maxReentrancyRounds);
 
     public ContainerId ContainerId { get; }
 
@@ -75,6 +93,13 @@ public sealed partial class ItemContainer
     /// Fixed slot limit for bounded containers, or <see langword="null"/> for unbounded containers.
     /// </summary>
     public int? Capacity { get; }
+
+    /// <summary>
+    /// Maximum number of synchronous notification dispatch rounds permitted for top-level
+    /// operations initiated on this container before throwing
+    /// <see cref="InventoryReentrancyLimitExceededException"/>.
+    /// </summary>
+    public int MaxReentrancyRounds { get; }
 
     /// <summary>
     /// Total currently addressable slot count (<see cref="Capacity"/> for bounded containers, or
@@ -238,8 +263,8 @@ public sealed partial class ItemContainer
         InventoryPartialMode partialMode = InventoryPartialMode.AllOrNothing,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidPartialMode(partialMode);
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidPartialMode(partialMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         int safeRequested = count > 0 ? count : 0;
 
@@ -307,7 +332,7 @@ public sealed partial class ItemContainer
         out InventoryBatchAddResult result,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         if (items is null)
         {
@@ -455,7 +480,7 @@ public sealed partial class ItemContainer
         out InventoryQuantityResult result,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         int safeRequested = count > 0 ? count : 0;
         if (!itemId.IsValid)
@@ -503,7 +528,7 @@ public sealed partial class ItemContainer
         out InventoryQuantityResult result,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         if (count <= 0)
         {
@@ -551,7 +576,7 @@ public sealed partial class ItemContainer
         out InventoryQuantityResult result,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         if (!TryValidateItem(item, out string? itemError))
         {
@@ -644,6 +669,24 @@ public sealed partial class ItemContainer
             return ReadOnlyCollection<InventorySlotDelta>.Empty;
         }
 
+        List<KeyValuePair<ItemId, int>>? validatedTotals = null;
+        if (overlay.TotalDeltaByItemId.Count > 0)
+        {
+            validatedTotals = new List<KeyValuePair<ItemId, int>>(overlay.TotalDeltaByItemId.Count);
+            foreach (var deltaPair in overlay.TotalDeltaByItemId)
+            {
+                _totalCountByItemId.TryGetValue(deltaPair.Key, out int currentTotal);
+                long nextTotal = (long)currentTotal + deltaPair.Value;
+                if (nextTotal < 0 || nextTotal > int.MaxValue)
+                {
+                    throw new OverflowException(
+                        $"Commit would produce an out-of-range total count ({nextTotal}) for {deltaPair.Key}.");
+                }
+
+                validatedTotals.Add(new KeyValuePair<ItemId, int>(deltaPair.Key, (int)nextTotal));
+            }
+        }
+
         if (!IsBounded && overlay.EffectiveSlotCount > _slots.Count)
         {
             int previousCount = _slots.Count;
@@ -675,7 +718,6 @@ public sealed partial class ItemContainer
                 var beforeItem = beforeCell.Item!;
                 _occupiedSlotCount--;
                 RemoveSlotFromItemIndex(beforeItem.ItemId, slotIndex);
-                AdjustTotalCount(beforeItem.ItemId, -beforeCell.Count);
 
                 if (beforeItem.MaxStack == 1
                     && _nonStackableSlotByRef.TryGetValue(beforeItem, out int mappedSlot)
@@ -693,7 +735,6 @@ public sealed partial class ItemContainer
                 _occupiedSlotCount++;
                 _emptySlots.Remove(slotIndex);
                 AddSlotToItemIndex(afterItem.ItemId, slotIndex);
-                AdjustTotalCount(afterItem.ItemId, afterCell.Count);
 
                 if (afterItem.MaxStack == 1)
                 {
@@ -703,6 +744,22 @@ public sealed partial class ItemContainer
             else
             {
                 _emptySlots.Add(slotIndex);
+            }
+        }
+
+        if (validatedTotals is not null)
+        {
+            for (int i = 0; i < validatedTotals.Count; i++)
+            {
+                var pair = validatedTotals[i];
+                if (pair.Value == 0)
+                {
+                    _totalCountByItemId.Remove(pair.Key);
+                }
+                else
+                {
+                    _totalCountByItemId[pair.Key] = pair.Value;
+                }
             }
         }
 
@@ -730,7 +787,7 @@ public sealed partial class ItemContainer
         }
 
         var changedEvent = InventoryChangedEvent.CreateTrusted(ContainerId, operationKind, deltas);
-        InventoryDispatchCoordinator.EnqueueAndDrain(CreateDispatchItem(changedEvent));
+        InventoryDispatchCoordinator.EnqueueAndDrain(MaxReentrancyRounds, CreateDispatchItem(changedEvent));
     }
 
     internal InventoryDispatchItem CreateDispatchItem(InventoryChangedEvent changedEvent)
@@ -738,18 +795,11 @@ public sealed partial class ItemContainer
             $"{changedEvent.ContainerId.Value}:{changedEvent.OperationKind}",
             () => _eventHub.Publish(changedEvent));
 
-    private bool TryAddToExplicitSlot(
-        InventoryMutationOverlay overlay,
-        IInventoryItem item,
-        int count,
-        int slotIndex,
-        InventoryPartialMode partialMode,
-        InventoryExecutionMode executionMode,
-        out InventoryQuantityResult result)
+    internal bool TryValidateTargetSlot(int slotIndex, out string? errorMessage)
     {
         if (slotIndex < 0)
         {
-            result = InventoryQuantityResult.Failure(InventoryFailureReason.SlotOutOfRange, count, "Target SlotIndex cannot be negative.", executionMode);
+            errorMessage = "Target SlotIndex cannot be negative.";
             return false;
         }
 
@@ -757,17 +807,37 @@ public sealed partial class ItemContainer
         {
             if (slotIndex >= Capacity!.Value)
             {
-                result = InventoryQuantityResult.Failure(InventoryFailureReason.SlotOutOfRange, count, "Target SlotIndex exceeds bounded container capacity.", executionMode);
+                errorMessage = "Target SlotIndex exceeds bounded container capacity.";
                 return false;
             }
         }
         else if (slotIndex > _slots.Count)
         {
-            result = InventoryQuantityResult.Failure(
-                InventoryFailureReason.SlotOutOfRange,
-                count,
-                "Target SlotIndex on an unbounded container must be in [0, SlotCount].",
-                executionMode);
+            errorMessage = "Target SlotIndex on an unbounded container must be in [0, SlotCount].";
+            return false;
+        }
+
+        errorMessage = null;
+        return true;
+    }
+
+    internal bool TryStageAddToExplicitSlot(
+        InventoryMutationOverlay overlay,
+        IInventoryItem item,
+        int maxToApply,
+        int requiredForAllOrNothing,
+        int slotIndex,
+        InventoryPartialMode partialMode,
+        out int applied,
+        out InventoryFailureReason failureReason,
+        out string? failureMessage)
+    {
+        applied = 0;
+
+        if (!TryValidateTargetSlot(slotIndex, out string? slotError))
+        {
+            failureReason = InventoryFailureReason.SlotOutOfRange;
+            failureMessage = slotError;
             return false;
         }
 
@@ -787,10 +857,10 @@ public sealed partial class ItemContainer
         {
             if (!CanStack(existing.Item!, item))
             {
-                var reason = item.MaxStack == 1
+                failureReason = item.MaxStack == 1
                     ? InventoryFailureReason.SlotOccupied
                     : InventoryFailureReason.IncompatibleItems;
-                result = InventoryQuantityResult.Failure(reason, count, "Target slot is occupied by an incompatible item.", executionMode);
+                failureMessage = "Target slot is occupied by an incompatible item.";
                 return false;
             }
 
@@ -802,18 +872,49 @@ public sealed partial class ItemContainer
 
         if (headroom <= 0)
         {
-            result = InventoryQuantityResult.Failure(InventoryFailureReason.InsufficientCapacity, count, "Target slot has no remaining capacity.", executionMode);
+            failureReason = InventoryFailureReason.InsufficientCapacity;
+            failureMessage = "Target slot has no remaining capacity.";
             return false;
         }
 
-        int applied = Math.Min(count, headroom);
-        if (applied < count && partialMode == InventoryPartialMode.AllOrNothing)
+        applied = Math.Min(maxToApply, headroom);
+        if (applied < requiredForAllOrNothing && partialMode == InventoryPartialMode.AllOrNothing)
         {
-            result = InventoryQuantityResult.Failure(InventoryFailureReason.InsufficientCapacity, count, "Target slot cannot accommodate the full requested quantity.", executionMode);
+            applied = 0;
+            failureReason = InventoryFailureReason.InsufficientCapacity;
+            failureMessage = "Target slot cannot accommodate the full requested quantity.";
             return false;
         }
 
         overlay.SetSlot(slotIndex, new SlotCell(storedItem, baseCount + applied));
+        failureReason = InventoryFailureReason.None;
+        failureMessage = null;
+        return true;
+    }
+
+    private bool TryAddToExplicitSlot(
+        InventoryMutationOverlay overlay,
+        IInventoryItem item,
+        int count,
+        int slotIndex,
+        InventoryPartialMode partialMode,
+        InventoryExecutionMode executionMode,
+        out InventoryQuantityResult result)
+    {
+        if (!TryStageAddToExplicitSlot(
+            overlay,
+            item,
+            maxToApply: count,
+            requiredForAllOrNothing: count,
+            slotIndex,
+            partialMode,
+            out int applied,
+            out var failureReason,
+            out string? failureMessage))
+        {
+            result = InventoryQuantityResult.Failure(failureReason, count, failureMessage, executionMode);
+            return false;
+        }
 
         result = InventoryQuantityResult.Success(count, applied, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
@@ -844,20 +945,6 @@ public sealed partial class ItemContainer
             {
                 _slotsByItemId.Remove(itemId);
             }
-        }
-    }
-
-    private void AdjustTotalCount(ItemId itemId, int delta)
-    {
-        _totalCountByItemId.TryGetValue(itemId, out int current);
-        int next = checked(current + delta);
-        if (next == 0)
-        {
-            _totalCountByItemId.Remove(itemId);
-        }
-        else
-        {
-            _totalCountByItemId[itemId] = next;
         }
     }
 }

@@ -58,7 +58,7 @@ public readonly record struct InventoryQuantityResult
             throw new ArgumentOutOfRangeException(nameof(appliedQuantity), appliedQuantity, "Applied quantity must be in [1, requestedQuantity].");
         }
 
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
         return new InventoryQuantityResult(
             isSuccess: true,
             InventoryFailureReason.None,
@@ -75,13 +75,13 @@ public readonly record struct InventoryQuantityResult
         string? message = null,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidFailure(reason);
+        InventoryEnumGuards.ThrowIfInvalidFailure(reason);
         if (requestedQuantity < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(requestedQuantity), requestedQuantity, "Requested quantity cannot be negative.");
         }
 
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
         return new InventoryQuantityResult(
             isSuccess: false,
             reason,

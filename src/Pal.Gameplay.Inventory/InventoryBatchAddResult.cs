@@ -63,7 +63,7 @@ public readonly record struct InventoryBatchAddResult
             throw new ArgumentOutOfRangeException(nameof(requestedQuantity), requestedQuantity, "Requested quantity must be greater than zero.");
         }
 
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
         return new InventoryBatchAddResult(
             isSuccess: true,
             InventoryFailureReason.None,
@@ -84,7 +84,7 @@ public readonly record struct InventoryBatchAddResult
         string? message = null,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidFailure(reason);
+        InventoryEnumGuards.ThrowIfInvalidFailure(reason);
         if (requestedEntryCount < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(requestedEntryCount), requestedEntryCount, "Requested entry count cannot be negative.");
@@ -100,7 +100,7 @@ public readonly record struct InventoryBatchAddResult
             throw new ArgumentOutOfRangeException(nameof(failedEntryIndex), failedEntryIndex, "Failed entry index must be within the requested batch bounds.");
         }
 
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
         return new InventoryBatchAddResult(
             isSuccess: false,
             reason,

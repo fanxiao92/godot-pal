@@ -162,8 +162,8 @@ public sealed class ItemContainerTryTransferTests
     [Fact]
     public void TryTransfer_ByItemId_HandlesMixedCanStackWithVariantsNonStackablesAndDuplicateReferenceGuard()
     {
-        var firePotion = new VariantItem(new ItemId(30), maxStack: 5, "fire");
-        var icePotion = new VariantItem(new ItemId(30), maxStack: 5, "ice");
+        var firePotion = new TestVariantItem(new ItemId(30), maxStack: 5, "fire");
+        var icePotion = new TestVariantItem(new ItemId(30), maxStack: 5, "ice");
 
         // Mixed CanStackWith variants sharing the same ItemId:
         // Source has [0: fire x4, 1: ice x4]. Target is Bounded(1) with [0: fire x2] (only fire fits, headroom 3).
@@ -358,6 +358,51 @@ public sealed class ItemContainerTryTransferTests
     }
 
     [Fact]
+    public void TryTransfer_ByItemId_MixedCapacityBlockedValidNonStackableAndDuplicateRef_ReportsInsufficientCapacity()
+    {
+        var swordId = new ItemId(505);
+        var swordDup = new SimpleInventoryItem(swordId, maxStack: 1);
+        var swordValid = new SimpleInventoryItem(swordId, maxStack: 1);
+
+        // Order A: slot 0 = dup, slot 1 = valid; target bounded(1) already full with swordDup.
+        var sourceA = ItemContainer.CreateBounded(new ContainerId("MixSrcA"), capacity: 2);
+        var targetA = ItemContainer.CreateBounded(new ContainerId("MixDstA"), capacity: 1);
+        Assert.True(sourceA.TryAdd(swordDup, 1, out _, targetSlotIndex: 0));
+        Assert.True(sourceA.TryAdd(swordValid, 1, out _, targetSlotIndex: 1));
+        Assert.True(targetA.TryAdd(swordDup, 1, out _, targetSlotIndex: 0));
+
+        Assert.False(sourceA.TryTransfer(targetA, swordId, 1, out var resAAll, InventoryPartialMode.AllOrNothing));
+        Assert.Equal(InventoryFailureReason.InsufficientCapacity, resAAll.FailureReason);
+        Assert.False(sourceA.TryTransfer(targetA, swordId, 1, out var resAPartial, InventoryPartialMode.AllowPartial));
+        Assert.Equal(InventoryFailureReason.InsufficientCapacity, resAPartial.FailureReason);
+
+        // Order B: slot 0 = valid, slot 1 = dup; target bounded(1) already full with swordDup.
+        var sourceB = ItemContainer.CreateBounded(new ContainerId("MixSrcB"), capacity: 2);
+        var targetB = ItemContainer.CreateBounded(new ContainerId("MixDstB"), capacity: 1);
+        Assert.True(sourceB.TryAdd(swordValid, 1, out _, targetSlotIndex: 0));
+        Assert.True(sourceB.TryAdd(swordDup, 1, out _, targetSlotIndex: 1));
+        Assert.True(targetB.TryAdd(swordDup, 1, out _, targetSlotIndex: 0));
+
+        Assert.False(sourceB.TryTransfer(targetB, swordId, 1, out var resBAll, InventoryPartialMode.AllOrNothing));
+        Assert.Equal(InventoryFailureReason.InsufficientCapacity, resBAll.FailureReason);
+        Assert.False(sourceB.TryTransfer(targetB, swordId, 1, out var resBPartial, InventoryPartialMode.AllowPartial));
+        Assert.Equal(InventoryFailureReason.InsufficientCapacity, resBPartial.FailureReason);
+
+        // Control: target has enough capacity for swordValid, so only swordDup blocks transferring 2 -> DuplicateInstanceReference.
+        var targetHasRoom = ItemContainer.CreateBounded(new ContainerId("MixDstRoom"), capacity: 3);
+        Assert.True(targetHasRoom.TryAdd(swordDup, 1, out _));
+        Assert.False(sourceA.TryTransfer(targetHasRoom, swordId, 2, out var resDupOnly, InventoryPartialMode.AllOrNothing));
+        Assert.Equal(InventoryFailureReason.DuplicateInstanceReference, resDupOnly.FailureReason);
+
+        // Zero mutation on all failures.
+        Assert.Equal(2, sourceA.GetTotalCount(swordId));
+        Assert.Equal(1, targetA.GetTotalCount(swordId));
+        Assert.Equal(2, sourceB.GetTotalCount(swordId));
+        Assert.Equal(1, targetB.GetTotalCount(swordId));
+        Assert.Equal(1, targetHasRoom.GetTotalCount(swordId));
+    }
+
+    [Fact]
     public void CompoundOperations_IdenticalSequencesProduceIdenticalDeterministicLayoutsAcrossRuns()
     {
         var run1 = RunFullCompoundScenario();
@@ -416,27 +461,5 @@ public sealed class ItemContainerTryTransferTests
         }
 
         return string.Join(",", parts);
-    }
-
-    private sealed class VariantItem : IInventoryItem
-    {
-        public VariantItem(ItemId itemId, int maxStack, string variant)
-        {
-            ItemId = itemId;
-            MaxStack = maxStack;
-            Variant = variant;
-        }
-
-        public ItemId ItemId { get; }
-
-        public int MaxStack { get; }
-
-        public string Variant { get; }
-
-        public bool CanStackWith(IInventoryItem other)
-            => other is VariantItem typed
-                && ItemId == typed.ItemId
-                && MaxStack == typed.MaxStack
-                && string.Equals(Variant, typed.Variant, StringComparison.Ordinal);
     }
 }

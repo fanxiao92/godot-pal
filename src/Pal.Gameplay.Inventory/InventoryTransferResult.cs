@@ -62,8 +62,8 @@ public readonly record struct InventoryTransferResult
             throw new ArgumentOutOfRangeException(nameof(appliedQuantity), appliedQuantity, "Applied quantity must be in [1, requestedQuantity].");
         }
 
-        InventoryFailureReasonGuard.ThrowIfInvalidPartialMode(partialMode);
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidPartialMode(partialMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
 
         if (partialMode == InventoryPartialMode.AllOrNothing && appliedQuantity != requestedQuantity)
         {
@@ -88,14 +88,14 @@ public readonly record struct InventoryTransferResult
         string? message = null,
         InventoryExecutionMode executionMode = InventoryExecutionMode.Commit)
     {
-        InventoryFailureReasonGuard.ThrowIfInvalidFailure(reason);
+        InventoryEnumGuards.ThrowIfInvalidFailure(reason);
         if (requestedQuantity < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(requestedQuantity), requestedQuantity, "Requested quantity cannot be negative.");
         }
 
-        InventoryFailureReasonGuard.ThrowIfInvalidPartialMode(partialMode);
-        InventoryFailureReasonGuard.ThrowIfInvalidExecutionMode(executionMode);
+        InventoryEnumGuards.ThrowIfInvalidPartialMode(partialMode);
+        InventoryEnumGuards.ThrowIfInvalidExecutionMode(executionMode);
         return new InventoryTransferResult(
             isSuccess: false,
             reason,

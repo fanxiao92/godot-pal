@@ -41,13 +41,13 @@ internal sealed class InventoryMutationOverlay
         _effectiveSlotCount = container.SlotCount;
     }
 
-    internal ItemContainer Container => _container;
-
     internal int EffectiveSlotCount => _effectiveSlotCount;
 
     internal bool HasWrites => _writes.Count > 0;
 
     internal SortedDictionary<int, SlotCell> Writes => _writes;
+
+    internal Dictionary<ItemId, long> TotalDeltaByItemId => _totalDeltaByItemId;
 
     internal SlotCell GetSlot(int slotIndex)
     {
