@@ -155,6 +155,23 @@ public static class GasConfigDirectoryLayout
     }
 
     /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="resourcePath"/> lies strictly inside
+    /// the <c>effects/</c> subdirectory of <paramref name="rootDirectory"/> (case-insensitive,
+    /// boundary-aware on <c>'/'</c>).
+    /// </summary>
+    public static bool IsPathWithinEffectsDirectory(string rootDirectory, string? resourcePath)
+    {
+        string normalizedRoot = NormalizePath(rootDirectory);
+        if (string.IsNullOrEmpty(normalizedRoot))
+        {
+            return false;
+        }
+
+        string effectsRoot = CombinePath(normalizedRoot, EffectsDirectoryName);
+        return IsPathWithinRoot(effectsRoot, resourcePath);
+    }
+
+    /// <summary>
     /// Computes the path of <paramref name="resourcePath"/> relative to <paramref name="rootDirectory"/>
     /// when inside root; otherwise returns the normalized resource path.
     /// </summary>

@@ -55,10 +55,11 @@ public static class GasConfigDirectoryLoader
         }
 
         string[] rootEntries = ResourceLoader.ListDirectory(normalizedRoot) ?? Array.Empty<string>();
-        bool hasTagCatalog = false;
-        bool hasAttributeSet = false;
-        bool hasEffectsDir = false;
-        bool hasAbilitiesDir = false;
+        Array.Sort(rootEntries, StringComparer.Ordinal);
+        string? discoveredTagCatalogFile = null;
+        string? discoveredAttributeSetFile = null;
+        string? discoveredEffectsDir = null;
+        string? discoveredAbilitiesDir = null;
 
         for (int i = 0; i < rootEntries.Length; i++)
         {
@@ -73,11 +74,19 @@ public static class GasConfigDirectoryLoader
                 string dirName = entry[..^1];
                 if (dirName.Equals(GasConfigDirectoryLayout.EffectsDirectoryName, StringComparison.OrdinalIgnoreCase))
                 {
-                    hasEffectsDir = true;
+                    if (discoveredEffectsDir is null ||
+                        dirName.Equals(GasConfigDirectoryLayout.EffectsDirectoryName, StringComparison.Ordinal))
+                    {
+                        discoveredEffectsDir = dirName;
+                    }
                 }
                 else if (dirName.Equals(GasConfigDirectoryLayout.AbilitiesDirectoryName, StringComparison.OrdinalIgnoreCase))
                 {
-                    hasAbilitiesDir = true;
+                    if (discoveredAbilitiesDir is null ||
+                        dirName.Equals(GasConfigDirectoryLayout.AbilitiesDirectoryName, StringComparison.Ordinal))
+                    {
+                        discoveredAbilitiesDir = dirName;
+                    }
                 }
 
                 continue;
@@ -86,16 +95,27 @@ public static class GasConfigDirectoryLoader
             string normalizedFileName = GasConfigDirectoryLayout.StripRemapSuffix(entry);
             if (normalizedFileName.Equals(GasConfigDirectoryLayout.TagCatalogFileName, StringComparison.OrdinalIgnoreCase))
             {
-                hasTagCatalog = true;
+                if (discoveredTagCatalogFile is null ||
+                    normalizedFileName.Equals(GasConfigDirectoryLayout.TagCatalogFileName, StringComparison.Ordinal))
+                {
+                    discoveredTagCatalogFile = normalizedFileName;
+                }
             }
             else if (normalizedFileName.Equals(GasConfigDirectoryLayout.AttributeSetFileName, StringComparison.OrdinalIgnoreCase))
             {
-                hasAttributeSet = true;
+                if (discoveredAttributeSetFile is null ||
+                    normalizedFileName.Equals(GasConfigDirectoryLayout.AttributeSetFileName, StringComparison.Ordinal))
+                {
+                    discoveredAttributeSetFile = normalizedFileName;
+                }
             }
         }
 
-        GasLoadedResource<GasTagCatalogResource> tagCatalog = hasTagCatalog
-            ? LoadTypedResource<GasTagCatalogResource>(normalizedRoot, tagCatalogPath, resolveId: null, loadErrors)
+        string effectiveTagCatalogPath = discoveredTagCatalogFile is not null
+            ? GasConfigDirectoryLayout.CombinePath(normalizedRoot, discoveredTagCatalogFile)
+            : tagCatalogPath;
+        GasLoadedResource<GasTagCatalogResource> tagCatalog = discoveredTagCatalogFile is not null
+            ? LoadTypedResource<GasTagCatalogResource>(normalizedRoot, effectiveTagCatalogPath, resolveId: null, loadErrors)
             : new GasLoadedResource<GasTagCatalogResource>(
                 tagCatalogPath,
                 GasConfigDirectoryLayout.TagCatalogFileName,
@@ -103,9 +123,10 @@ public static class GasConfigDirectoryLoader
                 resource: null);
 
         GasLoadedResource<GasAttributeSetResource> attributeSet;
-        if (hasAttributeSet)
+        if (discoveredAttributeSetFile is not null)
         {
-            attributeSet = LoadTypedResource<GasAttributeSetResource>(normalizedRoot, attributeSetPath, resolveId: null, loadErrors);
+            string effectiveAttributeSetPath = GasConfigDirectoryLayout.CombinePath(normalizedRoot, discoveredAttributeSetFile);
+            attributeSet = LoadTypedResource<GasAttributeSetResource>(normalizedRoot, effectiveAttributeSetPath, resolveId: null, loadErrors);
         }
         else
         {
@@ -120,9 +141,9 @@ public static class GasConfigDirectoryLoader
         }
 
         var effects = new List<GasLoadedResource<GasEffectResource>>();
-        if (hasEffectsDir)
+        if (discoveredEffectsDir is not null)
         {
-            string effectsDir = GasConfigDirectoryLayout.CombinePath(normalizedRoot, GasConfigDirectoryLayout.EffectsDirectoryName);
+            string effectsDir = GasConfigDirectoryLayout.CombinePath(normalizedRoot, discoveredEffectsDir);
             List<string> effectPaths = EnumerateTresFilesRecursively(effectsDir);
             for (int i = 0; i < effectPaths.Count; i++)
             {
@@ -136,9 +157,9 @@ public static class GasConfigDirectoryLoader
         }
 
         var abilities = new List<GasLoadedResource<GasAbilityResource>>();
-        if (hasAbilitiesDir)
+        if (discoveredAbilitiesDir is not null)
         {
-            string abilitiesDir = GasConfigDirectoryLayout.CombinePath(normalizedRoot, GasConfigDirectoryLayout.AbilitiesDirectoryName);
+            string abilitiesDir = GasConfigDirectoryLayout.CombinePath(normalizedRoot, discoveredAbilitiesDir);
             List<string> abilityPaths = EnumerateTresFilesRecursively(abilitiesDir);
             for (int i = 0; i < abilityPaths.Count; i++)
             {

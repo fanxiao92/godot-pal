@@ -937,20 +937,7 @@ public partial class GasUnitInspectorView : VBoxContainer
             return;
         }
 
-        TreeItem? selected = _attributesTree.GetSelected();
-        if (selected is null)
-        {
-            return;
-        }
-
-        Variant meta = selected.GetMetadata(0);
-        if (meta.VariantType != Variant.Type.Int)
-        {
-            return;
-        }
-
-        int index = meta.AsInt32();
-        if (index >= 0 && index < _breakdowns.Count)
+        if (GasEditorTreeHelpers.TryGetSelectedRowIndex(_attributesTree, _breakdowns.Count, out int index))
         {
             _attributeOption.Selected = index;
             _baseValueEdit.Text = GasPlaygroundInputParser.FormatNumber(_breakdowns[index].BaseValue);
@@ -1062,19 +1049,26 @@ public partial class GasUnitInspectorView : VBoxContainer
             return;
         }
 
-        GasPlaygroundTagGrantInfo? selected = GetSelectedTagGrant();
         GrantSource source;
-        if (selected is not null)
+        if (!string.IsNullOrWhiteSpace(_tagSourceIdEdit.Text))
+        {
+            if (!GasPlaygroundInputParser.TryParseGrantSource(
+                    _tagSourceIdEdit.Text,
+                    _tagSourceCategoryEdit.Text,
+                    out source,
+                    out string? error))
+            {
+                _reportFeedback?.Invoke(error!);
+                return;
+            }
+        }
+        else if (GetSelectedTagGrant() is { } selected)
         {
             source = selected.Source;
         }
-        else if (!GasPlaygroundInputParser.TryParseGrantSource(
-                     _tagSourceIdEdit.Text,
-                     _tagSourceCategoryEdit.Text,
-                     out source,
-                     out string? error))
+        else
         {
-            _reportFeedback?.Invoke(error!);
+            _reportFeedback?.Invoke("Enter a GrantSource Id or select a tag row to revoke by source.");
             return;
         }
 
@@ -1089,20 +1083,9 @@ public partial class GasUnitInspectorView : VBoxContainer
             return;
         }
 
-        TreeItem? selected = _effectiveEffectsTree.GetSelected();
-        if (selected is null)
+        if (GasEditorTreeHelpers.TryGetSelectedRowIndex(_effectiveEffectsTree, _effectiveEffects.Count, out int idx))
         {
-            return;
-        }
-
-        Variant meta = selected.GetMetadata(0);
-        if (meta.VariantType == Variant.Type.Int)
-        {
-            int idx = meta.AsInt32();
-            if (idx >= 0 && idx < _effectiveEffects.Count)
-            {
-                _lastSelectedEffect = _effectiveEffects[idx];
-            }
+            _lastSelectedEffect = _effectiveEffects[idx];
         }
     }
 
@@ -1113,20 +1096,9 @@ public partial class GasUnitInspectorView : VBoxContainer
             return;
         }
 
-        TreeItem? selected = _suppressedEffectsTree.GetSelected();
-        if (selected is null)
+        if (GasEditorTreeHelpers.TryGetSelectedRowIndex(_suppressedEffectsTree, _suppressedEffects.Count, out int idx))
         {
-            return;
-        }
-
-        Variant meta = selected.GetMetadata(0);
-        if (meta.VariantType == Variant.Type.Int)
-        {
-            int idx = meta.AsInt32();
-            if (idx >= 0 && idx < _suppressedEffects.Count)
-            {
-                _lastSelectedEffect = _suppressedEffects[idx];
-            }
+            _lastSelectedEffect = _suppressedEffects[idx];
         }
     }
 
@@ -1155,17 +1127,25 @@ public partial class GasUnitInspectorView : VBoxContainer
         }
 
         GrantSource source;
-        if (_lastSelectedEffect is not null)
+        if (!string.IsNullOrWhiteSpace(_effectSourceIdEdit.Text))
+        {
+            if (!GasPlaygroundInputParser.TryParseGrantSource(
+                    _effectSourceIdEdit.Text,
+                    _effectSourceCategoryEdit.Text,
+                    out source,
+                    out string? error))
+            {
+                _reportFeedback?.Invoke(error!);
+                return;
+            }
+        }
+        else if (_lastSelectedEffect is not null)
         {
             source = _lastSelectedEffect.Source;
         }
-        else if (!GasPlaygroundInputParser.TryParseGrantSource(
-                     _effectSourceIdEdit.Text,
-                     _effectSourceCategoryEdit.Text,
-                     out source,
-                     out string? error))
+        else
         {
-            _reportFeedback?.Invoke(error!);
+            _reportFeedback?.Invoke("Enter a GrantSource Id or select an effect row to revoke by source.");
             return;
         }
 
@@ -1242,19 +1222,8 @@ public partial class GasUnitInspectorView : VBoxContainer
 
     private GasPlaygroundTagGrantInfo? GetSelectedTagGrant()
     {
-        TreeItem? selected = _tagsTree.GetSelected();
-        if (selected is null)
-        {
-            return null;
-        }
-
-        Variant meta = selected.GetMetadata(0);
-        if (meta.VariantType != Variant.Type.Int)
-        {
-            return null;
-        }
-
-        int idx = meta.AsInt32();
-        return idx >= 0 && idx < _tagGrants.Count ? _tagGrants[idx] : null;
+        return GasEditorTreeHelpers.TryGetSelectedRowIndex(_tagsTree, _tagGrants.Count, out int idx)
+            ? _tagGrants[idx]
+            : null;
     }
 }

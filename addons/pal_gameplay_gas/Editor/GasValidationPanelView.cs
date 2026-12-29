@@ -221,25 +221,10 @@ public partial class GasValidationPanelView : VBoxContainer
 
     private void DispatchSelectedTreeItem()
     {
-        TreeItem? selected = _diagnosticsTree.GetSelected();
-        if (selected is null)
+        if (GasEditorTreeHelpers.TryGetSelectedRowIndex(_diagnosticsTree, _diagnostics.Count, out int index))
         {
-            return;
+            DispatchNavigation(_diagnostics[index]);
         }
-
-        Variant meta = selected.GetMetadata(0);
-        if (meta.VariantType != Variant.Type.Int)
-        {
-            return;
-        }
-
-        int index = meta.AsInt32();
-        if (index < 0 || index >= _diagnostics.Count)
-        {
-            return;
-        }
-
-        DispatchNavigation(_diagnostics[index]);
     }
 
     private void DispatchNavigation(GasResourceValidationDiagnostic diagnostic)

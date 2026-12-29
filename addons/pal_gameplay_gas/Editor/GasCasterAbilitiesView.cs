@@ -634,20 +634,7 @@ public partial class GasCasterAbilitiesView : VBoxContainer
             return;
         }
 
-        TreeItem? selected = _grantedAbilitiesTree.GetSelected();
-        if (selected is null)
-        {
-            return;
-        }
-
-        Variant meta = selected.GetMetadata(0);
-        if (meta.VariantType != Variant.Type.Int)
-        {
-            return;
-        }
-
-        int index = meta.AsInt32();
-        if (index >= 0 && index < _grantedAbilities.Count)
+        if (GasEditorTreeHelpers.TryGetSelectedRowIndex(_grantedAbilitiesTree, _grantedAbilities.Count, out int index))
         {
             _selectedGrantedAbilityId = _grantedAbilities[index].AbilityId;
             RefreshLivePrecheck();

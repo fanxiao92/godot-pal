@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using GdUnit4;
 using Godot;
 using Pal.Gameplay.GAS;
@@ -21,7 +20,7 @@ public sealed class GasConfigDirectoryLoaderTests
     [TestCase]
     public void LoadSpec_ValidConfigDirectory_MapsAllResourcesAndPreservesExactFixtureHashes()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(ValidConfigRoot);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(ValidConfigRoot);
         AssertThat(hashesBefore.Count).IsEqual(8);
 
         bool executorCalled = false;
@@ -159,19 +158,13 @@ public sealed class GasConfigDirectoryLoaderTests
             .IsEqual("res://Fixtures/ValidConfig/effects/cooldowns/cd_fireball.tres");
 
         // Verify ALL .tres fixture files on disk have identical SHA-256 hashes before and after
-        Dictionary<string, string> hashesAfter = ComputeFixtureHashes(ValidConfigRoot);
-        AssertThat(hashesAfter.Count).IsEqual(hashesBefore.Count);
-        foreach (KeyValuePair<string, string> entry in hashesBefore)
-        {
-            AssertThat(hashesAfter.ContainsKey(entry.Key)).IsTrue();
-            AssertThat(hashesAfter[entry.Key]).IsEqual(entry.Value);
-        }
+        GasGodotTestHelpers.AssertTresHashesUnchanged(ValidConfigRoot, hashesBefore);
     }
 
     [TestCase]
     public void LoadSpec_DirectoryWithoutOptionalTagCatalogOrSubdirs_SucceedsReadOnly()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(NoTagCatalogRoot);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(NoTagCatalogRoot);
         AssertThat(hashesBefore.Count).IsEqual(1);
 
         GasConfigSpecBundle bundle = GasConfigDirectoryLoader.LoadSpec(NoTagCatalogRoot + "/");
@@ -183,8 +176,7 @@ public sealed class GasConfigDirectoryLoaderTests
         AssertThat(bundle.Registry.EffectCount).IsEqual(0);
         AssertThat(bundle.Registry.AbilityCount).IsEqual(0);
 
-        Dictionary<string, string> hashesAfter = ComputeFixtureHashes(NoTagCatalogRoot);
-        AssertThat(hashesAfter[hashesBefore.Keys.Single()]).IsEqual(hashesBefore.Values.Single());
+        GasGodotTestHelpers.AssertTresHashesUnchanged(NoTagCatalogRoot, hashesBefore);
     }
 
     [TestCase]
@@ -227,18 +219,37 @@ public sealed class GasConfigDirectoryLoaderTests
             .IsInstanceOf<FileNotFoundException>();
     }
 
-    private static Dictionary<string, string> ComputeFixtureHashes(string resRoot)
+    [TestCase]
+    public void InspectAndLoadDirectory_PreservesDiscoveredEntryCasingForCaseSensitiveFilesystems()
     {
-        string globalRoot = ProjectSettings.GlobalizePath(resRoot);
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (string file in Directory.EnumerateFiles(globalRoot, "*.tres", SearchOption.AllDirectories))
-        {
-            byte[] bytes = File.ReadAllBytes(file);
-            string hash = Convert.ToHexString(SHA256.HashData(bytes));
-            string relative = Path.GetRelativePath(globalRoot, file).Replace('\\', '/');
-            result[relative] = hash;
-        }
+        using var staged = new GasGodotTestHelpers.ScopedStagedConfigDirectory("_tmp_casing_");
+        staged.WriteText("Tag_Catalog.tres", File.ReadAllText(ProjectSettings.GlobalizePath($"{ValidConfigRoot}/tag_catalog.tres")));
+        staged.WriteText("Attribute_Set.tres", File.ReadAllText(ProjectSettings.GlobalizePath($"{ValidConfigRoot}/attribute_set.tres")));
+        staged.WriteText("Effects/Cd_Fireball.tres", File.ReadAllText(ProjectSettings.GlobalizePath($"{ValidConfigRoot}/effects/cooldowns/cd_fireball.tres")));
+        staged.WriteText(
+            "Abilities/Cast_Fire.tres",
+            $$"""
+            [gd_resource type="Resource" script_class="GasAbilityResource" load_steps=3 format=3]
 
-        return result;
+            [ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAbilityResource.cs" id="1_ability"]
+            [ext_resource type="Resource" path="{{staged.ResRoot}}/Effects/Cd_Fireball.tres" id="2_cd"]
+
+            [resource]
+            script = ExtResource("1_ability")
+            AbilityId = "ability.cast_fire"
+            CooldownEffect = ExtResource("2_cd")
+            """);
+
+        GasConfigDirectorySnapshot snapshot = GasConfigDirectoryLoader.LoadDirectory(staged.ResRoot);
+
+        AssertThat(snapshot.HasLoadErrors).IsFalse();
+        AssertThat(string.Equals(snapshot.TagCatalog.ResourcePath, $"{staged.ResRoot}/Tag_Catalog.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(string.Equals(snapshot.TagCatalog.RelativePath, "Tag_Catalog.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(string.Equals(snapshot.AttributeSet.ResourcePath, $"{staged.ResRoot}/Attribute_Set.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(string.Equals(snapshot.AttributeSet.RelativePath, "Attribute_Set.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(snapshot.Effects.Count).IsEqual(1);
+        AssertThat(string.Equals(snapshot.Effects[0].ResourcePath, $"{staged.ResRoot}/Effects/Cd_Fireball.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(snapshot.Abilities.Count).IsEqual(1);
+        AssertThat(string.Equals(snapshot.Abilities[0].ResourcePath, $"{staged.ResRoot}/Abilities/Cast_Fire.tres", StringComparison.Ordinal)).IsTrue();
     }
 }

@@ -135,6 +135,7 @@ public static class GasResourceValidator
                 abilityEntriesById,
                 isTagCatalogMissing,
                 includeUnverifiedInfo: true,
+                includeEffectDiagnostics: true,
                 diagnostics);
         }
 
@@ -156,6 +157,7 @@ public static class GasResourceValidator
                     abilityEntriesById,
                     isTagCatalogMissing,
                     includeUnverifiedInfo: false,
+                    includeEffectDiagnostics: true,
                     diagnostics);
             }
         }
@@ -177,6 +179,7 @@ public static class GasResourceValidator
                     singleAbilityMap,
                     isTagCatalogMissing,
                     includeUnverifiedInfo: false,
+                    includeEffectDiagnostics: false,
                     diagnostics);
             }
         }
@@ -564,100 +567,70 @@ public static class GasResourceValidator
         string resolvedId = res.ResolveEffectId(entry.ResourcePath);
         bool hasValidId = IsValidIdentifier(resolvedId);
         string displayId = hasValidId ? resolvedId : entry.RelativePath;
-        string entityPrefix = $"Effect:{displayId}";
+        var diagCtx = new DiagnosticContext(entry.ResourcePath, res, $"Effect:{displayId}", diagnostics);
 
         if (!hasValidId)
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            diagCtx.AddError(
                 GasResourceValidationCodes.InvalidResourceId,
-                entry.ResourcePath,
-                res,
-                TargetId: $"{entityPrefix}.EffectId",
-                FieldPath: nameof(GasEffectResource.EffectId),
-                Message: $"Effect resource '{entry.ResourcePath}' has an empty, whitespace, or padded EffectId ('{resolvedId}')."));
+                nameof(GasEffectResource.EffectId),
+                $"Effect resource '{entry.ResourcePath}' has an empty, whitespace, or padded EffectId ('{resolvedId}').");
         }
 
         bool isDuplicate = false;
         if (hasValidId && effectEntriesById.TryGetValue(resolvedId, out EffectValidationContext? existing))
         {
             isDuplicate = true;
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            diagCtx.AddError(
                 GasResourceValidationCodes.DuplicateEffectId,
-                entry.ResourcePath,
-                res,
-                TargetId: $"{entityPrefix}.EffectId",
-                FieldPath: nameof(GasEffectResource.EffectId),
-                Message: $"Duplicate EffectId '{resolvedId}' (case-insensitive) conflicts with '{existing.Entry.ResourcePath}'."));
+                nameof(GasEffectResource.EffectId),
+                $"Duplicate EffectId '{resolvedId}' (case-insensitive) conflicts with '{existing.Entry.ResourcePath}'.");
         }
 
         bool hasValidDurationType = Enum.IsDefined(res.DurationType);
         if (!hasValidDurationType)
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            diagCtx.AddError(
                 GasResourceValidationCodes.InvalidEnumValue,
-                entry.ResourcePath,
-                res,
-                TargetId: $"{entityPrefix}.DurationType",
-                FieldPath: nameof(GasEffectResource.DurationType),
-                Message: $"Effect '{displayId}' has undefined EffectDurationType value '{(int)res.DurationType}'."));
+                nameof(GasEffectResource.DurationType),
+                $"Effect '{displayId}' has undefined EffectDurationType value '{(int)res.DurationType}'.");
         }
 
         List<GameplayTag> effectTags = ValidateTagArray(
             res.EffectTags,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
+            diagCtx,
             nameof(GasEffectResource.EffectTags),
-            diagnostics,
             out List<int> effectTagsIndexMap);
 
         GameplayTagQuery? applicationQuery = ValidateTagQuery(
             res.ApplicationQuery,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
-            nameof(GasEffectResource.ApplicationQuery),
-            diagnostics);
+            diagCtx,
+            nameof(GasEffectResource.ApplicationQuery));
 
         List<EffectBaseValueChange> instantChanges = ValidateBaseValueChanges(
             res.InstantChanges,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
+            diagCtx,
             nameof(GasEffectResource.InstantChanges),
             effectiveAttributes,
-            diagnostics,
             out List<int> instantChangesIndexMap);
 
         List<EffectModifierSpec> modifiers = ValidateModifiers(
             res.Modifiers,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
+            diagCtx,
             nameof(GasEffectResource.Modifiers),
             effectiveAttributes,
-            diagnostics,
             out List<int> modifiersIndexMap);
 
         List<GameplayTag> grantedTags = ValidateTagArray(
             res.GrantedTags,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
+            diagCtx,
             nameof(GasEffectResource.GrantedTags),
-            diagnostics,
             out List<int> grantedTagsIndexMap);
 
         GameplayTagQuery? immunityQuery = ValidateTagQuery(
             res.ImmunityQuery,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
-            nameof(GasEffectResource.ImmunityQuery),
-            diagnostics);
+            diagCtx,
+            nameof(GasEffectResource.ImmunityQuery));
 
         EffectPeriodicSpec? periodic = null;
         var periodicChangesIndexMap = new List<int>();
@@ -667,12 +640,9 @@ public static class GasResourceValidator
             hadRawPeriodicChanges = (res.Periodic.Changes?.Count ?? 0) > 0;
             List<EffectBaseValueChange> periodicChanges = ValidateBaseValueChanges(
                 res.Periodic.Changes,
-                entry.ResourcePath,
-                res,
-                entityPrefix,
+                diagCtx,
                 $"{nameof(GasEffectResource.Periodic)}.{nameof(GasPeriodicModificationResource.Changes)}",
                 effectiveAttributes,
-                diagnostics,
                 out periodicChangesIndexMap);
             periodic = new EffectPeriodicSpec(
                 res.Periodic.PeriodSteps,
@@ -682,25 +652,18 @@ public static class GasResourceValidator
 
         GameplayTagQuery? removeEffectsQuery = ValidateTagQuery(
             res.RemoveEffectsQuery,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
-            nameof(GasEffectResource.RemoveEffectsQuery),
-            diagnostics);
+            diagCtx,
+            nameof(GasEffectResource.RemoveEffectsQuery));
 
         // If DurationType is invalid, Layer-2 cannot construct EffectDefinition; check MaxStacks directly.
         if (!hasValidDurationType)
         {
             if (res.HasMaxStacks && res.MaxStacks <= 0)
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                diagCtx.AddError(
                     GasDefinitionValidationCodes.InvalidMaxStacks,
-                    entry.ResourcePath,
-                    res,
-                    TargetId: $"{entityPrefix}.MaxStacks",
-                    FieldPath: nameof(GasEffectResource.MaxStacks),
-                    Message: $"Effect '{displayId}' MaxStacks must be greater than zero when specified (got {res.MaxStacks})."));
+                    nameof(GasEffectResource.MaxStacks),
+                    $"Effect '{displayId}' MaxStacks must be greater than zero when specified (got {res.MaxStacks}).");
             }
 
             return;
@@ -711,50 +674,34 @@ public static class GasResourceValidator
         {
             if ((res.Modifiers?.Count ?? 0) > 0 && modifiers.Count == 0)
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                diagCtx.AddError(
                     GasDefinitionValidationCodes.InstantEffectDisallowedField,
-                    entry.ResourcePath,
-                    res,
-                    TargetId: $"{entityPrefix}.Modifiers",
-                    FieldPath: nameof(GasEffectResource.Modifiers),
-                    Message: $"Instant effect '{displayId}' cannot configure ongoing Modifiers; use InstantChanges instead."));
+                    nameof(GasEffectResource.Modifiers),
+                    $"Instant effect '{displayId}' cannot configure ongoing Modifiers; use InstantChanges instead.");
             }
 
             if ((res.GrantedTags?.Count ?? 0) > 0 && grantedTags.Count == 0)
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                diagCtx.AddError(
                     GasDefinitionValidationCodes.InstantEffectDisallowedField,
-                    entry.ResourcePath,
-                    res,
-                    TargetId: $"{entityPrefix}.GrantedTags",
-                    FieldPath: nameof(GasEffectResource.GrantedTags),
-                    Message: $"Instant effect '{displayId}' cannot configure ongoing GrantedTags."));
+                    nameof(GasEffectResource.GrantedTags),
+                    $"Instant effect '{displayId}' cannot configure ongoing GrantedTags.");
             }
 
             if (res.ImmunityQuery is not null && immunityQuery is null)
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                diagCtx.AddError(
                     GasDefinitionValidationCodes.InstantEffectDisallowedField,
-                    entry.ResourcePath,
-                    res,
-                    TargetId: $"{entityPrefix}.ImmunityQuery",
-                    FieldPath: nameof(GasEffectResource.ImmunityQuery),
-                    Message: $"Instant effect '{displayId}' cannot configure ongoing ImmunityQuery."));
+                    nameof(GasEffectResource.ImmunityQuery),
+                    $"Instant effect '{displayId}' cannot configure ongoing ImmunityQuery.");
             }
         }
         else if ((res.InstantChanges?.Count ?? 0) > 0 && instantChanges.Count == 0)
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            diagCtx.AddError(
                 GasDefinitionValidationCodes.NonInstantEffectHasInstantChanges,
-                entry.ResourcePath,
-                res,
-                TargetId: $"{entityPrefix}.InstantChanges",
-                FieldPath: nameof(GasEffectResource.InstantChanges),
-                Message: $"{res.DurationType} effect '{displayId}' cannot declare InstantChanges; use Modifiers or Periodic changes instead."));
+                nameof(GasEffectResource.InstantChanges),
+                $"{res.DurationType} effect '{displayId}' cannot declare InstantChanges; use Modifiers or Periodic changes instead.");
         }
 
         int? durationSteps = res.DurationType == EffectDurationType.Duration
@@ -825,41 +772,30 @@ public static class GasResourceValidator
         string resolvedId = res.ResolveAbilityId(entry.ResourcePath);
         bool hasValidId = IsValidIdentifier(resolvedId);
         string displayId = hasValidId ? resolvedId : entry.RelativePath;
-        string entityPrefix = $"Ability:{displayId}";
+        var diagCtx = new DiagnosticContext(entry.ResourcePath, res, $"Ability:{displayId}", diagnostics);
 
         if (!hasValidId)
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            diagCtx.AddError(
                 GasResourceValidationCodes.InvalidResourceId,
-                entry.ResourcePath,
-                res,
-                TargetId: $"{entityPrefix}.AbilityId",
-                FieldPath: nameof(GasAbilityResource.AbilityId),
-                Message: $"Ability resource '{entry.ResourcePath}' has an empty, whitespace, or padded AbilityId ('{resolvedId}')."));
+                nameof(GasAbilityResource.AbilityId),
+                $"Ability resource '{entry.ResourcePath}' has an empty, whitespace, or padded AbilityId ('{resolvedId}').");
         }
 
         bool isDuplicate = false;
         if (hasValidId && abilityEntriesById.TryGetValue(resolvedId, out AbilityValidationContext? existing))
         {
             isDuplicate = true;
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            diagCtx.AddError(
                 GasResourceValidationCodes.DuplicateAbilityId,
-                entry.ResourcePath,
-                res,
-                TargetId: $"{entityPrefix}.AbilityId",
-                FieldPath: nameof(GasAbilityResource.AbilityId),
-                Message: $"Duplicate AbilityId '{resolvedId}' (case-insensitive) conflicts with '{existing.Entry.ResourcePath}'."));
+                nameof(GasAbilityResource.AbilityId),
+                $"Duplicate AbilityId '{resolvedId}' (case-insensitive) conflicts with '{existing.Entry.ResourcePath}'.");
         }
 
         GameplayTagQuery? activationQuery = ValidateTagQuery(
             res.ActivationQuery,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
-            nameof(GasAbilityResource.ActivationQuery),
-            diagnostics);
+            diagCtx,
+            nameof(GasAbilityResource.ActivationQuery));
 
         var costs = new List<AbilityCost>();
         var costsIndexMap = new List<int>();
@@ -871,14 +807,10 @@ public static class GasResourceValidator
                 GasAbilityCostResource? cost = rawCosts[i];
                 if (cost is null)
                 {
-                    diagnostics.Add(new GasResourceValidationDiagnostic(
-                        GasValidationSeverity.Error,
+                    diagCtx.AddError(
                         GasResourceValidationCodes.NullReference,
-                        entry.ResourcePath,
-                        res,
-                        TargetId: $"{entityPrefix}.Costs[{i}]",
-                        FieldPath: $"Costs[{i}]",
-                        Message: $"Ability '{displayId}' has a null cost entry at 'Costs[{i}]'."));
+                        $"Costs[{i}]",
+                        $"Ability '{displayId}' has a null cost entry at 'Costs[{i}]'.");
                     continue;
                 }
 
@@ -893,31 +825,22 @@ public static class GasResourceValidator
             cooldownEffectId = ValidateReferencedEffect(
                 rootDirectory,
                 res.CooldownEffect,
-                entry.ResourcePath,
-                res,
-                entityPrefix,
-                nameof(GasAbilityResource.CooldownEffect),
-                diagnostics);
+                diagCtx,
+                nameof(GasAbilityResource.CooldownEffect));
         }
 
         List<string> selfEffectIds = ValidateEffectReferenceArray(
             rootDirectory,
             res.SelfEffects,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
+            diagCtx,
             nameof(GasAbilityResource.SelfEffects),
-            diagnostics,
             out List<int> selfEffectsIndexMap);
 
         List<string> targetEffectIds = ValidateEffectReferenceArray(
             rootDirectory,
             res.TargetEffects,
-            entry.ResourcePath,
-            res,
-            entityPrefix,
+            diagCtx,
             nameof(GasAbilityResource.TargetEffects),
-            diagnostics,
             out List<int> targetEffectsIndexMap);
 
         string specId = hasValidId ? resolvedId : $"__invalid_ability_{entry.RelativePath}";
@@ -951,38 +874,28 @@ public static class GasResourceValidator
     private static string? ValidateReferencedEffect(
         string rootDirectory,
         GasEffectResource referencedEffect,
-        string ownerResourcePath,
-        Resource ownerResource,
-        string entityPrefix,
-        string fieldPath,
-        List<GasResourceValidationDiagnostic> diagnostics)
+        DiagnosticContext ctx,
+        string fieldPath)
     {
         string effectPath = referencedEffect.ResourcePath ?? string.Empty;
-        if (!GasConfigDirectoryLayout.IsPathWithinRoot(rootDirectory, effectPath))
+        if (!GasConfigDirectoryLayout.IsPathWithinEffectsDirectory(rootDirectory, effectPath))
         {
             string displayPath = string.IsNullOrEmpty(effectPath) ? "<inline/unsaved resource>" : effectPath;
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            string expectedEffectsDir = GasConfigDirectoryLayout.CombinePath(rootDirectory, GasConfigDirectoryLayout.EffectsDirectoryName);
+            ctx.AddError(
                 GasResourceValidationCodes.ExternalEffectReference,
-                ownerResourcePath,
-                ownerResource,
-                TargetId: $"{entityPrefix}.{fieldPath}",
-                FieldPath: fieldPath,
-                Message: $"'{entityPrefix}.{fieldPath}' references GasEffectResource '{displayPath}' outside GAS Config Directory '{rootDirectory}'."));
+                fieldPath,
+                $"'{ctx.EntityPrefix}.{fieldPath}' references GasEffectResource '{displayPath}' outside '{expectedEffectsDir}/'.");
             return null;
         }
 
         string resolvedEffectId = referencedEffect.ResolveEffectId();
         if (!IsValidIdentifier(resolvedEffectId))
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            ctx.AddError(
                 GasResourceValidationCodes.InvalidResourceId,
-                ownerResourcePath,
-                ownerResource,
-                TargetId: $"{entityPrefix}.{fieldPath}",
-                FieldPath: fieldPath,
-                Message: $"'{entityPrefix}.{fieldPath}' references GasEffectResource '{effectPath}' with an invalid EffectId ('{resolvedEffectId}')."));
+                fieldPath,
+                $"'{ctx.EntityPrefix}.{fieldPath}' references GasEffectResource '{effectPath}' with an invalid EffectId ('{resolvedEffectId}').");
             return null;
         }
 
@@ -992,11 +905,8 @@ public static class GasResourceValidator
     private static List<string> ValidateEffectReferenceArray(
         string rootDirectory,
         global::Godot.Collections.Array<GasEffectResource>? entries,
-        string ownerResourcePath,
-        Resource ownerResource,
-        string entityPrefix,
+        DiagnosticContext ctx,
         string fieldName,
-        List<GasResourceValidationDiagnostic> diagnostics,
         out List<int> indexMap)
     {
         var result = new List<string>();
@@ -1012,25 +922,18 @@ public static class GasResourceValidator
             GasEffectResource? referenced = entries[i];
             if (referenced is null)
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                ctx.AddError(
                     GasResourceValidationCodes.NullReference,
-                    ownerResourcePath,
-                    ownerResource,
-                    TargetId: $"{entityPrefix}.{itemField}",
-                    FieldPath: itemField,
-                    Message: $"'{entityPrefix}.{itemField}' cannot be null."));
+                    itemField,
+                    $"'{ctx.EntityPrefix}.{itemField}' cannot be null.");
                 continue;
             }
 
             string? resolvedEffectId = ValidateReferencedEffect(
                 rootDirectory,
                 referenced,
-                ownerResourcePath,
-                ownerResource,
-                entityPrefix,
-                itemField,
-                diagnostics);
+                ctx,
+                itemField);
             if (resolvedEffectId is not null)
             {
                 result.Add(resolvedEffectId);
@@ -1043,11 +946,8 @@ public static class GasResourceValidator
 
     private static List<GameplayTag> ValidateTagArray(
         global::Godot.Collections.Array<string>? rawTags,
-        string resourcePath,
-        Resource resource,
-        string entityPrefix,
+        DiagnosticContext ctx,
         string fieldName,
-        List<GasResourceValidationDiagnostic> diagnostics,
         out List<int> indexMap)
     {
         var result = new List<GameplayTag>();
@@ -1069,14 +969,10 @@ public static class GasResourceValidator
             {
                 string itemField = $"{fieldName}[{i}]";
                 string display = raw is null ? "<null>" : $"'{raw}'";
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                ctx.AddError(
                     GameplayTagValidationCodes.InvalidSyntax,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}",
-                    FieldPath: itemField,
-                    Message: $"Invalid GameplayTag {display} at '{entityPrefix}.{itemField}'."));
+                    itemField,
+                    $"Invalid GameplayTag {display} at '{ctx.EntityPrefix}.{itemField}'.");
             }
         }
 
@@ -1085,11 +981,8 @@ public static class GasResourceValidator
 
     private static GameplayTagQuery? ValidateTagQuery(
         GasTagQueryResource? root,
-        string resourcePath,
-        Resource resource,
-        string entityPrefix,
-        string fieldPath,
-        List<GasResourceValidationDiagnostic> diagnostics)
+        DiagnosticContext ctx,
+        string fieldPath)
     {
         if (root is null)
         {
@@ -1097,28 +990,21 @@ public static class GasResourceValidator
         }
 
         var activePath = new HashSet<GasTagQueryResource>(ReferenceEqualityComparer.Instance);
-        return ValidateTagQueryNode(root, activePath, resourcePath, resource, entityPrefix, fieldPath, diagnostics);
+        return ValidateTagQueryNode(root, activePath, ctx, fieldPath);
     }
 
     private static GameplayTagQuery? ValidateTagQueryNode(
         GasTagQueryResource node,
         HashSet<GasTagQueryResource> activePath,
-        string resourcePath,
-        Resource resource,
-        string entityPrefix,
-        string fieldPath,
-        List<GasResourceValidationDiagnostic> diagnostics)
+        DiagnosticContext ctx,
+        string fieldPath)
     {
         if (!activePath.Add(node))
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            ctx.AddError(
                 GasResourceValidationCodes.CyclicTagQuery,
-                resourcePath,
-                resource,
-                TargetId: $"{entityPrefix}.{fieldPath}",
-                FieldPath: fieldPath,
-                Message: $"Circular GasTagQueryResource reference detected at '{entityPrefix}.{fieldPath}'."));
+                fieldPath,
+                $"Circular GasTagQueryResource reference detected at '{ctx.EntityPrefix}.{fieldPath}'.");
             return null;
         }
 
@@ -1126,14 +1012,10 @@ public static class GasResourceValidator
         {
             if (!Enum.IsDefined(node.Kind))
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                ctx.AddError(
                     GasResourceValidationCodes.InvalidTagQueryKind,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{fieldPath}.Kind",
-                    FieldPath: $"{fieldPath}.Kind",
-                    Message: $"Invalid GameplayTagQueryKind value '{(int)node.Kind}' at '{entityPrefix}.{fieldPath}'."));
+                    $"{fieldPath}.Kind",
+                    $"Invalid GameplayTagQueryKind value '{(int)node.Kind}' at '{ctx.EntityPrefix}.{fieldPath}'.");
                 return null;
             }
 
@@ -1145,14 +1027,10 @@ public static class GasResourceValidator
                 {
                     if (!Enum.IsDefined(node.MatchMode))
                     {
-                        diagnostics.Add(new GasResourceValidationDiagnostic(
-                            GasValidationSeverity.Error,
+                        ctx.AddError(
                             GasResourceValidationCodes.InvalidTagQueryMatchMode,
-                            resourcePath,
-                            resource,
-                            TargetId: $"{entityPrefix}.{fieldPath}.MatchMode",
-                            FieldPath: $"{fieldPath}.MatchMode",
-                            Message: $"Invalid GameplayTagMatchMode value '{(int)node.MatchMode}' at '{entityPrefix}.{fieldPath}'."));
+                            $"{fieldPath}.MatchMode",
+                            $"Invalid GameplayTagMatchMode value '{(int)node.MatchMode}' at '{ctx.EntityPrefix}.{fieldPath}'.");
                         return null;
                     }
 
@@ -1170,14 +1048,10 @@ public static class GasResourceValidator
                         {
                             string tagField = $"{fieldPath}.Tags[{i}]";
                             string display = raw is null ? "<null>" : $"'{raw}'";
-                            diagnostics.Add(new GasResourceValidationDiagnostic(
-                                GasValidationSeverity.Error,
+                            ctx.AddError(
                                 GameplayTagValidationCodes.InvalidSyntax,
-                                resourcePath,
-                                resource,
-                                TargetId: $"{entityPrefix}.{tagField}",
-                                FieldPath: tagField,
-                                Message: $"Invalid GameplayTag {display} at '{entityPrefix}.{tagField}'."));
+                                tagField,
+                                $"Invalid GameplayTag {display} at '{ctx.EntityPrefix}.{tagField}'.");
                         }
                     }
 
@@ -1208,25 +1082,18 @@ public static class GasResourceValidator
                         GasTagQueryResource? child = children![i];
                         if (child is null)
                         {
-                            diagnostics.Add(new GasResourceValidationDiagnostic(
-                                GasValidationSeverity.Error,
+                            ctx.AddError(
                                 GasResourceValidationCodes.NullReference,
-                                resourcePath,
-                                resource,
-                                TargetId: $"{entityPrefix}.{childField}",
-                                FieldPath: childField,
-                                Message: $"Null child GasTagQueryResource at '{entityPrefix}.{childField}'."));
+                                childField,
+                                $"Null child GasTagQueryResource at '{ctx.EntityPrefix}.{childField}'.");
                             continue;
                         }
 
                         GameplayTagQuery? converted = ValidateTagQueryNode(
                             child,
                             activePath,
-                            resourcePath,
-                            resource,
-                            entityPrefix,
-                            childField,
-                            diagnostics);
+                            ctx,
+                            childField);
                         if (converted is not null)
                         {
                             validChildren.Add(converted);
@@ -1249,14 +1116,10 @@ public static class GasResourceValidator
                     int rawCount = children?.Count ?? 0;
                     if (rawCount != 1)
                     {
-                        diagnostics.Add(new GasResourceValidationDiagnostic(
-                            GasValidationSeverity.Error,
+                        ctx.AddError(
                             GasResourceValidationCodes.InvalidTagQueryNotArity,
-                            resourcePath,
-                            resource,
-                            TargetId: $"{entityPrefix}.{fieldPath}.Children",
-                            FieldPath: $"{fieldPath}.Children",
-                            Message: $"GasTagQueryResource with Kind=Not at '{entityPrefix}.{fieldPath}' requires exactly 1 child query (found {rawCount})."));
+                            $"{fieldPath}.Children",
+                            $"GasTagQueryResource with Kind=Not at '{ctx.EntityPrefix}.{fieldPath}' requires exactly 1 child query (found {rawCount}).");
 
                         // Still inspect any children present so cycles/errors inside them are reported.
                         for (int i = 0; i < rawCount; i++)
@@ -1265,18 +1128,14 @@ public static class GasResourceValidator
                             string childField = $"{fieldPath}.Children[{i}]";
                             if (child is null)
                             {
-                                diagnostics.Add(new GasResourceValidationDiagnostic(
-                                    GasValidationSeverity.Error,
+                                ctx.AddError(
                                     GasResourceValidationCodes.NullReference,
-                                    resourcePath,
-                                    resource,
-                                    TargetId: $"{entityPrefix}.{childField}",
-                                    FieldPath: childField,
-                                    Message: $"Null child GasTagQueryResource at '{entityPrefix}.{childField}'."));
+                                    childField,
+                                    $"Null child GasTagQueryResource at '{ctx.EntityPrefix}.{childField}'.");
                             }
                             else
                             {
-                                ValidateTagQueryNode(child, activePath, resourcePath, resource, entityPrefix, childField, diagnostics);
+                                ValidateTagQueryNode(child, activePath, ctx, childField);
                             }
                         }
 
@@ -1287,25 +1146,18 @@ public static class GasResourceValidator
                     string operandField = $"{fieldPath}.Children[0]";
                     if (operand is null)
                     {
-                        diagnostics.Add(new GasResourceValidationDiagnostic(
-                            GasValidationSeverity.Error,
+                        ctx.AddError(
                             GasResourceValidationCodes.NullReference,
-                            resourcePath,
-                            resource,
-                            TargetId: $"{entityPrefix}.{operandField}",
-                            FieldPath: operandField,
-                            Message: $"Null operand GasTagQueryResource at '{entityPrefix}.{operandField}'."));
+                            operandField,
+                            $"Null operand GasTagQueryResource at '{ctx.EntityPrefix}.{operandField}'.");
                         return null;
                     }
 
                     GameplayTagQuery? convertedOperand = ValidateTagQueryNode(
                         operand,
                         activePath,
-                        resourcePath,
-                        resource,
-                        entityPrefix,
-                        operandField,
-                        diagnostics);
+                        ctx,
+                        operandField);
                     return convertedOperand is not null ? GameplayTagQuery.Not(convertedOperand) : null;
                 }
 
@@ -1321,12 +1173,9 @@ public static class GasResourceValidator
 
     private static List<EffectBaseValueChange> ValidateBaseValueChanges(
         global::Godot.Collections.Array<GasBaseValueChangeResource>? entries,
-        string resourcePath,
-        Resource resource,
-        string entityPrefix,
+        DiagnosticContext ctx,
         string fieldPrefix,
         AttributeSetDefinition? effectiveAttributes,
-        List<GasResourceValidationDiagnostic> diagnostics,
         out List<int> indexMap)
     {
         var result = new List<EffectBaseValueChange>();
@@ -1342,67 +1191,24 @@ public static class GasResourceValidator
             GasBaseValueChangeResource? item = entries[i];
             if (item is null)
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                ctx.AddError(
                     GasResourceValidationCodes.NullReference,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}",
-                    FieldPath: itemField,
-                    Message: $"'{entityPrefix}.{itemField}' cannot be null."));
+                    itemField,
+                    $"'{ctx.EntityPrefix}.{itemField}' cannot be null.");
                 continue;
             }
 
-            bool attrOk = IsValidIdentifier(item.AttributeId);
-            if (!attrOk)
+            if (TryValidateAttributeChangeFields(
+                    ctx,
+                    itemField,
+                    item.AttributeId,
+                    item.Operation,
+                    item.Magnitude,
+                    effectiveAttributes,
+                    out EffectMagnitude magnitude))
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GasResourceValidationCodes.InvalidAttributeId,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}.AttributeId",
-                    FieldPath: $"{itemField}.AttributeId",
-                    Message: $"'{entityPrefix}.{itemField}' has an empty, whitespace, or padded AttributeId."));
-            }
-
-            bool opOk = Enum.IsDefined(item.Operation);
-            if (!opOk)
-            {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GasResourceValidationCodes.InvalidEnumValue,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}.Operation",
-                    FieldPath: $"{itemField}.Operation",
-                    Message: $"'{entityPrefix}.{itemField}' has undefined AttributeModifierOp value '{(int)item.Operation}'."));
-            }
-
-            EffectMagnitude? magnitude = ValidateMagnitude(
-                item.Magnitude,
-                resourcePath,
-                resource,
-                entityPrefix,
-                $"{itemField}.Magnitude",
-                diagnostics);
-
-            if (attrOk && opOk && magnitude.HasValue)
-            {
-                result.Add(new EffectBaseValueChange(item.AttributeId, magnitude.Value, item.Operation));
+                result.Add(new EffectBaseValueChange(item.AttributeId, magnitude, item.Operation));
                 indexMap.Add(i);
-            }
-            else if (attrOk && effectiveAttributes is not null && !effectiveAttributes.Contains(item.AttributeId))
-            {
-                // Still report unknown AttributeId even when Magnitude/Operation had Layer-1 errors.
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GasDefinitionValidationCodes.UnknownAttribute,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}.AttributeId",
-                    FieldPath: $"{itemField}.AttributeId",
-                    Message: $"'{entityPrefix}.{itemField}' references unknown AttributeId '{item.AttributeId}'."));
             }
         }
 
@@ -1411,12 +1217,9 @@ public static class GasResourceValidator
 
     private static List<EffectModifierSpec> ValidateModifiers(
         global::Godot.Collections.Array<GasEffectModifierResource>? entries,
-        string resourcePath,
-        Resource resource,
-        string entityPrefix,
+        DiagnosticContext ctx,
         string fieldPrefix,
         AttributeSetDefinition? effectiveAttributes,
-        List<GasResourceValidationDiagnostic> diagnostics,
         out List<int> indexMap)
     {
         var result = new List<EffectModifierSpec>();
@@ -1432,103 +1235,101 @@ public static class GasResourceValidator
             GasEffectModifierResource? item = entries[i];
             if (item is null)
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                ctx.AddError(
                     GasResourceValidationCodes.NullReference,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}",
-                    FieldPath: itemField,
-                    Message: $"'{entityPrefix}.{itemField}' cannot be null."));
+                    itemField,
+                    $"'{ctx.EntityPrefix}.{itemField}' cannot be null.");
                 continue;
             }
 
-            bool attrOk = IsValidIdentifier(item.AttributeId);
-            if (!attrOk)
+            if (TryValidateAttributeChangeFields(
+                    ctx,
+                    itemField,
+                    item.AttributeId,
+                    item.Operation,
+                    item.Magnitude,
+                    effectiveAttributes,
+                    out EffectMagnitude magnitude))
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GasResourceValidationCodes.InvalidAttributeId,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}.AttributeId",
-                    FieldPath: $"{itemField}.AttributeId",
-                    Message: $"'{entityPrefix}.{itemField}' has an empty, whitespace, or padded AttributeId."));
-            }
-
-            bool opOk = Enum.IsDefined(item.Operation);
-            if (!opOk)
-            {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GasResourceValidationCodes.InvalidEnumValue,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}.Operation",
-                    FieldPath: $"{itemField}.Operation",
-                    Message: $"'{entityPrefix}.{itemField}' has undefined AttributeModifierOp value '{(int)item.Operation}'."));
-            }
-
-            EffectMagnitude? magnitude = ValidateMagnitude(
-                item.Magnitude,
-                resourcePath,
-                resource,
-                entityPrefix,
-                $"{itemField}.Magnitude",
-                diagnostics);
-
-            if (attrOk && opOk && magnitude.HasValue)
-            {
-                result.Add(new EffectModifierSpec(item.AttributeId, item.Operation, magnitude.Value, item.Priority));
+                result.Add(new EffectModifierSpec(item.AttributeId, item.Operation, magnitude, item.Priority));
                 indexMap.Add(i);
-            }
-            else if (attrOk && effectiveAttributes is not null && !effectiveAttributes.Contains(item.AttributeId))
-            {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
-                    GasDefinitionValidationCodes.UnknownAttribute,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{itemField}.AttributeId",
-                    FieldPath: $"{itemField}.AttributeId",
-                    Message: $"'{entityPrefix}.{itemField}' references unknown AttributeId '{item.AttributeId}'."));
             }
         }
 
         return result;
     }
 
+    private static bool TryValidateAttributeChangeFields(
+        DiagnosticContext ctx,
+        string itemField,
+        string attributeId,
+        AttributeModifierOp operation,
+        GasMagnitudeResource? magnitudeResource,
+        AttributeSetDefinition? effectiveAttributes,
+        out EffectMagnitude resolvedMagnitude)
+    {
+        bool attrOk = IsValidIdentifier(attributeId);
+        if (!attrOk)
+        {
+            ctx.AddError(
+                GasResourceValidationCodes.InvalidAttributeId,
+                $"{itemField}.AttributeId",
+                $"'{ctx.EntityPrefix}.{itemField}' has an empty, whitespace, or padded AttributeId.");
+        }
+
+        bool opOk = Enum.IsDefined(operation);
+        if (!opOk)
+        {
+            ctx.AddError(
+                GasResourceValidationCodes.InvalidEnumValue,
+                $"{itemField}.Operation",
+                $"'{ctx.EntityPrefix}.{itemField}' has undefined AttributeModifierOp value '{(int)operation}'.");
+        }
+
+        EffectMagnitude? magnitude = ValidateMagnitude(
+            magnitudeResource,
+            ctx,
+            $"{itemField}.Magnitude");
+
+        if (attrOk && opOk && magnitude.HasValue)
+        {
+            resolvedMagnitude = magnitude.Value;
+            return true;
+        }
+
+        if (attrOk && effectiveAttributes is not null && !effectiveAttributes.Contains(attributeId))
+        {
+            // Still report unknown AttributeId even when Magnitude/Operation had Layer-1 errors.
+            ctx.AddError(
+                GasDefinitionValidationCodes.UnknownAttribute,
+                $"{itemField}.AttributeId",
+                $"'{ctx.EntityPrefix}.{itemField}' references unknown AttributeId '{attributeId}'.");
+        }
+
+        resolvedMagnitude = default;
+        return false;
+    }
+
     private static EffectMagnitude? ValidateMagnitude(
         GasMagnitudeResource? magnitude,
-        string resourcePath,
-        Resource resource,
-        string entityPrefix,
-        string fieldPrefix,
-        List<GasResourceValidationDiagnostic> diagnostics)
+        DiagnosticContext ctx,
+        string fieldPrefix)
     {
         if (magnitude is null)
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            ctx.AddError(
                 GasResourceValidationCodes.NullReference,
-                resourcePath,
-                resource,
-                TargetId: $"{entityPrefix}.{fieldPrefix}",
-                FieldPath: fieldPrefix,
-                Message: $"'{entityPrefix}.{fieldPrefix}' cannot be null."));
+                fieldPrefix,
+                $"'{ctx.EntityPrefix}.{fieldPrefix}' cannot be null.");
             return null;
         }
 
         if (!Enum.IsDefined(magnitude.Mode))
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            ctx.AddError(
                 GasResourceValidationCodes.InvalidEnumValue,
-                resourcePath,
-                resource,
-                TargetId: $"{entityPrefix}.{fieldPrefix}.Mode",
-                FieldPath: $"{fieldPrefix}.Mode",
-                Message: $"'{entityPrefix}.{fieldPrefix}' has undefined GasMagnitudeMode value '{(int)magnitude.Mode}'."));
+                $"{fieldPrefix}.Mode",
+                $"'{ctx.EntityPrefix}.{fieldPrefix}' has undefined GasMagnitudeMode value '{(int)magnitude.Mode}'.");
             return null;
         }
 
@@ -1536,14 +1337,10 @@ public static class GasResourceValidator
         {
             if (!double.IsFinite(magnitude.ConstantValue))
             {
-                diagnostics.Add(new GasResourceValidationDiagnostic(
-                    GasValidationSeverity.Error,
+                ctx.AddError(
                     GasResourceValidationCodes.NonFiniteNumber,
-                    resourcePath,
-                    resource,
-                    TargetId: $"{entityPrefix}.{fieldPrefix}.ConstantValue",
-                    FieldPath: $"{fieldPrefix}.ConstantValue",
-                    Message: $"'{entityPrefix}.{fieldPrefix}.ConstantValue' must be a finite number (got {magnitude.ConstantValue})."));
+                    $"{fieldPrefix}.ConstantValue",
+                    $"'{ctx.EntityPrefix}.{fieldPrefix}.ConstantValue' must be a finite number (got {magnitude.ConstantValue}).");
                 return null;
             }
 
@@ -1553,27 +1350,19 @@ public static class GasResourceValidator
         bool keyOk = IsValidIdentifier(magnitude.ParameterKey);
         if (!keyOk)
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            ctx.AddError(
                 GasResourceValidationCodes.EmptyParameterKey,
-                resourcePath,
-                resource,
-                TargetId: $"{entityPrefix}.{fieldPrefix}.ParameterKey",
-                FieldPath: $"{fieldPrefix}.ParameterKey",
-                Message: $"'{entityPrefix}.{fieldPrefix}.ParameterKey' cannot be empty, whitespace, or padded."));
+                $"{fieldPrefix}.ParameterKey",
+                $"'{ctx.EntityPrefix}.{fieldPrefix}.ParameterKey' cannot be empty, whitespace, or padded.");
         }
 
         bool defaultOk = !magnitude.HasDefaultValue || double.IsFinite(magnitude.DefaultValue);
         if (!defaultOk)
         {
-            diagnostics.Add(new GasResourceValidationDiagnostic(
-                GasValidationSeverity.Error,
+            ctx.AddError(
                 GasResourceValidationCodes.NonFiniteNumber,
-                resourcePath,
-                resource,
-                TargetId: $"{entityPrefix}.{fieldPrefix}.DefaultValue",
-                FieldPath: $"{fieldPrefix}.DefaultValue",
-                Message: $"'{entityPrefix}.{fieldPrefix}.DefaultValue' must be a finite number when enabled (got {magnitude.DefaultValue})."));
+                $"{fieldPrefix}.DefaultValue",
+                $"'{ctx.EntityPrefix}.{fieldPrefix}.DefaultValue' must be a finite number when enabled (got {magnitude.DefaultValue}).");
         }
 
         if (!keyOk || !defaultOk)
@@ -1593,6 +1382,7 @@ public static class GasResourceValidator
         Dictionary<string, AbilityValidationContext> abilityEntriesById,
         bool isTagCatalogMissing,
         bool includeUnverifiedInfo,
+        bool includeEffectDiagnostics,
         List<GasResourceValidationDiagnostic> output)
     {
         for (int i = 0; i < layer2Diagnostics.Count; i++)
@@ -1622,39 +1412,46 @@ public static class GasResourceValidator
                 continue;
             }
 
-            if (diag.TargetId.StartsWith("Effect:", StringComparison.Ordinal) &&
-                TryMatchEffectContext(diag.TargetId, effectEntriesById, out EffectValidationContext? effectCtx, out string effectField))
+            if (diag.TargetId.StartsWith("Effect:", StringComparison.Ordinal))
             {
-                if (effectCtx!.SuppressEmptyInstantWarning &&
-                    string.Equals(diag.Code, GasDefinitionValidationCodes.EmptyInstantEffect, StringComparison.Ordinal))
+                if (!includeEffectDiagnostics)
                 {
                     continue;
                 }
 
-                if (effectCtx.SuppressEmptyPeriodicChangesError &&
-                    string.Equals(diag.Code, GasDefinitionValidationCodes.EmptyPeriodicChanges, StringComparison.Ordinal))
+                if (TryMatchEntityContext(diag.TargetId, "Effect:", effectEntriesById, out EffectValidationContext? effectCtx, out string effectField))
                 {
+                    if (effectCtx!.SuppressEmptyInstantWarning &&
+                        string.Equals(diag.Code, GasDefinitionValidationCodes.EmptyInstantEffect, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (effectCtx.SuppressEmptyPeriodicChangesError &&
+                        string.Equals(diag.Code, GasDefinitionValidationCodes.EmptyPeriodicChanges, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    string remappedField = RemapEffectFieldPath(effectField, effectCtx);
+                    string remappedTarget = string.IsNullOrEmpty(remappedField)
+                        ? $"Effect:{effectCtx.DisplayId}"
+                        : $"Effect:{effectCtx.DisplayId}.{remappedField}";
+
+                    output.Add(new GasResourceValidationDiagnostic(
+                        diag.Severity,
+                        diag.Code,
+                        effectCtx.Entry.ResourcePath,
+                        effectCtx.Entry.Resource,
+                        remappedTarget,
+                        remappedField,
+                        diag.Message));
                     continue;
                 }
-
-                string remappedField = RemapEffectFieldPath(effectField, effectCtx);
-                string remappedTarget = string.IsNullOrEmpty(remappedField)
-                    ? $"Effect:{effectCtx.DisplayId}"
-                    : $"Effect:{effectCtx.DisplayId}.{remappedField}";
-
-                output.Add(new GasResourceValidationDiagnostic(
-                    diag.Severity,
-                    diag.Code,
-                    effectCtx.Entry.ResourcePath,
-                    effectCtx.Entry.Resource,
-                    remappedTarget,
-                    remappedField,
-                    diag.Message));
-                continue;
             }
 
             if (diag.TargetId.StartsWith("Ability:", StringComparison.Ordinal) &&
-                TryMatchAbilityContext(diag.TargetId, abilityEntriesById, out AbilityValidationContext? abilityCtx, out string abilityField))
+                TryMatchEntityContext(diag.TargetId, "Ability:", abilityEntriesById, out AbilityValidationContext? abilityCtx, out string abilityField))
             {
                 string remappedField = RemapAbilityFieldPath(abilityField, abilityCtx!);
                 string remappedTarget = string.IsNullOrEmpty(abilityField)
@@ -1684,61 +1481,20 @@ public static class GasResourceValidator
         }
     }
 
-    private static bool TryMatchEffectContext(
+    private static bool TryMatchEntityContext<TContext>(
         string targetId,
-        Dictionary<string, EffectValidationContext> effectEntriesById,
-        out EffectValidationContext? matchedContext,
+        string prefix,
+        Dictionary<string, TContext> entriesById,
+        out TContext? matchedContext,
         out string fieldSuffix)
+        where TContext : class
     {
-        const string prefix = "Effect:";
         string rest = targetId[prefix.Length..];
         matchedContext = null;
         fieldSuffix = string.Empty;
         int bestKeyLength = -1;
 
-        foreach (KeyValuePair<string, EffectValidationContext> kvp in effectEntriesById)
-        {
-            string id = kvp.Key;
-            if (id.Length <= bestKeyLength || rest.Length < id.Length)
-            {
-                continue;
-            }
-
-            if (!rest.StartsWith(id, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (rest.Length == id.Length)
-            {
-                bestKeyLength = id.Length;
-                matchedContext = kvp.Value;
-                fieldSuffix = string.Empty;
-            }
-            else if (rest[id.Length] == '.')
-            {
-                bestKeyLength = id.Length;
-                matchedContext = kvp.Value;
-                fieldSuffix = rest[(id.Length + 1)..];
-            }
-        }
-
-        return matchedContext is not null;
-    }
-
-    private static bool TryMatchAbilityContext(
-        string targetId,
-        Dictionary<string, AbilityValidationContext> abilityEntriesById,
-        out AbilityValidationContext? matchedContext,
-        out string fieldSuffix)
-    {
-        const string prefix = "Ability:";
-        string rest = targetId[prefix.Length..];
-        matchedContext = null;
-        fieldSuffix = string.Empty;
-        int bestKeyLength = -1;
-
-        foreach (KeyValuePair<string, AbilityValidationContext> kvp in abilityEntriesById)
+        foreach (KeyValuePair<string, TContext> kvp in entriesById)
         {
             string id = kvp.Key;
             if (id.Length <= bestKeyLength || rest.Length < id.Length)
@@ -1881,6 +1637,28 @@ public static class GasResourceValidator
 
     private static bool IsValidIdentifier(string? value)
         => !string.IsNullOrWhiteSpace(value) && value.Length == value.Trim().Length;
+
+    private readonly record struct DiagnosticContext(
+        string ResourcePath,
+        Resource Resource,
+        string EntityPrefix,
+        List<GasResourceValidationDiagnostic> Diagnostics)
+    {
+        public void AddError(string code, string fieldPath, string message)
+        {
+            string targetId = string.IsNullOrEmpty(fieldPath)
+                ? EntityPrefix
+                : $"{EntityPrefix}.{fieldPath}";
+            Diagnostics.Add(new GasResourceValidationDiagnostic(
+                GasValidationSeverity.Error,
+                code,
+                ResourcePath,
+                Resource,
+                targetId,
+                fieldPath,
+                message));
+        }
+    }
 
     private sealed class EffectValidationContext
     {

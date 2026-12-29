@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using GdUnit4;
 using Godot;
 using Pal.Gameplay.GAS;
@@ -25,7 +24,7 @@ public sealed class GasResourceValidatorTests
     [TestCase]
     public void Validate_ValidConfigDirectory_ReturnsValidWithZeroDiagnosticsAndPreservesHashes()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(ValidConfigRoot);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(ValidConfigRoot);
         AssertThat(hashesBefore.Count).IsEqual(8);
 
         bool callbackBound = false;
@@ -56,13 +55,13 @@ public sealed class GasResourceValidatorTests
         AssertThat(bundle.Registry.GetAbility("201").CustomExecution).IsNotNull();
         AssertThat(callbackBound).IsFalse();
 
-        AssertHashesUnchanged(ValidConfigRoot, hashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(ValidConfigRoot, hashesBefore);
     }
 
     [TestCase]
     public void Validate_DirectoryWithoutOptionalTagCatalog_MarksUnverifiedAndAllowsSpecBuild()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(NoTagCatalogRoot);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(NoTagCatalogRoot);
         AssertThat(hashesBefore.Count).IsEqual(1);
 
         GasResourceValidationReport report = GasResourceValidator.ValidateAndBuildSpec(
@@ -91,7 +90,7 @@ public sealed class GasResourceValidatorTests
         AssertThat(bundle!.TagCatalog).IsNull();
         AssertThat(bundle.Attributes.Contains("HP")).IsTrue();
 
-        AssertHashesUnchanged(NoTagCatalogRoot, hashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(NoTagCatalogRoot, hashesBefore);
     }
 
     [TestCase]
@@ -132,7 +131,7 @@ public sealed class GasResourceValidatorTests
     [TestCase]
     public void Validate_MissingAttributeSetFixture_ReportsMissingSchemaAndStillValidatesEffectsInOnePass()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(MissingAttributeSetRoot);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(MissingAttributeSetRoot);
         AssertThat(hashesBefore.Count).IsEqual(2);
 
         GasResourceValidationReport report = GasResourceValidator.ValidateAndBuildSpec(
@@ -166,13 +165,13 @@ public sealed class GasResourceValidatorTests
         bool hasAttrUnverified = report.Diagnostics.Any(d => d.Code == GasDefinitionValidationCodes.AttributeSchemaUnverified);
         AssertThat(hasAttrUnverified).IsFalse();
 
-        AssertHashesUnchanged(MissingAttributeSetRoot, hashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(MissingAttributeSetRoot, hashesBefore);
     }
 
     [TestCase]
     public void Validate_BrokenLayer1Fixture_CollectsAllMappingAndBoundaryErrorsWithExactLocationAndPreservesHashes()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(BrokenLayer1Root);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(BrokenLayer1Root);
         AssertThat(hashesBefore.Count).IsEqual(8);
 
         GasResourceValidationReport report = GasResourceValidator.ValidateAndBuildSpec(
@@ -265,6 +264,10 @@ public sealed class GasResourceValidatorTests
             fieldPath: "MaxStacks",
             targetId: "Effect:Effect.Alpha.MaxStacks",
             expectResourceLoaded: true);
+        int invalidMaxStacksCount = report.Diagnostics.Count(d =>
+            string.Equals(d.Code, GasDefinitionValidationCodes.InvalidMaxStacks, StringComparison.Ordinal) &&
+            string.Equals(d.ResourcePath, dupAPath, StringComparison.OrdinalIgnoreCase));
+        AssertThat(invalidMaxStacksCount).IsEqual(1);
 
         // effects/dup_b.tres: case-insensitive duplicate EffectId AND internal Layer-2 DurationSteps <= 0
         string dupBPath = $"{BrokenLayer1Root}/effects/dup_b.tres";
@@ -348,13 +351,13 @@ public sealed class GasResourceValidatorTests
             targetId: "Ability:ABILITY.FIRE.AbilityId",
             expectResourceLoaded: true);
 
-        AssertHashesUnchanged(BrokenLayer1Root, hashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(BrokenLayer1Root, hashesBefore);
     }
 
     [TestCase]
     public void Validate_BrokenLayer2Fixture_ReverseMapsAllPureDotNetDiagnosticsAndPreservesHashes()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(BrokenLayer2Root);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(BrokenLayer2Root);
         AssertThat(hashesBefore.Count).IsEqual(6);
 
         GasResourceValidationReport report = GasResourceValidator.ValidateAndBuildSpec(
@@ -420,13 +423,13 @@ public sealed class GasResourceValidatorTests
         AssertDiagnostic(report, GasValidationSeverity.Error, GasDefinitionValidationCodes.DuplicateCostAttribute, badAbilityPath, "Costs[2].AttributeId", "Ability:ability.bad.Costs[2].AttributeId", true);
         AssertDiagnostic(report, GasValidationSeverity.Error, GasDefinitionValidationCodes.CooldownEffectMustBeDuration, badAbilityPath, "CooldownEffect", "Ability:ability.bad.CooldownEffectId", true);
 
-        AssertHashesUnchanged(BrokenLayer2Root, hashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(BrokenLayer2Root, hashesBefore);
     }
 
     [TestCase]
     public void Validate_UnverifiedConfigWithStructuralErrors_ReportsErrorsAndUnverifiedInfoWithoutMasking()
     {
-        Dictionary<string, string> hashesBefore = ComputeFixtureHashes(UnverifiedWithErrorsRoot);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(UnverifiedWithErrorsRoot);
         AssertThat(hashesBefore.Count).IsEqual(2);
 
         GasResourceValidationReport report = GasResourceValidator.ValidateAndBuildSpec(
@@ -444,7 +447,7 @@ public sealed class GasResourceValidatorTests
         AssertDiagnostic(report, GasValidationSeverity.Error, GasDefinitionValidationCodes.UnknownAttribute, effectPath, "Modifiers[0].AttributeId", "Effect:effect.unverified_bad.Modifiers[0].AttributeId", true);
         AssertDiagnostic(report, GasValidationSeverity.Info, GameplayTagValidationCodes.CatalogUnverified, $"{UnverifiedWithErrorsRoot}/tag_catalog.tres", string.Empty, "GameplayTagCatalog", false);
 
-        AssertHashesUnchanged(UnverifiedWithErrorsRoot, hashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(UnverifiedWithErrorsRoot, hashesBefore);
     }
 
     [TestCase]
@@ -706,30 +709,62 @@ public sealed class GasResourceValidatorTests
         }
     }
 
-    private static Dictionary<string, string> ComputeFixtureHashes(string resRoot)
+    [TestCase]
+    public void Validate_AbilityReferencingEffectInsideRootButOutsideEffectsSubdirectory_ReportsExternalEffectReference()
     {
-        string globalRoot = ProjectSettings.GlobalizePath(resRoot);
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (string file in Directory.EnumerateFiles(globalRoot, "*.tres", SearchOption.AllDirectories))
-        {
-            byte[] bytes = File.ReadAllBytes(file);
-            string hash = Convert.ToHexString(SHA256.HashData(bytes));
-            string relative = Path.GetRelativePath(globalRoot, file).Replace('\\', '/');
-            result[relative] = hash;
-        }
+        using var staged = new GasGodotTestHelpers.ScopedStagedConfigDirectory("_tmp_effect_boundary_");
+        staged.WriteText("attribute_set.tres", File.ReadAllText(ProjectSettings.GlobalizePath($"{NoTagCatalogRoot}/attribute_set.tres")));
+        staged.WriteText(
+            "misc/stray_effect.tres",
+            """
+            [gd_resource type="Resource" script_class="GasEffectResource" load_steps=2 format=3]
 
-        return result;
-    }
+            [ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasEffectResource.cs" id="1_effect"]
 
-    private static void AssertHashesUnchanged(string resRoot, Dictionary<string, string> hashesBefore)
-    {
-        Dictionary<string, string> hashesAfter = ComputeFixtureHashes(resRoot);
-        AssertThat(hashesAfter.Count).IsEqual(hashesBefore.Count);
-        foreach (KeyValuePair<string, string> entry in hashesBefore)
-        {
-            AssertThat(hashesAfter.ContainsKey(entry.Key)).IsTrue();
-            AssertThat(hashesAfter[entry.Key]).IsEqual(entry.Value);
-        }
+            [resource]
+            script = ExtResource("1_effect")
+            EffectId = "effect.stray"
+            DurationType = 1
+            DurationSteps = 2
+            """);
+        staged.WriteText(
+            "abilities/stray_ref.tres",
+            $$"""
+            [gd_resource type="Resource" script_class="GasAbilityResource" load_steps=3 format=3]
+
+            [ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAbilityResource.cs" id="1_ability"]
+            [ext_resource type="Resource" path="{{staged.ResRoot}}/misc/stray_effect.tres" id="2_stray"]
+
+            [resource]
+            script = ExtResource("1_ability")
+            AbilityId = "ability.stray_ref"
+            CooldownEffect = ExtResource("2_stray")
+            TargetEffects = Array[Resource]([ExtResource("2_stray")])
+            """);
+
+        GasResourceValidationReport report = GasResourceValidator.ValidateAndBuildSpec(
+            staged.ResRoot,
+            out GasConfigSpecBundle? bundle);
+
+        AssertThat(bundle).IsNull();
+        AssertThat(report.Status).IsEqual(GasValidationStatus.Invalid);
+        string abilityPath = $"{staged.ResRoot}/abilities/stray_ref.tres";
+        AssertDiagnostic(
+            report,
+            GasValidationSeverity.Error,
+            GasResourceValidationCodes.ExternalEffectReference,
+            resourcePath: abilityPath,
+            fieldPath: "CooldownEffect",
+            targetId: "Ability:ability.stray_ref.CooldownEffect",
+            expectResourceLoaded: true);
+        AssertDiagnostic(
+            report,
+            GasValidationSeverity.Error,
+            GasResourceValidationCodes.ExternalEffectReference,
+            resourcePath: abilityPath,
+            fieldPath: "TargetEffects[0]",
+            targetId: "Ability:ability.stray_ref.TargetEffects[0]",
+            expectResourceLoaded: true);
     }
 }
 
@@ -744,7 +779,7 @@ public sealed class GasResourceValidatorCorruptFileTests
     [TestCase]
     public void Validate_CorruptTresFilesInStagedDirectory_ReportsLoadFailedAndContinuesScanningSiblings()
     {
-        using var staged = new ScopedStagedConfigDirectory();
+        using var staged = new GasGodotTestHelpers.ScopedStagedConfigDirectory("_tmp_validator_");
         staged.WriteText("attribute_set.tres", File.ReadAllText(ProjectSettings.GlobalizePath($"{NoTagCatalogRoot}/attribute_set.tres")));
         staged.WriteText("tag_catalog.tres", "[gd_resource type=\"Resource\" format=3]\n@@@CORRUPT_TAG_CATALOG@@@\n");
         staged.WriteText("effects/corrupt.tres", "[gd_resource type=\"Resource\" format=3]\n@@@CORRUPT_EFFECT@@@\n");
@@ -788,49 +823,5 @@ public sealed class GasResourceValidatorCorruptFileTests
 
         // Corrupt tag_catalog.tres must not emit spurious CatalogUnverified Info
         AssertThat(report.Diagnostics.Any(d => d.Code == GameplayTagValidationCodes.CatalogUnverified)).IsFalse();
-    }
-
-    private sealed class ScopedStagedConfigDirectory : IDisposable
-    {
-        private readonly string _globalDir;
-
-        public ScopedStagedConfigDirectory()
-        {
-            string unique = $"_tmp_validator_{Guid.NewGuid():N}";
-            ResRoot = $"res://Fixtures/{unique}";
-            _globalDir = ProjectSettings.GlobalizePath(ResRoot);
-            Directory.CreateDirectory(_globalDir);
-        }
-
-        public string ResRoot { get; }
-
-        public void WriteText(string relativePath, string content)
-        {
-            string fullPath = Path.Combine(_globalDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
-            string? parent = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(parent))
-            {
-                Directory.CreateDirectory(parent);
-            }
-
-            File.WriteAllText(fullPath, content);
-        }
-
-        public void Dispose()
-        {
-            if (!Directory.Exists(_globalDir))
-            {
-                return;
-            }
-
-            try
-            {
-                Directory.Delete(_globalDir, recursive: true);
-            }
-            catch (Exception ex)
-            {
-                throw new AggregateException($"Failed to clean up staged test directory '{_globalDir}'.", ex);
-            }
-        }
     }
 }

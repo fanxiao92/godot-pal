@@ -1142,23 +1142,25 @@ public sealed class GasPlaygroundSession
 
     private AbilityActivationContext BuildSelectedTargetsActivationContext()
     {
-        if (_targets.Count == 0)
-        {
-            return AbilityActivationContext.Empty;
-        }
+        List<AbilitySystem> selectedSystems = CollectSelectedTargets(selectedSlots: null);
+        return selectedSystems.Count == 0
+            ? AbilityActivationContext.Empty
+            : new AbilityActivationContext(targets: selectedSystems);
+    }
 
-        var selectedSystems = new List<AbilitySystem>(_targets.Count);
+    private List<AbilitySystem> CollectSelectedTargets(List<UnitSlot>? selectedSlots)
+    {
+        var targetSystems = new List<AbilitySystem>(_targets.Count);
         for (int i = 0; i < _targets.Count; i++)
         {
             if (_targets[i].IsSelectedForTargeting)
             {
-                selectedSystems.Add(_targets[i].System);
+                selectedSlots?.Add(_targets[i]);
+                targetSystems.Add(_targets[i].System);
             }
         }
 
-        return selectedSystems.Count == 0
-            ? AbilityActivationContext.Empty
-            : new AbilityActivationContext(targets: selectedSystems);
+        return targetSystems;
     }
 
     private bool TryBuildActivationContext(
@@ -1214,15 +1216,7 @@ public sealed class GasPlaygroundSession
             }
         }
 
-        var targetSystems = new List<AbilitySystem>(_targets.Count);
-        for (int i = 0; i < _targets.Count; i++)
-        {
-            if (_targets[i].IsSelectedForTargeting)
-            {
-                selectedSlots.Add(_targets[i]);
-                targetSystems.Add(_targets[i].System);
-            }
-        }
+        List<AbilitySystem> targetSystems = CollectSelectedTargets(selectedSlots);
 
         context = new AbilityActivationContext(
             targetSystems.Count == 0 ? null : targetSystems,

@@ -1,9 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using GdUnit4;
 using Godot;
 using Pal.Gameplay.GAS;
@@ -95,9 +93,9 @@ public sealed class GasBottomPanelContractTests
         AssertThat(secondPanel.IsQueuedForDeletion()).IsTrue();
         AssertThat(root.GetChildCount()).IsEqual(initialRootChildren);
 
-        FreeDetached(firstPanel);
-        FreeDetached(secondPanel);
-        FreeDetached(plugin);
+        GasGodotTestHelpers.FreeDetached(firstPanel);
+        GasGodotTestHelpers.FreeDetached(secondPanel);
+        GasGodotTestHelpers.FreeDetached(plugin);
     }
 
     [TestCase]
@@ -168,19 +166,23 @@ public sealed class GasBottomPanelContractTests
 
             Resource? resolved = GasEditorNavigation.ResolveDiagnosticResource(actual);
             AssertThat(resolved).IsNotNull();
+            Resource? cachedReuse = ResourceLoader.Load<Resource>(actual.ResourcePath, cacheMode: ResourceLoader.CacheMode.Reuse);
+            AssertThat(ReferenceEquals(resolved, cachedReuse)).IsTrue();
             if (expected.Resource is not null)
             {
                 AssertThat(actual.Resource).IsEqual(expected.Resource);
+                AssertThat(ReferenceEquals(resolved, actual.Resource)).IsFalse();
             }
 
             // Default EditorInterface navigation must safely return false headless (no crash).
             bool editorNavResult = GasEditorNavigation.NavigateToDiagnostic(actual);
             AssertThat(editorNavResult).IsFalse();
 
-            // Verify fallback ResourceLoader.Load(..., IgnoreDeep) when Diagnostic.Resource is null.
+            // Verify CacheMode.Reuse resolution when Diagnostic.Resource is null.
             var nullResourceDiag = actual with { Resource = null };
             Resource? fallbackLoaded = GasEditorNavigation.ResolveDiagnosticResource(nullResourceDiag);
             AssertThat(fallbackLoaded).IsNotNull();
+            AssertThat(ReferenceEquals(fallbackLoaded, cachedReuse)).IsTrue();
         }
         finally
         {
@@ -189,8 +191,8 @@ public sealed class GasBottomPanelContractTests
                 root.RemoveChild(plugin);
             }
 
-            FreeDetached(panel);
-            FreeDetached(plugin);
+            GasGodotTestHelpers.FreeDetached(panel);
+            GasGodotTestHelpers.FreeDetached(plugin);
         }
     }
 
@@ -231,15 +233,15 @@ public sealed class GasBottomPanelContractTests
                 root.RemoveChild(plugin);
             }
 
-            FreeDetached(panel);
-            FreeDetached(plugin);
+            GasGodotTestHelpers.FreeDetached(panel);
+            GasGodotTestHelpers.FreeDetached(plugin);
         }
     }
 
     [TestCase]
     public void Panel_PlaygroundGoldenConfig_ForwardsAllUiActionsToSession_AndPreservesTresHashes()
     {
-        Dictionary<string, string> hashesBefore = ComputeTresHashes(GoldenConfigRoot);
+        Dictionary<string, string> hashesBefore = GasGodotTestHelpers.ComputeTresHashes(GoldenConfigRoot);
         AssertThat(hashesBefore.Count).IsEqual(9);
 
         var tree = (SceneTree)Engine.GetMainLoop();
@@ -412,25 +414,224 @@ public sealed class GasBottomPanelContractTests
                 root.RemoveChild(plugin);
             }
 
-            FreeDetached(panel);
-            FreeDetached(plugin);
+            GasGodotTestHelpers.FreeDetached(panel);
+            GasGodotTestHelpers.FreeDetached(plugin);
         }
 
         // Verify zero .tres mutations on disk.
-        Dictionary<string, string> hashesAfter = ComputeTresHashes(GoldenConfigRoot);
-        AssertThat(hashesAfter.Count).IsEqual(hashesBefore.Count);
-        foreach (KeyValuePair<string, string> pair in hashesBefore)
+        GasGodotTestHelpers.AssertTresHashesUnchanged(GoldenConfigRoot, hashesBefore);
+    }
+
+    [TestCase]
+    public void EditorNavigation_DispatchNavigation_GuardsNonexistentPathsAndUsesCacheModeReuse()
+    {
+        var selectedPaths = new List<string>();
+        var editedResources = new List<Resource>();
+
+        // Nonexistent paths (missing attribute_set, missing root, missing tag_catalog) must NOT call SelectFile or EditResource.
+        var missingAttrDiag = new GasResourceValidationDiagnostic(
+            GasValidationSeverity.Error,
+            GasResourceValidationCodes.MissingAttributeSet,
+            "res://Fixtures/MissingAttributeSetConfig/attribute_set.tres",
+            Resource: null,
+            TargetId: "AttributeSet",
+            FieldPath: string.Empty,
+            Message: "Missing attribute set.");
+        AssertThat(GasEditorNavigation.DispatchNavigation(missingAttrDiag, selectedPaths.Add, editedResources.Add)).IsFalse();
+        AssertThat(selectedPaths.Count).IsEqual(0);
+        AssertThat(editedResources.Count).IsEqual(0);
+
+        var missingRootDiag = new GasResourceValidationDiagnostic(
+            GasValidationSeverity.Error,
+            GasResourceValidationCodes.MissingRootDirectory,
+            "res://Fixtures/DoesNotExistAtAll",
+            Resource: null,
+            TargetId: "res://Fixtures/DoesNotExistAtAll",
+            FieldPath: string.Empty,
+            Message: "Missing root.");
+        AssertThat(GasEditorNavigation.DispatchNavigation(missingRootDiag, selectedPaths.Add, editedResources.Add)).IsFalse();
+        AssertThat(selectedPaths.Count).IsEqual(0);
+        AssertThat(editedResources.Count).IsEqual(0);
+
+        var missingCatalogDiag = new GasResourceValidationDiagnostic(
+            GasValidationSeverity.Info,
+            GameplayTagValidationCodes.CatalogUnverified,
+            $"{NoTagCatalogRoot}/tag_catalog.tres",
+            Resource: null,
+            TargetId: "TagCatalog",
+            FieldPath: string.Empty,
+            Message: "Missing tag catalog.");
+        AssertThat(GasEditorNavigation.DispatchNavigation(missingCatalogDiag, selectedPaths.Add, editedResources.Add)).IsFalse();
+        AssertThat(selectedPaths.Count).IsEqual(0);
+        AssertThat(editedResources.Count).IsEqual(0);
+
+        // Virtual / unsaved resource (empty ResourcePath) falls back to diagnostic.Resource without calling SelectFile.
+        var virtualEffect = new GasEffectResource { EffectId = "effect.virtual" };
+        var virtualDiag = new GasResourceValidationDiagnostic(
+            GasValidationSeverity.Error,
+            GasResourceValidationCodes.InvalidResourceId,
+            string.Empty,
+            virtualEffect,
+            TargetId: "Effect:virtual",
+            FieldPath: "EffectId",
+            Message: "Virtual resource diagnostic.");
+        AssertThat(GasEditorNavigation.DispatchNavigation(virtualDiag, selectedPaths.Add, editedResources.Add)).IsTrue();
+        AssertThat(selectedPaths.Count).IsEqual(0);
+        AssertThat(editedResources.Count).IsEqual(1);
+        AssertThat(ReferenceEquals(editedResources[0], virtualEffect)).IsTrue();
+
+        // Existing .tres file selects path and edits the CacheMode.Reuse instance (NOT a detached IgnoreDeep copy).
+        selectedPaths.Clear();
+        editedResources.Clear();
+        string existingPath = $"{GoldenConfigRoot}/attribute_set.tres";
+        Resource? detachedCopy = ResourceLoader.Load<Resource>(existingPath, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        Resource? cachedInstance = ResourceLoader.Load<Resource>(existingPath, cacheMode: ResourceLoader.CacheMode.Reuse);
+        var existingDiag = new GasResourceValidationDiagnostic(
+            GasValidationSeverity.Error,
+            AttributeValidationCodes.InvalidBounds,
+            existingPath,
+            detachedCopy,
+            TargetId: "Attributes[0]",
+            FieldPath: "Attributes[0].MinValue",
+            Message: "Existing file diagnostic.");
+        AssertThat(GasEditorNavigation.DispatchNavigation(existingDiag, selectedPaths.Add, editedResources.Add)).IsTrue();
+        AssertThat(selectedPaths.Count).IsEqual(1);
+        AssertThat(selectedPaths[0]).IsEqual(existingPath);
+        AssertThat(editedResources.Count).IsEqual(1);
+        AssertThat(ReferenceEquals(editedResources[0], cachedInstance)).IsTrue();
+        AssertThat(ReferenceEquals(editedResources[0], detachedCopy)).IsFalse();
+    }
+
+    [TestCase]
+    public void UnitInspector_RevokeBySource_HonorsTypedInputOverStickyTreeSelection()
+    {
+        var tree = (SceneTree)Engine.GetMainLoop();
+        Window root = tree.Root;
+        var plugin = new GasEditorPlugin();
+        root.AddChild(plugin);
+        GasBottomPanel? panel = plugin.GasBottomPanel;
+
+        try
         {
-            AssertThat(hashesAfter.ContainsKey(pair.Key)).IsTrue();
-            AssertThat(hashesAfter[pair.Key]).IsEqual(pair.Value);
+            AssertThat(panel!.LoadDirectory(GoldenConfigRoot)!.Status).IsEqual(GasValidationStatus.Valid);
+            GasUnitInspectorView inspector = panel.PlaygroundView.UnitInspectorView;
+
+            // Grant two tags from distinct sources and select row 0 (src.tag_a) in TagsTree.
+            inspector.TagInputEdit.Text = "State.FireImmune";
+            inspector.TagSourceIdEdit.Text = "src.tag_a";
+            inspector.TagSourceCategoryEdit.Text = "Buff";
+            inspector.GrantTagButton.EmitSignal(BaseButton.SignalName.Pressed);
+
+            inspector.TagInputEdit.Text = "State.Stunned";
+            inspector.TagSourceIdEdit.Text = "src.tag_b";
+            inspector.TagSourceCategoryEdit.Text = "Debuff";
+            inspector.GrantTagButton.EmitSignal(BaseButton.SignalName.Pressed);
+
+            AssertThat(inspector.SelectTagGrantRow(0)).IsTrue();
+
+            // Even with row 0 (src.tag_a) selected, typing src.tag_b must revoke src.tag_b (NOT src.tag_a).
+            inspector.TagSourceIdEdit.Text = "src.tag_b";
+            inspector.TagSourceCategoryEdit.Text = "Debuff";
+            inspector.RevokeTagsBySourceButton.EmitSignal(BaseButton.SignalName.Pressed);
+
+            GasPlaygroundUnitSnapshot snapAfterTypedTagRevoke = panel.Session!.GetInspectedUnitSnapshot()!;
+            AssertThat(snapAfterTypedTagRevoke.TagGrants.Count).IsEqual(1);
+            AssertThat(snapAfterTypedTagRevoke.TagGrants[0].Source.Id).IsEqual("src.tag_a");
+
+            // Clearing typed input falls back to selected row's source (src.tag_a).
+            AssertThat(inspector.SelectTagGrantRow(0)).IsTrue();
+            inspector.TagSourceIdEdit.Text = string.Empty;
+            inspector.TagSourceCategoryEdit.Text = string.Empty;
+            inspector.RevokeTagsBySourceButton.EmitSignal(BaseButton.SignalName.Pressed);
+            AssertThat(panel.Session.GetInspectedUnitSnapshot()!.TagGrants.Count).IsEqual(0);
+
+            // Same contract for effects: apply two effects from distinct sources, select row 0, type source B.
+            AssertThat(inspector.SelectEffectForApply("effect.empower")).IsTrue();
+            inspector.EffectSourceIdEdit.Text = "src.eff_a";
+            inspector.EffectSourceCategoryEdit.Text = "Aura";
+            inspector.DurationModeOption.Selected = (int)GasEffectDurationOverrideMode.Infinite;
+            inspector.EffectParametersEdit.Text = "empower_bonus=20";
+            inspector.ApplyEffectButton.EmitSignal(BaseButton.SignalName.Pressed);
+
+            inspector.EffectSourceIdEdit.Text = "src.eff_b";
+            inspector.EffectSourceCategoryEdit.Text = "Consumable";
+            inspector.DurationModeOption.Selected = (int)GasEffectDurationOverrideMode.PositiveSteps;
+            inspector.DurationStepsSpinBox.Value = 3;
+            inspector.EffectParametersEdit.Text = "empower_bonus=10";
+            inspector.ApplyEffectButton.EmitSignal(BaseButton.SignalName.Pressed);
+
+            AssertThat(inspector.SelectEffectiveEffectRow(0)).IsTrue();
+            inspector.EffectSourceIdEdit.Text = "src.eff_b";
+            inspector.EffectSourceCategoryEdit.Text = "Consumable";
+            inspector.RevokeEffectsBySourceButton.EmitSignal(BaseButton.SignalName.Pressed);
+
+            GasPlaygroundUnitSnapshot snapAfterTypedEffRevoke = panel.Session.GetInspectedUnitSnapshot()!;
+            AssertThat(snapAfterTypedEffRevoke.ActiveEffects.Count).IsEqual(1);
+            AssertThat(snapAfterTypedEffRevoke.ActiveEffects[0].Source.Id).IsEqual("src.eff_a");
+
+            // Clearing typed input falls back to selected effect row's source (src.eff_a).
+            AssertThat(inspector.SelectEffectiveEffectRow(0)).IsTrue();
+            inspector.EffectSourceIdEdit.Text = string.Empty;
+            inspector.EffectSourceCategoryEdit.Text = string.Empty;
+            inspector.RevokeEffectsBySourceButton.EmitSignal(BaseButton.SignalName.Pressed);
+            AssertThat(panel.Session.GetInspectedUnitSnapshot()!.ActiveEffects.Count).IsEqual(0);
+        }
+        finally
+        {
+            if (plugin.GetParent() == root)
+            {
+                root.RemoveChild(plugin);
+            }
+
+            GasGodotTestHelpers.FreeDetached(panel);
+            GasGodotTestHelpers.FreeDetached(plugin);
         }
     }
 
-    private static void FreeDetached(Node? node)
+    [TestCase]
+    public void BottomPanel_ReloadCurrentDirectory_WithTrailingSlash_CallsSessionReloadAndPreservesExecutorResolver()
     {
-        if (node is not null && GodotObject.IsInstanceValid(node))
+        var tree = (SceneTree)Engine.GetMainLoop();
+        Window root = tree.Root;
+        var plugin = new GasEditorPlugin();
+        root.AddChild(plugin);
+        GasBottomPanel? panel = plugin.GasBottomPanel;
+
+        try
         {
-            node.Free();
+            int customInvocations = 0;
+            AbilityExecutionCallback? Resolver(string abilityId) =>
+                string.Equals(abilityId, "ability.fire_nova", StringComparison.OrdinalIgnoreCase)
+                    ? _ => { customInvocations++; }
+                    : null;
+
+            GasResourceValidationReport? loadReport = panel!.LoadDirectory(GoldenConfigRoot, Resolver);
+            AssertThat(loadReport).IsNotNull();
+            AssertThat(loadReport!.Status).IsEqual(GasValidationStatus.Valid);
+
+            // Add trailing slash in the path bar and trigger ReloadCurrentDirectory(); must still call _session.Reload().
+            panel.DirectoryPathEdit.Text = GoldenConfigRoot + "/";
+            GasResourceValidationReport? reloadReport = panel.ReloadCurrentDirectory();
+            AssertThat(reloadReport).IsNotNull();
+            AssertThat(reloadReport!.Status).IsEqual(GasValidationStatus.Valid);
+
+            AssertThat(panel.Session!.GrantAbility("ability.fire_nova", new GrantSource("test.reload")).IsSuccess).IsTrue();
+            GasPlaygroundActivationOutcome outcome = panel.Session.ActivateAbility(
+                "ability.fire_nova",
+                new Dictionary<string, double> { ["fire_damage"] = -10.0, ["burn_tick"] = -2.0 });
+            AssertThat(outcome.WasCommitted).IsTrue();
+            AssertThat(outcome.RawResult.CustomExecutionInvoked).IsTrue();
+            AssertThat(customInvocations).IsEqual(1);
+        }
+        finally
+        {
+            if (plugin.GetParent() == root)
+            {
+                root.RemoveChild(plugin);
+            }
+
+            GasGodotTestHelpers.FreeDetached(panel);
+            GasGodotTestHelpers.FreeDetached(plugin);
         }
     }
 
@@ -452,13 +653,15 @@ public sealed class GasBottomPanelContractTests
         AssertThat(parsed["crit"]).IsEqual(1.5);
         AssertThat(parsed["flat"]).IsEqual(4.0);
 
-        // Malformed / NaN / duplicate key rejected cleanly.
+        // Malformed / NaN / duplicate key (including case-insensitive duplicates) rejected cleanly.
         AssertThat(GasPlaygroundInputParser.TryParseNamedParameters("missing_equals", out _, out string? badFmt)).IsFalse();
         AssertThat(badFmt).IsNotNull();
         AssertThat(GasPlaygroundInputParser.TryParseNamedParameters("k=NaN", out _, out string? badNum)).IsFalse();
         AssertThat(badNum).IsNotNull();
         AssertThat(GasPlaygroundInputParser.TryParseNamedParameters("k=1, k=2", out _, out string? dupErr)).IsFalse();
         AssertThat(dupErr).IsNotNull();
+        AssertThat(GasPlaygroundInputParser.TryParseNamedParameters("Power=10, power=20", out _, out string? caseDupErr)).IsFalse();
+        AssertThat(caseDupErr).IsNotNull();
 
         // GrantSource parsing.
         AssertThat(GasPlaygroundInputParser.TryParseGrantSource("  src.1 ", " Buff ", out GrantSource validSrc, out _)).IsTrue();
@@ -486,21 +689,5 @@ public sealed class GasBottomPanelContractTests
         }
 
         return count;
-    }
-
-    private static Dictionary<string, string> ComputeTresHashes(string resDirectory)
-    {
-        string physicalRoot = ProjectSettings.GlobalizePath(resDirectory);
-        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string file in Directory.EnumerateFiles(physicalRoot, "*.tres", SearchOption.AllDirectories)
-                     .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
-        {
-            byte[] bytes = File.ReadAllBytes(file);
-            string digest = Convert.ToHexString(SHA256.HashData(bytes));
-            string rel = Path.GetRelativePath(physicalRoot, file).Replace('\\', '/');
-            hashes[rel] = digest;
-        }
-
-        return hashes;
     }
 }

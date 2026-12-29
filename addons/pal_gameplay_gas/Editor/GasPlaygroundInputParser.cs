@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using Godot;
 
 namespace Pal.Gameplay.GAS.Godot;
 
@@ -37,7 +38,7 @@ public static class GasPlaygroundInputParser
         }
 
         string[] entries = rawText.Split(ParameterSeparators, StringSplitOptions.RemoveEmptyEntries);
-        var result = new Dictionary<string, double>(StringComparer.Ordinal);
+        var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < entries.Length; i++)
         {
             string trimmed = entries[i].Trim();
@@ -204,5 +205,41 @@ public static class GasPlaygroundInputParser
         }
 
         return sb.ToString();
+    }
+}
+
+/// <summary>
+/// Shared Godot <see cref="Tree"/> selection lookup helper for GAS Editor panel views.
+/// </summary>
+internal static class GasEditorTreeHelpers
+{
+    public static bool TryGetSelectedRowIndex(Tree? tree, int itemCount, out int rowIndex)
+    {
+        rowIndex = -1;
+        if (tree is null || itemCount <= 0)
+        {
+            return false;
+        }
+
+        TreeItem? selected = tree.GetSelected();
+        if (selected is null)
+        {
+            return false;
+        }
+
+        Variant meta = selected.GetMetadata(0);
+        if (meta.VariantType != Variant.Type.Int)
+        {
+            return false;
+        }
+
+        int index = meta.AsInt32();
+        if (index < 0 || index >= itemCount)
+        {
+            return false;
+        }
+
+        rowIndex = index;
+        return true;
     }
 }

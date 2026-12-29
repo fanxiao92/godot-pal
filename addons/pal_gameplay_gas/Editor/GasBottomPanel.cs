@@ -95,11 +95,12 @@ public partial class GasBottomPanel : VBoxContainer
             return null;
         }
 
-        string currentText = _directoryPathEdit.Text.Trim();
-        if (!string.IsNullOrEmpty(currentText) &&
-            !string.Equals(currentText, _session.RootDirectory, StringComparison.Ordinal))
+        string normalizedCurrent = GasConfigDirectoryLayout.NormalizePath(_directoryPathEdit.Text);
+        string normalizedSessionRoot = GasConfigDirectoryLayout.NormalizePath(_session.RootDirectory);
+        if (!string.IsNullOrEmpty(normalizedCurrent) &&
+            !string.Equals(normalizedCurrent, normalizedSessionRoot, StringComparison.Ordinal))
         {
-            return _session.Load(currentText);
+            return _session.Load(normalizedCurrent);
         }
 
         return _session.Reload();

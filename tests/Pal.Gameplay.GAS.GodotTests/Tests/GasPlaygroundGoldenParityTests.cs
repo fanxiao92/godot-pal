@@ -1,9 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using GdUnit4;
 using Godot;
 using Pal.Gameplay.GAS;
@@ -36,8 +34,8 @@ public sealed class GasPlaygroundGoldenParityTests
     [TestCase]
     public void GoldenScenario_BrokenGateThenFullPlaygroundFlow_MatchesPureDotNetAbilitySystem100PercentAndPreservesTresHashes()
     {
-        Dictionary<string, string> brokenHashesBefore = ComputeTresHashes(BrokenConfigRoot);
-        Dictionary<string, string> goldenHashesBefore = ComputeTresHashes(GoldenConfigRoot);
+        Dictionary<string, string> brokenHashesBefore = GasGodotTestHelpers.ComputeTresHashes(BrokenConfigRoot);
+        Dictionary<string, string> goldenHashesBefore = GasGodotTestHelpers.ComputeTresHashes(GoldenConfigRoot);
         AssertThat(goldenHashesBefore.Count).IsEqual(9);
 
         // =====================================================================
@@ -250,8 +248,8 @@ public sealed class GasPlaygroundGoldenParityTests
         // =====================================================================
         // Phase 9: Assert 100% SHA-256 byte-hash invariance of ALL fixture .tres
         // =====================================================================
-        AssertHashesUnchanged(BrokenConfigRoot, brokenHashesBefore);
-        AssertHashesUnchanged(GoldenConfigRoot, goldenHashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(BrokenConfigRoot, brokenHashesBefore);
+        GasGodotTestHelpers.AssertTresHashesUnchanged(GoldenConfigRoot, goldenHashesBefore);
     }
 
     private static AbilitySystemDefinition BuildIndependentPureDotNetDefinition()
@@ -550,33 +548,6 @@ public sealed class GasPlaygroundGoldenParityTests
         if (expected.HasValue)
         {
             AssertThat(EqualityComparer<T>.Default.Equals(actual!.Value, expected.Value)).IsTrue();
-        }
-    }
-
-    private static Dictionary<string, string> ComputeTresHashes(string resRoot)
-    {
-        string globalRoot = ProjectSettings.GlobalizePath(resRoot);
-        var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (string filePath in Directory.EnumerateFiles(globalRoot, "*.tres", SearchOption.AllDirectories)
-                     .OrderBy(p => p, StringComparer.Ordinal))
-        {
-            byte[] bytes = File.ReadAllBytes(filePath);
-            string hash = Convert.ToHexString(SHA256.HashData(bytes));
-            string relative = Path.GetRelativePath(globalRoot, filePath).Replace('\\', '/');
-            hashes[relative] = hash;
-        }
-
-        return hashes;
-    }
-
-    private static void AssertHashesUnchanged(string resRoot, Dictionary<string, string> hashesBefore)
-    {
-        Dictionary<string, string> hashesAfter = ComputeTresHashes(resRoot);
-        AssertThat(hashesAfter.Count).IsEqual(hashesBefore.Count);
-        foreach (KeyValuePair<string, string> entry in hashesBefore)
-        {
-            AssertThat(hashesAfter.ContainsKey(entry.Key)).IsTrue();
-            AssertThat(hashesAfter[entry.Key]).IsEqual(entry.Value);
         }
     }
 }

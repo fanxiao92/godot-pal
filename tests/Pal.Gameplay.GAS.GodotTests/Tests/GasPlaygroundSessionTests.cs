@@ -94,7 +94,7 @@ public sealed class GasPlaygroundSessionTests
     [TestCase]
     public void Reload_AfterFixingBrokenStagedConfig_TransitionsToReady()
     {
-        using var staged = new ScopedStagedPlaygroundDirectory();
+        using var staged = new GasGodotTestHelpers.ScopedStagedConfigDirectory("_tmp_playground_");
         string brokenAttrText = File.ReadAllText(ProjectSettings.GlobalizePath($"{BrokenLayer1Root}/attribute_set.tres"));
         string validAttrText = File.ReadAllText(ProjectSettings.GlobalizePath($"{NoTagCatalogRoot}/attribute_set.tres"));
         staged.WriteText("attribute_set.tres", brokenAttrText);
@@ -448,49 +448,5 @@ public sealed class GasPlaygroundSessionTests
         session.StateChanged -= handler;
         session.AddTarget();
         AssertThat(changeCount).IsEqual(countBeforeUnsub);
-    }
-
-    private sealed class ScopedStagedPlaygroundDirectory : IDisposable
-    {
-        private readonly string _globalDir;
-
-        public ScopedStagedPlaygroundDirectory()
-        {
-            string unique = $"_tmp_playground_{Guid.NewGuid():N}";
-            ResRoot = $"res://Fixtures/{unique}";
-            _globalDir = ProjectSettings.GlobalizePath(ResRoot);
-            Directory.CreateDirectory(_globalDir);
-        }
-
-        public string ResRoot { get; }
-
-        public void WriteText(string relativePath, string content)
-        {
-            string fullPath = Path.Combine(_globalDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
-            string? parent = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(parent))
-            {
-                Directory.CreateDirectory(parent);
-            }
-
-            File.WriteAllText(fullPath, content);
-        }
-
-        public void Dispose()
-        {
-            if (!Directory.Exists(_globalDir))
-            {
-                return;
-            }
-
-            try
-            {
-                Directory.Delete(_globalDir, recursive: true);
-            }
-            catch (Exception ex)
-            {
-                throw new AggregateException($"Failed to clean up staged playground directory '{_globalDir}'.", ex);
-            }
-        }
     }
 }

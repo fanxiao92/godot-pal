@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using Godot;
 
 namespace Pal.Gameplay.GAS.Godot;
@@ -47,16 +48,21 @@ public partial class GasEditorPlugin : EditorPlugin
         };
     }
 
+    public static EditorDock ConfigureBottomDock(EditorDock dock)
+    {
+        ArgumentNullException.ThrowIfNull(dock);
+        dock.Name = "GasEditorDock";
+        dock.Title = BottomPanelTitle;
+        dock.DefaultSlot = EditorDock.DockSlot.Bottom;
+        dock.AvailableLayouts = EditorDock.DockLayout.Horizontal | EditorDock.DockLayout.Floating;
+        return dock;
+    }
+
     private void MountBottomPanel(Control panel)
     {
         if (Engine.IsEditorHint())
         {
-            var dock = new EditorDock
-            {
-                Name = "GasEditorDock",
-                Title = BottomPanelTitle,
-                DefaultSlot = EditorDock.DockSlot.Bottom,
-            };
+            EditorDock dock = ConfigureBottomDock(new EditorDock());
             dock.AddChild(panel);
             AddDock(dock);
             _editorDock = dock;
