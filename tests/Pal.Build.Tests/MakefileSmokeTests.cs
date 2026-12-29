@@ -140,7 +140,7 @@ public sealed class MakefileSmokeTests
     {
         var affectedDefault = await RunMakeAsync("-n", "affected");
         Assert.Equal(0, affectedDefault.ExitCode);
-        Assert.Contains("dotnet run --project tools/Pal.Build/Pal.Build.csproj --configuration Debug -- test affected", affectedDefault.StdOut, StringComparison.Ordinal);
+        Assert.Contains("dotnet run --project tools/Pal.Build/Pal.Build.csproj --configuration Debug --artifacts-path .artifacts/pal-build-host -- test affected", affectedDefault.StdOut, StringComparison.Ordinal);
 
         var affectedScoped = await RunMakeAsync("-n", "affected", "BASE=origin/main", "OUT=.artifacts/plan", "FILTER=Smoke", "ARGS=--explain");
         Assert.Contains("--out \".artifacts/plan\"", affectedScoped.StdOut, StringComparison.Ordinal);
@@ -572,5 +572,22 @@ public sealed class MakefileSmokeTests
             Assert.DoesNotContain("`", trimmed, StringComparison.Ordinal);
             Assert.DoesNotMatch(@"\b(export|mkdir|rm)\s", trimmed);
         }
+    }
+
+    [Fact]
+    public void HostIsolationGuard_RejectsWindowsExecutionInsideSolutionPalBuildBin_AndAllowsIsolatedArtifacts()
+    {
+        var repoRoot = PalCliProcessRunner.FindRepositoryRoot();
+        var solutionBinAssembly = Path.Combine(repoRoot, "tools", "Pal.Build", "bin", "Debug", "net10.0", "Pal.Build.dll");
+        var isolatedHostAssembly = Path.Combine(repoRoot, ".artifacts", "pal-build-host", "bin", "Pal.Build", "debug", "Pal.Build.dll");
+        var testCliAssembly = Path.Combine(repoRoot, "tests", "Pal.Build.Tests", "bin", "Debug", "net10.0", "cli", "Pal.Build.dll");
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Pal.Build.Testing.TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(repoRoot, solutionBinAssembly, isWindows: true));
+        Assert.Contains("--artifacts-path .artifacts/pal-build-host", error.Message, StringComparison.Ordinal);
+
+        Pal.Build.Testing.TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(repoRoot, isolatedHostAssembly, isWindows: true);
+        Pal.Build.Testing.TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(repoRoot, testCliAssembly, isWindows: true);
+        Pal.Build.Testing.TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(repoRoot, solutionBinAssembly, isWindows: false);
     }
 }

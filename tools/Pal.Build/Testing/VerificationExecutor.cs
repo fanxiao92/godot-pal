@@ -149,6 +149,7 @@ internal static class VerificationExecutor
                     exporter: new DotnetPalExtractLedgerExporter { ProcessExited = step.RecordProcess }).ConfigureAwait(false);
                 break;
             case "solution-build":
+                TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(root);
                 var exit = await ProcessRunner.RunStreamingAsync("dotnet",
                     ["build", Path.Combine(root, "GodotPal.sln"), "--configuration", "Debug", "--nologo", "-v", "minimal"], root, token).ConfigureAwait(false);
                 step.ExitCode = exit;

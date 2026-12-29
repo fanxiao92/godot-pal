@@ -21,6 +21,7 @@
 | ADR-0022 | [确定性影响分析、影子证据与主干全量回归](0022-ci-impact-and-main-recovery.md) | 2026-12-25 | [影子对照](../ci-shadow.md)、[门禁](../ci-gate.md)、[恢复](../ci-recovery.md) |
 | ADR-0023 | [独立游戏子系统库（`Pal.Gameplay.*`）的仓内目录布局、命名与护栏隔离边界](0023-standalone-gameplay-library-layout-and-guardrails.md) | 2026-12-25 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md) |
 | ADR-0024 | [GAS 效果采用独立效果实例与纯投影生效集/压制模型](0024-gas-independent-effect-instances-and-stack-projection.md) | 2026-12-26 | [GLOSSARY.md](../../GLOSSARY.md) |
+| ADR-0025 | [持续架构巡检、双 Bot 有界校准与护栏固化闭环](0025-continuous-architecture-patrol-and-calibration-loop.md) | 2026-12-29 | [arch-patrol/README.md](../agents/arch-patrol/README.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 

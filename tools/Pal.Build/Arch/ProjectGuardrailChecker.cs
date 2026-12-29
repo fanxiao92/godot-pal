@@ -203,7 +203,7 @@ public static class ProjectGuardrailChecker
         new("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
         new("tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
         new("tests/Pal.Build.Tests/Pal.Build.Tests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
-        new("tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true, AllowsConditionalRuntimeRefs: true),
+        new("tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
         new("tests/Pal.Game.Tests/Pal.Game.Tests.csproj", ProjectTier.NonPureTest, null, [], IsGodotSdk: true, IsTestProject: true),
     ];
 

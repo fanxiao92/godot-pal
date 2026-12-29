@@ -409,7 +409,7 @@ public sealed class ProjectGuardrailTests : IDisposable
               </PropertyGroup>
               <ItemGroup>
                 <ProjectReference Include="../../src/Pal.Game/Pal.Game.csproj" ReferenceOutputAssembly="false" Private="false" />
-                <ProjectReference Include="../../tools/Pal.Build/Pal.Build.csproj" ReferenceOutputAssembly="false" Private="false" Condition="'$(PalSkipBuildPalBuild)' != 'true'" />
+                <ProjectReference Include="../../tools/Pal.Build/Pal.Build.csproj" ReferenceOutputAssembly="false" Private="false" />
                 <ProjectReference Include="../../tools/Pal.Extract/Pal.Extract.csproj" />
                 <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
                 <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
