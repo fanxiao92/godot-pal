@@ -22,12 +22,16 @@ public readonly record struct MobileOuterButtonBackdropMetrics(
     float StrokeWidth,
     float InnerRimRadius);
 
-/// <summary>Computed radial extent, visual bounds, and primary stroke thickness for an outer procedural glyph.</summary>
+/// <summary>
+/// Computed radial extent, visual bounds, and primary feature thickness
+/// (primary stroke width for stroked icons, or primary structural feature thickness for filled icons)
+/// for an outer procedural glyph.
+/// </summary>
 public readonly record struct MobileOuterGlyphMetrics(
     float MaxRadialExtent,
     float BoundsWidth,
     float BoundsHeight,
-    float PrimaryStrokeWidth);
+    float PrimaryFeatureThickness);
 
 /// <summary>
 /// Pure zero-copyright procedural vector icon painter for Android outer fullscreen HD HUD controls (#707, #709, #721).
@@ -39,6 +43,7 @@ public static class PalMobileOuterIconPainter
     private const int HubCircleSegments = 32;
     private const int BackArrowArcSegments = 24;
     private const int GearToothCount = 8;
+    private const float OpenChestLidTopWidthFactor = 0.86f;
 
     private static readonly Color BackdropNormalFill = new(0.05f, 0.07f, 0.13f, 0.64f);
     private static readonly Color BackdropPressedFill = new(0.22f, 0.17f, 0.05f, 0.84f);
@@ -66,7 +71,7 @@ public static class PalMobileOuterIconPainter
         return new MobileOuterButtonBackdropMetrics(radius, strokeWidth, innerRimRadius);
     }
 
-    /// <summary>Computes the exact drawn radial extent, bounding span, and primary stroke width for a glyph in <paramref name="slot"/>.</summary>
+    /// <summary>Computes the exact drawn radial extent, bounding span, and primary feature thickness for a glyph in <paramref name="slot"/>.</summary>
     public static MobileOuterGlyphMetrics ComputeGlyphMetrics(MobileOuterGlyphKind kind, Rect2 slot)
     {
         if (slot.Size.X <= 0f || slot.Size.Y <= 0f)
@@ -322,8 +327,8 @@ public static class PalMobileOuterIconPainter
         // Upper lid (filled trapezoid)
         Vector2[] lid =
         [
-            new(c.X - g.HalfW * 0.86f, topY),
-            new(c.X + g.HalfW * 0.86f, topY),
+            new(c.X - g.HalfW * OpenChestLidTopWidthFactor, topY),
+            new(c.X + g.HalfW * OpenChestLidTopWidthFactor, topY),
             new(c.X + g.HalfW, seamY - g.Stroke * 0.35f),
             new(c.X - g.HalfW, seamY - g.Stroke * 0.35f),
         ];
@@ -580,7 +585,7 @@ public static class PalMobileOuterIconPainter
         public MobileOuterGlyphMetrics ToMetrics()
         {
             float halfStroke = Stroke * 0.5f;
-            float lidCorner = Hypot(HalfW * 0.86f, TopOffsetY);
+            float lidCorner = Hypot(HalfW * OpenChestLidTopWidthFactor, TopOffsetY);
             float boxOuterHalfW = HalfW + halfStroke;
             float boxOuterBottom = BottomOffsetY + halfStroke;
             float boxCorner = Hypot(boxOuterHalfW, boxOuterBottom);

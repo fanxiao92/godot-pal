@@ -875,6 +875,39 @@ public sealed class MobileSettingsPanelTests
                     AssertThat(doc.RootElement.GetProperty("mobile").GetProperty("touchHudScalePercent").GetInt32()).IsEqual(130);
                 }
 
+                // Also verify live strictly-monotonic resize on a mainstream 1080p phone viewport (2340x1080 @ 420 dpi)
+                host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1040), dpi: 420);
+                await host.AwaitUpdates(1);
+                LayoutRect phoneGameRect = host.Main.MobileLayout!.Value.GameRect;
+
+                SceneRunnerInput.TapTouch(host.Main, panel.HudScaleRects[0].GetCenter());
+                await host.AwaitUpdates(1);
+                float phoneBtn85 = outerHud.ContextActionRect.Size.X;
+                float phoneJoy85 = joyHud.Region.OuterRadius;
+
+                SceneRunnerInput.TapTouch(host.Main, panel.HudScaleRects[1].GetCenter());
+                await host.AwaitUpdates(1);
+                float phoneBtn100 = outerHud.ContextActionRect.Size.X;
+                float phoneJoy100 = joyHud.Region.OuterRadius;
+
+                SceneRunnerInput.TapTouch(host.Main, panel.HudScaleRects[2].GetCenter());
+                await host.AwaitUpdates(1);
+                float phoneBtn115 = outerHud.ContextActionRect.Size.X;
+                float phoneJoy115 = joyHud.Region.OuterRadius;
+
+                SceneRunnerInput.TapTouch(host.Main, panel.HudScaleRects[3].GetCenter());
+                await host.AwaitUpdates(1);
+                float phoneBtn130 = outerHud.ContextActionRect.Size.X;
+                float phoneJoy130 = joyHud.Region.OuterRadius;
+
+                AssertThat(phoneBtn85).IsLess(phoneBtn100);
+                AssertThat(phoneBtn100).IsLess(phoneBtn115);
+                AssertThat(phoneBtn115).IsLess(phoneBtn130);
+                AssertThat(phoneJoy85).IsLess(phoneJoy100);
+                AssertThat(phoneJoy100).IsLess(phoneJoy115);
+                AssertThat(phoneJoy115).IsLess(phoneJoy130);
+                AssertThat(host.Main.MobileLayout!.Value.GameRect).IsEqual(phoneGameRect);
+
                 SceneRunnerInput.TapTouch(host.Main, panel.CloseButtonRect.GetCenter());
                 await host.WaitFor(() => !panel.IsPanelOpen, "settings panel closed");
             }

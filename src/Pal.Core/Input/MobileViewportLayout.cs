@@ -117,7 +117,11 @@ public static class MobileViewportLayout
     private const float TargetButtonDp = 54f;
     private const float TargetJoystickOuterRadiusDp = 72f;
     private const float MaxButtonShortSideRatio = 0.16f;
+    private const float MinScaledButtonShortSideRatio = 0.12f;
+    private const float MaxScaledButtonShortSideRatio = 0.21f;
     private const float MaxJoystickRadiusShortSideRatio = 0.17f;
+    private const float MinScaledJoystickRadiusShortSideRatio = 0.13f;
+    private const float MaxScaledJoystickRadiusShortSideRatio = 0.225f;
 
     private const float MinButtonSizePx = 36f;
     private const float MinFallbackButtonSizePx = 16f;
@@ -168,8 +172,12 @@ public static class MobileViewportLayout
         float edgeMargin = MathF.Max(8f, MathF.Round(safe.Height * 0.025f));
 
         // Right safe-area icon slots (top: ⚙ gear, below: context icon 📜/↩/⏭, bottom: dynamic interact icon)
+        float effectiveMaxButtonShortSideRatio = Math.Clamp(
+            MaxButtonShortSideRatio * hudScale,
+            MinScaledButtonShortSideRatio,
+            MaxScaledButtonShortSideRatio);
         float targetBtnSize = MathF.Round(TargetButtonDp * dpScale * hudScale);
-        float maxBtnByShortSide = MathF.Floor(safeShortSide * MaxButtonShortSideRatio);
+        float maxBtnByShortSide = MathF.Floor(safeShortSide * effectiveMaxButtonShortSideRatio);
         float desiredBtnSize = MathF.Max(MinButtonSizePx, MathF.Min(targetBtnSize, maxBtnByShortSide));
         float slotGap = MathF.Max(8f, MathF.Round(desiredBtnSize * 0.18f));
         float maxBtnByHeight = (safe.Height - edgeMargin * 2f - slotGap * 2f) / 3f;
@@ -182,6 +190,7 @@ public static class MobileViewportLayout
         const float battleSafeGearMaxLogicalBottom = 24f;
 
         float rightPillarUsable = MathF.Max(0f, safe.Right - gameRect.Right);
+        float maxPillarGearSize = MathF.Floor(rightPillarUsable - 4f);
         float btnX;
         LayoutRect settingsGearSlot;
         if (rightPillarUsable >= btnSize + 4f)
@@ -200,12 +209,24 @@ public static class MobileViewportLayout
             float maxGearBottom = MathF.Min(safe.Bottom, gameRect.Y + battleSafeGearMaxLogicalBottom * scale);
             float availW = maxGearRight - minGearX;
             float availH = maxGearBottom - minGearY;
+            bool hasBattleCorner = availW >= MinFallbackButtonSizePx && availH >= MinFallbackButtonSizePx;
+            float gearPad = hasBattleCorner
+                ? MathF.Min(edgeMargin, MathF.Floor(MathF.Min(availW, availH) * 0.08f))
+                : 0f;
+            float maxCornerGearSize = hasBattleCorner
+                ? MathF.Floor(MathF.Min(availW - gearPad, availH - gearPad))
+                : 0f;
 
-            if (availW >= MinFallbackButtonSizePx && availH >= MinFallbackButtonSizePx)
+            if (maxPillarGearSize >= MinFallbackButtonSizePx && maxPillarGearSize >= maxCornerGearSize)
             {
-                float gearPad = MathF.Min(edgeMargin, MathF.Floor(MathF.Min(availW, availH) * 0.08f));
-                float maxGearSize = MathF.Floor(MathF.Min(availW - gearPad, availH - gearPad));
-                float gearSize = MathF.Max(MinFallbackButtonSizePx, MathF.Min(btnSize, maxGearSize));
+                float gearSize = MathF.Min(btnSize, maxPillarGearSize);
+                float usableMargin = MathF.Min(edgeMargin, (rightPillarUsable - gearSize) * 0.5f);
+                float gearX = gameRect.Right + usableMargin + (rightPillarUsable - usableMargin * 2f - gearSize) * 0.5f;
+                settingsGearSlot = new LayoutRect(gearX, safe.Y + edgeMargin, gearSize, gearSize);
+            }
+            else if (hasBattleCorner)
+            {
+                float gearSize = MathF.Max(MinFallbackButtonSizePx, MathF.Min(btnSize, maxCornerGearSize));
                 float gearX = MathF.Max(minGearX, maxGearRight - gearPad - gearSize);
                 float gearY = MathF.Min(minGearY + gearPad, maxGearBottom - gearSize);
                 settingsGearSlot = new LayoutRect(gearX, gearY, gearSize, gearSize);
@@ -221,8 +242,12 @@ public static class MobileViewportLayout
         var interactActionSlot = new LayoutRect(btnX, interactY, btnSize, btnSize);
 
         // Left safe-area joystick region
+        float effectiveMaxJoystickRadiusShortSideRatio = Math.Clamp(
+            MaxJoystickRadiusShortSideRatio * hudScale,
+            MinScaledJoystickRadiusShortSideRatio,
+            MaxScaledJoystickRadiusShortSideRatio);
         float targetOuterRadius = MathF.Round(TargetJoystickOuterRadiusDp * dpScale * hudScale);
-        float maxRadiusByShortSide = MathF.Floor(safeShortSide * MaxJoystickRadiusShortSideRatio);
+        float maxRadiusByShortSide = MathF.Floor(safeShortSide * effectiveMaxJoystickRadiusShortSideRatio);
         float desiredOuterRadius = MathF.Max(MinJoystickOuterRadiusPx, MathF.Min(targetOuterRadius, maxRadiusByShortSide));
         float maxRadiusByHeight = MathF.Min(
             safe.Height * 0.5f,
@@ -337,8 +362,18 @@ public static class MobileViewportLayout
             zoneTop = MathF.Max(safe.Y, safe.Bottom - zoneHeight);
         zoneHeight = MathF.Min(zoneHeight, safe.Bottom - zoneTop);
 
-        float knobRadius = MathF.Max(MinKnobRadiusPx, MathF.Round(outerRadius * KnobRadiusRatio));
-        float deadzoneRadius = MathF.Max(MinDeadzoneRadiusPx, MathF.Round(outerRadius * DeadzoneRadiusRatio));
+        float knobRadius;
+        float deadzoneRadius;
+        if (outerRadius >= MinJoystickOuterRadiusPx)
+        {
+            knobRadius = MathF.Max(MinKnobRadiusPx, MathF.Round(outerRadius * KnobRadiusRatio));
+            deadzoneRadius = MathF.Max(MinDeadzoneRadiusPx, MathF.Round(outerRadius * DeadzoneRadiusRatio));
+        }
+        else
+        {
+            knobRadius = outerRadius * KnobRadiusRatio;
+            deadzoneRadius = outerRadius * DeadzoneRadiusRatio;
+        }
 
         return new MobileJoystickRegion(
             Zone: new LayoutRect(zoneLeft, zoneTop, zoneWidth, zoneHeight),

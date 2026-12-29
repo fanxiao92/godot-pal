@@ -576,10 +576,10 @@ public sealed class MobileExplorationHudTests
 
                 // Monotonic scaling across small -> medium -> 1080p -> 2K physical sizes
                 AssertThat(glyph.MaxRadialExtent).IsGreater(prevRadial);
-                AssertThat(glyph.PrimaryStrokeWidth).IsGreaterEqual(1.5f);
-                AssertThat(glyph.PrimaryStrokeWidth).IsGreater(prevStroke);
+                AssertThat(glyph.PrimaryFeatureThickness).IsGreaterEqual(1.5f);
+                AssertThat(glyph.PrimaryFeatureThickness).IsGreater(prevStroke);
                 prevRadial = glyph.MaxRadialExtent;
-                prevStroke = glyph.PrimaryStrokeWidth;
+                prevStroke = glyph.PrimaryFeatureThickness;
             }
         }
     }

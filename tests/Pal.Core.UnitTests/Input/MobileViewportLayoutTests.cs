@@ -158,12 +158,6 @@ public sealed class MobileViewportLayoutTests
     [Fact]
     public void Settings_gear_slot_avoids_battle_hud_party_card_and_drawer_back_across_phone_and_tablet_layouts()
     {
-        // Battle HUD top-right elements in 320x200 logical space (MobileBattleHud.cs):
-        // PartyCard[2] = (198, 2, 96, 22) -> x=198..294, y=2..24
-        // DrawerBackRect = (288, 25, 28, 18) -> x=288..316, y=25..43
-        var partyCard2 = new LayoutRect(198f, 2f, 96f, 22f);
-        var drawerBack = new LayoutRect(288f, 25f, 28f, 18f);
-
         (int W, int H, MobileSafeArea? Safe, MobileScaleMode Mode)[] cases =
         [
             (2340, 1080, new MobileSafeArea(110, 0, 2230, 1040), MobileScaleMode.Fractional),
@@ -182,15 +176,7 @@ public sealed class MobileViewportLayoutTests
             AssertRectInside(layout.SettingsGearSlot, layout.SafeArea);
             Assert.True(layout.SettingsGearSlot.Width >= 36f, $"{w}x{h} {mode}: gear width {layout.SettingsGearSlot.Width} < 36");
             Assert.True(layout.SettingsGearSlot.Height >= 36f, $"{w}x{h} {mode}: gear height {layout.SettingsGearSlot.Height} < 36");
-
-            LayoutPoint topLeft = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.X, layout.SettingsGearSlot.Y);
-            LayoutPoint bottomRight = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.Right, layout.SettingsGearSlot.Bottom);
-            var gearLogical = new LayoutRect(topLeft.X, topLeft.Y, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y);
-
-            Assert.False(RectsOverlap(gearLogical, partyCard2),
-                $"{w}x{h} {mode}: gear logical {gearLogical} overlaps PartyCard[2] {partyCard2}");
-            Assert.False(RectsOverlap(gearLogical, drawerBack),
-                $"{w}x{h} {mode}: gear logical {gearLogical} overlaps DrawerBack {drawerBack}");
+            AssertGearAvoidsBattleHud(layout);
         }
     }
 
@@ -383,9 +369,6 @@ public sealed class MobileViewportLayoutTests
     [Fact]
     public void Non_pillarbox_tablets_preserve_battle_hud_corner_avoidance_across_dpi_tiers()
     {
-        var partyCard2 = new LayoutRect(198f, 2f, 96f, 22f);
-        var drawerBack = new LayoutRect(288f, 25f, 28f, 18f);
-
         (int W, int H, MobileSafeArea? Safe, float Dpi)[] tabletCases =
         [
             (2560, 1600, null, 280f),
@@ -404,15 +387,7 @@ public sealed class MobileViewportLayoutTests
             Assert.False(layout.HasSidePillarbox);
             AssertControlsInsideSafeArea(layout);
             Assert.True(layout.SettingsGearSlot.Width >= 36f);
-
-            LayoutPoint tl = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.X, layout.SettingsGearSlot.Y);
-            LayoutPoint br = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.Right, layout.SettingsGearSlot.Bottom);
-            var gearLogical = new LayoutRect(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
-
-            Assert.False(RectsOverlap(gearLogical, partyCard2),
-                $"{w}x{h}@{dpi}dpi: gear {gearLogical} overlaps PartyCard[2]");
-            Assert.False(RectsOverlap(gearLogical, drawerBack),
-                $"{w}x{h}@{dpi}dpi: gear {gearLogical} overlaps DrawerBack");
+            AssertGearAvoidsBattleHud(layout);
         }
     }
 
@@ -604,22 +579,25 @@ public sealed class MobileViewportLayoutTests
         Assert.Equal(t100.GameRect, t130.GameRect);
         Assert.Equal(t100.Scale, t130.Scale);
 
-        // Multi-device matrix: monotonic non-decreasing + safe area containment + non-overlap + battle corner avoidance
-        var partyCard2 = new LayoutRect(198f, 2f, 96f, 22f);
-        var drawerBack = new LayoutRect(288f, 25f, 28f, 18f);
-        (int W, int H, MobileSafeArea? Safe, float Dpi)[] profiles =
+        // Multi-device matrix: strict monotonic growth on mainstream phones (720p/1080p/2K) and tablets +
+        // safe area containment + non-overlap + battle corner avoidance
+        (int W, int H, MobileSafeArea? Safe, float Dpi, bool ExpectStrictGrowth)[] profiles =
         [
-            (1280, 720, new MobileSafeArea(40, 0, 1240, 700), 280f),
-            (2340, 1080, new MobileSafeArea(110, 0, 2230, 1040), 400f),
-            (3120, 1440, new MobileSafeArea(140, 0, 2980, 1400), 520f),
-            (2560, 1600, null, 280f),
-            (2048, 1536, new MobileSafeArea(0, 32, 2048, 1472), 264f),
-            (1024, 768, new MobileSafeArea(0, 24, 1024, 720), 264f),
-            (800, 400, new MobileSafeArea(20, 10, 760, 380), 320f),
+            (1600, 720, new MobileSafeArea(40, 0, 1560, 690), 300f, true),
+            (1280, 720, new MobileSafeArea(40, 0, 1240, 700), 280f, true),
+            (2340, 1080, new MobileSafeArea(110, 0, 2230, 1040), 420f, true),
+            (2400, 1080, new MobileSafeArea(0, 0, 2400, 1080), 400f, true),
+            (3200, 1440, new MobileSafeArea(140, 0, 3060, 1400), 520f, true),
+            (3120, 1440, new MobileSafeArea(140, 0, 2980, 1400), 520f, true),
+            (2560, 1600, null, 280f, true),
+            (2048, 1536, new MobileSafeArea(0, 32, 2048, 1472), 264f, true),
+            (1024, 768, new MobileSafeArea(0, 24, 1024, 720), 160f, true),
+            (1024, 768, new MobileSafeArea(0, 24, 1024, 720), 264f, true),
+            (800, 400, new MobileSafeArea(20, 10, 760, 380), 320f, false),
         ];
 
         int[] steps = [85, 100, 115, 130];
-        foreach (var (w, h, safe, dpi) in profiles)
+        foreach (var (w, h, safe, dpi, expectStrictGrowth) in profiles)
         {
             MobileViewportLayoutResult? prev = null;
             MobileViewportLayoutResult baseline = MobileViewportLayout.Compute(w, h, safe, MobileScaleMode.Fractional, dpi: dpi);
@@ -634,24 +612,93 @@ public sealed class MobileViewportLayoutTests
 
                 if (prev is { } p)
                 {
-                    Assert.True(current.ContextActionSlot.Width >= p.ContextActionSlot.Width);
-                    Assert.True(current.InteractActionSlot.Width >= p.InteractActionSlot.Width);
+                    if (expectStrictGrowth)
+                    {
+                        Assert.True(current.ContextActionSlot.Width > p.ContextActionSlot.Width,
+                            $"{w}x{h}@{dpi}dpi step {step}: ContextActionSlot.Width {current.ContextActionSlot.Width} <= {p.ContextActionSlot.Width}");
+                        Assert.True(current.InteractActionSlot.Width > p.InteractActionSlot.Width,
+                            $"{w}x{h}@{dpi}dpi step {step}: InteractActionSlot.Width {current.InteractActionSlot.Width} <= {p.InteractActionSlot.Width}");
+                        Assert.True(current.LeftJoystick.OuterRadius > p.LeftJoystick.OuterRadius,
+                            $"{w}x{h}@{dpi}dpi step {step}: LeftJoystick.OuterRadius {current.LeftJoystick.OuterRadius} <= {p.LeftJoystick.OuterRadius}");
+                    }
+                    else
+                    {
+                        Assert.True(current.ContextActionSlot.Width >= p.ContextActionSlot.Width);
+                        Assert.True(current.InteractActionSlot.Width >= p.InteractActionSlot.Width);
+                        Assert.True(current.LeftJoystick.OuterRadius >= p.LeftJoystick.OuterRadius);
+                    }
+
                     Assert.True(current.SettingsGearSlot.Width >= p.SettingsGearSlot.Width);
-                    Assert.True(current.LeftJoystick.OuterRadius >= p.LeftJoystick.OuterRadius);
                 }
 
                 if (!current.HasSidePillarbox)
-                {
-                    LayoutPoint tl = current.MapScreenToGameCanvasUnclamped(current.SettingsGearSlot.X, current.SettingsGearSlot.Y);
-                    LayoutPoint br = current.MapScreenToGameCanvasUnclamped(current.SettingsGearSlot.Right, current.SettingsGearSlot.Bottom);
-                    var gearLogical = new LayoutRect(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
-                    Assert.False(RectsOverlap(gearLogical, partyCard2));
-                    Assert.False(RectsOverlap(gearLogical, drawerBack));
-                }
+                    AssertGearAvoidsBattleHud(current);
 
                 prev = current;
             }
         }
+    }
+
+    [Fact]
+    public void Phone_20_by_9_unnotched_joystick_transitions_cleanly_from_pillarbox_to_semi_overlay_across_hud_scale_tiers()
+    {
+        // Un-notched 20:9 phone (2400x1080 @ 400 dpi, full safe area): 16:10 GameRect is 1728x1080 at x=336 (leftPillarUsable=336px).
+        var safeArea = new MobileSafeArea(0, 0, 2400, 1080);
+
+        MobileViewportLayoutResult s85 = MobileViewportLayout.Compute(2400, 1080, safeArea, MobileScaleMode.Fractional, dpi: 400f, hudScalePercent: 85);
+        MobileViewportLayoutResult s100 = MobileViewportLayout.Compute(2400, 1080, safeArea, MobileScaleMode.Fractional, dpi: 400f, hudScalePercent: 100);
+        MobileViewportLayoutResult s115 = MobileViewportLayout.Compute(2400, 1080, safeArea, MobileScaleMode.Fractional, dpi: 400f, hudScalePercent: 115);
+        MobileViewportLayoutResult s130 = MobileViewportLayout.Compute(2400, 1080, safeArea, MobileScaleMode.Fractional, dpi: 400f, hudScalePercent: 130);
+
+        Assert.Equal(336f, s85.GameRect.X - s85.SafeArea.X, precision: 2);
+
+        // At 85%, joystick fits cleanly centered inside the 336px left pillarbox with zero GameRect overlap
+        Assert.Equal(s85.SafeArea.X + 336f * 0.5f, s85.LeftJoystick.DefaultCenter.X, precision: 2);
+        Assert.True(s85.LeftJoystick.DefaultCenter.X + s85.LeftJoystick.OuterRadius <= s85.GameRect.X);
+        Assert.True(s85.LeftJoystick.Zone.Right <= s85.GameRect.X + 0.01f);
+
+        // At 100%/115%/130%, joystick transitions cleanly to semi-overlaying GameRect's left edge
+        foreach (MobileViewportLayoutResult higher in new[] { s100, s115, s130 })
+            Assert.True(higher.LeftJoystick.DefaultCenter.X + higher.LeftJoystick.OuterRadius > higher.GameRect.X);
+
+        // All tiers stay strictly inside SafeArea, disjoint from right-side HUD, keep GameRect invariant, and grow strictly
+        foreach (MobileViewportLayoutResult tier in new[] { s85, s100, s115, s130 })
+        {
+            AssertControlsInsideSafeArea(tier);
+            Assert.Equal(s100.GameRect, tier.GameRect);
+        }
+
+        Assert.True(s85.LeftJoystick.OuterRadius < s100.LeftJoystick.OuterRadius);
+        Assert.True(s100.LeftJoystick.OuterRadius < s115.LeftJoystick.OuterRadius);
+        Assert.True(s115.LeftJoystick.OuterRadius < s130.LeftJoystick.OuterRadius);
+    }
+
+    [Theory]
+    [InlineData(16, 16)]
+    [InlineData(24, 24)]
+    [InlineData(4, 4)]
+    public void Extreme_tiny_safe_area_preserves_joystick_deadzone_knob_outer_radius_ordering(int safeWidth, int safeHeight)
+    {
+        var tinySafe = new MobileSafeArea(0, 0, safeWidth, safeHeight);
+
+        MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+            screenWidth: safeWidth,
+            screenHeight: safeHeight,
+            safeArea: tinySafe,
+            scaleMode: MobileScaleMode.Fractional,
+            dpi: 320f);
+
+        MobileJoystickRegion joy = layout.LeftJoystick;
+        Assert.True(joy.OuterRadius >= 1f);
+        Assert.True(joy.DeadzoneRadius >= 0f);
+        Assert.True(joy.DeadzoneRadius < joy.KnobRadius,
+            $"DeadzoneRadius {joy.DeadzoneRadius} must be < KnobRadius {joy.KnobRadius}");
+        Assert.True(joy.KnobRadius < joy.OuterRadius,
+            $"KnobRadius {joy.KnobRadius} must be < OuterRadius {joy.OuterRadius}");
+        Assert.True(joy.DefaultCenter.X - joy.OuterRadius >= layout.SafeArea.X - 0.01f);
+        Assert.True(joy.DefaultCenter.X + joy.OuterRadius <= layout.SafeArea.Right + 0.01f);
+        Assert.True(joy.DefaultCenter.Y - joy.OuterRadius >= layout.SafeArea.Y - 0.01f);
+        Assert.True(joy.DefaultCenter.Y + joy.OuterRadius <= layout.SafeArea.Bottom + 0.01f);
     }
 
     [Theory]
@@ -671,6 +718,24 @@ public sealed class MobileViewportLayoutTests
 
         Assert.Equal(expected, actual);
         AssertControlsInsideSafeArea(actual);
+    }
+
+    private static void AssertGearAvoidsBattleHud(MobileViewportLayoutResult layout)
+    {
+        // Battle HUD top-right elements in 320x200 logical space (MobileBattleHud.cs):
+        // PartyCard[2] = (198, 2, 96, 22) -> x=198..294, y=2..24
+        // DrawerBackRect = (288, 25, 28, 18) -> x=288..316, y=25..43
+        var partyCard2 = new LayoutRect(198f, 2f, 96f, 22f);
+        var drawerBack = new LayoutRect(288f, 25f, 28f, 18f);
+
+        LayoutPoint topLeft = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.X, layout.SettingsGearSlot.Y);
+        LayoutPoint bottomRight = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.Right, layout.SettingsGearSlot.Bottom);
+        var gearLogical = new LayoutRect(topLeft.X, topLeft.Y, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y);
+
+        Assert.False(RectsOverlap(gearLogical, partyCard2),
+            $"{layout.ScreenWidth}x{layout.ScreenHeight} {layout.ScaleMode}: gear logical {gearLogical} overlaps PartyCard[2] {partyCard2}");
+        Assert.False(RectsOverlap(gearLogical, drawerBack),
+            $"{layout.ScreenWidth}x{layout.ScreenHeight} {layout.ScaleMode}: gear logical {gearLogical} overlaps DrawerBack {drawerBack}");
     }
 
     private static bool RectsOverlap(LayoutRect a, LayoutRect b) =>

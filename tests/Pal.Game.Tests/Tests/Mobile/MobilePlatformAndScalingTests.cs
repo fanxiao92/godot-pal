@@ -291,26 +291,6 @@ public sealed class MobilePlatformAndScalingTests
         var outerHud = host.Main.MobileOuterHud!;
         var joyHud = host.Main.MobileOuterJoystickHud!;
 
-        static void AssertJoystickContainedAndDisjoint(
-            MobileViewportLayoutResult layout,
-            MobileJoystickRegion region,
-            PalMobileOuterHud hud)
-        {
-            AssertThat(region.DefaultCenter.X - region.OuterRadius).IsGreaterEqual(layout.SafeArea.X - 0.01f);
-            AssertThat(region.DefaultCenter.X + region.OuterRadius).IsLessEqual(layout.SafeArea.Right + 0.01f);
-            AssertThat(region.DefaultCenter.Y - region.OuterRadius).IsGreaterEqual(layout.SafeArea.Y - 0.01f);
-            AssertThat(region.DefaultCenter.Y + region.OuterRadius).IsLessEqual(layout.SafeArea.Bottom + 0.01f);
-            AssertThat(region.Zone.X).IsGreaterEqual(layout.SafeArea.X - 0.01f);
-            AssertThat(region.Zone.Y).IsGreaterEqual(layout.SafeArea.Y - 0.01f);
-            AssertThat(region.Zone.Right).IsLessEqual(layout.SafeArea.Right + 0.01f);
-            AssertThat(region.Zone.Bottom).IsLessEqual(layout.SafeArea.Bottom + 0.01f);
-
-            var zoneRect = new Rect2(region.Zone.X, region.Zone.Y, region.Zone.Width, region.Zone.Height);
-            AssertThat(zoneRect.Intersects(hud.SettingsGearRect)).IsFalse();
-            AssertThat(zoneRect.Intersects(hud.ContextActionRect)).IsFalse();
-            AssertThat(zoneRect.Intersects(hud.InteractActionRect)).IsFalse();
-        }
-
         // 1. Ultrawide with ample left pillarbox (21:9 2520x1080 @ 420 dpi, 396px left pillarbox)
         // -> centered in left pillarbox with zero GameRect overlap
         host.Main.SetMobileViewportTestOverride(new Vector2I(2520, 1080), new Rect2I(0, 0, 2520, 1040), dpi: 420);
@@ -423,6 +403,7 @@ public sealed class MobilePlatformAndScalingTests
             AssertThat(joystickHud.Region.DeadzoneRadius).IsEqualApprox(layout2k.LeftJoystick.DeadzoneRadius, 0.5f);
             AssertThat(joystickHud.Region.OuterRadius).IsGreater(108f);
             AssertThat(joystickHud.Region.OuterRadius / dpScale2k).IsBetween(58f, 92f);
+            AssertJoystickContainedAndDisjoint(layout2k, joystickHud.Region, outerHud);
 
             // 16:10 tablet (2560x1600 @ 280 dpi): immediate hit-rect & joystick sync + battle corner avoidance
             host.Main.SetMobileViewportTestOverride(new Vector2I(2560, 1600), new Rect2I(0, 0, 2560, 1600), dpi: 280);
@@ -432,6 +413,7 @@ public sealed class MobilePlatformAndScalingTests
             AssertThat(outerHud.ContextActionRect.Size.X / dpScaleTablet).IsBetween(48f, 68f);
             AssertThat(joystickHud.Region.OuterRadius / dpScaleTablet).IsBetween(58f, 92f);
             AssertThat(outerHud.SettingsGearRect.Size.X).IsLess(layout2k.SettingsGearSlot.Width);
+            AssertJoystickContainedAndDisjoint(tabletLayout, joystickHud.Region, outerHud);
 
             var partyCard2 = new Rect2(198f, 2f, 96f, 22f);
             var drawerBack = new Rect2(288f, 25f, 28f, 18f);
@@ -449,8 +431,7 @@ public sealed class MobilePlatformAndScalingTests
                 AssertThat(outerHud.SettingsGearRect.Position.X).IsGreaterEqual(safeLayout.SafeArea.X);
                 AssertThat(outerHud.SettingsGearRect.End.X).IsLessEqual(safeLayout.SafeArea.Right);
                 AssertThat(outerHud.InteractActionRect.End.Y).IsLessEqual(safeLayout.SafeArea.Bottom);
-                AssertThat(joystickHud.Region.DefaultCenter.X - joystickHud.Region.OuterRadius).IsGreaterEqual(safeLayout.SafeArea.X);
-                AssertThat(joystickHud.Region.DefaultCenter.Y + joystickHud.Region.OuterRadius).IsLessEqual(safeLayout.SafeArea.Bottom);
+                AssertJoystickContainedAndDisjoint(safeLayout, joystickHud.Region, outerHud);
             }
 
             // Runtime safe-area change at constant resolution (e.g. 180-degree cutout flip) shifts controls cleanly
@@ -573,6 +554,26 @@ public sealed class MobilePlatformAndScalingTests
         AssertThat(host.Main.RoleLiveState!.Roles[0].Hp).IsEqual(93);
 
         host.AssertHealthy();
+    }
+
+    private static void AssertJoystickContainedAndDisjoint(
+        MobileViewportLayoutResult layout,
+        MobileJoystickRegion region,
+        PalMobileOuterHud hud)
+    {
+        AssertThat(region.DefaultCenter.X - region.OuterRadius).IsGreaterEqual(layout.SafeArea.X - 0.01f);
+        AssertThat(region.DefaultCenter.X + region.OuterRadius).IsLessEqual(layout.SafeArea.Right + 0.01f);
+        AssertThat(region.DefaultCenter.Y - region.OuterRadius).IsGreaterEqual(layout.SafeArea.Y - 0.01f);
+        AssertThat(region.DefaultCenter.Y + region.OuterRadius).IsLessEqual(layout.SafeArea.Bottom + 0.01f);
+        AssertThat(region.Zone.X).IsGreaterEqual(layout.SafeArea.X - 0.01f);
+        AssertThat(region.Zone.Y).IsGreaterEqual(layout.SafeArea.Y - 0.01f);
+        AssertThat(region.Zone.Right).IsLessEqual(layout.SafeArea.Right + 0.01f);
+        AssertThat(region.Zone.Bottom).IsLessEqual(layout.SafeArea.Bottom + 0.01f);
+
+        var zoneRect = new Rect2(region.Zone.X, region.Zone.Y, region.Zone.Width, region.Zone.Height);
+        AssertThat(zoneRect.Intersects(hud.SettingsGearRect)).IsFalse();
+        AssertThat(zoneRect.Intersects(hud.ContextActionRect)).IsFalse();
+        AssertThat(zoneRect.Intersects(hud.InteractActionRect)).IsFalse();
     }
 
     private static void CleanupUserDirectory(string userDir)

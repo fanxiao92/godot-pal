@@ -202,11 +202,14 @@ public partial class Main
             return null;
 
         int screenIndex = DisplayServer.WindowGetCurrentScreen();
+        if (screenIndex < 0)
+            return null;
+
         int rawDpi = DisplayServer.ScreenGetDpi(screenIndex);
         return rawDpi > 0 ? rawDpi : null;
     }
 
-    private void SyncMobileViewportLayoutIfWindowResized()
+    private void SyncMobileViewportLayoutIfDisplayChanged()
     {
         if (!IsMobilePlatform || mobileWindowSizeOverride is not null)
             return;
