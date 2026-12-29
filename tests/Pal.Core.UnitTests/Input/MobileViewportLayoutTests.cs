@@ -198,6 +198,231 @@ public sealed class MobileViewportLayoutTests
         }
     }
 
+    [Fact]
+    public void High_dpi_2k_phone_scales_controls_by_dpi_into_comfortable_dp_range_without_low_pixel_cap()
+    {
+        const float dpi = 520f;
+        const float dpScale = dpi / 160f;
+        var safeArea = new MobileSafeArea(0, 0, 3200, 1400);
+
+        MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+            screenWidth: 3200,
+            screenHeight: 1440,
+            safeArea: safeArea,
+            scaleMode: MobileScaleMode.Fractional,
+            dpi: dpi);
+
+        // 16:10 GameRect invariant preserved (7.2x -> 2304x1440 at x=448)
+        Assert.Equal(7.2f, layout.Scale, precision: 3);
+        Assert.Equal(448f, layout.GameRect.X, precision: 2);
+        Assert.Equal(2304f, layout.GameRect.Width, precision: 2);
+        Assert.Equal(1440f, layout.GameRect.Height, precision: 2);
+
+        // Buttons must exceed the old 136px cap and sit in the comfortable [48, 68] dp touch-target range
+        float btnPx = layout.SettingsGearSlot.Width;
+        float btnDp = btnPx / dpScale;
+        Assert.True(btnPx > 136f, $"2K button {btnPx}px must not hit legacy 136px cap");
+        Assert.InRange(btnDp, 48f, 68f);
+        Assert.Equal(btnPx, layout.ContextActionSlot.Width, precision: 2);
+        Assert.Equal(btnPx, layout.InteractActionSlot.Width, precision: 2);
+
+        // Joystick radius must exceed the old 108px cap and sit in the comfortable [58, 92] dp range
+        float joyRadiusPx = layout.LeftJoystick.OuterRadius;
+        float joyRadiusDp = joyRadiusPx / dpScale;
+        Assert.True(joyRadiusPx > 108f, $"2K joystick radius {joyRadiusPx}px must not hit legacy 108px cap");
+        Assert.InRange(joyRadiusDp, 58f, 92f);
+
+        AssertControlsInsideSafeArea(layout);
+    }
+
+    [Theory]
+    [InlineData(1600, 720, 0, 0, 1600, 690, 300f, false)]    // 720p compact phone
+    [InlineData(2400, 1080, 0, 0, 2400, 1040, 400f, true)]   // 1080p 20:9 phone
+    [InlineData(2340, 1080, 0, 0, 2340, 1040, 420f, false)]  // 1080p 19.5:9 phone
+    [InlineData(3200, 1440, 0, 0, 3200, 1400, 520f, true)]   // 2K 20:9 phone
+    [InlineData(2560, 1600, 0, 0, 2560, 1600, 280f, true)]   // 16:10 standard tablet
+    [InlineData(2048, 1536, 0, 32, 2048, 1472, 264f, true)]  // 4:3 tablet with bars
+    [InlineData(3000, 2000, 0, 0, 3000, 2000, 340f, true)]   // 3:2 high-DPI tablet
+    public void Multi_device_resolution_and_dpi_matrix_keeps_controls_in_comfortable_dp_range_and_safe_area(
+        int width,
+        int height,
+        int safeX,
+        int safeY,
+        int safeW,
+        int safeH,
+        float dpi,
+        bool expectUnconstrainedJoystickDp)
+    {
+        float dpScale = dpi / 160f;
+        var safeArea = new MobileSafeArea(safeX, safeY, safeW, safeH);
+
+        MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+            width,
+            height,
+            safeArea,
+            MobileScaleMode.Fractional,
+            dpi: dpi);
+
+        AssertControlsInsideSafeArea(layout);
+
+        // Right-side action buttons stay in comfortable [48, 68] dp touch-target range
+        float btnDp = layout.ContextActionSlot.Width / dpScale;
+        Assert.InRange(btnDp, 48f, 68f);
+        Assert.Equal(layout.ContextActionSlot.Width, layout.InteractActionSlot.Width, precision: 2);
+
+        // Short-side ratio safety ceilings hold
+        float safeShortSide = MathF.Min(safeW, safeH);
+        Assert.True(layout.ContextActionSlot.Width <= safeShortSide * 0.16f + 0.5f);
+        Assert.True(layout.LeftJoystick.OuterRadius * 2f <= safeShortSide * 0.34f + 1f);
+
+        if (expectUnconstrainedJoystickDp)
+        {
+            float joyRadiusDp = layout.LeftJoystick.OuterRadius / dpScale;
+            Assert.InRange(joyRadiusDp, 58f, 92f);
+        }
+    }
+
+    [Fact]
+    public void Short_split_screen_windows_clamp_buttons_and_joystick_without_overlap_or_overflow()
+    {
+        (int W, int H, float Dpi)[] tightCases =
+        [
+            (1280, 360, 420f),
+            (800, 220, 520f),
+            (360, 800, 420f),
+            (640, 160, 480f),
+        ];
+
+        foreach (var (w, h, dpi) in tightCases)
+        {
+            MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+                w,
+                h,
+                safeArea: null,
+                scaleMode: MobileScaleMode.Fractional,
+                dpi: dpi);
+
+            AssertControlsInsideSafeArea(layout);
+            Assert.True(layout.SettingsGearSlot.Bottom < layout.ContextActionSlot.Y);
+            Assert.True(layout.ContextActionSlot.Bottom < layout.InteractActionSlot.Y);
+            Assert.True(layout.LeftJoystick.DeadzoneRadius < layout.LeftJoystick.KnobRadius);
+            Assert.True(layout.LeftJoystick.KnobRadius < layout.LeftJoystick.OuterRadius);
+        }
+    }
+
+    [Fact]
+    public void Joystick_knob_and_deadzone_scale_proportionally_with_outer_radius_and_respect_safe_minimums()
+    {
+        MobileViewportLayoutResult lowDpi = MobileViewportLayout.Compute(
+            2560, 1600, safeArea: null, MobileScaleMode.Fractional, dpi: 240f);
+        MobileViewportLayoutResult midDpi = MobileViewportLayout.Compute(
+            2560, 1600, safeArea: null, MobileScaleMode.Fractional, dpi: 320f);
+        MobileViewportLayoutResult highDpi = MobileViewportLayout.Compute(
+            2560, 1600, safeArea: null, MobileScaleMode.Fractional, dpi: 440f);
+
+        // Monotonic physical pixel growth as DPI rises on an unconstrained 2560x1600 canvas
+        Assert.True(lowDpi.LeftJoystick.OuterRadius < midDpi.LeftJoystick.OuterRadius);
+        Assert.True(midDpi.LeftJoystick.OuterRadius < highDpi.LeftJoystick.OuterRadius);
+        Assert.True(lowDpi.LeftJoystick.KnobRadius < midDpi.LeftJoystick.KnobRadius);
+        Assert.True(midDpi.LeftJoystick.KnobRadius < highDpi.LeftJoystick.KnobRadius);
+        Assert.True(lowDpi.LeftJoystick.DeadzoneRadius < midDpi.LeftJoystick.DeadzoneRadius);
+        Assert.True(midDpi.LeftJoystick.DeadzoneRadius < highDpi.LeftJoystick.DeadzoneRadius);
+
+        foreach (MobileViewportLayoutResult layout in new[] { lowDpi, midDpi, highDpi })
+        {
+            MobileJoystickRegion joy = layout.LeftJoystick;
+            Assert.True(joy.KnobRadius >= 10f);
+            Assert.True(joy.DeadzoneRadius >= 8f);
+            Assert.InRange(joy.KnobRadius / joy.OuterRadius, 0.34f, 0.38f);
+            Assert.InRange(joy.DeadzoneRadius / joy.OuterRadius, 0.25f, 0.29f);
+        }
+
+        // Tiny window verifies lower pixel floor without violating Deadzone < Knob < OuterRadius
+        MobileViewportLayoutResult tiny = MobileViewportLayout.Compute(
+            320, 200, safeArea: null, MobileScaleMode.Fractional, dpi: 120f);
+        Assert.True(tiny.LeftJoystick.KnobRadius >= 10f);
+        Assert.True(tiny.LeftJoystick.DeadzoneRadius >= 8f);
+        Assert.True(tiny.LeftJoystick.DeadzoneRadius < tiny.LeftJoystick.KnobRadius);
+        Assert.True(tiny.LeftJoystick.KnobRadius < tiny.LeftJoystick.OuterRadius);
+    }
+
+    [Fact]
+    public void Missing_non_positive_non_finite_and_extreme_dpi_values_fallback_and_clamp_safely()
+    {
+        var safeArea = new MobileSafeArea(110, 0, 2230, 1040);
+        MobileViewportLayoutResult baseline = MobileViewportLayout.Compute(
+            2340, 1080, safeArea, MobileScaleMode.Fractional, dpi: null);
+
+        foreach (float? invalidDpi in new float?[] { 0f, -1f, -480f, float.NaN, float.PositiveInfinity, float.NegativeInfinity })
+        {
+            MobileViewportLayoutResult actual = MobileViewportLayout.Compute(
+                2340, 1080, safeArea, MobileScaleMode.Fractional, dpi: invalidDpi);
+
+            Assert.Equal(baseline, actual);
+            AssertControlsInsideSafeArea(actual);
+        }
+
+        // Degenerate low positive DPI clamps to lower bound
+        MobileViewportLayoutResult minBound = MobileViewportLayout.Compute(
+            2560, 1600, safeArea: null, MobileScaleMode.Fractional, dpi: MobileViewportLayout.MinClampedDpi);
+        foreach (float lowDpi in new[] { 1f, 10f, 72f })
+        {
+            MobileViewportLayoutResult actual = MobileViewportLayout.Compute(
+                2560, 1600, safeArea: null, MobileScaleMode.Fractional, dpi: lowDpi);
+            Assert.Equal(minBound, actual);
+            AssertControlsInsideSafeArea(actual);
+            Assert.True(actual.SettingsGearSlot.Width >= 36f);
+        }
+
+        // Extreme huge DPI clamps to upper bound and remains strictly within safe area
+        MobileViewportLayoutResult maxBound = MobileViewportLayout.Compute(
+            2560, 1600, safeArea: null, MobileScaleMode.Fractional, dpi: MobileViewportLayout.MaxClampedDpi);
+        foreach (float hugeDpi in new[] { 2000f, 100000f })
+        {
+            MobileViewportLayoutResult actual = MobileViewportLayout.Compute(
+                2560, 1600, safeArea: null, MobileScaleMode.Fractional, dpi: hugeDpi);
+            Assert.Equal(maxBound, actual);
+            AssertControlsInsideSafeArea(actual);
+            Assert.True(actual.ContextActionSlot.Width <= 1600f * 0.16f + 0.5f);
+        }
+    }
+
+    [Fact]
+    public void Non_pillarbox_tablets_preserve_battle_hud_corner_avoidance_across_dpi_tiers()
+    {
+        var partyCard2 = new LayoutRect(198f, 2f, 96f, 22f);
+        var drawerBack = new LayoutRect(288f, 25f, 28f, 18f);
+
+        (int W, int H, MobileSafeArea? Safe, float Dpi)[] tabletCases =
+        [
+            (2560, 1600, null, 280f),
+            (2048, 1536, new MobileSafeArea(0, 32, 2048, 1472), 264f),
+            (3000, 2000, null, 340f),
+            (1024, 768, null, 160f),
+            (1024, 768, new MobileSafeArea(0, 24, 1024, 720), 400f),
+            (1120, 700, null, 360f),
+        ];
+
+        foreach (var (w, h, safe, dpi) in tabletCases)
+        {
+            MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
+                w, h, safe, MobileScaleMode.Fractional, dpi: dpi);
+
+            Assert.False(layout.HasSidePillarbox);
+            AssertControlsInsideSafeArea(layout);
+            Assert.True(layout.SettingsGearSlot.Width >= 36f);
+
+            LayoutPoint tl = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.X, layout.SettingsGearSlot.Y);
+            LayoutPoint br = layout.MapScreenToGameCanvasUnclamped(layout.SettingsGearSlot.Right, layout.SettingsGearSlot.Bottom);
+            var gearLogical = new LayoutRect(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
+
+            Assert.False(RectsOverlap(gearLogical, partyCard2),
+                $"{w}x{h}@{dpi}dpi: gear {gearLogical} overlaps PartyCard[2]");
+            Assert.False(RectsOverlap(gearLogical, drawerBack),
+                $"{w}x{h}@{dpi}dpi: gear {gearLogical} overlaps DrawerBack");
+        }
+    }
+
     private static bool RectsOverlap(LayoutRect a, LayoutRect b) =>
         a.X < b.Right - 0.01f && a.Right > b.X + 0.01f
         && a.Y < b.Bottom - 0.01f && a.Bottom > b.Y + 0.01f;
