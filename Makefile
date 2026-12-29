@@ -32,6 +32,8 @@ TEMPLATES_DIR ?=
 ARGS ?=
 
 PAL_BUILD_PROJ := tools/Pal.Build/Pal.Build.csproj
+PAL_BUILD_HOST_ARTIFACTS := .artifacts/pal-build-host
+PAL_BUILD_RUN_ARGS := run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) --artifacts-path $(PAL_BUILD_HOST_ARTIFACTS) --
 LINT_TARGETS := $(CURDIR)/tools/Pal.Build/Lint.targets
 UNIT_SETTINGS := tests/unit.runsettings
 
@@ -250,112 +252,112 @@ lint:
 	$(DOTNET) build tests/Pal.Game.Tests/Pal.Game.Tests.csproj --configuration $(CONFIG) --nologo -v minimal -t:Rebuild -p:BuildProjectReferences=true -p:RunAnalyzers=true -p:RunAnalyzersDuringBuild=true -p:EnableNETAnalyzers=true -p:NoWarn=NU1605 -p:WarningsAsErrors=PAL0007 "-p:CustomAfterMicrosoftCommonTargets=$(LINT_TARGETS)" $(ARGS)
 
 lint-guard:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test lint-guard $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test lint-guard $(ARGS)
 
 affected:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test affected $(BASE_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 check-map:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-map $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test check-map $(ARGS)
 
 check-arch:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-arch $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test check-arch $(OUT_ARG) $(ARGS)
 
 check-ledger:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-ledger $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test check-ledger $(ARGS)
 
 game:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test game $(CATEGORY_ARG) $(GAME_SET_ARGS) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test game $(CATEGORY_ARG) $(GAME_SET_ARGS) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 ui-qa:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test ui-qa --panel "$(PANEL)" $(GODOT_PATH_ARG) $(ASSETS_PCK_DIR_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test ui-qa --panel "$(PANEL)" $(GODOT_PATH_ARG) $(ASSETS_PCK_DIR_ARG) $(OUT_ARG) $(ARGS)
 
 ui-qa-report:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test ui-qa-report $(FROM_ARG)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test ui-qa-report $(FROM_ARG)
 
 e2e:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test e2e --gpu $(SCENARIO_ARG) $(PHASE_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test e2e --gpu $(SCENARIO_ARG) $(PHASE_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 full:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test full $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test full $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 report:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- report $(FROM_ARG) $(FORMAT_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) report $(FROM_ARG) $(FORMAT_ARG) $(OUT_ARG) $(ARGS)
 
 ci-preflight:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci preflight $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci preflight $(OUT_ARG) $(ARGS)
 
 ci-dotnet:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci dotnet $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci dotnet $(OUT_ARG) $(ARGS)
 
 ci-prepare:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci prepare $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci prepare $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 ci-game:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci game $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci game $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 ci-shadow:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci shadow $(FROM_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci shadow $(FROM_ARG) $(OUT_ARG) $(ARGS)
 
 ci-gate:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci gate $(FROM_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci gate $(FROM_ARG) $(OUT_ARG) $(ARGS)
 
 ci-verify:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci verify $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci verify $(OUT_ARG) $(ARGS)
 
 ci-recovery:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci recovery $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) ci recovery $(OUT_ARG) $(ARGS)
 
 godot-install:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot install --platform $(PLATFORM) $(DESTINATION_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) godot install --platform $(PLATFORM) $(DESTINATION_ARG) $(ARGS)
 
 godot-install-templates:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot install-templates $(DESTINATION_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) godot install-templates $(DESTINATION_ARG) $(ARGS)
 
 godot-locate:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot locate $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) godot locate $(GODOT_PATH_ARG) $(ARGS)
 
 godot-import:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot import $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) godot import $(GODOT_PATH_ARG) $(ARGS)
 
 inspect:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- inspect $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) inspect $(ARGS)
 
 solve-battle:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- solve-battle $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) solve-battle $(ARGS)
 
 oracle:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- oracle $(ORACLE_ACTION) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) oracle $(ORACLE_ACTION) $(ARGS)
 
 sync-skills:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- sync-skills $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) sync-skills $(ARGS)
 
 assets-stage:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets stage $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) assets stage $(GODOT_PATH_ARG) $(ARGS)
 
 assets-prepare:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets prepare $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) assets prepare $(GODOT_PATH_ARG) $(ARGS)
 
 assets-pack:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets pack --only $(ONLY) $(OUT_DIR_ARG) $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) assets pack --only $(ONLY) $(OUT_DIR_ARG) $(GODOT_PATH_ARG) $(ARGS)
 
 assets-status:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets status $(ASSETS_PCK_DIR_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) assets status $(ASSETS_PCK_DIR_ARG) $(ARGS)
 
 assets-audit:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets audit $(ASSETS_PCK_DIR_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) assets audit $(ASSETS_PCK_DIR_ARG) $(ARGS)
 
 assets-inspect:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets inspect $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) assets inspect $(ARGS)
 
 package-win64:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
 
 package-android:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package android $(VERSION_ARG) $(VERSION_CODE_ARG) $(SIGNING_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) package android $(VERSION_ARG) $(VERSION_CODE_ARG) $(SIGNING_ARG) $(EMBED_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
 
 android-doctor:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- android doctor $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) android doctor $(JDK_HOME_ARG) $(ANDROID_SDK_ARG) $(TEMPLATES_DIR_ARG) $(ARGS)
 
 ifeq ($(strip $(PROJECT)),)
 unit:
@@ -383,7 +385,7 @@ integration:
 else
 ifeq ($(strip $(PROJECT)),prepare)
 integration:
-	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test integration --project prepare $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test integration --project prepare $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 else
 INT_SELECTED := $(INT_PROJ_$(PROJECT))
 ifeq ($(strip $(INT_SELECTED)),)

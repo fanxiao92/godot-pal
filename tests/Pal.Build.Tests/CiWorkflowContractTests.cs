@@ -17,10 +17,10 @@ public sealed class CiWorkflowContractTests
     public void Build_IsMeasuredSeparatelyFromPreflightAndTests()
     {
         var jobs = Jobs();
-        Assert.Contains("dotnet build tools/Pal.Build/Pal.Build.csproj", jobs["preflight"], StringComparison.Ordinal);
+        Assert.Contains("dotnet build tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host", jobs["preflight"], StringComparison.Ordinal);
         foreach (var job in new[] { "preflight", "dotnet", "prepare", "game" })
         {
-            Assert.Matches(@"(?s)dotnet build tools/Pal\.Build/Pal\.Build\.csproj.*dotnet run --no-build .*-- ci " + job, jobs[job]);
+            Assert.Matches(@"(?s)dotnet build tools/Pal\.Build/Pal\.Build\.csproj --artifacts-path \.artifacts/pal-build-host.*dotnet run --no-build --project tools/Pal\.Build/Pal\.Build\.csproj --artifacts-path \.artifacts/pal-build-host -- ci " + job, jobs[job]);
         }
     }
 

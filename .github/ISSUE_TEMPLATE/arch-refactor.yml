@@ -1,0 +1,63 @@
+name: Arch Patrol Refactor Proposal
+description: 记录由识别器或维护者发现的架构、测试、文档或 Agent 上下文腐坏重构单
+title: "[Arch Patrol][Code] "
+labels: ["arch-patrol", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本模板与 `docs/agents/arch-patrol/issue-template.md` 对齐，兼顾人工分诊（Grilling）与重构器（`arch-refactor`）消费。
+  - type: input
+    id: dedup_key
+    attributes:
+      label: Dedup Key（跨轮去重指纹）
+      description: 格式为 `<dimension>:<area>:<pattern-slug>`，例如 `code:pal-core:duplicate-slot-clamp`
+      placeholder: "code:pal-core:example-slug"
+    validations:
+      required: true
+  - type: dropdown
+    id: dimension
+    attributes:
+      label: 腐坏维度
+      options:
+        - Code
+        - Tests
+        - Docs
+        - Agent-Context
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 硬证据（file:line 与触发信号）
+      description: 列出具体文件行号、指标或命令实测证据，以及关联 ADR 检查结果。
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: 现状摩擦与代价
+      description: 说明该问题如何破坏 locality / leverage、增加测试成本或导致文档/规则漂移。
+    validations:
+      required: true
+  - type: textarea
+    id: direction
+    attributes:
+      label: 建议重构方向与待 Grilling 权衡点
+      description: 只陈述高层方向与关键权衡，避免在拍板前过早锁死实现细节。
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: 预期验证层级与风险面
+      description: 写明建议的 make 目标（如 make check-arch / make affected / make full / make e2e）与行为等价性风险。
+    validations:
+      required: true
+  - type: textarea
+    id: guardrail_latch
+    attributes:
+      label: 护栏固化评估（Guardrail Latch）
+      description: 说明能否下沉为 Pal.Analyzers / ProjectGuardrailChecker / RepoHygieneChecker / 架构单测，若不能请写明原因。
+    validations:
+      required: true

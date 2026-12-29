@@ -705,4 +705,82 @@ public sealed class RepoHygieneTests : IAsyncLifetime
         Assert.NotEqual(0, worktreeStrayRes.ExitCode);
         Assert.Contains("[hygiene:root-entries] Unexpected root file: _stray_in_wt.py", Combined(worktreeStrayRes), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task ArchPatrolCalibrationBudgets_EnforcesRequiredFilesPlaybookLimitsAndEntryCount()
+    {
+        void SeedValidArchPatrol()
+        {
+            Put("AGENTS.md", "# Agents\n\nSee [Docs](docs/README.md) and [Arch Patrol](docs/agents/arch-patrol/README.md).\n");
+            Put("docs/agents/arch-patrol/README.md",
+                "# Arch Patrol\n\n" +
+                "- [Scout Playbook](scout/playbook.md)\n" +
+                "- [Scout FP](scout/false-positives.md)\n" +
+                "- [Scout TP](scout/true-positives.md)\n" +
+                "- [Refactorer Playbook](refactorer/playbook.md)\n" +
+                "- [Refactorer FP](refactorer/false-positives.md)\n" +
+                "- [Refactorer TP](refactorer/true-positives.md)\n");
+            Put("docs/agents/arch-patrol/scout/playbook.md", "# Scout Playbook\n\n- Rule 1\n");
+            Put("docs/agents/arch-patrol/refactorer/playbook.md", "# Refactorer Playbook\n\n- Rule 1\n");
+            Put("docs/agents/arch-patrol/scout/false-positives.md", "# Scout FP\n\n```markdown\n### [SFP-000] Fenced Example\n```\n");
+            Put("docs/agents/arch-patrol/scout/true-positives.md", "# Scout TP\n");
+            Put("docs/agents/arch-patrol/refactorer/false-positives.md", "# Refactorer FP\n");
+            Put("docs/agents/arch-patrol/refactorer/true-positives.md", "# Refactorer TP\n");
+        }
+
+        // 1. Valid skeleton (including fenced ### example) passes.
+        SeedValidArchPatrol();
+        var okRes = await RunHygieneAsync();
+        Assert.True(okRes.ExitCode == 0, Combined(okRes));
+
+        // 2. Missing required calibration file fails closed.
+        await ResetFixtureAsync();
+        SeedValidArchPatrol();
+        File.Delete(Path.Combine(_root, "docs", "agents", "arch-patrol", "refactorer", "true-positives.md"));
+        var missingRes = await RunHygieneAsync();
+        Assert.NotEqual(0, missingRes.ExitCode);
+        Assert.Contains("[hygiene:arch-patrol-budget] Missing required Arch Patrol calibration set: docs/agents/arch-patrol/refactorer/true-positives.md", Combined(missingRes), StringComparison.Ordinal);
+
+        // 3. Playbook exceeding 60 lines fails.
+        await ResetFixtureAsync();
+        SeedValidArchPatrol();
+        var longPlaybook = new StringBuilder("# Scout Playbook\n");
+        for (var i = 0; i < 62; i++)
+        {
+            longPlaybook.AppendLine($"- Rule {i}");
+        }
+
+        Put("docs/agents/arch-patrol/scout/playbook.md", longPlaybook.ToString());
+        var lineOverflowRes = await RunHygieneAsync();
+        Assert.NotEqual(0, lineOverflowRes.ExitCode);
+        Assert.Contains("[hygiene:arch-patrol-budget] docs/agents/arch-patrol/scout/playbook.md", Combined(lineOverflowRes), StringComparison.Ordinal);
+
+        // 4. Playbook exceeding 4096 bytes even within 60 lines fails.
+        await ResetFixtureAsync();
+        SeedValidArchPatrol();
+        Put("docs/agents/arch-patrol/refactorer/playbook.md", "# Refactorer Playbook\n" + new string('a', 4200) + "\n");
+        var byteOverflowRes = await RunHygieneAsync();
+        Assert.NotEqual(0, byteOverflowRes.ExitCode);
+        Assert.Contains("[hygiene:arch-patrol-budget] docs/agents/arch-patrol/refactorer/playbook.md", Combined(byteOverflowRes), StringComparison.Ordinal);
+
+        // 5. Exactly 25 unfenced entries + fenced example passes; 26 unfenced entries fails.
+        await ResetFixtureAsync();
+        SeedValidArchPatrol();
+        var twentyFive = new StringBuilder("# Scout FP\n\n```markdown\n### [EXAMPLE] Ignored In Fence\n```\n\n");
+        for (var i = 1; i <= 25; i++)
+        {
+            twentyFive.AppendLine($"### [SFP-{i:D3}] Case {i}");
+            twentyFive.AppendLine("- Reason: test");
+        }
+
+        Put("docs/agents/arch-patrol/scout/false-positives.md", twentyFive.ToString());
+        var boundaryOkRes = await RunHygieneAsync();
+        Assert.True(boundaryOkRes.ExitCode == 0, Combined(boundaryOkRes));
+
+        twentyFive.AppendLine("### [SFP-026] Case 26");
+        Put("docs/agents/arch-patrol/scout/false-positives.md", twentyFive.ToString());
+        var entryOverflowRes = await RunHygieneAsync();
+        Assert.NotEqual(0, entryOverflowRes.ExitCode);
+        Assert.Contains("[hygiene:arch-patrol-budget] docs/agents/arch-patrol/scout/false-positives.md has 26 entries (hard limit: 25)", Combined(entryOverflowRes), StringComparison.Ordinal);
+    }
 }

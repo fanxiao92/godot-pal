@@ -79,6 +79,23 @@ public static class RepoHygieneChecker
     private static readonly Regex MakefilePhonyRegex = new(@"^\.PHONY\s*:\s*(.+)$", RegexOptions.Compiled);
     private const int AgentsSoftMaxLines = 80;
     private const long AgentsSoftMaxBytes = 6 * 1024;
+    private const int ArchPatrolPlaybookMaxLines = 60;
+    private const long ArchPatrolPlaybookMaxBytes = 4 * 1024;
+    private const int ArchPatrolCalibrationMaxEntries = 25;
+
+    private static readonly string[] ArchPatrolPlaybookFiles =
+    [
+        "docs/agents/arch-patrol/scout/playbook.md",
+        "docs/agents/arch-patrol/refactorer/playbook.md",
+    ];
+
+    private static readonly string[] ArchPatrolCalibrationSetFiles =
+    [
+        "docs/agents/arch-patrol/scout/false-positives.md",
+        "docs/agents/arch-patrol/scout/true-positives.md",
+        "docs/agents/arch-patrol/refactorer/false-positives.md",
+        "docs/agents/arch-patrol/refactorer/true-positives.md",
+    ];
 
     // Root-level entries are allowlisted on the Git boundary (tracked + non-ignored untracked):
     // one-off helper scripts accidentally left or committed at the repository root must fail here,
@@ -316,7 +333,10 @@ public static class RepoHygieneChecker
         // 17. Active docs backtick `make <target>` references match root Makefile targets.
         CheckMakeTargetReferences(root, docFiles, retiredAdrPaths, failures);
 
-        // 18. Non-blocking soft WARN when AGENTS.md exceeds budget threshold.
+        // 18. Arch Patrol calibration hard budgets (prevent unbounded playbook/calibration bloat).
+        CheckArchPatrolCalibrationBudgets(root, failures);
+
+        // 19. Non-blocking soft WARN when AGENTS.md exceeds budget threshold.
         CheckAgentsBudgetWarning(root, writer);
 
         if (failures.Count > 0)
@@ -1818,6 +1838,55 @@ public static class RepoHygieneChecker
                 {
                     failures.Add($"[hygiene:make-target-ref] {relDoc} references unknown Makefile target 'make {target}'");
                 }
+            }
+        }
+    }
+
+    private static void CheckArchPatrolCalibrationBudgets(string root, List<string> failures)
+    {
+        var patrolRoot = Path.Combine(root, "docs", "agents", "arch-patrol");
+        if (!IsScanDirectory(root, patrolRoot))
+        {
+            return;
+        }
+
+        foreach (var relPath in ArchPatrolPlaybookFiles)
+        {
+            var fullPath = Path.Combine(root, relPath.Replace('/', Path.DirectorySeparatorChar));
+            if (!IsScanFile(root, fullPath))
+            {
+                failures.Add($"[hygiene:arch-patrol-budget] Missing required Arch Patrol playbook: {relPath}");
+                continue;
+            }
+
+            var lineCount = File.ReadAllLines(fullPath, Encoding.UTF8).Length;
+            var byteCount = new FileInfo(fullPath).Length;
+            if (lineCount > ArchPatrolPlaybookMaxLines || byteCount > ArchPatrolPlaybookMaxBytes)
+            {
+                failures.Add(
+                    $"[hygiene:arch-patrol-budget] {relPath} is {lineCount} lines / {byteCount} bytes " +
+                    $"(hard limit: {ArchPatrolPlaybookMaxLines} lines / {ArchPatrolPlaybookMaxBytes} bytes); " +
+                    "graduate mature rules into executable gates/docs or prune stale entries.");
+            }
+        }
+
+        foreach (var relPath in ArchPatrolCalibrationSetFiles)
+        {
+            var fullPath = Path.Combine(root, relPath.Replace('/', Path.DirectorySeparatorChar));
+            if (!IsScanFile(root, fullPath))
+            {
+                failures.Add($"[hygiene:arch-patrol-budget] Missing required Arch Patrol calibration set: {relPath}");
+                continue;
+            }
+
+            var lines = File.ReadAllLines(fullPath, Encoding.UTF8);
+            var entryCount = GetUnfencedLines(lines)
+                .Count(line => line.TrimStart().StartsWith("### ", StringComparison.Ordinal));
+            if (entryCount > ArchPatrolCalibrationMaxEntries)
+            {
+                failures.Add(
+                    $"[hygiene:arch-patrol-budget] {relPath} has {entryCount} entries " +
+                    $"(hard limit: {ArchPatrolCalibrationMaxEntries}); consolidate, graduate, or prune oldest entries.");
             }
         }
     }

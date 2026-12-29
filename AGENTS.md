@@ -11,6 +11,7 @@
    - 验证选层与测试入口（增量选测、单测、无版权引擎测试、`make inspect`、`make solve-battle`）：见 [docs/testing.md](docs/testing.md) 与 [change-verify](.agents/skills/change-verify/SKILL.md)；本地实机 GPU E2E 见 [e2e-verify](.agents/skills/e2e-verify/SKILL.md)。
    - 代码审查判断标准：见 [CODING_STANDARDS.md](CODING_STANDARDS.md)。
    - 上下文防漂移审计（`AGENTS.md` 超软阈值、里程碑收尾、模型升级或规则冲突）：见 [context-audit](.agents/skills/context-audit/SKILL.md)。
+   - 持续架构巡检与重构闭环（识别器、重构器、校准集与护栏固化）：见 [docs/agents/arch-patrol/README.md](docs/agents/arch-patrol/README.md)、[arch-scout](.agents/skills/arch-scout/SKILL.md) 与 [arch-refactor](.agents/skills/arch-refactor/SKILL.md)。
 
 ## Agent skills
 
