@@ -1,5 +1,5 @@
-using System.Text.Json;
 using Pal.Gameplay.TableData;
+using Pal.Gameplay.TableData.Generated;
 using Pal.Gameplay.TableData.Generated.battle;
 using Xunit;
 
@@ -10,8 +10,7 @@ public sealed class BattleEncounterSpecTests
     [Fact]
     public void ToBattleEncounterCatalog_CommittedOutputJson_ProjectsAllSixHooksLogicVsPresentationAndLootPools()
     {
-        string jsonDir = Path.Combine(FindRepositoryRoot(), "tabledata", "output", "json");
-        TableDatabase db = TableDataLoader.LoadFromDirectory(jsonDir);
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
 
         BattleEncounterCatalogSpec catalog = db.ToBattleEncounterCatalog();
 
@@ -392,173 +391,277 @@ public sealed class BattleEncounterSpecTests
         Assert.Contains("ability_missing", badEnemyAbilityEx.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ToBattleEncounterCatalog_LootPoolWeightIntOverflowAndSchemaUpperBounds_FailClosed()
+    {
+        // 1. Loot pool totalWeight Int32 overflow wraps OverflowException into TableDataLoadException
+        Tables rawTables = BuildRawBattleTables();
+        LootPoolRow pool = rawTables.TbLootPool.Get("pool_a");
+        LootDropEntry maxWeightEntry = new(TableDataTestFixtures.ParseJson("""{"item_id":"item_a","weight":10000,"min_quantity":1,"max_quantity":1}"""));
+        maxWeightEntry.ResolveRef(rawTables);
+        pool.Entries.Clear();
+        // 214,749 * 10,000 = 2,147,490,000 > int.MaxValue (2,147,483,647) while every entry satisfies [1, 10000]
+        for (int i = 0; i < 214_749; i++)
+        {
+            pool.Entries.Add(maxWeightEntry);
+        }
+
+        var overflowEx = Assert.Throws<TableDataLoadException>(() => BattleEncounterMapper.ToSpec(rawTables));
+        Assert.IsType<OverflowException>(overflowEx.InnerException);
+        Assert.Contains("pool_a", overflowEx.Message, StringComparison.Ordinal);
+
+        // 2. Loot pool weight > 10000
+        var badWeightEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(
+            lootPoolsJson: """
+            [
+              {
+                "id": "pool_a",
+                "name_key": "t.pool",
+                "roll_count": 1,
+                "guaranteed_gold": 10,
+                "entries": [{"item_id": "item_a", "weight": 10001, "min_quantity": 1, "max_quantity": 1}]
+              }
+            ]
+            """));
+        Assert.Contains("weight", badWeightEx.Message, StringComparison.Ordinal);
+
+        // 3. Loot pool roll_count > 10
+        var badRollEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(
+            lootPoolsJson: """
+            [
+              {
+                "id": "pool_a",
+                "name_key": "t.pool",
+                "roll_count": 11,
+                "guaranteed_gold": 10,
+                "entries": [{"item_id": "item_a", "weight": 10, "min_quantity": 1, "max_quantity": 1}]
+              }
+            ]
+            """));
+        Assert.Contains("roll_count", badRollEx.Message, StringComparison.Ordinal);
+
+        // 4. Encounter recommended_level > 99
+        var badRecLevelEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bad_level",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 100,
+                "backdrop_path": "backdrops/b.tres",
+                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "director_rules": []
+              }
+            ]
+            """));
+        Assert.Contains("recommended_level", badRecLevelEx.Message, StringComparison.Ordinal);
+
+        // 5. Director rule priority > 100 and AliveEnemyCountAtMost > 16
+        var badRulePrioEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bad_prio",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "director_rules": [
+                  {"rule_id": "r1", "hook": 0, "priority": 101, "once": true, "conditions": [], "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]}
+                ]
+              }
+            ]
+            """));
+        Assert.Contains("priority", badRulePrioEx.Message, StringComparison.Ordinal);
+
+        var badAliveEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bad_alive",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "director_rules": [
+                  {
+                    "rule_id": "r1",
+                    "hook": 0,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [{"$type": "AliveEnemyCountAtMostCondition", "max_alive_enemies": 17}],
+                    "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]
+                  }
+                ]
+              }
+            ]
+            """));
+        Assert.Contains("max_alive_enemies", badAliveEx.Message, StringComparison.Ordinal);
+    }
+
+    private const string DefaultBattleTexts = """
+    [
+      {"key":"t.tag","zh_cn":"标签"},
+      {"key":"t.cue","zh_cn":"提示"},
+      {"key":"t.attr","zh_cn":"属性"},
+      {"key":"t.set","zh_cn":"属性集"},
+      {"key":"t.eff","zh_cn":"效果"},
+      {"key":"t.ab","zh_cn":"能力"},
+      {"key":"t.cat","zh_cn":"分类"},
+      {"key":"t.item","zh_cn":"物品"},
+      {"key":"t.pool","zh_cn":"掉落池"},
+      {"key":"t.enemy","zh_cn":"敌人"},
+      {"key":"t.enc","zh_cn":"遭遇"},
+      {"key":"t.banner","zh_cn":"战斗横幅"}
+    ]
+    """;
+
+    private const string DefaultBattleTags = """[{"id":"State.Ready","name_key":"t.tag"}]""";
+    private const string DefaultBattleCues = """[{"id":"cue.bgm","name_key":"t.cue","asset_path":"cues/bgm.tres"}]""";
+    private const string DefaultBattleAttrs = """[{"id":"HP","name_key":"t.attr","default_base_value":100,"min_value":0,"max_value":999,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""";
+    private const string DefaultBattleSets = """[{"id":"default","name_key":"t.set","attribute_ids":["HP"]}]""";
+    private const string DefaultBattleEffects = """
+    [
+      {
+        "id": "effect_a",
+        "name_key": "t.eff",
+        "duration_policy": 0,
+        "effect_tags": [],
+        "instant_changes": [{"attribute_id":"HP","operation":0,"magnitude":{"$type":"ConstantMagnitude","value":-10}}],
+        "modifiers": [],
+        "granted_tags": [],
+        "stacking_policy": 0,
+        "icon_path": "icons/a.tres"
+      }
+    ]
+    """;
+    private const string DefaultBattleAbilities = """
+    [
+      {
+        "id": "ability_a",
+        "name_key": "t.ab",
+        "desc_key": "t.ab",
+        "icon_path": "icons/a.tres",
+        "flags": 4,
+        "activation_match_mode": 0,
+        "required_tags": [],
+        "blocked_tags": [],
+        "cost_attribute_id": null,
+        "cost_amount": 0,
+        "cooldown_effect_id": null,
+        "self_effect_ids": [],
+        "target_effect_ids": ["effect_a"]
+      }
+    ]
+    """;
+    private const string DefaultBattleCategories = """[{"id":"cat_a","name_key":"t.cat","default_max_stack":99}]""";
+    private const string DefaultBattleItems = """
+    [
+      {
+        "id": "item_a",
+        "name_key": "t.item",
+        "desc_key": "t.item",
+        "category_id": "cat_a",
+        "rarity": 1,
+        "flags": 3,
+        "max_stack": 99,
+        "buy_price": 10,
+        "sell_price": 5,
+        "icon_path": "icons/a.tres",
+        "use_effect_id": null
+      }
+    ]
+    """;
+    private const string DefaultBattleLootPools = """
+    [
+      {
+        "id": "pool_a",
+        "name_key": "t.pool",
+        "roll_count": 1,
+        "guaranteed_gold": 25,
+        "entries": [{"item_id": "item_a", "weight": 100, "min_quantity": 1, "max_quantity": 2}]
+      }
+    ]
+    """;
+    private const string DefaultBattleEnemies = """
+    [
+      {
+        "id": "enemy_a",
+        "name_key": "t.enemy",
+        "rank": 1,
+        "level": 2,
+        "attribute_set_id": "default",
+        "max_hp": 100,
+        "max_mp": 20,
+        "atk": 15,
+        "def": 8,
+        "spd": 10,
+        "exp_reward": 20,
+        "gold_reward": 10,
+        "ability_ids": ["ability_a"],
+        "loot_pool_id": "pool_a",
+        "hit_cue_id": "cue.bgm",
+        "sprite_path": "enemies/a.tres",
+        "portrait_path": "portraits/a.tres"
+      }
+    ]
+    """;
+    private const string DefaultBattleEncounters = """
+    [
+      {
+        "id": "enc_a",
+        "name_key": "t.enc",
+        "desc_key": "t.enc",
+        "can_escape": true,
+        "recommended_level": 1,
+        "backdrop_path": "backdrops/b.tres",
+        "bgm_cue_id": "cue.bgm",
+        "bonus_loot_pool_id": "pool_a",
+        "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+        "director_rules": []
+      }
+    ]
+    """;
+
     private static TableDatabase LoadValidInMemoryBattleTables(
         string? lootPoolsJson = null,
         string? enemiesJson = null,
-        string? encountersJson = null)
-    {
-        const string texts = """
-        [
-          {"key":"t.tag","zh_cn":"标签"},
-          {"key":"t.cue","zh_cn":"提示"},
-          {"key":"t.attr","zh_cn":"属性"},
-          {"key":"t.set","zh_cn":"属性集"},
-          {"key":"t.eff","zh_cn":"效果"},
-          {"key":"t.ab","zh_cn":"能力"},
-          {"key":"t.cat","zh_cn":"分类"},
-          {"key":"t.item","zh_cn":"物品"},
-          {"key":"t.pool","zh_cn":"掉落池"},
-          {"key":"t.enemy","zh_cn":"敌人"},
-          {"key":"t.enc","zh_cn":"遭遇"},
-          {"key":"t.banner","zh_cn":"战斗横幅"}
-        ]
-        """;
-        const string tags = """[{"id":"State.Ready","name_key":"t.tag"}]""";
-        const string cues = """[{"id":"cue.bgm","name_key":"t.cue","asset_path":"cues/bgm.tres"}]""";
-        const string attrs = """[{"id":"HP","name_key":"t.attr","default_base_value":100,"min_value":0,"max_value":999,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""";
-        const string sets = """[{"id":"default","name_key":"t.set","attribute_ids":["HP"]}]""";
-        const string effects = """
-        [
-          {
-            "id": "effect_a",
-            "name_key": "t.eff",
-            "duration_policy": 0,
-            "effect_tags": [],
-            "instant_changes": [{"attribute_id":"HP","operation":0,"magnitude":{"$type":"ConstantMagnitude","value":-10}}],
-            "modifiers": [],
-            "granted_tags": [],
-            "stacking_policy": 0,
-            "icon_path": "icons/a.tres"
-          }
-        ]
-        """;
-        const string abilities = """
-        [
-          {
-            "id": "ability_a",
-            "name_key": "t.ab",
-            "desc_key": "t.ab",
-            "icon_path": "icons/a.tres",
-            "flags": 4,
-            "activation_match_mode": 0,
-            "required_tags": [],
-            "blocked_tags": [],
-            "cost_attribute_id": null,
-            "cost_amount": 0,
-            "cooldown_effect_id": null,
-            "self_effect_ids": [],
-            "target_effect_ids": ["effect_a"]
-          }
-        ]
-        """;
-        const string categories = """[{"id":"cat_a","name_key":"t.cat","default_max_stack":99}]""";
-        const string items = """
-        [
-          {
-            "id": "item_a",
-            "name_key": "t.item",
-            "desc_key": "t.item",
-            "category_id": "cat_a",
-            "rarity": 1,
-            "flags": 3,
-            "max_stack": 99,
-            "buy_price": 10,
-            "sell_price": 5,
-            "icon_path": "icons/a.tres",
-            "use_effect_id": null
-          }
-        ]
-        """;
-        const string defaultLootPools = """
-        [
-          {
-            "id": "pool_a",
-            "name_key": "t.pool",
-            "roll_count": 1,
-            "guaranteed_gold": 25,
-            "entries": [{"item_id": "item_a", "weight": 100, "min_quantity": 1, "max_quantity": 2}]
-          }
-        ]
-        """;
-        const string defaultEnemies = """
-        [
-          {
-            "id": "enemy_a",
-            "name_key": "t.enemy",
-            "rank": 1,
-            "level": 2,
-            "attribute_set_id": "default",
-            "max_hp": 100,
-            "max_mp": 20,
-            "atk": 15,
-            "def": 8,
-            "spd": 10,
-            "exp_reward": 20,
-            "gold_reward": 10,
-            "ability_ids": ["ability_a"],
-            "loot_pool_id": "pool_a",
-            "hit_cue_id": "cue.bgm",
-            "sprite_path": "enemies/a.tres",
-            "portrait_path": "portraits/a.tres"
-          }
-        ]
-        """;
-        const string defaultEncounters = """
-        [
-          {
-            "id": "enc_a",
-            "name_key": "t.enc",
-            "desc_key": "t.enc",
-            "can_escape": true,
-            "recommended_level": 1,
-            "backdrop_path": "backdrops/b.tres",
-            "bgm_cue_id": "cue.bgm",
-            "bonus_loot_pool_id": "pool_a",
-            "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
-            "director_rules": []
-          }
-        ]
-        """;
+        string? encountersJson = null) =>
+        TableDataTestFixtures.LoadInMemory(
+            textsJson: DefaultBattleTexts,
+            tagsJson: DefaultBattleTags,
+            cuesJson: DefaultBattleCues,
+            attributesJson: DefaultBattleAttrs,
+            attributeSetsJson: DefaultBattleSets,
+            effectsJson: DefaultBattleEffects,
+            abilitiesJson: DefaultBattleAbilities,
+            itemCategoriesJson: DefaultBattleCategories,
+            itemsJson: DefaultBattleItems,
+            lootPoolsJson: lootPoolsJson ?? DefaultBattleLootPools,
+            enemiesJson: enemiesJson ?? DefaultBattleEnemies,
+            encountersJson: encountersJson ?? DefaultBattleEncounters);
 
-        return TableDataLoader.Load(tableName => tableName switch
-        {
-            "l10n_tbtext" => ParseJson(texts),
-            "tbgameplaytag" => ParseJson(tags),
-            "tbcueref" => ParseJson(cues),
-            "gas_tbattribute" => ParseJson(attrs),
-            "gas_tbattributeset" => ParseJson(sets),
-            "gas_tbeffect" => ParseJson(effects),
-            "gas_tbability" => ParseJson(abilities),
-            "rpg_tbitemcategory" => ParseJson(categories),
-            "rpg_tbitem" => ParseJson(items),
-            "rpg_tbcharactergrowth" => ParseJson("[]"),
-            "rpg_tbshop" => ParseJson("[]"),
-            "battle_tblootpool" => ParseJson(lootPoolsJson ?? defaultLootPools),
-            "battle_tbenemy" => ParseJson(enemiesJson ?? defaultEnemies),
-            "battle_tbencounter" => ParseJson(encountersJson ?? defaultEncounters),
-            _ => throw new TableDataLoadException($"Unexpected table request '{tableName}'."),
-        });
-    }
-
-    private static JsonElement ParseJson(string json)
-    {
-        using JsonDocument doc = JsonDocument.Parse(json);
-        return doc.RootElement.Clone();
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        string? current = AppContext.BaseDirectory;
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (File.Exists(Path.Combine(current, "GodotPal.sln")))
-            {
-                return current;
-            }
-
-            current = Path.GetDirectoryName(current);
-        }
-
-        throw new InvalidOperationException("Could not locate repository root containing GodotPal.sln.");
-    }
+    private static Tables BuildRawBattleTables(
+        string? lootPoolsJson = null,
+        string? enemiesJson = null,
+        string? encountersJson = null) =>
+        TableDataTestFixtures.BuildRawTables(
+            textsJson: DefaultBattleTexts,
+            tagsJson: DefaultBattleTags,
+            cuesJson: DefaultBattleCues,
+            attributesJson: DefaultBattleAttrs,
+            attributeSetsJson: DefaultBattleSets,
+            effectsJson: DefaultBattleEffects,
+            abilitiesJson: DefaultBattleAbilities,
+            itemCategoriesJson: DefaultBattleCategories,
+            itemsJson: DefaultBattleItems,
+            lootPoolsJson: lootPoolsJson ?? DefaultBattleLootPools,
+            enemiesJson: enemiesJson ?? DefaultBattleEnemies,
+            encountersJson: encountersJson ?? DefaultBattleEncounters);
 }

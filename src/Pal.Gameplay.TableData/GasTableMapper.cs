@@ -81,7 +81,11 @@ public static class GasTableMapper
                     $"gas.TbAttribute['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
             }
 
-            _ = ValidateAssetPath("gas.TbAttribute", row.Id, "icon_path", row.IconPath);
+            string scope = $"gas.TbAttribute['{row.Id}']";
+            TableDataValidation.ValidateDoubleRange(scope, "default_base_value", row.DefaultBaseValue, 0.0, 999999.0);
+            TableDataValidation.ValidateNullableDoubleRange(scope, "min_value", row.MinValue, 0.0, 999999.0);
+            TableDataValidation.ValidateNullableDoubleRange(scope, "max_value", row.MaxValue, 0.0, 999999.0);
+            _ = TableDataValidation.ValidateAssetPath("gas.TbAttribute", row.Id, "icon_path", row.IconPath);
 
             string? maxAttrId = string.IsNullOrEmpty(row.MaxAttributeId) ? null : row.MaxAttributeId;
             descriptors[i] = new AttributeDefinitionDescriptor(
@@ -197,7 +201,10 @@ public static class GasTableMapper
                     $"gas.TbEffect['{row.Id}'].cue_id '{row.CueId}' does not resolve in TbCueRef.");
             }
 
-            string iconResPath = ValidateAssetPath("gas.TbEffect", row.Id, "icon_path", row.IconPath);
+            string iconResPath = TableDataValidation.ValidateAssetPath("gas.TbEffect", row.Id, "icon_path", row.IconPath);
+            string effectScope = $"gas.TbEffect['{row.Id}']";
+            TableDataValidation.ValidateNullableIntRange(effectScope, "duration_steps", row.DurationSteps, 1, 999);
+            TableDataValidation.ValidateNullableIntRange(effectScope, "max_stacks", row.MaxStacks, 1, 99);
             EffectDurationType durationType = MapDurationPolicy(row.Id, row.DurationPolicy);
             (int? maxStacks, bool refreshDuration) = MapStacking(row.Id, row.StackingPolicy, row.MaxStacks);
 
@@ -280,7 +287,8 @@ public static class GasTableMapper
                     $"gas.TbAbility['{row.Id}'].cast_cue_id '{row.CastCueId}' does not resolve in TbCueRef.");
             }
 
-            string iconResPath = ValidateAssetPath("gas.TbAbility", row.Id, "icon_path", row.IconPath);
+            TableDataValidation.ValidateAbilityFlags("gas.TbAbility", row.Id, row.Flags);
+            string iconResPath = TableDataValidation.ValidateAssetPath("gas.TbAbility", row.Id, "icon_path", row.IconPath);
             GameplayTagMatchMode matchMode = MapTagMatchMode("gas.TbAbility", row.Id, "activation_match_mode", row.ActivationMatchMode);
             GameplayTag[] requiredTags = MapTags("gas.TbAbility", row.Id, "required_tags", row.RequiredTags);
             GameplayTag[] blockedTags = MapTags("gas.TbAbility", row.Id, "blocked_tags", row.BlockedTags);
@@ -320,11 +328,7 @@ public static class GasTableMapper
 
     private static AbilityCost[] MapAbilityCosts(AbilityRow row)
     {
-        if (!double.IsFinite(row.CostAmount) || row.CostAmount < 0.0)
-        {
-            throw new TableDataLoadException(
-                $"gas.TbAbility['{row.Id}'].cost_amount must be a finite non-negative number (found {row.CostAmount}).");
-        }
+        TableDataValidation.ValidateDoubleRange($"gas.TbAbility['{row.Id}']", "cost_amount", row.CostAmount, 0.0, 9999.0);
 
         if (string.IsNullOrWhiteSpace(row.CostAttributeId))
         {
@@ -432,19 +436,25 @@ public static class GasTableMapper
             throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath} must not be null.");
         }
 
+        string scope = $"{tableName}['{recordId}'].{fieldPath}";
         try
         {
-            return spec switch
+            switch (spec)
             {
-                ConstantMagnitude constant => EffectMagnitude.Constant(constant.Value),
-                ParameterMagnitude param => EffectMagnitude.FromParameter(param.ParameterKey, param.DefaultValue),
-                _ => throw new TableDataLoadException(
-                    $"{tableName}['{recordId}'].{fieldPath} has unsupported MagnitudeSpec type '{spec.GetType().Name}'."),
-            };
+                case ConstantMagnitude constant:
+                    TableDataValidation.ValidateDoubleRange(scope, "value", constant.Value, -99999.0, 99999.0);
+                    return EffectMagnitude.Constant(constant.Value);
+                case ParameterMagnitude param:
+                    TableDataValidation.ValidateNullableDoubleRange(scope, "default_value", param.DefaultValue, -99999.0, 99999.0);
+                    return EffectMagnitude.FromParameter(param.ParameterKey, param.DefaultValue);
+                default:
+                    throw new TableDataLoadException(
+                        $"{scope} has unsupported MagnitudeSpec type '{spec.GetType().Name}'.");
+            }
         }
         catch (ArgumentException ex)
         {
-            throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath} is invalid: {ex.Message}", ex);
+            throw new TableDataLoadException($"{scope} is invalid: {ex.Message}", ex);
         }
     }
 
@@ -497,6 +507,7 @@ public static class GasTableMapper
             ModifierSpec item = specs[i]
                 ?? throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}[{i}] must not be null.");
             string itemPath = $"{fieldPath}[{i}]";
+            TableDataValidation.ValidateIntRange($"{tableName}['{recordId}'].{itemPath}", "priority", item.Priority, -100, 100);
             AttributeModifierOp op = MapModifierOp(tableName, recordId, $"{itemPath}.operation", item.Operation);
             EffectMagnitude magnitude = MapMagnitude(tableName, recordId, $"{itemPath}.magnitude", item.Magnitude);
             try
@@ -519,6 +530,7 @@ public static class GasTableMapper
             return null;
         }
 
+        TableDataValidation.ValidateIntRange($"{tableName}['{recordId}'].periodic", "period_steps", periodic.PeriodSteps, 1, 999);
         EffectBaseValueChange[] changes = MapBaseValueChanges(tableName, recordId, "periodic.changes", periodic.Changes);
         return new EffectPeriodicSpec(periodic.PeriodSteps, changes, periodic.ExecuteOnApplication);
     }
@@ -568,88 +580,19 @@ public static class GasTableMapper
     {
         try
         {
-            switch (expr)
+            return expr switch
             {
-                case AllTagsQuery all:
-                {
-                    GameplayTagMatchMode mode = MapTagMatchMode(tableName, recordId, $"{fieldPath}.match_mode", all.MatchMode);
-                    GameplayTag[] tags = MapTags(tableName, recordId, $"{fieldPath}.tags", all.Tags);
-                    if (tags.Length == 0)
-                    {
-                        throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.tags must not be empty.");
-                    }
-
-                    return GameplayTagQuery.AllTags(tags, mode);
-                }
-                case AnyTagsQuery any:
-                {
-                    GameplayTagMatchMode mode = MapTagMatchMode(tableName, recordId, $"{fieldPath}.match_mode", any.MatchMode);
-                    GameplayTag[] tags = MapTags(tableName, recordId, $"{fieldPath}.tags", any.Tags);
-                    if (tags.Length == 0)
-                    {
-                        throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.tags must not be empty.");
-                    }
-
-                    return GameplayTagQuery.AnyTags(tags, mode);
-                }
-                case NoTagsQuery none:
-                {
-                    GameplayTagMatchMode mode = MapTagMatchMode(tableName, recordId, $"{fieldPath}.match_mode", none.MatchMode);
-                    GameplayTag[] tags = MapTags(tableName, recordId, $"{fieldPath}.tags", none.Tags);
-                    if (tags.Length == 0)
-                    {
-                        throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.tags must not be empty.");
-                    }
-
-                    return GameplayTagQuery.NoTags(tags, mode);
-                }
-                case AndQuery and:
-                {
-                    if (and.Children is null || and.Children.Count == 0)
-                    {
-                        throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.children must not be empty.");
-                    }
-
-                    var children = new GameplayTagQuery[and.Children.Count];
-                    for (int i = 0; i < and.Children.Count; i++)
-                    {
-                        TagQueryExpr child = and.Children[i]
-                            ?? throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.children[{i}] must not be null.");
-                        children[i] = MapTagQuery(tableName, recordId, $"{fieldPath}.children[{i}]", child);
-                    }
-
-                    return GameplayTagQuery.And(children);
-                }
-                case OrQuery or:
-                {
-                    if (or.Children is null || or.Children.Count == 0)
-                    {
-                        throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.children must not be empty.");
-                    }
-
-                    var children = new GameplayTagQuery[or.Children.Count];
-                    for (int i = 0; i < or.Children.Count; i++)
-                    {
-                        TagQueryExpr child = or.Children[i]
-                            ?? throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.children[{i}] must not be null.");
-                        children[i] = MapTagQuery(tableName, recordId, $"{fieldPath}.children[{i}]", child);
-                    }
-
-                    return GameplayTagQuery.Or(children);
-                }
-                case NotQuery not:
-                {
-                    if (not.Operand is null)
-                    {
-                        throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.operand must not be null.");
-                    }
-
-                    return GameplayTagQuery.Not(MapTagQuery(tableName, recordId, $"{fieldPath}.operand", not.Operand));
-                }
-                default:
-                    throw new TableDataLoadException(
-                        $"{tableName}['{recordId}'].{fieldPath} has unsupported TagQueryExpr type '{expr.GetType().Name}'.");
-            }
+                AllTagsQuery all => MapTagLeafQuery(tableName, recordId, fieldPath, all.MatchMode, all.Tags, GameplayTagQuery.AllTags),
+                AnyTagsQuery any => MapTagLeafQuery(tableName, recordId, fieldPath, any.MatchMode, any.Tags, GameplayTagQuery.AnyTags),
+                NoTagsQuery none => MapTagLeafQuery(tableName, recordId, fieldPath, none.MatchMode, none.Tags, GameplayTagQuery.NoTags),
+                AndQuery and => GameplayTagQuery.And(MapCompositeQueryChildren(tableName, recordId, fieldPath, and.Children)),
+                OrQuery or => GameplayTagQuery.Or(MapCompositeQueryChildren(tableName, recordId, fieldPath, or.Children)),
+                NotQuery not => not.Operand is null
+                    ? throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.operand must not be null.")
+                    : GameplayTagQuery.Not(MapTagQuery(tableName, recordId, $"{fieldPath}.operand", not.Operand)),
+                _ => throw new TableDataLoadException(
+                    $"{tableName}['{recordId}'].{fieldPath} has unsupported TagQueryExpr type '{expr.GetType().Name}'."),
+            };
         }
         catch (ArgumentException ex)
         {
@@ -657,18 +600,44 @@ public static class GasTableMapper
         }
     }
 
-    private static string ValidateAssetPath(string tableName, string recordId, string fieldName, string? relativePath)
+    private static GameplayTagQuery MapTagLeafQuery(
+        string tableName,
+        string recordId,
+        string fieldPath,
+        TagMatchMode rawMatchMode,
+        List<string>? rawTags,
+        Func<IEnumerable<GameplayTag>, GameplayTagMatchMode, GameplayTagQuery> factory)
     {
-        try
+        GameplayTagMatchMode mode = MapTagMatchMode(tableName, recordId, $"{fieldPath}.match_mode", rawMatchMode);
+        GameplayTag[] tags = MapTags(tableName, recordId, $"{fieldPath}.tags", rawTags);
+        if (tags.Length == 0)
         {
-            return AssetPathHelper.ToGodotResPath(relativePath ?? string.Empty);
+            throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.tags must not be empty.");
         }
-        catch (ArgumentException ex)
+
+        return factory(tags, mode);
+    }
+
+    private static GameplayTagQuery[] MapCompositeQueryChildren(
+        string tableName,
+        string recordId,
+        string fieldPath,
+        List<TagQueryExpr>? rawChildren)
+    {
+        if (rawChildren is null || rawChildren.Count == 0)
         {
-            throw new TableDataLoadException(
-                $"{tableName}['{recordId}'].{fieldName} '{relativePath}' is invalid: {ex.Message}",
-                ex);
+            throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.children must not be empty.");
         }
+
+        var children = new GameplayTagQuery[rawChildren.Count];
+        for (int i = 0; i < rawChildren.Count; i++)
+        {
+            TagQueryExpr child = rawChildren[i]
+                ?? throw new TableDataLoadException($"{tableName}['{recordId}'].{fieldPath}.children[{i}] must not be null.");
+            children[i] = MapTagQuery(tableName, recordId, $"{fieldPath}.children[{i}]", child);
+        }
+
+        return children;
     }
 
     private static string FormatValidationErrors(string scope, GasValidationReport report)

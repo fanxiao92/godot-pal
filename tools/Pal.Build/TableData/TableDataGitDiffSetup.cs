@@ -1,4 +1,5 @@
 using Pal.Build.Core;
+using Pal.Core.Logging;
 
 namespace Pal.Build.TableData;
 
@@ -11,25 +12,29 @@ public static class TableDataGitDiffSetup
     public static async Task SetupAsync(
         string repoRoot,
         TextWriter? output = null,
+        LogPathRedactor? pathRedactor = null,
         CancellationToken cancellationToken = default)
     {
         var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repoRoot);
+        var redactor = pathRedactor ?? LogPathRedactor.CreateFromEnvironment(root);
 
-        await EnsureInsideGitWorkTreeAsync(root, cancellationToken).ConfigureAwait(false);
-        var hostAssemblyPath = await ResolvePrebuiltHostAssemblyAsync(root, cancellationToken).ConfigureAwait(false);
+        await EnsureInsideGitWorkTreeAsync(root, redactor, cancellationToken).ConfigureAwait(false);
+        var hostAssemblyPath = await ResolvePrebuiltHostAssemblyAsync(root, redactor, cancellationToken).ConfigureAwait(false);
         var textConvCommand = FormatTextConvCommand(hostAssemblyPath);
 
         await RunRequiredGitAsync(
             root,
             ["config", "--local", "diff.xlsx.textconv", textConvCommand],
             "set diff.xlsx.textconv",
+            redactor,
             cancellationToken).ConfigureAwait(false);
 
         await RunRequiredGitAsync(
             root,
             ["config", "--local", "diff.xlsx.cachetextconv", "true"],
             "set diff.xlsx.cachetextconv",
+            redactor,
             cancellationToken).ConfigureAwait(false);
 
         var displayAssembly = FormatSafeAssemblyLabel(root, hostAssemblyPath);
@@ -44,7 +49,10 @@ public static class TableDataGitDiffSetup
         return $"dotnet {singleQuoted} tabledata textconv";
     }
 
-    private static async Task EnsureInsideGitWorkTreeAsync(string root, CancellationToken cancellationToken)
+    private static async Task EnsureInsideGitWorkTreeAsync(
+        string root,
+        LogPathRedactor redactor,
+        CancellationToken cancellationToken)
     {
         var gitMarker = Path.Combine(root, ".git");
         if (!Directory.Exists(gitMarker) && !File.Exists(gitMarker))
@@ -61,11 +69,14 @@ public static class TableDataGitDiffSetup
         if (probe.ExitCode != 0 || !string.Equals(probe.StdOut.Trim(), "true", StringComparison.OrdinalIgnoreCase))
         {
             var detail = string.IsNullOrWhiteSpace(probe.StdErr) ? probe.StdOut.Trim() : probe.StdErr.Trim();
-            throw new InvalidOperationException($"Target directory is not a valid Git work tree: {detail}");
+            throw new InvalidOperationException($"Target directory is not a valid Git work tree: {redactor.RedactText(detail)}");
         }
     }
 
-    private static async Task<string> ResolvePrebuiltHostAssemblyAsync(string root, CancellationToken cancellationToken)
+    private static async Task<string> ResolvePrebuiltHostAssemblyAsync(
+        string root,
+        LogPathRedactor redactor,
+        CancellationToken cancellationToken)
     {
         var currentAssembly = typeof(TableDataGitDiffSetup).Assembly.Location;
         var artifactsRoot = Path.GetFullPath(Path.Combine(root, HostArtifactsRel.Replace('/', Path.DirectorySeparatorChar)));
@@ -104,7 +115,7 @@ public static class TableDataGitDiffSetup
                     ? buildResult.StdOut.Trim()
                     : buildResult.StdErr.Trim();
                 throw new InvalidOperationException(
-                    $"Failed to build prebuilt Pal.Build host binary (exit {buildResult.ExitCode}): {detail}");
+                    $"Failed to build prebuilt Pal.Build host binary (exit {buildResult.ExitCode}): {redactor.RedactText(detail)}");
             }
 
             var builtAssembly = Path.GetFullPath(Path.Combine(root, HostDebugAssemblyRel.Replace('/', Path.DirectorySeparatorChar)));
@@ -174,6 +185,7 @@ public static class TableDataGitDiffSetup
         string root,
         IReadOnlyList<string> args,
         string actionDescription,
+        LogPathRedactor redactor,
         CancellationToken cancellationToken)
     {
         var result = await ProcessRunner.RunCaptureAsync("git", args, root, cancellationToken).ConfigureAwait(false);
@@ -181,7 +193,7 @@ public static class TableDataGitDiffSetup
         {
             var detail = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut.Trim() : result.StdErr.Trim();
             throw new InvalidOperationException(
-                $"Git failed to {actionDescription} (exit {result.ExitCode}): {detail}");
+                $"Git failed to {actionDescription} (exit {result.ExitCode}): {redactor.RedactText(detail)}");
         }
     }
 }

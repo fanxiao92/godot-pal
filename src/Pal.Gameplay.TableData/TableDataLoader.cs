@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Pal.Gameplay.TableData.Generated;
+using Pal.Gameplay.TableData.Generated.battle;
+using Pal.Gameplay.TableData.Generated.gas;
 
 namespace Pal.Gameplay.TableData;
 
@@ -135,16 +137,7 @@ public static class TableDataLoader
                     $"TbCueRef['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
             }
 
-            try
-            {
-                _ = AssetPathHelper.ToGodotResPath(row.AssetPath);
-            }
-            catch (ArgumentException ex)
-            {
-                throw new TableDataLoadException(
-                    $"TbCueRef['{row.Id}'].asset_path '{row.AssetPath}' is invalid: {ex.Message}",
-                    ex);
-            }
+            _ = TableDataValidation.ValidateAssetPath("TbCueRef", row.Id, "asset_path", row.AssetPath);
         }
 
         ValidateGasTables(tables);
@@ -167,7 +160,11 @@ public static class TableDataLoader
                     $"gas.TbAttribute['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
             }
 
-            ValidateAssetPath("gas.TbAttribute", row.Id, "icon_path", row.IconPath);
+            string scope = $"gas.TbAttribute['{row.Id}']";
+            TableDataValidation.ValidateDoubleRange(scope, "default_base_value", row.DefaultBaseValue, 0.0, 999999.0);
+            TableDataValidation.ValidateNullableDoubleRange(scope, "min_value", row.MinValue, 0.0, 999999.0);
+            TableDataValidation.ValidateNullableDoubleRange(scope, "max_value", row.MaxValue, 0.0, 999999.0);
+            _ = TableDataValidation.ValidateAssetPath("gas.TbAttribute", row.Id, "icon_path", row.IconPath);
         }
 
         foreach (var row in tables.TbAttributeSet.DataList)
@@ -203,7 +200,44 @@ public static class TableDataLoader
                     $"gas.TbEffect['{row.Id}'].cue_id '{row.CueId}' does not resolve in TbCueRef.");
             }
 
-            ValidateAssetPath("gas.TbEffect", row.Id, "icon_path", row.IconPath);
+            string scope = $"gas.TbEffect['{row.Id}']";
+            TableDataValidation.ValidateNullableIntRange(scope, "duration_steps", row.DurationSteps, 1, 999);
+            TableDataValidation.ValidateNullableIntRange(scope, "max_stacks", row.MaxStacks, 1, 99);
+
+            if (row.InstantChanges is not null)
+            {
+                for (int i = 0; i < row.InstantChanges.Count; i++)
+                {
+                    ValidateMagnitudeRange($"{scope}.instant_changes[{i}].magnitude", row.InstantChanges[i]?.Magnitude);
+                }
+            }
+
+            if (row.Modifiers is not null)
+            {
+                for (int i = 0; i < row.Modifiers.Count; i++)
+                {
+                    ModifierSpec? mod = row.Modifiers[i];
+                    if (mod is not null)
+                    {
+                        TableDataValidation.ValidateIntRange($"{scope}.modifiers[{i}]", "priority", mod.Priority, -100, 100);
+                        ValidateMagnitudeRange($"{scope}.modifiers[{i}].magnitude", mod.Magnitude);
+                    }
+                }
+            }
+
+            if (row.Periodic is not null)
+            {
+                TableDataValidation.ValidateIntRange($"{scope}.periodic", "period_steps", row.Periodic.PeriodSteps, 1, 999);
+                if (row.Periodic.Changes is not null)
+                {
+                    for (int i = 0; i < row.Periodic.Changes.Count; i++)
+                    {
+                        ValidateMagnitudeRange($"{scope}.periodic.changes[{i}].magnitude", row.Periodic.Changes[i]?.Magnitude);
+                    }
+                }
+            }
+
+            _ = TableDataValidation.ValidateAssetPath("gas.TbEffect", row.Id, "icon_path", row.IconPath);
         }
 
         foreach (var row in tables.TbAbility.DataList)
@@ -231,7 +265,22 @@ public static class TableDataLoader
                     $"gas.TbAbility['{row.Id}'].cast_cue_id '{row.CastCueId}' does not resolve in TbCueRef.");
             }
 
-            ValidateAssetPath("gas.TbAbility", row.Id, "icon_path", row.IconPath);
+            TableDataValidation.ValidateAbilityFlags("gas.TbAbility", row.Id, row.Flags);
+            TableDataValidation.ValidateDoubleRange($"gas.TbAbility['{row.Id}']", "cost_amount", row.CostAmount, 0.0, 9999.0);
+            _ = TableDataValidation.ValidateAssetPath("gas.TbAbility", row.Id, "icon_path", row.IconPath);
+        }
+    }
+
+    private static void ValidateMagnitudeRange(string scope, MagnitudeSpec? magnitude)
+    {
+        switch (magnitude)
+        {
+            case ConstantMagnitude constant:
+                TableDataValidation.ValidateDoubleRange(scope, "value", constant.Value, -99999.0, 99999.0);
+                break;
+            case ParameterMagnitude param:
+                TableDataValidation.ValidateNullableDoubleRange(scope, "default_value", param.DefaultValue, -99999.0, 99999.0);
+                break;
         }
     }
 
@@ -250,11 +299,7 @@ public static class TableDataLoader
                     $"rpg.TbItemCategory['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
             }
 
-            if (row.DefaultMaxStack < 1)
-            {
-                throw new TableDataLoadException(
-                    $"rpg.TbItemCategory['{row.Id}'].default_max_stack must be >= 1 (got {row.DefaultMaxStack}).");
-            }
+            TableDataValidation.ValidateIntRange($"rpg.TbItemCategory['{row.Id}']", "default_max_stack", row.DefaultMaxStack, 1, 999);
         }
 
         foreach (var row in tables.TbItem.DataList)
@@ -282,11 +327,13 @@ public static class TableDataLoader
                     $"rpg.TbItem['{row.Id}'].category_id '{row.CategoryId}' does not resolve in rpg.TbItemCategory.");
             }
 
-            if (row.MaxStack < 1 || row.BuyPrice < 0 || row.SellPrice < 0)
-            {
-                throw new TableDataLoadException(
-                    $"rpg.TbItem['{row.Id}'] has out-of-range economy/stack values (max_stack={row.MaxStack}, buy_price={row.BuyPrice}, sell_price={row.SellPrice}).");
-            }
+            TableDataValidation.ValidateItemRarity("rpg.TbItem", row.Id, row.Rarity);
+            TableDataValidation.ValidateItemFlags("rpg.TbItem", row.Id, row.Flags);
+
+            string scope = $"rpg.TbItem['{row.Id}']";
+            TableDataValidation.ValidateIntRange(scope, "max_stack", row.MaxStack, 1, 999);
+            TableDataValidation.ValidateIntRange(scope, "buy_price", row.BuyPrice, 0, 999999);
+            TableDataValidation.ValidateIntRange(scope, "sell_price", row.SellPrice, 0, 999999);
 
             if (!string.IsNullOrEmpty(row.UseEffectId) && row.UseEffectId_Ref is null)
             {
@@ -294,7 +341,7 @@ public static class TableDataLoader
                     $"rpg.TbItem['{row.Id}'].use_effect_id '{row.UseEffectId}' does not resolve in gas.TbEffect.");
             }
 
-            ValidateAssetPath("rpg.TbItem", row.Id, "icon_path", row.IconPath);
+            _ = TableDataValidation.ValidateAssetPath("rpg.TbItem", row.Id, "icon_path", row.IconPath);
         }
 
         foreach (var row in tables.TbCharacterGrowth.DataList)
@@ -304,17 +351,14 @@ public static class TableDataLoader
                 throw new TableDataLoadException("rpg.TbCharacterGrowth contains a row with an empty or whitespace character_id.");
             }
 
-            if (row.Level < 1)
-            {
-                throw new TableDataLoadException(
-                    $"rpg.TbCharacterGrowth['{row.CharacterId}', {row.Level}].level must be >= 1.");
-            }
-
-            if (row.ExpRequired < 0 || row.MaxHp < 1 || row.MaxMp < 0 || row.Atk < 1 || row.Def < 0 || row.Spd < 1)
-            {
-                throw new TableDataLoadException(
-                    $"rpg.TbCharacterGrowth['{row.CharacterId}', {row.Level}] contains invalid growth stat values.");
-            }
+            string scope = $"rpg.TbCharacterGrowth['{row.CharacterId}', {row.Level}]";
+            TableDataValidation.ValidateIntRange(scope, "level", row.Level, 1, 99);
+            TableDataValidation.ValidateIntRange(scope, "exp_required", row.ExpRequired, 0, 9999999);
+            TableDataValidation.ValidateIntRange(scope, "max_hp", row.MaxHp, 1, 99999);
+            TableDataValidation.ValidateIntRange(scope, "max_mp", row.MaxMp, 0, 99999);
+            TableDataValidation.ValidateIntRange(scope, "atk", row.Atk, 1, 9999);
+            TableDataValidation.ValidateIntRange(scope, "def", row.Def, 0, 9999);
+            TableDataValidation.ValidateIntRange(scope, "spd", row.Spd, 1, 999);
         }
 
         foreach (var row in tables.TbShop.DataList)
@@ -336,11 +380,9 @@ public static class TableDataLoader
                     $"rpg.TbShop['{row.Id}'].desc_key '{row.DescKey}' does not resolve in l10n.TbText.");
             }
 
-            if (row.BuyRatePercent < 10 || row.SellRatePercent < 10)
-            {
-                throw new TableDataLoadException(
-                    $"rpg.TbShop['{row.Id}'] has out-of-range pricing rates (buy={row.BuyRatePercent}, sell={row.SellRatePercent}).");
-            }
+            string scope = $"rpg.TbShop['{row.Id}']";
+            TableDataValidation.ValidateIntRange(scope, "buy_rate_percent", row.BuyRatePercent, 10, 300);
+            TableDataValidation.ValidateIntRange(scope, "sell_rate_percent", row.SellRatePercent, 10, 100);
 
             if (row.StockItemIds is null || row.StockItemIds.Count == 0)
             {
@@ -373,29 +415,32 @@ public static class TableDataLoader
                     $"battle.TbLootPool['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
             }
 
-            if (row.RollCount < 1 || row.GuaranteedGold < 0)
-            {
-                throw new TableDataLoadException(
-                    $"battle.TbLootPool['{row.Id}'] has invalid roll_count ({row.RollCount}) or guaranteed_gold ({row.GuaranteedGold}).");
-            }
+            string scope = $"battle.TbLootPool['{row.Id}']";
+            TableDataValidation.ValidateIntRange(scope, "roll_count", row.RollCount, 1, 10);
+            TableDataValidation.ValidateIntRange(scope, "guaranteed_gold", row.GuaranteedGold, 0, 999999);
 
             if (row.Entries is null || row.Entries.Count == 0)
             {
                 throw new TableDataLoadException($"battle.TbLootPool['{row.Id}'].entries must not be empty.");
             }
 
-            foreach (var entry in row.Entries)
+            for (int i = 0; i < row.Entries.Count; i++)
             {
+                var entry = row.Entries[i];
                 if (entry is null || string.IsNullOrWhiteSpace(entry.ItemId) || entry.ItemId_Ref is null)
                 {
                     throw new TableDataLoadException(
                         $"battle.TbLootPool['{row.Id}'].entries contains unresolved item_id '{entry?.ItemId}'.");
                 }
 
-                if (entry.Weight < 1 || entry.MinQuantity < 1 || entry.MaxQuantity < entry.MinQuantity)
+                string entryScope = $"{scope}.entries[{i}]";
+                TableDataValidation.ValidateIntRange(entryScope, "weight", entry.Weight, 1, 10000);
+                TableDataValidation.ValidateIntRange(entryScope, "min_quantity", entry.MinQuantity, 1, 99);
+                TableDataValidation.ValidateIntRange(entryScope, "max_quantity", entry.MaxQuantity, 1, 99);
+                if (entry.MaxQuantity < entry.MinQuantity)
                 {
                     throw new TableDataLoadException(
-                        $"battle.TbLootPool['{row.Id}'].entries['{entry.ItemId}'] has invalid weight/quantity bounds.");
+                        $"battle.TbLootPool['{row.Id}'].entries['{entry.ItemId}'] has invalid quantity range [{entry.MinQuantity}, {entry.MaxQuantity}].");
                 }
             }
         }
@@ -412,6 +457,22 @@ public static class TableDataLoader
                 throw new TableDataLoadException(
                     $"battle.TbEnemy['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
             }
+
+            if (!Enum.IsDefined(row.Rank))
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbEnemy['{row.Id}'].rank has undefined EnemyRank value '{(int)row.Rank}'.");
+            }
+
+            string scope = $"battle.TbEnemy['{row.Id}']";
+            TableDataValidation.ValidateIntRange(scope, "level", row.Level, 1, 99);
+            TableDataValidation.ValidateIntRange(scope, "max_hp", row.MaxHp, 1, 999999);
+            TableDataValidation.ValidateIntRange(scope, "max_mp", row.MaxMp, 0, 99999);
+            TableDataValidation.ValidateIntRange(scope, "atk", row.Atk, 1, 9999);
+            TableDataValidation.ValidateIntRange(scope, "def", row.Def, 0, 9999);
+            TableDataValidation.ValidateIntRange(scope, "spd", row.Spd, 1, 999);
+            TableDataValidation.ValidateIntRange(scope, "exp_reward", row.ExpReward, 0, 999999);
+            TableDataValidation.ValidateIntRange(scope, "gold_reward", row.GoldReward, 0, 999999);
 
             if (string.IsNullOrWhiteSpace(row.AttributeSetId) || row.AttributeSetId_Ref is null)
             {
@@ -431,8 +492,8 @@ public static class TableDataLoader
                     $"battle.TbEnemy['{row.Id}'].hit_cue_id '{row.HitCueId}' does not resolve in TbCueRef.");
             }
 
-            ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
-            ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
+            _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
+            _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
         }
 
         foreach (var row in tables.TbEncounter.DataList)
@@ -454,6 +515,9 @@ public static class TableDataLoader
                     $"battle.TbEncounter['{row.Id}'].desc_key '{row.DescKey}' does not resolve in l10n.TbText.");
             }
 
+            string scope = $"battle.TbEncounter['{row.Id}']";
+            TableDataValidation.ValidateIntRange(scope, "recommended_level", row.RecommendedLevel, 1, 99);
+
             if (!string.IsNullOrEmpty(row.BgmCueId) && row.BgmCueId_Ref is null)
             {
                 throw new TableDataLoadException(
@@ -466,21 +530,72 @@ public static class TableDataLoader
                     $"battle.TbEncounter['{row.Id}'].bonus_loot_pool_id '{row.BonusLootPoolId}' does not resolve in battle.TbLootPool.");
             }
 
-            ValidateAssetPath("battle.TbEncounter", row.Id, "backdrop_path", row.BackdropPath);
-        }
-    }
+            if (row.Enemies is not null)
+            {
+                for (int i = 0; i < row.Enemies.Count; i++)
+                {
+                    EncounterEnemySlot? slot = row.Enemies[i];
+                    if (slot is not null)
+                    {
+                        TableDataValidation.ValidateIntRange($"{scope}.enemies[{i}]", "slot_index", slot.SlotIndex, 0, 5);
+                        TableDataValidation.ValidateNullableIntRange($"{scope}.enemies[{i}]", "level_override", slot.LevelOverride, 1, 99);
+                    }
+                }
+            }
 
-    private static void ValidateAssetPath(string tableName, string rowId, string fieldName, string? path)
-    {
-        try
-        {
-            _ = AssetPathHelper.ToGodotResPath(path ?? string.Empty);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new TableDataLoadException(
-                $"{tableName}['{rowId}'].{fieldName} '{path}' is invalid: {ex.Message}",
-                ex);
+            if (row.DirectorRules is not null)
+            {
+                for (int i = 0; i < row.DirectorRules.Count; i++)
+                {
+                    EncounterDirectorRule? rule = row.DirectorRules[i];
+                    if (rule is null)
+                    {
+                        continue;
+                    }
+
+                    string ruleScope = $"{scope}.director_rules[{i}]";
+                    TableDataValidation.ValidateIntRange(ruleScope, "priority", rule.Priority, -100, 100);
+
+                    if (rule.Conditions is not null)
+                    {
+                        for (int c = 0; c < rule.Conditions.Count; c++)
+                        {
+                            string condScope = $"{ruleScope}.conditions[{c}]";
+                            switch (rule.Conditions[c])
+                            {
+                                case RoundAtLeastCondition round:
+                                    TableDataValidation.ValidateIntRange(condScope, "min_round", round.MinRound, 1, 999);
+                                    break;
+                                case HpRatioBelowCondition hp:
+                                    TableDataValidation.ValidateIntRange(condScope, "threshold_percent", hp.ThresholdPercent, 1, 99);
+                                    break;
+                                case AliveEnemyCountAtMostCondition alive:
+                                    TableDataValidation.ValidateIntRange(condScope, "max_alive_enemies", alive.MaxAliveEnemies, 0, 16);
+                                    break;
+                            }
+                        }
+                    }
+
+                    if (rule.Actions is not null)
+                    {
+                        for (int a = 0; a < rule.Actions.Count; a++)
+                        {
+                            string actScope = $"{ruleScope}.actions[{a}]";
+                            switch (rule.Actions[a])
+                            {
+                                case SpawnReinforcementAction spawn:
+                                    TableDataValidation.ValidateIntRange(actScope, "formation_slot", spawn.FormationSlot, 0, 5);
+                                    break;
+                                case GrantBonusItemAction grant:
+                                    TableDataValidation.ValidateIntRange(actScope, "quantity", grant.Quantity, 1, 99);
+                                    break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            _ = TableDataValidation.ValidateAssetPath("battle.TbEncounter", row.Id, "backdrop_path", row.BackdropPath);
         }
     }
 }

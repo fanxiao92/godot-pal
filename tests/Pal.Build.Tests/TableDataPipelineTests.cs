@@ -145,13 +145,13 @@ public sealed class TableDataPipelineTests
         var baselineGen = await RunCliAsync(["tabledata", "gen", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("gas-bad-baseline")]);
         Assert.Equal(0, baselineGen.ExitCode);
 
-        var effectJsonPath = Path.Combine(fixture.RepoDir, "tabledata", "output", "json", "gas_tbeffect.json");
-        var committedBefore = await File.ReadAllBytesAsync(effectJsonPath);
+        var sentinelOutputPath = Path.Combine(fixture.RepoDir, "tabledata", "output", "json", "gas_tbeffect.json");
+        var committedBefore = await File.ReadAllBytesAsync(sentinelOutputPath);
 
         // 1. Broken TagId inside JSON effect granted_tags
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
-            effectJsonPath,
+            sentinelOutputPath,
             committedBefore,
             caseName: "bad-tag-id",
             relativeDataFile: "tabledata/data/gas/effects/effect_poison_dot.json",
@@ -160,9 +160,9 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["gas.TbEffect", "effect_poison_dot", "granted_tags", "State.Status.MissingTag"]);
 
         // 2. Broken CueId inside JSON effect
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
-            effectJsonPath,
+            sentinelOutputPath,
             committedBefore,
             caseName: "bad-cue-id",
             relativeDataFile: "tabledata/data/gas/effects/effect_firebolt_damage.json",
@@ -171,9 +171,9 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["gas.TbEffect", "effect_firebolt_damage", "cue_id", "cue.combat.missing"]);
 
         // 3. Broken TextKey inside CSV attribute table
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
-            effectJsonPath,
+            sentinelOutputPath,
             committedBefore,
             caseName: "bad-text-key",
             relativeDataFile: "tabledata/data/gas/attributes.csv",
@@ -182,9 +182,9 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["gas.TbAttribute", "HP", "name_key", "attr.hp.missing_key"]);
 
         // 4. Invalid Chinese enum alias inside JSON effect
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
-            effectJsonPath,
+            sentinelOutputPath,
             committedBefore,
             caseName: "bad-enum-alias",
             relativeDataFile: "tabledata/data/gas/effects/effect_poison_dot.json",
@@ -193,9 +193,9 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["gas.EffectRow", "effect_poison_dot", "duration_policy", "gas.DurationPolicy"]);
 
         // 5. Out-of-range numeric value violating Luban range validator
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
-            effectJsonPath,
+            sentinelOutputPath,
             committedBefore,
             caseName: "bad-range",
             relativeDataFile: "tabledata/data/gas/effects/effect_poison_dot.json",
@@ -204,9 +204,9 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["gas.TbEffect", "effect_poison_dot", "duration_steps"]);
 
         // 6. Missing relative asset path violating Luban native path validator
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
-            effectJsonPath,
+            sentinelOutputPath,
             committedBefore,
             caseName: "bad-asset-path",
             relativeDataFile: "tabledata/data/gas/effects/effect_firebolt_damage.json",
@@ -215,9 +215,9 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["gas.TbEffect", "effect_firebolt_damage", "icon_path", "icons/missing_icon.tres"]);
 
         // 7. Broken TagId nested inside polymorphic JSON TagQueryExpr
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
-            effectJsonPath,
+            sentinelOutputPath,
             committedBefore,
             caseName: "bad-polymorphic-query-tag",
             relativeDataFile: "tabledata/data/gas/effects/effect_heal_pulse.json",
@@ -248,7 +248,7 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["rpg.TbCharacterGrowth", "character_id+level", "hero_xiaoyao"]);
 
         // 2. Broken cross-table ItemId in battle/loot_pools
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
             encounterJsonPath,
             committedBefore,
@@ -259,7 +259,7 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["battle.TbLootPool", "loot_forest_bandit", "item_id", "item_missing_herb"]);
 
         // 3. Broken cross-table EnemyId in battle/encounters
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
             encounterJsonPath,
             committedBefore,
@@ -292,7 +292,7 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["rpg.TbItem", "item_healing_herb", "use_effect_id", "effect_missing_heal"]);
 
         // 6. Broken cross-table LootPoolId in battle/encounters
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
             encounterJsonPath,
             committedBefore,
@@ -303,7 +303,7 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_forest_ambush", "bonus_loot_pool_id", "loot_missing_pool"]);
 
         // 7. Broken EffectId inside EncounterDirector polymorphic ApplyEffectAction
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
             encounterJsonPath,
             committedBefore,
@@ -314,7 +314,7 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "effect_id", "effect_missing_focus"]);
 
         // 8. Broken TagId inside EncounterDirector polymorphic GrantTagAction
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
             encounterJsonPath,
             committedBefore,
@@ -325,7 +325,7 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "tag_id", "State.Boss.MissingTag"]);
 
         // 9. Broken EnemyId inside EncounterDirector polymorphic SpawnReinforcementAction
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
             encounterJsonPath,
             committedBefore,
@@ -336,7 +336,7 @@ public sealed class TableDataPipelineTests
             expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "enemy_id", "enemy_missing_viper"]);
 
         // 10. Broken CueId inside EncounterDirector polymorphic PlayCueAction
-        await AssertGasBadMutationFailsAsync(
+        await AssertTextSourceBadMutationFailsAsync(
             fixture,
             encounterJsonPath,
             committedBefore,
@@ -414,9 +414,9 @@ public sealed class TableDataPipelineTests
         return outputStream.ToArray();
     }
 
-    private static async Task AssertGasBadMutationFailsAsync(
+    private static async Task AssertTextSourceBadMutationFailsAsync(
         FakeRepoFixture fixture,
-        string effectJsonPath,
+        string sentinelOutputPath,
         byte[] committedBefore,
         string caseName,
         string relativeDataFile,
@@ -440,7 +440,7 @@ public sealed class TableDataPipelineTests
             }
 
             // Outputs must remain untouched on failure
-            Assert.Equal(committedBefore, await File.ReadAllBytesAsync(effectJsonPath));
+            Assert.Equal(committedBefore, await File.ReadAllBytesAsync(sentinelOutputPath));
         }
         finally
         {

@@ -175,7 +175,8 @@ public static class ProjectGuardrailChecker
         bool IsGodotSdk = false,
         bool IsTestProject = false,
         bool AllowsCliStagingTarget = false,
-        bool AllowsConditionalRuntimeRefs = false);
+        bool AllowsConditionalRuntimeRefs = false,
+        bool AllowsOptionalStandaloneCoreRefs = false);
 
     private static readonly GovernedProjectSpec[] GovernedProjects =
     [
@@ -186,8 +187,10 @@ public static class ProjectGuardrailChecker
         // 1 standalone gameplay subsystem library (ADR-0023)
         new("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
 
-        // 1 table-driven config library (ADR-0023 TableData tier)
-        new("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", ProjectTier.TableDataLibrary, TableDataSymbolsFile, []),
+        // 1 table-driven config library (ADR-0023 TableData tier):
+        // ExpectedRuntimeProjectRefs lists mandatory refs (none); optional one-way references to any registered
+        // StandaloneLibraryCore (currently Pal.Gameplay.GAS) are permitted via AllowsOptionalStandaloneCoreRefs.
+        new("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", ProjectTier.TableDataLibrary, TableDataSymbolsFile, [], AllowsOptionalStandaloneCoreRefs: true),
 
         // 3 pure .NET unit test projects
         new("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"], IsTestProject: true),
@@ -937,7 +940,7 @@ public static class ProjectGuardrailChecker
             return;
         }
 
-        if (spec.Tier == ProjectTier.TableDataLibrary)
+        if (spec.Tier == ProjectTier.TableDataLibrary && spec.AllowsOptionalStandaloneCoreRefs)
         {
             var allowedStandaloneCoreFullPaths = GovernedProjects
                 .Where(p => p.Tier == ProjectTier.StandaloneLibraryCore)
@@ -1140,6 +1143,7 @@ public static class ProjectGuardrailChecker
                 .ToHashSet(StringComparer.Ordinal);
             if (spec.IsGodotSdk ||
                 spec.IsTestProject ||
+                !spec.AllowsOptionalStandaloneCoreRefs ||
                 spec.ExpectedRuntimeProjectRefs.Any(r => !standaloneCorePaths.Contains(r)) ||
                 !string.Equals(spec.ExpectedBannedSymbolsFile, TableDataSymbolsFile, StringComparison.Ordinal))
             {

@@ -576,7 +576,7 @@ public static class TestReportEngine
             if (TryGetProperty(summary, "verification", out _)) return "未知命令";
             return command is "test unit" or "test integration" or "test game" or "test e2e" or "test ui-qa" or "test ui-qa-report"
                 or "test check-boundary" or "test check-hygiene" or "test check-map" or "test check-ledger" or "test lint-guard"
-                or "tabledata gen" or "tabledata check"
+                or "tabledata gen" or "tabledata check" or "tabledata setup-git-diff"
                 or "lint" or "lint-guard" or "assets stage" or "assets prepare" or "assets pack" or "assets status" or "assets audit"
                 or "assets inspect" or "package win64" or "package android" or "android doctor" or "godot install" or "godot import"
                 or "godot install-templates" or "godot locate" or "oracle status" or "oracle sync-save" or "oracle compose-review"

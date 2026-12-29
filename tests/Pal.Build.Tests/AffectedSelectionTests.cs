@@ -289,6 +289,8 @@ public sealed class AffectedSelectionTests
             ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-unit", "tabledata-unit", "game:Smoke"]),
             ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit", "game:Smoke"]),
             ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L2", ["tabledata-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.TableData/GasTableMapper.cs", "L2", ["tabledata-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.TableData/BattleEncounterMapper.cs", "L2", ["tabledata-unit", "game:Smoke"]),
             ("tests/Pal.Gameplay.TableData.UnitTests/TableDataLoaderTests.cs", "L1", ["tabledata-unit", "game:Smoke"]),
             ("tabledata/data/cue_refs.csv", "L3", FullTargets),
             ("tools/Luban/VERSION.json", "L3", FullTargets),

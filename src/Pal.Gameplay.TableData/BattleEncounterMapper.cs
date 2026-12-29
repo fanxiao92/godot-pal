@@ -47,11 +47,9 @@ public static class BattleEncounterMapper
                     $"battle.TbLootPool['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
             }
 
-            if (row.RollCount < 1 || row.GuaranteedGold < 0)
-            {
-                throw new TableDataLoadException(
-                    $"battle.TbLootPool['{row.Id}'] has invalid roll_count ({row.RollCount}) or guaranteed_gold ({row.GuaranteedGold}).");
-            }
+            string poolScope = $"battle.TbLootPool['{row.Id}']";
+            TableDataValidation.ValidateIntRange(poolScope, "roll_count", row.RollCount, 1, 10);
+            TableDataValidation.ValidateIntRange(poolScope, "guaranteed_gold", row.GuaranteedGold, 0, 999999);
 
             if (row.Entries is null || row.Entries.Count == 0)
             {
@@ -72,21 +70,29 @@ public static class BattleEncounterMapper
                         $"battle.TbLootPool['{row.Id}'].entries[{i}].item_id '{entry.ItemId}' does not resolve in rpg.TbItem.");
                 }
 
-                if (entry.Weight < 1)
-                {
-                    throw new TableDataLoadException(
-                        $"battle.TbLootPool['{row.Id}'].entries[{i}].weight must be >= 1 (got {entry.Weight}).");
-                }
+                string entryScope = $"{poolScope}.entries[{i}]";
+                TableDataValidation.ValidateIntRange(entryScope, "weight", entry.Weight, 1, 10000);
+                TableDataValidation.ValidateIntRange(entryScope, "min_quantity", entry.MinQuantity, 1, 99);
+                TableDataValidation.ValidateIntRange(entryScope, "max_quantity", entry.MaxQuantity, 1, 99);
 
-                if (entry.MinQuantity < 1 || entry.MaxQuantity < entry.MinQuantity)
+                if (entry.MaxQuantity < entry.MinQuantity)
                 {
                     throw new TableDataLoadException(
                         $"battle.TbLootPool['{row.Id}'].entries[{i}] has invalid quantity range [{entry.MinQuantity}, {entry.MaxQuantity}].");
                 }
 
-                checked
+                try
                 {
-                    totalWeight += entry.Weight;
+                    checked
+                    {
+                        totalWeight += entry.Weight;
+                    }
+                }
+                catch (OverflowException ex)
+                {
+                    throw new TableDataLoadException(
+                        $"battle.TbLootPool['{row.Id}'] total entry weight overflowed Int32.",
+                        ex);
                 }
 
                 projectedEntries.Add(new LootDropEntrySpec(
@@ -138,12 +144,15 @@ public static class BattleEncounterMapper
                     $"battle.TbEnemy['{row.Id}'].rank has undefined EnemyRank value '{row.Rank}'.");
             }
 
-            if (row.Level < 1 || row.MaxHp < 1 || row.MaxMp < 0 || row.Atk < 1 || row.Def < 0 || row.Spd < 1 ||
-                row.ExpReward < 0 || row.GoldReward < 0)
-            {
-                throw new TableDataLoadException(
-                    $"battle.TbEnemy['{row.Id}'] contains out-of-range combat stats or rewards.");
-            }
+            string enemyScope = $"battle.TbEnemy['{row.Id}']";
+            TableDataValidation.ValidateIntRange(enemyScope, "level", row.Level, 1, 99);
+            TableDataValidation.ValidateIntRange(enemyScope, "max_hp", row.MaxHp, 1, 999999);
+            TableDataValidation.ValidateIntRange(enemyScope, "max_mp", row.MaxMp, 0, 99999);
+            TableDataValidation.ValidateIntRange(enemyScope, "atk", row.Atk, 1, 9999);
+            TableDataValidation.ValidateIntRange(enemyScope, "def", row.Def, 0, 9999);
+            TableDataValidation.ValidateIntRange(enemyScope, "spd", row.Spd, 1, 999);
+            TableDataValidation.ValidateIntRange(enemyScope, "exp_reward", row.ExpReward, 0, 999999);
+            TableDataValidation.ValidateIntRange(enemyScope, "gold_reward", row.GoldReward, 0, 999999);
 
             if (string.IsNullOrWhiteSpace(row.AttributeSetId) || tables.TbAttributeSet.GetOrDefault(row.AttributeSetId) is null)
             {
@@ -186,8 +195,8 @@ public static class BattleEncounterMapper
                     $"battle.TbEnemy['{row.Id}'].hit_cue_id '{hitCueId}' does not resolve in TbCueRef.");
             }
 
-            string spriteResPath = ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
-            string portraitResPath = ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
+            string spriteResPath = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
+            string portraitResPath = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
 
             var enemySpec = new BattleEnemySpec(
                 row.Id,
@@ -243,13 +252,9 @@ public static class BattleEncounterMapper
                     $"battle.TbEncounter['{row.Id}'].desc_key '{row.DescKey}' does not resolve in l10n.TbText.");
             }
 
-            if (row.RecommendedLevel < 1)
-            {
-                throw new TableDataLoadException(
-                    $"battle.TbEncounter['{row.Id}'].recommended_level must be >= 1 (got {row.RecommendedLevel}).");
-            }
+            TableDataValidation.ValidateIntRange($"battle.TbEncounter['{row.Id}']", "recommended_level", row.RecommendedLevel, 1, 99);
 
-            string backdropResPath = ValidateAssetPath("battle.TbEncounter", row.Id, "backdrop_path", row.BackdropPath);
+            string backdropResPath = TableDataValidation.ValidateAssetPath("battle.TbEncounter", row.Id, "backdrop_path", row.BackdropPath);
 
             string? bgmCueId = string.IsNullOrEmpty(row.BgmCueId) ? null : row.BgmCueId;
             if (bgmCueId is not null && tables.TbCueRef.GetOrDefault(bgmCueId) is null)
@@ -329,12 +334,8 @@ public static class BattleEncounterMapper
                     $"battle.TbEncounter['{row.Id}'].enemies[{i}].enemy_id '{slot.EnemyId}' does not resolve in battle.TbEnemy.");
             }
 
+            TableDataValidation.ValidateNullableIntRange($"battle.TbEncounter['{row.Id}'].enemies[{i}]", "level_override", slot.LevelOverride, 1, 99);
             int effectiveLevel = slot.LevelOverride ?? enemySpec.Level;
-            if (effectiveLevel < 1)
-            {
-                throw new TableDataLoadException(
-                    $"battle.TbEncounter['{row.Id}'].enemies[{i}].level_override must be >= 1 (got {effectiveLevel}).");
-            }
 
             placements.Add(new EncounterEnemyPlacementSpec(slot.SlotIndex, enemySpec, effectiveLevel));
         }
@@ -378,6 +379,13 @@ public static class BattleEncounterMapper
                     throw new TableDataLoadException(
                         $"battle.TbEncounter['{row.Id}'].director_rules['{rule.RuleId}'].hook has undefined EncounterHook '{rule.Hook}'.");
                 }
+
+                TableDataValidation.ValidateIntRange(
+                    $"battle.TbEncounter['{row.Id}'].director_rules['{rule.RuleId}']",
+                    "priority",
+                    rule.Priority,
+                    -100,
+                    100);
 
                 ReadOnlyCollection<EncounterConditionSpec> conditions = MapConditions(tables, row.Id, rule, enemies);
                 (ReadOnlyCollection<EncounterActionSpec> actions, ReadOnlyCollection<EncounterLogicActionSpec> logicActions, ReadOnlyCollection<EncounterPresentationActionSpec> presentationActions) =
@@ -466,11 +474,7 @@ public static class BattleEncounterMapper
 
     private static RoundAtLeastConditionSpec MapRoundCondition(string fieldPath, RoundAtLeastCondition condition)
     {
-        if (condition.MinRound < 1)
-        {
-            throw new TableDataLoadException($"{fieldPath}.min_round must be >= 1 (got {condition.MinRound}).");
-        }
-
+        TableDataValidation.ValidateIntRange(fieldPath, "min_round", condition.MinRound, 1, 999);
         return new RoundAtLeastConditionSpec(condition.MinRound);
     }
 
@@ -513,12 +517,7 @@ public static class BattleEncounterMapper
         string fieldPath,
         AliveEnemyCountAtMostCondition condition)
     {
-        if (condition.MaxAliveEnemies < 0)
-        {
-            throw new TableDataLoadException(
-                $"{fieldPath}.max_alive_enemies must be >= 0 (got {condition.MaxAliveEnemies}).");
-        }
-
+        TableDataValidation.ValidateIntRange(fieldPath, "max_alive_enemies", condition.MaxAliveEnemies, 0, 16);
         return new AliveEnemyCountAtMostConditionSpec(condition.MaxAliveEnemies);
     }
 
@@ -671,12 +670,7 @@ public static class BattleEncounterMapper
                         $"{fieldPath}.item_id '{grantItem.ItemId}' does not resolve in rpg.TbItem.");
                 }
 
-                if (grantItem.Quantity < 1)
-                {
-                    throw new TableDataLoadException(
-                        $"{fieldPath}.quantity must be >= 1 (got {grantItem.Quantity}).");
-                }
-
+                TableDataValidation.ValidateIntRange(fieldPath, "quantity", grantItem.Quantity, 1, 99);
                 return new GrantBonusItemActionSpec(grantItem.ItemId, grantItem.Quantity);
 
             case SwapBonusLootPoolAction swapLoot:
@@ -719,20 +713,6 @@ public static class BattleEncounterMapper
         {
             throw new TableDataLoadException(
                 $"{fieldPath}.{fieldName} has undefined EncounterTargetScope value '{scope}'.");
-        }
-    }
-
-    private static string ValidateAssetPath(string tableName, string recordId, string fieldName, string? relativePath)
-    {
-        try
-        {
-            return AssetPathHelper.ToGodotResPath(relativePath ?? string.Empty);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new TableDataLoadException(
-                $"{tableName}['{recordId}'].{fieldName} '{relativePath}' is invalid: {ex.Message}",
-                ex);
         }
     }
 }

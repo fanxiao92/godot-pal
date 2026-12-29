@@ -151,7 +151,7 @@ internal static class VerificationExecutor
                 break;
             case "check-tabledata":
                 logger?.LogInformation("CI guard: verifying TableData double-run determinism and zero-drift");
-                await TableDataPipeline.CheckAsync(root, output: output, processExited: step.RecordProcess, cancellationToken: token).ConfigureAwait(false);
+                await TableDataPipeline.CheckAsync(root, output: output, processExited: step.RecordProcess, pathRedactor: ctx.Io.PathRedactor, cancellationToken: token).ConfigureAwait(false);
                 break;
             case "solution-build":
                 TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(root);

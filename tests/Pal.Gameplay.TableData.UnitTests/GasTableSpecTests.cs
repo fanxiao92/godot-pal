@@ -1,6 +1,6 @@
-using System.Text.Json;
 using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData;
+using Pal.Gameplay.TableData.Generated;
 using Pal.Gameplay.TableData.Generated.gas;
 using Xunit;
 
@@ -11,8 +11,7 @@ public sealed class GasTableSpecTests
     [Fact]
     public void ToGasSpec_CommittedOutputJson_ProducesValidImmutableGasCatalogAndPassesOfflineValidation()
     {
-        string jsonDir = Path.Combine(FindRepositoryRoot(), "tabledata", "output", "json");
-        TableDatabase db = TableDataLoader.LoadFromDirectory(jsonDir);
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
 
         GasCatalogSpec spec = db.ToGasSpec();
 
@@ -59,8 +58,7 @@ public sealed class GasTableSpecTests
     [Fact]
     public void ToGasSpec_CommittedOutputJson_DrivesRealAbilitySystemCastEffectsCooldownAndStepping()
     {
-        string jsonDir = Path.Combine(FindRepositoryRoot(), "tabledata", "output", "json");
-        TableDatabase db = TableDataLoader.LoadFromDirectory(jsonDir);
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
         GasCatalogSpec spec = db.ToGasSpec();
 
         AbilitySystemDefinition systemDef = spec.CreateAbilitySystemDefinition("combat_default");
@@ -465,87 +463,212 @@ public sealed class GasTableSpecTests
         Assert.Contains("application_query", emptyQueryEx.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ToGasSpec_UndefinedAbilityFlagsAndSchemaUpperBounds_FailClosed()
+    {
+        const string badFlagsAbilityJson = """
+        [
+          {
+            "id": "ability_bad_flags",
+            "name_key": "t.ability",
+            "desc_key": "t.ability",
+            "icon_path": "icons/a.tres",
+            "flags": 32,
+            "activation_match_mode": 0,
+            "required_tags": [],
+            "blocked_tags": [],
+            "cost_attribute_id": null,
+            "cost_amount": 0,
+            "cooldown_effect_id": null,
+            "self_effect_ids": [],
+            "target_effect_ids": []
+          }
+        ]
+        """;
+
+        // 1. Caught during TableDataLoader.Load
+        var loadFlagsEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryGasTables(abilitiesJson: badFlagsAbilityJson));
+        Assert.Contains("AbilityFlags", loadFlagsEx.Message, StringComparison.Ordinal);
+
+        // 2. Also caught directly by GasTableMapper.ToSpec when bypassing TableDataLoader
+        Tables rawTables = BuildRawGasTables(abilitiesJson: badFlagsAbilityJson);
+        var mapperFlagsEx = Assert.Throws<TableDataLoadException>(() => GasTableMapper.ToSpec(rawTables));
+        Assert.Contains("AbilityFlags", mapperFlagsEx.Message, StringComparison.Ordinal);
+
+        // 3. Ability cost_amount > 9999
+        var badCostRangeEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryGasTables(
+            abilitiesJson: """
+            [
+              {
+                "id": "ability_huge_cost",
+                "name_key": "t.ability",
+                "desc_key": "t.ability",
+                "icon_path": "icons/a.tres",
+                "flags": 4,
+                "activation_match_mode": 0,
+                "required_tags": [],
+                "blocked_tags": [],
+                "cost_attribute_id": "HP",
+                "cost_amount": 10000,
+                "cooldown_effect_id": null,
+                "self_effect_ids": [],
+                "target_effect_ids": []
+              }
+            ]
+            """));
+        Assert.Contains("cost_amount", badCostRangeEx.Message, StringComparison.Ordinal);
+
+        // 4. Effect duration_steps > 999
+        var badDurationRangeEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryGasTables(
+            effectsJson: """
+            [
+              {
+                "id": "effect_long_dur",
+                "name_key": "t.effect",
+                "duration_policy": 1,
+                "duration_steps": 1000,
+                "effect_tags": [],
+                "instant_changes": [],
+                "modifiers": [],
+                "granted_tags": [],
+                "stacking_policy": 0,
+                "icon_path": "icons/a.tres"
+              }
+            ]
+            """));
+        Assert.Contains("duration_steps", badDurationRangeEx.Message, StringComparison.Ordinal);
+
+        // 5. Effect max_stacks > 99
+        var badStacksRangeEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryGasTables(
+            effectsJson: """
+            [
+              {
+                "id": "effect_huge_stacks",
+                "name_key": "t.effect",
+                "duration_policy": 1,
+                "duration_steps": 2,
+                "effect_tags": [],
+                "instant_changes": [],
+                "modifiers": [],
+                "granted_tags": [],
+                "stacking_policy": 1,
+                "max_stacks": 100,
+                "icon_path": "icons/a.tres"
+              }
+            ]
+            """));
+        Assert.Contains("max_stacks", badStacksRangeEx.Message, StringComparison.Ordinal);
+
+        // 6. Modifier priority > 100
+        var badPriorityRangeEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryGasTables(
+            effectsJson: """
+            [
+              {
+                "id": "effect_bad_prio",
+                "name_key": "t.effect",
+                "duration_policy": 1,
+                "duration_steps": 2,
+                "effect_tags": [],
+                "instant_changes": [],
+                "modifiers": [
+                  {"attribute_id":"ATK","operation":0,"magnitude":{"$type":"ConstantMagnitude","value":5},"priority":101}
+                ],
+                "granted_tags": [],
+                "stacking_policy": 0,
+                "icon_path": "icons/a.tres"
+              }
+            ]
+            """));
+        Assert.Contains("priority", badPriorityRangeEx.Message, StringComparison.Ordinal);
+
+        // 7. ConstantMagnitude value > 99999
+        var badMagnitudeRangeEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryGasTables(
+            effectsJson: """
+            [
+              {
+                "id": "effect_huge_mag",
+                "name_key": "t.effect",
+                "duration_policy": 0,
+                "effect_tags": [],
+                "instant_changes": [
+                  {"attribute_id":"HP","operation":0,"magnitude":{"$type":"ConstantMagnitude","value":100000}}
+                ],
+                "modifiers": [],
+                "granted_tags": [],
+                "stacking_policy": 0,
+                "icon_path": "icons/a.tres"
+              }
+            ]
+            """));
+        Assert.Contains("value", badMagnitudeRangeEx.Message, StringComparison.Ordinal);
+    }
+
+    private const string DefaultGasTexts = """
+    [
+      {"key":"t.tag","zh_cn":"标签"},
+      {"key":"t.cue","zh_cn":"提示"},
+      {"key":"t.attr","zh_cn":"属性"},
+      {"key":"t.set","zh_cn":"属性集"},
+      {"key":"t.effect","zh_cn":"效果"},
+      {"key":"t.ability","zh_cn":"能力"}
+    ]
+    """;
+
+    private const string DefaultGasTags = """
+    [
+      {"id":"State.Ready","name_key":"t.tag"},
+      {"id":"State.Status.Stun","name_key":"t.tag"},
+      {"id":"State.Buff.Focus","name_key":"t.tag"}
+    ]
+    """;
+
+    private const string DefaultGasCues = """
+    [
+      {"id":"cue.hit","name_key":"t.cue","asset_path":"cues/hit.tres"}
+    ]
+    """;
+
+    private const string DefaultGasAttributes = """
+    [
+      {"id":"MaxHP","name_key":"t.attr","default_base_value":100,"min_value":1,"max_value":9999,"clamp_base_value":true,"icon_path":"icons/a.tres"},
+      {"id":"HP","name_key":"t.attr","default_base_value":100,"min_value":0,"max_attribute_id":"MaxHP","clamp_base_value":true,"icon_path":"icons/a.tres"},
+      {"id":"ATK","name_key":"t.attr","default_base_value":20,"min_value":0,"max_value":9999,"clamp_base_value":false,"icon_path":"icons/a.tres"}
+    ]
+    """;
+
+    private const string DefaultGasAttributeSets = """
+    [
+      {"id":"default","name_key":"t.set","attribute_ids":["MaxHP","HP","ATK"]}
+    ]
+    """;
+
     private static TableDatabase LoadValidInMemoryGasTables(
         string? tagsJson = null,
         string? attributesJson = null,
         string? attributeSetsJson = null,
         string? effectsJson = null,
-        string? abilitiesJson = null)
-    {
-        const string defaultTexts = """
-        [
-          {"key":"t.tag","zh_cn":"标签"},
-          {"key":"t.cue","zh_cn":"提示"},
-          {"key":"t.attr","zh_cn":"属性"},
-          {"key":"t.set","zh_cn":"属性集"},
-          {"key":"t.effect","zh_cn":"效果"},
-          {"key":"t.ability","zh_cn":"能力"}
-        ]
-        """;
-        const string defaultTags = """
-        [
-          {"id":"State.Ready","name_key":"t.tag"},
-          {"id":"State.Status.Stun","name_key":"t.tag"},
-          {"id":"State.Buff.Focus","name_key":"t.tag"}
-        ]
-        """;
-        const string defaultCues = """
-        [
-          {"id":"cue.hit","name_key":"t.cue","asset_path":"cues/hit.tres"}
-        ]
-        """;
-        const string defaultAttributes = """
-        [
-          {"id":"MaxHP","name_key":"t.attr","default_base_value":100,"min_value":1,"max_value":9999,"clamp_base_value":true,"icon_path":"icons/a.tres"},
-          {"id":"HP","name_key":"t.attr","default_base_value":100,"min_value":0,"max_attribute_id":"MaxHP","clamp_base_value":true,"icon_path":"icons/a.tres"},
-          {"id":"ATK","name_key":"t.attr","default_base_value":20,"min_value":0,"max_value":9999,"clamp_base_value":false,"icon_path":"icons/a.tres"}
-        ]
-        """;
-        const string defaultAttributeSets = """
-        [
-          {"id":"default","name_key":"t.set","attribute_ids":["MaxHP","HP","ATK"]}
-        ]
-        """;
+        string? abilitiesJson = null) =>
+        TableDataTestFixtures.LoadInMemory(
+            textsJson: DefaultGasTexts,
+            tagsJson: tagsJson ?? DefaultGasTags,
+            cuesJson: DefaultGasCues,
+            attributesJson: attributesJson ?? DefaultGasAttributes,
+            attributeSetsJson: attributeSetsJson ?? DefaultGasAttributeSets,
+            effectsJson: effectsJson ?? "[]",
+            abilitiesJson: abilitiesJson ?? "[]");
 
-        return TableDataLoader.Load(tableName => tableName switch
-        {
-            "l10n_tbtext" => ParseJson(defaultTexts),
-            "tbgameplaytag" => ParseJson(tagsJson ?? defaultTags),
-            "tbcueref" => ParseJson(defaultCues),
-            "gas_tbattribute" => ParseJson(attributesJson ?? defaultAttributes),
-            "gas_tbattributeset" => ParseJson(attributeSetsJson ?? defaultAttributeSets),
-            "gas_tbeffect" => ParseJson(effectsJson ?? "[]"),
-            "gas_tbability" => ParseJson(abilitiesJson ?? "[]"),
-            "rpg_tbitemcategory" => ParseJson("[]"),
-            "rpg_tbitem" => ParseJson("[]"),
-            "rpg_tbcharactergrowth" => ParseJson("[]"),
-            "rpg_tbshop" => ParseJson("[]"),
-            "battle_tblootpool" => ParseJson("[]"),
-            "battle_tbenemy" => ParseJson("[]"),
-            "battle_tbencounter" => ParseJson("[]"),
-            _ => throw new TableDataLoadException($"Unexpected table request '{tableName}'."),
-        });
-    }
-
-    private static JsonElement ParseJson(string json)
-    {
-        using JsonDocument doc = JsonDocument.Parse(json);
-        return doc.RootElement.Clone();
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        string? current = AppContext.BaseDirectory;
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (File.Exists(Path.Combine(current, "GodotPal.sln")))
-            {
-                return current;
-            }
-
-            current = Path.GetDirectoryName(current);
-        }
-
-        throw new InvalidOperationException("Could not locate repository root containing GodotPal.sln.");
-    }
+    private static Tables BuildRawGasTables(
+        string? tagsJson = null,
+        string? attributesJson = null,
+        string? attributeSetsJson = null,
+        string? effectsJson = null,
+        string? abilitiesJson = null) =>
+        TableDataTestFixtures.BuildRawTables(
+            textsJson: DefaultGasTexts,
+            tagsJson: tagsJson ?? DefaultGasTags,
+            cuesJson: DefaultGasCues,
+            attributesJson: attributesJson ?? DefaultGasAttributes,
+            attributeSetsJson: attributeSetsJson ?? DefaultGasAttributeSets,
+            effectsJson: effectsJson ?? "[]",
+            abilitiesJson: abilitiesJson ?? "[]");
 }

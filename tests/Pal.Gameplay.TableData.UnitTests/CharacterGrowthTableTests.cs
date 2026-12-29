@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.rpg;
 using Xunit;
@@ -10,8 +9,7 @@ public sealed class CharacterGrowthTableTests
     [Fact]
     public void GetCharacterGrowth_CommittedOutputJson_ReturnsExactFormulaValuesAndOrderedCurve()
     {
-        string jsonDir = Path.Combine(FindRepositoryRoot(), "tabledata", "output", "json");
-        TableDatabase db = TableDataLoader.LoadFromDirectory(jsonDir);
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
 
         CharacterGrowthSpec xiaoyaoLv1 = db.GetCharacterGrowth("hero_xiaoyao", 1);
         Assert.Equal("hero_xiaoyao", xiaoyaoLv1.CharacterId);
@@ -39,16 +37,21 @@ public sealed class CharacterGrowthTableTests
         IReadOnlyList<CharacterGrowthSpec> lingerCurve = db.GetCharacterGrowthCurve("hero_linger");
         Assert.Equal([1, 2, 3], lingerCurve.Select(row => row.Level).ToArray());
 
-        // Verify open-set item category registry + closed-set enum alias & flags on committed RPG tables
-        ItemRow herb = db.Tables.TbItem.Get("item_healing_herb");
+        // Verify open-set item category registry + closed-set enum alias & flags via immutable TableDatabase API
+        ItemSpec herb = db.GetItem("item_healing_herb");
         Assert.Equal("consumable_herb", herb.CategoryId);
-        Assert.NotNull(herb.CategoryId_Ref);
-        Assert.Equal("草药", db.ResolveText(herb.CategoryId_Ref.NameKey, TableDatabase.DefaultLanguage));
+        Assert.Equal("草药", db.ResolveText(herb.Category.NameKey, TableDatabase.DefaultLanguage));
         Assert.Equal(ItemRarity.Common, herb.Rarity);
         Assert.Equal(ItemFlags.Consumable | ItemFlags.Tradeable | ItemFlags.BattleUsable, herb.Flags);
         Assert.Equal(25, herb.SellPrice);
         Assert.Equal("effect_heal_pulse", herb.UseEffectId);
-        Assert.NotNull(herb.UseEffectId_Ref);
+        Assert.True(db.TryGetItem("item_healing_herb", out _));
+        Assert.False(db.TryGetItem("item_missing", out _));
+
+        ShopSpec shop = db.GetShop(db.Shops.Keys.First());
+        Assert.NotEmpty(shop.StockItemIds);
+        Assert.True(db.TryGetShop(shop.Id, out _));
+        Assert.False(db.TryGetShop("shop_missing", out _));
     }
 
     [Fact]
@@ -61,7 +64,7 @@ public sealed class CharacterGrowthTableTests
         ]
         """;
 
-        TableDatabase db = LoadWithGrowth(growthJson);
+        TableDatabase db = TableDataTestFixtures.LoadInMemory(characterGrowthJson: growthJson);
 
         CharacterGrowthSpec lv2 = db.GetCharacterGrowth("hero_test", 2);
         Assert.Equal(130, lv2.MaxHp);
@@ -93,64 +96,20 @@ public sealed class CharacterGrowthTableTests
           {"character_id":"hero_dup","level":1,"exp_required":100,"max_hp":125,"max_mp":62,"atk":22,"def":13,"spd":16}
         ]
         """;
-        Assert.Throws<TableDataLoadException>(() => LoadWithGrowth(duplicateKeyJson));
+        Assert.Throws<TableDataLoadException>(() => TableDataTestFixtures.LoadInMemory(characterGrowthJson: duplicateKeyJson));
 
         const string invalidLevelJson = """
         [
           {"character_id":"hero_bad","level":0,"exp_required":0,"max_hp":100,"max_mp":50,"atk":18,"def":10,"spd":14}
         ]
         """;
-        Assert.Throws<TableDataLoadException>(() => LoadWithGrowth(invalidLevelJson));
+        Assert.Throws<TableDataLoadException>(() => TableDataTestFixtures.LoadInMemory(characterGrowthJson: invalidLevelJson));
 
         const string invalidHpJson = """
         [
           {"character_id":"hero_bad","level":1,"exp_required":0,"max_hp":0,"max_mp":50,"atk":18,"def":10,"spd":14}
         ]
         """;
-        Assert.Throws<TableDataLoadException>(() => LoadWithGrowth(invalidHpJson));
-    }
-
-    private static TableDatabase LoadWithGrowth(string growthJson)
-    {
-        return TableDataLoader.Load(tableName => tableName switch
-        {
-            "l10n_tbtext" => ParseJson("[]"),
-            "tbgameplaytag" => ParseJson("[]"),
-            "tbcueref" => ParseJson("[]"),
-            "gas_tbattribute" => ParseJson("[]"),
-            "gas_tbattributeset" => ParseJson("[]"),
-            "gas_tbeffect" => ParseJson("[]"),
-            "gas_tbability" => ParseJson("[]"),
-            "rpg_tbitemcategory" => ParseJson("[]"),
-            "rpg_tbitem" => ParseJson("[]"),
-            "rpg_tbcharactergrowth" => ParseJson(growthJson),
-            "rpg_tbshop" => ParseJson("[]"),
-            "battle_tblootpool" => ParseJson("[]"),
-            "battle_tbenemy" => ParseJson("[]"),
-            "battle_tbencounter" => ParseJson("[]"),
-            _ => throw new TableDataLoadException($"Unexpected table request '{tableName}'."),
-        });
-    }
-
-    private static JsonElement ParseJson(string json)
-    {
-        using JsonDocument doc = JsonDocument.Parse(json);
-        return doc.RootElement.Clone();
-    }
-
-    private static string FindRepositoryRoot()
-    {
-        string? current = AppContext.BaseDirectory;
-        while (!string.IsNullOrEmpty(current))
-        {
-            if (File.Exists(Path.Combine(current, "GodotPal.sln")))
-            {
-                return current;
-            }
-
-            current = Path.GetDirectoryName(current);
-        }
-
-        throw new InvalidOperationException("Could not locate repository root containing GodotPal.sln.");
+        Assert.Throws<TableDataLoadException>(() => TableDataTestFixtures.LoadInMemory(characterGrowthJson: invalidHpJson));
     }
 }

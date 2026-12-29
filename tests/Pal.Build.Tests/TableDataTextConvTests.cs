@@ -37,64 +37,53 @@ public sealed class TableDataTextConvTests
     [Fact]
     public async Task TextConv_MultiSheetFormulaAndCommentFixture_OutputsDeterministicLfTextAndClearDiffs()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"pal-xlsx-textconv-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempRoot);
-        try
-        {
-            var xlsxPath = Path.Combine(tempRoot, "balance.xlsx");
-            WriteMinimalXlsx(xlsxPath, formulaExpr: "B2*1.5", cachedValue: "150", commentText: "初始平衡备注");
+        using var fixture = new FixtureDirectory();
+        var xlsxPath = Path.Combine(fixture.Root, "balance.xlsx");
+        WriteMinimalXlsx(xlsxPath, formulaExpr: "B2*1.5", cachedValue: "150", commentText: "初始平衡备注");
 
-            var run1 = await RunCliInProcessAsync(["tabledata", "textconv", xlsxPath]);
-            var run2 = await RunCliInProcessAsync(["tabledata", "textconv", xlsxPath]);
+        var run1 = await RunCliInProcessAsync(["tabledata", "textconv", xlsxPath]);
+        var run2 = await RunCliInProcessAsync(["tabledata", "textconv", xlsxPath]);
 
-            Assert.Equal(0, run1.ExitCode);
-            Assert.Equal(0, run2.ExitCode);
-            Assert.Equal(string.Empty, run1.StdErr);
-            Assert.Equal(string.Empty, run2.StdErr);
-            Assert.Equal(run1.StdOut, run2.StdOut);
-            Assert.DoesNotContain("\r", run1.StdOut, StringComparison.Ordinal);
-            Assert.False(Directory.Exists(Path.Combine(tempRoot, ".artifacts")), "textconv must not write .artifacts outside repo.");
+        Assert.Equal(0, run1.ExitCode);
+        Assert.Equal(0, run2.ExitCode);
+        Assert.Equal(string.Empty, run1.StdErr);
+        Assert.Equal(string.Empty, run2.StdErr);
+        Assert.Equal(run1.StdOut, run2.StdOut);
+        Assert.DoesNotContain("\r", run1.StdOut, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(fixture.Root, ".artifacts")), "textconv must not write .artifacts outside repo.");
 
-            var expected = string.Join('\n',
-            [
-                "=== Sheet: A_Meta ===",
-                "R1\tkey\tvalue\tflag\t#comment",
-                "R2\tversion\t\tTRUE\t元数据注释",
-                "",
-                "=== Sheet: Z_Balance ===",
-                "R1\t##var\tbase_atk\tscaled_atk\t#comment\tnote",
-                "R2\t\t100\t=B2*1.5 [cached=150]\t初始平衡备注\tRichText",
-                "R4\t\t\t=SUM(B2:B2)\t\tFALSE",
-            ]) + "\n";
+        var expected = string.Join('\n',
+        [
+            "=== Sheet: A_Meta ===",
+            "R1\tkey\tvalue\tflag\t#comment",
+            "R2\tversion\t\tTRUE\t元数据注释",
+            "",
+            "=== Sheet: Z_Balance ===",
+            "R1\t##var\tbase_atk\tscaled_atk\t#comment\tnote",
+            "R2\t\t100\t=B2*1.5 [cached=150]\t初始平衡备注\tRichText",
+            "R4\t\t\t=SUM(B2:B2)\t\tFALSE",
+        ]) + "\n";
 
-            Assert.Equal(expected, run1.StdOut);
+        Assert.Equal(expected, run1.StdOut);
 
-            // Modify formula, cached value, and comment — diff must clearly highlight only the changed line.
-            WriteMinimalXlsx(xlsxPath, formulaExpr: "B2*2.0", cachedValue: "200", commentText: "调整后备注");
-            var runUpdated = await RunCliInProcessAsync(["tabledata", "textconv", xlsxPath]);
-            Assert.Equal(0, runUpdated.ExitCode);
-            Assert.Equal(string.Empty, runUpdated.StdErr);
-            Assert.NotEqual(run1.StdOut, runUpdated.StdOut);
+        // Modify formula, cached value, and comment — diff must clearly highlight only the changed line.
+        WriteMinimalXlsx(xlsxPath, formulaExpr: "B2*2.0", cachedValue: "200", commentText: "调整后备注");
+        var runUpdated = await RunCliInProcessAsync(["tabledata", "textconv", xlsxPath]);
+        Assert.Equal(0, runUpdated.ExitCode);
+        Assert.Equal(string.Empty, runUpdated.StdErr);
+        Assert.NotEqual(run1.StdOut, runUpdated.StdOut);
 
-            var oldLines = run1.StdOut.Split('\n');
-            var newLines = runUpdated.StdOut.Split('\n');
-            Assert.Equal(oldLines.Length, newLines.Length);
-            var changedIndices = Enumerable.Range(0, oldLines.Length)
-                .Where(i => !string.Equals(oldLines[i], newLines[i], StringComparison.Ordinal))
-                .ToArray();
-            Assert.Single(changedIndices);
-            Assert.Contains("=B2*1.5 [cached=150]", oldLines[changedIndices[0]], StringComparison.Ordinal);
-            Assert.Contains("初始平衡备注", oldLines[changedIndices[0]], StringComparison.Ordinal);
-            Assert.Contains("=B2*2.0 [cached=200]", newLines[changedIndices[0]], StringComparison.Ordinal);
-            Assert.Contains("调整后备注", newLines[changedIndices[0]], StringComparison.Ordinal);
-        }
-        finally
-        {
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
-        }
+        var oldLines = run1.StdOut.Split('\n');
+        var newLines = runUpdated.StdOut.Split('\n');
+        Assert.Equal(oldLines.Length, newLines.Length);
+        var changedIndices = Enumerable.Range(0, oldLines.Length)
+            .Where(i => !string.Equals(oldLines[i], newLines[i], StringComparison.Ordinal))
+            .ToArray();
+        Assert.Single(changedIndices);
+        Assert.Contains("=B2*1.5 [cached=150]", oldLines[changedIndices[0]], StringComparison.Ordinal);
+        Assert.Contains("初始平衡备注", oldLines[changedIndices[0]], StringComparison.Ordinal);
+        Assert.Contains("=B2*2.0 [cached=200]", newLines[changedIndices[0]], StringComparison.Ordinal);
+        Assert.Contains("调整后备注", newLines[changedIndices[0]], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -119,91 +108,82 @@ public sealed class TableDataTextConvTests
     [Fact]
     public async Task TextConv_MissingCorruptOrMalformedWorkbook_FailsClosedWithStderrDiagnostic()
     {
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"pal-xlsx-bad-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempRoot);
-        try
+        using var fixture = new FixtureDirectory();
+
+        // 1. Missing file (and verify stderr redacts worktree/host paths via LogPathRedactor)
+        var missingPath = Path.Combine(fixture.Root, "does-not-exist.xlsx");
+        var missingRes = await RunCliInProcessAsync(["tabledata", "textconv", missingPath]);
+        Assert.Equal(1, missingRes.ExitCode);
+        Assert.Equal(string.Empty, missingRes.StdOut);
+        Assert.Contains("not found", missingRes.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(fixture.RepositoryRoot, missingRes.StdErr, StringComparison.OrdinalIgnoreCase);
+
+        // 2. Non-zip / corrupt bytes
+        var corruptPath = Path.Combine(fixture.Root, "corrupt.xlsx");
+        await File.WriteAllBytesAsync(corruptPath, "not-a-zip-archive"u8.ToArray());
+        var corruptRes = await RunCliInProcessAsync(["tabledata", "textconv", corruptPath]);
+        Assert.Equal(1, corruptRes.ExitCode);
+        Assert.Equal(string.Empty, corruptRes.StdOut);
+        Assert.Contains("Invalid XLSX", corruptRes.StdErr, StringComparison.Ordinal);
+
+        // 3. Valid ZIP but missing xl/workbook.xml
+        var noWorkbookPath = Path.Combine(fixture.Root, "no-workbook.xlsx");
+        using (var archive = ZipFile.Open(noWorkbookPath, ZipArchiveMode.Create))
         {
-            // 1. Missing file
-            var missingPath = Path.Combine(tempRoot, "does-not-exist.xlsx");
-            var missingRes = await RunCliInProcessAsync(["tabledata", "textconv", missingPath]);
-            Assert.Equal(1, missingRes.ExitCode);
-            Assert.Equal(string.Empty, missingRes.StdOut);
-            Assert.Contains("not found", missingRes.StdErr, StringComparison.OrdinalIgnoreCase);
-
-            // 2. Non-zip / corrupt bytes
-            var corruptPath = Path.Combine(tempRoot, "corrupt.xlsx");
-            await File.WriteAllBytesAsync(corruptPath, "not-a-zip-archive"u8.ToArray());
-            var corruptRes = await RunCliInProcessAsync(["tabledata", "textconv", corruptPath]);
-            Assert.Equal(1, corruptRes.ExitCode);
-            Assert.Equal(string.Empty, corruptRes.StdOut);
-            Assert.Contains("Invalid XLSX", corruptRes.StdErr, StringComparison.Ordinal);
-
-            // 3. Valid ZIP but missing xl/workbook.xml
-            var noWorkbookPath = Path.Combine(tempRoot, "no-workbook.xlsx");
-            using (var archive = ZipFile.Open(noWorkbookPath, ZipArchiveMode.Create))
-            {
-                WriteZipEntry(archive, "dummy.txt", "hello");
-            }
-
-            var noWorkbookRes = await RunCliInProcessAsync(["tabledata", "textconv", noWorkbookPath]);
-            Assert.Equal(1, noWorkbookRes.ExitCode);
-            Assert.Equal(string.Empty, noWorkbookRes.StdOut);
-            Assert.Contains("xl/workbook.xml", noWorkbookRes.StdErr, StringComparison.Ordinal);
-
-            // 4. Malformed XML in xl/workbook.xml
-            var badXmlPath = Path.Combine(tempRoot, "bad-xml.xlsx");
-            using (var archive = ZipFile.Open(badXmlPath, ZipArchiveMode.Create))
-            {
-                WriteZipEntry(archive, "xl/workbook.xml", "<workbook><sheets><unclosed>");
-                WriteZipEntry(archive, "xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>");
-            }
-
-            var badXmlRes = await RunCliInProcessAsync(["tabledata", "textconv", badXmlPath]);
-            Assert.Equal(1, badXmlRes.ExitCode);
-            Assert.Equal(string.Empty, badXmlRes.StdOut);
-            Assert.Contains("xl/workbook.xml", badXmlRes.StdErr, StringComparison.Ordinal);
-
-            // 5. Out-of-range shared string index
-            var badSharedStringPath = Path.Combine(tempRoot, "bad-sst.xlsx");
-            using (var archive = ZipFile.Open(badSharedStringPath, ZipArchiveMode.Create))
-            {
-                WriteZipEntry(archive, "xl/workbook.xml",
-                    "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"S1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
-                WriteZipEntry(archive, "xl/_rels/workbook.xml.rels",
-                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
-                WriteZipEntry(archive, "xl/sharedStrings.xml",
-                    "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>only-zero</t></si></sst>");
-                WriteZipEntry(archive, "xl/worksheets/sheet1.xml",
-                    "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>99</v></c></row></sheetData></worksheet>");
-            }
-
-            var badSstRes = await RunCliInProcessAsync(["tabledata", "textconv", badSharedStringPath]);
-            Assert.Equal(1, badSstRes.ExitCode);
-            Assert.Equal(string.Empty, badSstRes.StdOut);
-            Assert.Contains("shared string", badSstRes.StdErr, StringComparison.OrdinalIgnoreCase);
-
-            // 6. Missing worksheet target entry
-            var missingSheetPath = Path.Combine(tempRoot, "missing-sheet.xlsx");
-            using (var archive = ZipFile.Open(missingSheetPath, ZipArchiveMode.Create))
-            {
-                WriteZipEntry(archive, "xl/workbook.xml",
-                    "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"MissingSheet\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
-                WriteZipEntry(archive, "xl/_rels/workbook.xml.rels",
-                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/ghost.xml\"/></Relationships>");
-            }
-
-            var missingSheetRes = await RunCliInProcessAsync(["tabledata", "textconv", missingSheetPath]);
-            Assert.Equal(1, missingSheetRes.ExitCode);
-            Assert.Equal(string.Empty, missingSheetRes.StdOut);
-            Assert.Contains("worksheets/ghost.xml", missingSheetRes.StdErr, StringComparison.Ordinal);
+            WriteZipEntry(archive, "dummy.txt", "hello");
         }
-        finally
+
+        var noWorkbookRes = await RunCliInProcessAsync(["tabledata", "textconv", noWorkbookPath]);
+        Assert.Equal(1, noWorkbookRes.ExitCode);
+        Assert.Equal(string.Empty, noWorkbookRes.StdOut);
+        Assert.Contains("xl/workbook.xml", noWorkbookRes.StdErr, StringComparison.Ordinal);
+
+        // 4. Malformed XML in xl/workbook.xml
+        var badXmlPath = Path.Combine(fixture.Root, "bad-xml.xlsx");
+        using (var archive = ZipFile.Open(badXmlPath, ZipArchiveMode.Create))
         {
-            if (Directory.Exists(tempRoot))
-            {
-                Directory.Delete(tempRoot, recursive: true);
-            }
+            WriteZipEntry(archive, "xl/workbook.xml", "<workbook><sheets><unclosed>");
+            WriteZipEntry(archive, "xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>");
         }
+
+        var badXmlRes = await RunCliInProcessAsync(["tabledata", "textconv", badXmlPath]);
+        Assert.Equal(1, badXmlRes.ExitCode);
+        Assert.Equal(string.Empty, badXmlRes.StdOut);
+        Assert.Contains("xl/workbook.xml", badXmlRes.StdErr, StringComparison.Ordinal);
+
+        // 5. Out-of-range shared string index
+        var badSharedStringPath = Path.Combine(fixture.Root, "bad-sst.xlsx");
+        using (var archive = ZipFile.Open(badSharedStringPath, ZipArchiveMode.Create))
+        {
+            WriteZipEntry(archive, "xl/workbook.xml",
+                "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"S1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+            WriteZipEntry(archive, "xl/_rels/workbook.xml.rels",
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>");
+            WriteZipEntry(archive, "xl/sharedStrings.xml",
+                "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>only-zero</t></si></sst>");
+            WriteZipEntry(archive, "xl/worksheets/sheet1.xml",
+                "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>99</v></c></row></sheetData></worksheet>");
+        }
+
+        var badSstRes = await RunCliInProcessAsync(["tabledata", "textconv", badSharedStringPath]);
+        Assert.Equal(1, badSstRes.ExitCode);
+        Assert.Equal(string.Empty, badSstRes.StdOut);
+        Assert.Contains("shared string", badSstRes.StdErr, StringComparison.OrdinalIgnoreCase);
+
+        // 6. Missing worksheet target entry
+        var missingSheetPath = Path.Combine(fixture.Root, "missing-sheet.xlsx");
+        using (var archive = ZipFile.Open(missingSheetPath, ZipArchiveMode.Create))
+        {
+            WriteZipEntry(archive, "xl/workbook.xml",
+                "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"MissingSheet\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>");
+            WriteZipEntry(archive, "xl/_rels/workbook.xml.rels",
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/ghost.xml\"/></Relationships>");
+        }
+
+        var missingSheetRes = await RunCliInProcessAsync(["tabledata", "textconv", missingSheetPath]);
+        Assert.Equal(1, missingSheetRes.ExitCode);
+        Assert.Equal(string.Empty, missingSheetRes.StdOut);
+        Assert.Contains("worksheets/ghost.xml", missingSheetRes.StdErr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -462,7 +442,8 @@ public sealed class TableDataTextConvTests
     {
         using var stdOut = new StringWriter();
         using var stdErr = new StringWriter();
-        var io = new PalCliIo(TextReader.Null, stdOut, stdErr, PalCliIo.Null.LoggerFactory, PalCliIo.Null.PathRedactor);
+        var redactor = Pal.Core.Logging.LogPathRedactor.CreateFromEnvironment(PalCliProcessRunner.FindRepositoryRoot());
+        var io = new PalCliIo(TextReader.Null, stdOut, stdErr, PalCliIo.Null.LoggerFactory, redactor);
         var exitCode = await PalCliApp.RunAsync(args, io);
         return (exitCode, stdOut.ToString(), stdErr.ToString());
     }

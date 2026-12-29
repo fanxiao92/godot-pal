@@ -14,7 +14,7 @@ internal sealed class TableDataCommandModule : IPalCommandModule
         genCommand.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "tabledata gen",
-            (ctx, token) => TableDataPipeline.GenerateAsync(ctx.RepoRoot, output: ctx.Io.StdOut, cancellationToken: token),
+            (ctx, token) => TableDataPipeline.GenerateAsync(ctx.RepoRoot, output: ctx.Io.StdOut, pathRedactor: ctx.Io.PathRedactor, cancellationToken: token),
             ct));
         tableDataCommand.Subcommands.Add(genCommand);
 
@@ -22,7 +22,7 @@ internal sealed class TableDataCommandModule : IPalCommandModule
         checkCommand.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "tabledata check",
-            (ctx, token) => TableDataPipeline.CheckAsync(ctx.RepoRoot, output: ctx.Io.StdOut, cancellationToken: token),
+            (ctx, token) => TableDataPipeline.CheckAsync(ctx.RepoRoot, output: ctx.Io.StdOut, pathRedactor: ctx.Io.PathRedactor, cancellationToken: token),
             ct));
         tableDataCommand.Subcommands.Add(checkCommand);
 
@@ -32,6 +32,8 @@ internal sealed class TableDataCommandModule : IPalCommandModule
         };
         var textConvCommand = new Command("textconv", "Convert an .xlsx workbook to deterministic UTF-8 LF diff text on stdout.");
         textConvCommand.Arguments.Add(fileArgument);
+        // textconv intentionally bypasses PalCommandExecutor to preserve Git diff filter stdout purity
+        // and avoid writing .artifacts/ run summaries for arbitrary out-of-repo temporary blobs.
         textConvCommand.SetAction((parseResult, _) =>
         {
             var filePath = parseResult.GetValue(fileArgument);
@@ -45,7 +47,7 @@ internal sealed class TableDataCommandModule : IPalCommandModule
         setupGitDiffCommand.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "tabledata setup-git-diff",
-            (ctx, token) => TableDataGitDiffSetup.SetupAsync(ctx.RepoRoot, output: ctx.Io.StdOut, cancellationToken: token),
+            (ctx, token) => TableDataGitDiffSetup.SetupAsync(ctx.RepoRoot, output: ctx.Io.StdOut, pathRedactor: ctx.Io.PathRedactor, cancellationToken: token),
             ct));
         tableDataCommand.Subcommands.Add(setupGitDiffCommand);
 
@@ -62,7 +64,12 @@ internal sealed class TableDataCommandModule : IPalCommandModule
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            io.StdErr.WriteLine($"tabledata textconv failed: {ex.Message}");
+            io.StdErr.WriteLine($"tabledata textconv failed: {io.PathRedactor.RedactText(ex.Message)}");
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            io.StdErr.WriteLine($"tabledata textconv failed ({ex.GetType().Name}): {io.PathRedactor.RedactText(ex.Message)}");
             return 1;
         }
     }

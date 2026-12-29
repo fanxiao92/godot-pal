@@ -1,5 +1,6 @@
 using System.Text;
 using Pal.Build.Core;
+using Pal.Core.Logging;
 
 namespace Pal.Build.TableData;
 
@@ -17,10 +18,12 @@ public static class TableDataPipeline
         string repoRoot,
         TextWriter? output = null,
         Action<string, int>? processExited = null,
+        LogPathRedactor? pathRedactor = null,
         CancellationToken cancellationToken = default)
     {
         var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repoRoot);
+        var redactor = pathRedactor ?? LogPathRedactor.CreateFromEnvironment(root);
         EnsureInputsExist(root);
 
         var stagingRoot = CreateTempStagingDir("gen");
@@ -31,6 +34,7 @@ public static class TableDataPipeline
                 stagingRoot,
                 phaseName: "luban-gen",
                 processExited,
+                redactor,
                 cancellationToken).ConfigureAwait(false);
 
             var targetCodeDir = CombineRepoPath(root, OutputCodeDirRel);
@@ -51,10 +55,12 @@ public static class TableDataPipeline
         string repoRoot,
         TextWriter? output = null,
         Action<string, int>? processExited = null,
+        LogPathRedactor? pathRedactor = null,
         CancellationToken cancellationToken = default)
     {
         var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repoRoot);
+        var redactor = pathRedactor ?? LogPathRedactor.CreateFromEnvironment(root);
         EnsureInputsExist(root);
 
         var run1Root = CreateTempStagingDir("check-run1");
@@ -66,6 +72,7 @@ public static class TableDataPipeline
                 run1Root,
                 phaseName: "luban-check-run1",
                 processExited,
+                redactor,
                 cancellationToken).ConfigureAwait(false);
 
             var run2 = await RunLubanNormalizedAsync(
@@ -73,6 +80,7 @@ public static class TableDataPipeline
                 run2Root,
                 phaseName: "luban-check-run2",
                 processExited,
+                redactor,
                 cancellationToken).ConfigureAwait(false);
 
             AssertSnapshotEqual(
@@ -86,8 +94,8 @@ public static class TableDataPipeline
                 OutputDataDirRel,
                 isDeterminismCheck: true);
 
-            var committedCode = ReadCommittedSnapshot(CombineRepoPath(root, OutputCodeDirRel));
-            var committedData = ReadCommittedSnapshot(CombineRepoPath(root, OutputDataDirRel));
+            var committedCode = ReadTree(CombineRepoPath(root, OutputCodeDirRel), normalize: false);
+            var committedData = ReadTree(CombineRepoPath(root, OutputDataDirRel), normalize: false);
 
             AssertSnapshotEqual(
                 run1.CodeFiles,
@@ -136,6 +144,7 @@ public static class TableDataPipeline
         string stagingRoot,
         string phaseName,
         Action<string, int>? processExited,
+        LogPathRedactor redactor,
         CancellationToken cancellationToken)
     {
         var lubanDll = CombineRepoPath(root, LubanDllRel);
@@ -165,13 +174,13 @@ public static class TableDataPipeline
 
         if (res.ExitCode != 0)
         {
-            var summary = FormatLubanFailure(root, res.StdOut, res.StdErr);
+            var summary = FormatLubanFailure(root, stagingRoot, redactor, res.StdOut, res.StdErr);
             throw new InvalidOperationException(
                 $"Luban {phaseName} failed (exit {res.ExitCode}): {summary}");
         }
 
-        var codeFiles = ReadAndNormalizeTree(stagingCodeDir);
-        var dataFiles = ReadAndNormalizeTree(stagingDataDir);
+        var codeFiles = ReadTree(stagingCodeDir, normalize: true);
+        var dataFiles = ReadTree(stagingDataDir, normalize: true);
         if (codeFiles.Count == 0 || dataFiles.Count == 0)
         {
             throw new InvalidOperationException(
@@ -181,7 +190,7 @@ public static class TableDataPipeline
         return (codeFiles, dataFiles);
     }
 
-    private static Dictionary<string, byte[]> ReadAndNormalizeTree(string directory)
+    private static Dictionary<string, byte[]> ReadTree(string directory, bool normalize)
     {
         var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         if (!Directory.Exists(directory))
@@ -194,26 +203,7 @@ public static class TableDataPipeline
         {
             var rel = Path.GetRelativePath(directory, file).Replace('\\', '/');
             var rawBytes = File.ReadAllBytes(file);
-            var normalized = NormalizeTextToUtf8NoBomLf(rawBytes);
-            result.Add(rel, normalized);
-        }
-
-        return result;
-    }
-
-    private static Dictionary<string, byte[]> ReadCommittedSnapshot(string directory)
-    {
-        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        if (!Directory.Exists(directory))
-        {
-            return result;
-        }
-
-        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-                     .OrderBy(p => p, StringComparer.Ordinal))
-        {
-            var rel = Path.GetRelativePath(directory, file).Replace('\\', '/');
-            result.Add(rel, File.ReadAllBytes(file));
+            result.Add(rel, normalize ? NormalizeTextToUtf8NoBomLf(rawBytes) : rawBytes);
         }
 
         return result;
@@ -317,7 +307,12 @@ public static class TableDataPipeline
         }
     }
 
-    private static string FormatLubanFailure(string repoRoot, string stdOut, string stdErr)
+    private static string FormatLubanFailure(
+        string repoRoot,
+        string stagingRoot,
+        LogPathRedactor redactor,
+        string stdOut,
+        string stdErr)
     {
         var combined = string.Join(
             '\n',
@@ -335,28 +330,50 @@ public static class TableDataPipeline
                      || l.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
                      || l.Contains("not found", StringComparison.OrdinalIgnoreCase))
             .Take(8)
-            .Select(l => SanitizeRepoRoot(repoRoot, l))
+            .Select(l => SanitizeDiagnosticLine(repoRoot, stagingRoot, redactor, l))
             .ToArray();
 
         if (interesting.Length == 0)
         {
             interesting = lines
                 .TakeLast(5)
-                .Select(l => SanitizeRepoRoot(repoRoot, l))
+                .Select(l => SanitizeDiagnosticLine(repoRoot, stagingRoot, redactor, l))
                 .ToArray();
         }
 
         return interesting.Length == 0 ? "no diagnostic output from Luban." : string.Join(" | ", interesting);
     }
 
-    private static string SanitizeRepoRoot(string repoRoot, string text)
+    private static string SanitizeDiagnosticLine(
+        string repoRoot,
+        string stagingRoot,
+        LogPathRedactor redactor,
+        string text)
     {
-        var normalizedRoot = repoRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var sanitized = ReplacePathRoot(text, stagingRoot, "<staging>");
+        sanitized = ReplacePathRoot(sanitized, repoRoot, "<repo>");
+        sanitized = ReplacePathRoot(sanitized, Path.GetTempPath(), "<temp>");
+        return redactor.RedactText(sanitized);
+    }
+
+    private static string ReplacePathRoot(string text, string rootPath, string token)
+    {
+        if (string.IsNullOrWhiteSpace(rootPath))
+        {
+            return text;
+        }
+
+        var normalizedRoot = Path.GetFullPath(rootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrEmpty(normalizedRoot))
+        {
+            return text;
+        }
+
         var forwardRoot = normalizedRoot.Replace('\\', '/');
         var backRoot = normalizedRoot.Replace('/', '\\');
         return text
-            .Replace(backRoot, "<repo>", StringComparison.OrdinalIgnoreCase)
-            .Replace(forwardRoot, "<repo>", StringComparison.OrdinalIgnoreCase);
+            .Replace(backRoot, token, StringComparison.OrdinalIgnoreCase)
+            .Replace(forwardRoot, token, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string CombineRepoPath(string repoRoot, string relativePosixPath) =>
