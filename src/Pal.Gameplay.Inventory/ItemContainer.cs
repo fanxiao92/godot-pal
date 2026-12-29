@@ -15,6 +15,7 @@ public sealed partial class ItemContainer
     private readonly Dictionary<ItemId, SortedSet<int>> _slotsByItemId = new();
     private readonly Dictionary<ItemId, int> _totalCountByItemId = new();
     private readonly Dictionary<IInventoryItem, int> _nonStackableSlotByRef = new(ReferenceEqualityComparer.Instance);
+    private readonly InventoryEventHub _eventHub = new();
     private int _occupiedSlotCount;
 
     private ItemContainer(ContainerId containerId, InventoryCapacityMode capacityMode, int? capacity)
@@ -86,6 +87,16 @@ public sealed partial class ItemContainer
     public bool IsEmpty => _occupiedSlotCount == 0;
 
     internal SortedSet<int> EmptySlotsInternal => _emptySlots;
+
+    internal bool HasSubscribersInternal => _eventHub.HasSubscribers;
+
+    /// <summary>
+    /// Subscribes a synchronous post-commit change listener to this container.
+    /// Delivery uses copy-on-mutate snapshots and drains re-entrant mutations in deterministic FIFO
+    /// order with a bounded cycle guard. Disposing the returned token is idempotent.
+    /// </summary>
+    public IDisposable Subscribe(Action<InventoryChangedEvent> handler)
+        => _eventHub.Subscribe(handler);
 
     /// <summary>
     /// Returns the immutable stack snapshot at <paramref name="slotIndex"/>, or <see langword="null"/>
@@ -277,12 +288,12 @@ public sealed partial class ItemContainer
             }
         }
 
+        result = InventoryQuantityResult.Success(count, applied, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.Add);
         }
 
-        result = InventoryQuantityResult.Success(count, applied, executionMode);
         return true;
     }
 
@@ -424,12 +435,12 @@ public sealed partial class ItemContainer
             }
         }
 
+        result = InventoryBatchAddResult.Success(entries.Length, totalRequested, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.BatchAdd);
         }
 
-        result = InventoryBatchAddResult.Success(entries.Length, totalRequested, executionMode);
         return true;
     }
 
@@ -473,12 +484,12 @@ public sealed partial class ItemContainer
             return false;
         }
 
+        result = InventoryQuantityResult.Success(count, count, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.Remove);
         }
 
-        result = InventoryQuantityResult.Success(count, count, executionMode);
         return true;
     }
 
@@ -523,12 +534,12 @@ public sealed partial class ItemContainer
         int nextCount = existing.Count - count;
         overlay.SetSlot(slotIndex, nextCount == 0 ? SlotCell.Empty : new SlotCell(existing.Item!, nextCount));
 
+        result = InventoryQuantityResult.Success(count, count, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.Remove);
         }
 
-        result = InventoryQuantityResult.Success(count, count, executionMode);
         return true;
     }
 
@@ -571,12 +582,12 @@ public sealed partial class ItemContainer
         var overlay = CreateOverlay();
         overlay.SetSlot(slotIndex, SlotCell.Empty);
 
+        result = InventoryQuantityResult.Success(1, 1, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.Remove);
         }
 
-        result = InventoryQuantityResult.Success(1, 1, executionMode);
         return true;
     }
 
@@ -710,6 +721,23 @@ public sealed partial class ItemContainer
             : Array.AsReadOnly(deltas.ToArray());
     }
 
+    internal void CommitAndNotify(InventoryMutationOverlay overlay, InventoryOperationKind operationKind)
+    {
+        var deltas = CommitOverlay(overlay);
+        if (deltas.Count == 0 || !_eventHub.HasSubscribers)
+        {
+            return;
+        }
+
+        var changedEvent = InventoryChangedEvent.CreateTrusted(ContainerId, operationKind, deltas);
+        InventoryDispatchCoordinator.EnqueueAndDrain(CreateDispatchItem(changedEvent));
+    }
+
+    internal InventoryDispatchItem CreateDispatchItem(InventoryChangedEvent changedEvent)
+        => new(
+            $"{changedEvent.ContainerId.Value}:{changedEvent.OperationKind}",
+            () => _eventHub.Publish(changedEvent));
+
     private bool TryAddToExplicitSlot(
         InventoryMutationOverlay overlay,
         IInventoryItem item,
@@ -787,12 +815,12 @@ public sealed partial class ItemContainer
 
         overlay.SetSlot(slotIndex, new SlotCell(storedItem, baseCount + applied));
 
+        result = InventoryQuantityResult.Success(count, applied, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.Add);
         }
 
-        result = InventoryQuantityResult.Success(count, applied, executionMode);
         return true;
     }
 

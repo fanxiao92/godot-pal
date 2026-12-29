@@ -25,4 +25,12 @@ internal static class InventoryFailureReasonGuard
             throw new ArgumentException("Partial mode must be a defined InventoryPartialMode.", paramName);
         }
     }
+
+    internal static void ThrowIfInvalidOperationKind(InventoryOperationKind operationKind, string paramName = "operationKind")
+    {
+        if (!Enum.IsDefined(operationKind))
+        {
+            throw new ArgumentException("Operation kind must be a defined InventoryOperationKind.", paramName);
+        }
+    }
 }

@@ -78,12 +78,12 @@ public sealed partial class ItemContainer
             overlay.SetSlot(toSlotIndex, sourceCell);
         }
 
+        result = InventoryOperationResult.Success(executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.MoveOrSwap);
         }
 
-        result = InventoryOperationResult.Success(executionMode);
         return true;
     }
 
@@ -221,12 +221,12 @@ public sealed partial class ItemContainer
             overlay.SetSlot(emptySlot, new SlotCell(sourceCell.Item!, count));
         }
 
+        result = InventoryQuantityResult.Success(count, count, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.Split);
         }
 
-        result = InventoryQuantityResult.Success(count, count, executionMode);
         return true;
     }
 
@@ -313,12 +313,12 @@ public sealed partial class ItemContainer
             return false;
         }
 
+        result = InventoryOperationResult.Success(executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitOverlay(overlay);
+            CommitAndNotify(overlay, InventoryOperationKind.Compact);
         }
 
-        result = InventoryOperationResult.Success(executionMode);
         return true;
     }
 
@@ -516,12 +516,12 @@ public sealed partial class ItemContainer
             sourceSlotIndex,
             nextSourceCount == 0 ? SlotCell.Empty : new SlotCell(item, nextSourceCount));
 
+        result = InventoryTransferResult.Success(count, applied, partialMode, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitDualOverlays(this, sourceOverlay, target, targetOverlay);
+            CommitDualOverlaysAndNotify(this, sourceOverlay, target, targetOverlay);
         }
 
-        result = InventoryTransferResult.Success(count, applied, partialMode, executionMode);
         return true;
     }
 
@@ -633,12 +633,12 @@ public sealed partial class ItemContainer
             return false;
         }
 
+        result = InventoryTransferResult.Success(count, applied, partialMode, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitDualOverlays(this, sourceOverlay, target, targetOverlay);
+            CommitDualOverlaysAndNotify(this, sourceOverlay, target, targetOverlay);
         }
 
-        result = InventoryTransferResult.Success(count, applied, partialMode, executionMode);
         return true;
     }
 
@@ -770,12 +770,12 @@ public sealed partial class ItemContainer
 
         sourceOverlay.SetSlot(sourceSlotIndex, SlotCell.Empty);
 
+        result = InventoryTransferResult.Success(1, 1, InventoryPartialMode.AllOrNothing, executionMode);
         if (executionMode == InventoryExecutionMode.Commit)
         {
-            CommitDualOverlays(this, sourceOverlay, target, targetOverlay);
+            CommitDualOverlaysAndNotify(this, sourceOverlay, target, targetOverlay);
         }
 
-        result = InventoryTransferResult.Success(1, 1, InventoryPartialMode.AllOrNothing, executionMode);
         return true;
     }
 
@@ -810,6 +810,36 @@ public sealed partial class ItemContainer
 
         failureResult = default;
         return true;
+    }
+
+    private static void CommitDualOverlaysAndNotify(
+        ItemContainer source,
+        InventoryMutationOverlay sourceOverlay,
+        ItemContainer target,
+        InventoryMutationOverlay targetOverlay)
+    {
+        var (sourceDeltas, targetDeltas) = CommitDualOverlays(source, sourceOverlay, target, targetOverlay);
+        bool dispatchSource = sourceDeltas.Count > 0 && source.HasSubscribersInternal;
+        bool dispatchTarget = targetDeltas.Count > 0 && (target.HasSubscribersInternal || dispatchSource);
+
+        if (dispatchSource && dispatchTarget)
+        {
+            var sourceEvent = InventoryChangedEvent.CreateTrusted(source.ContainerId, InventoryOperationKind.TransferOut, sourceDeltas);
+            var targetEvent = InventoryChangedEvent.CreateTrusted(target.ContainerId, InventoryOperationKind.TransferIn, targetDeltas);
+            InventoryDispatchCoordinator.EnqueueAndDrain(
+                source.CreateDispatchItem(sourceEvent),
+                target.CreateDispatchItem(targetEvent));
+        }
+        else if (dispatchSource)
+        {
+            var sourceEvent = InventoryChangedEvent.CreateTrusted(source.ContainerId, InventoryOperationKind.TransferOut, sourceDeltas);
+            InventoryDispatchCoordinator.EnqueueAndDrain(source.CreateDispatchItem(sourceEvent));
+        }
+        else if (dispatchTarget)
+        {
+            var targetEvent = InventoryChangedEvent.CreateTrusted(target.ContainerId, InventoryOperationKind.TransferIn, targetDeltas);
+            InventoryDispatchCoordinator.EnqueueAndDrain(target.CreateDispatchItem(targetEvent));
+        }
     }
 
     private static (IReadOnlyList<InventorySlotDelta> SourceDeltas, IReadOnlyList<InventorySlotDelta> TargetDeltas) CommitDualOverlays(
