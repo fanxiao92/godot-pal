@@ -6,8 +6,19 @@ using Pal.Game.Mobile;
 
 namespace Pal.Game.UI;
 
+/// <summary>Computed procedural vector stroke and cardinal tick geometry metrics for the outer joystick.</summary>
+public readonly record struct MobileOuterJoystickVectorMetrics(
+    float OuterRadius,
+    float RingStrokeWidth,
+    float TickTipRadius,
+    float TickHeight,
+    float TickHalfBase,
+    float RimGlowOuterStrokeWidth,
+    float RimGlowCoreStrokeWidth,
+    float KnobStrokeWidth);
+
 /// <summary>
-/// Fullscreen outer HD minimal-arc orthogonal virtual joystick mounted on <see cref="Main.MobileOuterHudRoot"/> (#708).
+/// Fullscreen outer HD minimal-arc orthogonal virtual joystick mounted on <see cref="Main.MobileOuterHudRoot"/> (#708, #721).
 /// Pure zero-copyright procedural vector rendering (no system fonts):
 /// - Clean translucent outer ring + 4 subtle micro-triangle ticks + knob (no internal dashed grid, no solid pie fills)
 /// - Soft golden directional rim glow along the locked direction edge + 35% orthogonal magnetic knob bias
@@ -153,34 +164,53 @@ public sealed partial class PalMobileOuterJoystickHud : Node2D
             QueueRedraw();
     }
 
+    /// <summary>Computes adaptive procedural vector stroke and cardinal tick dimensions for <paramref name="outerRadius"/>.</summary>
+    public static MobileOuterJoystickVectorMetrics ComputeVectorMetrics(float outerRadius)
+    {
+        float outerR = MathF.Max(12f, outerRadius);
+        float ringStroke = MathF.Max(1.5f, outerR * 0.036f);
+        float tickTipRadius = outerR - ringStroke * 2.0f;
+        float tickHeight = MathF.Max(4.0f, outerR * 0.10f);
+        float tickHalfBase = tickHeight * 0.72f;
+        float rimGlowOuter = ringStroke * 4.2f;
+        float rimGlowCore = ringStroke * 1.85f;
+        float knobStroke = MathF.Max(1.25f, ringStroke * 0.9f);
+        return new MobileOuterJoystickVectorMetrics(
+            outerR,
+            ringStroke,
+            tickTipRadius,
+            tickHeight,
+            tickHalfBase,
+            rimGlowOuter,
+            rimGlowCore,
+            knobStroke);
+    }
+
     public override void _Draw()
     {
         if (!Visible)
             return;
 
-        float outerR = MathF.Max(12f, joystick.Region.OuterRadius);
+        MobileOuterJoystickVectorMetrics metrics = ComputeVectorMetrics(joystick.Region.OuterRadius);
+        float outerR = metrics.OuterRadius;
         float knobR = MathF.Max(6f, joystick.Region.KnobRadius);
         var center = new Vector2(joystick.CenterX, joystick.CenterY);
         var knob = new Vector2(joystick.VisualKnobX, joystick.VisualKnobY);
         bool active = joystick.IsActive;
         LogicalDirection? locked = active ? joystick.CurrentDirection : null;
-        float ringStroke = Math.Clamp(outerR * 0.032f, 1.5f, 3.5f);
 
         // 1. Clean translucent outer ring (no internal dashed grid, no solid pie wedges)
         DrawCircle(center, outerR, RingFillColor);
         DrawArc(center, outerR, 0f, Mathf.Tau, 64,
             active ? RingActiveStrokeColor : RingIdleStrokeColor,
-            ringStroke, antialiased: true);
+            metrics.RingStrokeWidth, antialiased: true);
 
         // 2. 4 subtle micro-triangle ticks at cardinal axes
-        float tickTipRadius = outerR - ringStroke * 2.0f;
-        float tickHeight = Math.Clamp(outerR * 0.095f, 4f, 10f);
-        float tickHalfBase = tickHeight * 0.72f;
         foreach (LogicalDirection dir in CardinalDirections)
         {
             Color tickColor = locked == dir ? TickActiveColor : TickIdleColor;
             (float ax, float ay) = TouchJoystickController.GetDirectionAxisVector(dir);
-            DrawCardinalTick(center, new Vector2(ax, ay), tickTipRadius, tickHeight, tickHalfBase, tickColor);
+            DrawCardinalTick(center, new Vector2(ax, ay), metrics.TickTipRadius, metrics.TickHeight, metrics.TickHalfBase, tickColor);
         }
 
         // 3. Soft golden directional rim glow along the locked direction edge
@@ -188,9 +218,9 @@ public sealed partial class PalMobileOuterJoystickHud : Node2D
         {
             float centerAngle = TouchJoystickController.GetDirectionAngleRadians(lockedDir);
             DrawArc(center, outerR, centerAngle - RimGlowHalfSpanRadians, centerAngle + RimGlowHalfSpanRadians,
-                32, RimGlowOuterColor, ringStroke * 4.2f, antialiased: true);
+                32, RimGlowOuterColor, metrics.RimGlowOuterStrokeWidth, antialiased: true);
             DrawArc(center, outerR, centerAngle - RimGlowHalfSpanRadians * 0.85f, centerAngle + RimGlowHalfSpanRadians * 0.85f,
-                32, RimGlowCoreColor, ringStroke * 1.85f, antialiased: true);
+                32, RimGlowCoreColor, metrics.RimGlowCoreStrokeWidth, antialiased: true);
         }
 
         // 4. Magnetic knob (65% raw clamped + 35% locked orthogonal axis projection)
@@ -198,7 +228,7 @@ public sealed partial class PalMobileOuterJoystickHud : Node2D
         DrawCircle(knob, knobR, hasDirection ? KnobActiveFillColor : KnobIdleFillColor);
         DrawArc(knob, knobR, 0f, Mathf.Tau, 48,
             hasDirection ? KnobActiveStrokeColor : KnobIdleStrokeColor,
-            Math.Clamp(ringStroke * 0.9f, 1.25f, 3.0f), antialiased: true);
+            metrics.KnobStrokeWidth, antialiased: true);
     }
 
     private void DrawCardinalTick(
