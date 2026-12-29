@@ -9,12 +9,13 @@ internal sealed class AffectedRules
 {
     private static readonly string[] BusinessIds =
     [
-        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver",
+        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver", "GAS",
     ];
     // These are the executable bindings in TestOrchestrator, not interchangeable target labels.
     private static readonly Dictionary<string, string> ProjectBindings = new(StringComparer.Ordinal)
     {
         ["tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj"] = "core-unit",
+        ["tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj"] = "gas-unit",
         ["tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj"] = "analyzers-unit",
         ["tests/Pal.Build.Tests/Pal.Build.Tests.csproj"] = "build-unit",
         ["tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj"] = "extract-unit",

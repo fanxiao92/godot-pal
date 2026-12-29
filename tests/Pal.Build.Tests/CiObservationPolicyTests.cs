@@ -106,7 +106,7 @@ public sealed class CiObservationPolicyTests
     public void Comparison_UsesIndependentContentAndPhysicalOwners(string variant)
     {
         const string union = "game:Menu|Mobile";
-        string[] roots = ["core-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration", "prepare", "game:*"];
+        string[] roots = ["core-unit", "gas-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration", "prepare", "game:*"];
         string[] preflight = ["unit-boundary", "repo-hygiene", "check-map"];
         string[] required = [.. preflight, "solution-build", "check-ledger", "resource-lint", .. roots];
         string[] selected = ["Menu", "Mobile"];

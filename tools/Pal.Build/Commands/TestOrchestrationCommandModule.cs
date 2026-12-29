@@ -54,7 +54,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
     {
         var projectOption = new Option<string?>("--project")
         {
-            Description = "Unit project scope: core|analyzers|extract|solver|build.",
+            Description = "Unit project scope: core|gas|analyzers|extract|solver|build.",
         };
         var filterOption = new Option<string?>("--filter")
         {
@@ -65,7 +65,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             Description = "Enable coverlet.collector XPlat Code Coverage.",
         };
 
-        var cmd = new Command("unit", "Run pure-.NET unit tests (core, analyzers, extract, solver, build).");
+        var cmd = new Command("unit", "Run pure-.NET unit tests (core, gas, analyzers, extract, solver, build).");
         cmd.Options.Add(projectOption);
         cmd.Options.Add(filterOption);
         cmd.Options.Add(coverageOption);

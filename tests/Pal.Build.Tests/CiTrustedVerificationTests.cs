@@ -527,7 +527,7 @@ public sealed class CiTrustedVerificationTests
         const string suite = "Pal.Game.Tests.WorldMenuAndConfirmTests";
         (string Check, string Assembly)[] projects =
         [
-            ("core-unit", "Pal.Core.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
+            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
             ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
             ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
             ("prepare", "Pal.Prepare.Tests"), ("game:*", "Pal.Game.Tests"),

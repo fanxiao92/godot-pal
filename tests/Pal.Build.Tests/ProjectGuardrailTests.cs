@@ -117,6 +117,24 @@ public sealed class ProjectGuardrailTests : IDisposable
             </Project>
             """);
 
+        Write("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
         Write("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
@@ -194,6 +212,31 @@ public sealed class ProjectGuardrailTests : IDisposable
                 <ProjectReference Include="../../src/Pal.BattleSolver/Pal.BattleSolver.csproj" />
                 <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
                 <Compile Include="../Fixtures/SolverBattleFixture.cs" Link="SolverBattleFixture.cs" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        Write("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <IsPackable>false</IsPackable>
+                <IsTestProject>true</IsTestProject>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+                <PackageReference Include="xunit" Version="2.9.3" />
+                <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+                <PackageReference Include="coverlet.collector" Version="6.0.4" />
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
+                <ProjectReference Include="../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
               </ItemGroup>
             </Project>
             """);
@@ -420,9 +463,11 @@ public sealed class ProjectGuardrailTests : IDisposable
     [Theory]
     [InlineData("src/Pal.Core/Pal.Core.csproj", "../../tools/Pal.Analyzers/Pal.Analyzers.csproj")]
     [InlineData("src/Pal.BattleSolver/Pal.BattleSolver.csproj", "../../tools/Pal.Analyzers/Pal.Analyzers.csproj")]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "../../tools/Pal.Analyzers/Pal.Analyzers.csproj")]
     [InlineData("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "../../tools/Pal.Analyzers/Pal.Analyzers.csproj")]
     [InlineData("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", "../../tools/Pal.Analyzers/Pal.Analyzers.csproj")]
     [InlineData("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", "../../tools/Pal.Analyzers/Pal.Analyzers.csproj")]
+    [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "../../tools/Pal.Analyzers/Pal.Analyzers.csproj")]
     [InlineData("tools/Pal.Extract/Pal.Extract.csproj", "../Pal.Analyzers/Pal.Analyzers.csproj")]
     [InlineData("tools/Pal.Build/Pal.Build.csproj", "../Pal.Analyzers/Pal.Analyzers.csproj")]
     [InlineData("tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj", "../Pal.Analyzers/Pal.Analyzers.csproj")]
@@ -445,9 +490,11 @@ public sealed class ProjectGuardrailTests : IDisposable
     [Theory]
     [InlineData("src/Pal.Core/Pal.Core.csproj")]
     [InlineData("src/Pal.BattleSolver/Pal.BattleSolver.csproj")]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
     [InlineData("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj")]
     [InlineData("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj")]
     [InlineData("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj")]
+    [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj")]
     [InlineData("tools/Pal.Extract/Pal.Extract.csproj")]
     [InlineData("tools/Pal.Build/Pal.Build.csproj")]
     [InlineData("tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj")]
@@ -470,9 +517,11 @@ public sealed class ProjectGuardrailTests : IDisposable
     [Theory]
     [InlineData("src/Pal.Core/Pal.Core.csproj", "../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "BannedSymbols.PureDotNet.txt")]
     [InlineData("src/Pal.BattleSolver/Pal.BattleSolver.csproj", "../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "BannedSymbols.PureDotNet.txt")]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "BannedSymbols.PureDotNet.txt")]
     [InlineData("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "BannedSymbols.PureDotNet.txt")]
     [InlineData("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", "../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "BannedSymbols.PureDotNet.txt")]
     [InlineData("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", "../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "BannedSymbols.PureDotNet.txt")]
+    [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "BannedSymbols.PureDotNet.txt")]
     [InlineData("tools/Pal.Extract/Pal.Extract.csproj", "../Pal.Analyzers/BannedSymbols.Cli.txt", "BannedSymbols.Cli.txt")]
     [InlineData("tools/Pal.Build/Pal.Build.csproj", "../Pal.Analyzers/BannedSymbols.Cli.txt", "BannedSymbols.Cli.txt")]
     [InlineData("tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj", "../Pal.Analyzers/BannedSymbols.Cli.txt", "BannedSymbols.Cli.txt")]
@@ -813,6 +862,97 @@ public sealed class ProjectGuardrailTests : IDisposable
         ProjectGuardrailChecker.Verify(realRepo, writer);
 
         Assert.Contains("PASS project-guardrails:", writer.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("../Pal.Core/Pal.Core.csproj")]
+    [InlineData("../Pal.Game/Pal.Game.csproj")]
+    [InlineData("../Pal.BattleSolver/Pal.BattleSolver.csproj")]
+    [InlineData("../../tools/Pal.Extract/Pal.Extract.csproj")]
+    [InlineData("../Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    public void StandaloneLibrary_ReferencingGameBusinessOrSiblingLibrary_Fails(string projectRef)
+    {
+        ReplaceInFile(
+            "src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj",
+            "</ItemGroup>",
+            $"  <ProjectReference Include=\"{projectRef}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
+    [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj")]
+    public void StandaloneLibraryAndUnitTest_UsingGodotSdk_Fails(string projectPath)
+    {
+        ReplaceInFile(projectPath, "Sdk=\"Microsoft.NET.Sdk\"", "Sdk=\"Godot.NET.Sdk/4.7.2\"");
+
+        AssertFailsWithCode("project-sdk");
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "GodotSharp", "4.7.2")]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "Serilog", "4.4.2")]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "xunit", "2.9.3")]
+    [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "GodotSharp", "4.7.2")]
+    [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "Serilog", "4.4.2")]
+    public void StandaloneLibraryAndUnitTest_NonWhitelistedPackage_Fails(string projectPath, string packageId, string version)
+    {
+        ReplaceInFile(
+            projectPath,
+            "</ItemGroup>",
+            $"  <PackageReference Include=\"{packageId}\" Version=\"{version}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("package-policy");
+    }
+
+    [Fact]
+    public void StandaloneLibrary_WithInternalsVisibleTo_Fails()
+    {
+        ReplaceInFile(
+            "src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj",
+            "</ItemGroup>",
+            """
+                <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+                  <_Parameter1>Pal.Gameplay.GAS.UnitTests</_Parameter1>
+                </AssemblyAttribute>
+              </ItemGroup>
+            """);
+
+        AssertFailsWithCode("assembly-attribute");
+    }
+
+    [Fact]
+    public void StandaloneLibraryUnitTest_MissingIsTestProject_Fails()
+    {
+        ReplaceInFile(
+            "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj",
+            "<IsTestProject>true</IsTestProject>",
+            string.Empty);
+
+        AssertFailsWithCode("test-project");
+    }
+
+    [Fact]
+    public void StandaloneLibraryUnitTest_ReferencingUnauthorizedProject_Fails()
+    {
+        ReplaceInFile(
+            "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj",
+            "</ItemGroup>",
+            "  <ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Fact]
+    public void StandaloneLibraryUnitTest_ExplicitCompileLinkToSharedFixtures_Fails()
+    {
+        ReplaceInFile(
+            "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj",
+            "</ItemGroup>",
+            "  <Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("compile-boundary");
     }
 
     [Fact]

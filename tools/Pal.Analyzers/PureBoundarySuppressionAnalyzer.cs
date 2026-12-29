@@ -28,6 +28,17 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
         "Pal.BattleSolver.UnitTests",
         "Pal.Extract.UnitTests");
 
+    private static bool IsPureDotNetAssembly(string assemblyName)
+    {
+        if (PureDotNetAssemblies.Contains(assemblyName))
+            return true;
+
+        // ADR-0023 standalone gameplay libraries (Pal.Gameplay.*) and their pure unit tests
+        // must enforce PAL0017, while Godot adapter assemblies (*.Godot*) belong to the engine boundary.
+        return assemblyName.StartsWith("Pal.Gameplay.", StringComparison.Ordinal) &&
+               assemblyName.IndexOf(".Godot", StringComparison.Ordinal) < 0;
+    }
+
     public static readonly DiagnosticDescriptor PureBoundarySuppressionForbiddenRule = new(
         id: PureBoundarySuppressionForbiddenId,
         title: "Do not suppress RS0030 or PAL0017 in pure .NET assemblies",
@@ -48,7 +59,7 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(startContext =>
         {
             string? assemblyName = startContext.Compilation.AssemblyName;
-            if (assemblyName is null || !PureDotNetAssemblies.Contains(assemblyName))
+            if (assemblyName is null || !IsPureDotNetAssembly(assemblyName))
                 return;
 
             INamedTypeSymbol? suppressMessageAttr = startContext.Compilation.GetTypeByMetadataName(SuppressMessageMetadataName);

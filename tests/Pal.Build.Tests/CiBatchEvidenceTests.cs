@@ -39,7 +39,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
 {
     private static readonly (string Check, string Assembly)[] Projects =
     [
-        ("core-unit", "Pal.Core.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
+        ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
         ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
         ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
         ("prepare", "Pal.Prepare.Tests"), ("game:*", "Pal.Game.Tests"),
@@ -550,7 +550,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         {
             if (problem == "collision-valid")
             {
-                Assert.Equal(20, summary["counts"]!["passed"]!.GetValue<int>());
+                Assert.Equal(21, summary["counts"]!["passed"]!.GetValue<int>());
                 Assert.Equal(2, summary["counts"]!["skipped"]!.GetValue<int>());
                 Assert.Contains("平台例外 2", markdown);
                 var partial = await PreviewAsync();
@@ -559,7 +559,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
                 Assert.Null(partial["cases"]!["proposedOmissions"]);
                 return;
             }
-            Assert.Equal(21, summary["counts"]!["passed"]!.GetValue<int>());
+            Assert.Equal(22, summary["counts"]!["passed"]!.GetValue<int>());
             Assert.Contains("上游证据核验通过", markdown);
             Assert.Null(summary["verification"]);
             Assert.Empty(summary["trxFiles"]!.AsArray());
@@ -567,7 +567,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             var report = await PreviewAsync();
             Assert.Equal("compared", report["status"]!.GetValue<string>());
             Assert.Equal("L1", report["candidate"]!["level"]!.GetValue<string>());
-            Assert.Equal(21, report["cases"]!["matchedKeys"]!.GetValue<int>());
+            Assert.Equal(22, report["cases"]!["matchedKeys"]!.GetValue<int>());
             // Solver plus Smoke's core, analyzer and build checks. Twelve Game rows overlap both sets.
             var selection = report["candidate"]!["selections"]!.AsArray();
             Assert.Equal(["Category_Smoke", "Smoke", "analyzers-unit", "build-unit", "core-unit", "solver-unit"],

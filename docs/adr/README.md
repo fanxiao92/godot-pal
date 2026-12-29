@@ -19,6 +19,7 @@
 | ADR-0020 | [编译期 Roslyn 语义护栏与 MSBuild 工程元检查职责边界](0020-roslyn-semantic-guardrails-and-project-meta-check.md) | 2026-12-25 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[testing.md](../testing.md) |
 | ADR-0021 | [分级验证计划、入口职责与单次执行去重](0021-verification-plan-and-execution.md) | 2026-12-24 | [testing.md](../testing.md) |
 | ADR-0022 | [确定性影响分析、影子证据与主干全量回归](0022-ci-impact-and-main-recovery.md) | 2026-12-25 | [影子对照](../ci-shadow.md)、[门禁](../ci-gate.md)、[恢复](../ci-recovery.md) |
+| ADR-0023 | [独立游戏子系统库（`Pal.Gameplay.*`）的仓内目录布局、命名与护栏隔离边界](0023-standalone-gameplay-library-layout-and-guardrails.md) | 2026-12-25 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 

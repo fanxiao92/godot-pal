@@ -311,7 +311,7 @@ public sealed class FakeRepoFixture : IDisposable
             };
             WriteFile(Path.Combine(BinDir, Path.GetFileName(project) + ".items.json"), JsonSerializer.Serialize(new { Items = items }));
         }
-        foreach (var project in new[] { "Pal.Core", "Pal.Extract", "Pal.BattleSolver" })
+        foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Extract", "Pal.BattleSolver" })
             WriteFile(Path.Combine(RepoDir, $"tests/{project}.UnitTests/Sample.cs"), "class Sample {}\n");
         var map = File.ReadAllText(Path.Combine(repo, "tests/affected-map.json"));
         WriteFile(Path.Combine(RepoDir, "tests/affected-map.json"), map);
