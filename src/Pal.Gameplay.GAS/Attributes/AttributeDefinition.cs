@@ -15,7 +15,7 @@ public sealed record AttributeDefinition
         string? maxAttributeId = null,
         bool clampBaseValue = false)
     {
-        if (!IsValidIdentifier(attributeId))
+        if (!GasValueGuards.IsValidIdentifier(attributeId))
         {
             throw new ArgumentException(
                 "Attribute id cannot be null, whitespace, or have leading/trailing whitespace.",
@@ -52,7 +52,7 @@ public sealed record AttributeDefinition
 
         if (maxAttributeId is not null)
         {
-            if (!IsValidIdentifier(maxAttributeId))
+            if (!GasValueGuards.IsValidIdentifier(maxAttributeId))
             {
                 throw new ArgumentException(
                     "Max attribute id cannot be empty, whitespace, or have leading/trailing whitespace when specified.",
@@ -68,9 +68,9 @@ public sealed record AttributeDefinition
         }
 
         AttributeId = attributeId;
-        DefaultBaseValue = NormalizeZero(defaultBaseValue);
-        MinValue = minValue.HasValue ? NormalizeZero(minValue.Value) : null;
-        MaxValue = maxValue.HasValue ? NormalizeZero(maxValue.Value) : null;
+        DefaultBaseValue = GasValueGuards.NormalizeZero(defaultBaseValue);
+        MinValue = minValue.HasValue ? GasValueGuards.NormalizeZero(minValue.Value) : null;
+        MaxValue = maxValue.HasValue ? GasValueGuards.NormalizeZero(maxValue.Value) : null;
         MaxAttributeId = maxAttributeId;
         ClampBaseValue = clampBaseValue;
     }
@@ -89,10 +89,4 @@ public sealed record AttributeDefinition
 
     public AttributeDefinitionDescriptor ToDescriptor()
         => new(AttributeId, DefaultBaseValue, MinValue, MaxValue, MaxAttributeId, ClampBaseValue);
-
-    internal static bool IsValidIdentifier(string? value)
-        => !string.IsNullOrWhiteSpace(value) && value.Length == value.Trim().Length;
-
-    internal static double NormalizeZero(double value)
-        => value == 0.0 ? 0.0 : value;
 }

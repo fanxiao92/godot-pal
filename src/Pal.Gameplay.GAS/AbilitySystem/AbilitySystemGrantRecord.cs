@@ -1,8 +1,9 @@
 namespace Pal.Gameplay.GAS;
 
 /// <summary>
-/// Read-only provenance record identifying an active grant (either a <see cref="TagGrantRecord"/>
-/// or an <see cref="ActiveAttributeModifier"/>) managed by an <see cref="AbilitySystem"/>.
+/// Read-only provenance record identifying an active grant (a direct <see cref="TagGrantRecord"/>,
+/// a direct <see cref="ActiveAttributeModifier"/>, an <see cref="ActiveEffectInstance"/>, or an
+/// <see cref="AbilityGrantRecord"/>) managed by an <see cref="AbilitySystem"/>.
 /// </summary>
 public readonly record struct AbilitySystemGrantRecord
 {
@@ -11,13 +12,17 @@ public readonly record struct AbilitySystemGrantRecord
         GrantSource source,
         AbilitySystemGrantKind kind,
         TagGrantRecord? tagGrant,
-        ActiveAttributeModifier? attributeModifier)
+        ActiveAttributeModifier? attributeModifier,
+        ActiveEffectInstance? effect,
+        AbilityGrantRecord? abilityGrant)
     {
         Handle = handle;
         Source = source;
         Kind = kind;
         TagGrant = tagGrant;
         AttributeModifier = attributeModifier;
+        Effect = effect;
+        AbilityGrant = abilityGrant;
     }
 
     public GrantHandle Handle { get; }
@@ -30,8 +35,19 @@ public readonly record struct AbilitySystemGrantRecord
 
     public ActiveAttributeModifier? AttributeModifier { get; }
 
+    public ActiveEffectInstance? Effect { get; }
+
+    public AbilityGrantRecord? AbilityGrant { get; }
+
     public static AbilitySystemGrantRecord FromTag(TagGrantRecord tagGrant)
-        => new(tagGrant.Handle, tagGrant.Source, AbilitySystemGrantKind.Tag, tagGrant, attributeModifier: null);
+        => new(
+            tagGrant.Handle,
+            tagGrant.Source,
+            AbilitySystemGrantKind.Tag,
+            tagGrant,
+            attributeModifier: null,
+            effect: null,
+            abilityGrant: null);
 
     public static AbilitySystemGrantRecord FromAttributeModifier(ActiveAttributeModifier attributeModifier)
         => new(
@@ -39,5 +55,30 @@ public readonly record struct AbilitySystemGrantRecord
             attributeModifier.Source,
             AbilitySystemGrantKind.AttributeModifier,
             tagGrant: null,
-            attributeModifier);
+            attributeModifier,
+            effect: null,
+            abilityGrant: null);
+
+    public static AbilitySystemGrantRecord FromEffect(ActiveEffectInstance effect)
+    {
+        ArgumentNullException.ThrowIfNull(effect);
+        return new(
+            effect.Handle,
+            effect.Source,
+            AbilitySystemGrantKind.Effect,
+            tagGrant: null,
+            attributeModifier: null,
+            effect,
+            abilityGrant: null);
+    }
+
+    public static AbilitySystemGrantRecord FromAbility(AbilityGrantRecord abilityGrant)
+        => new(
+            abilityGrant.Handle,
+            abilityGrant.Source,
+            AbilitySystemGrantKind.Ability,
+            tagGrant: null,
+            attributeModifier: null,
+            effect: null,
+            abilityGrant);
 }
