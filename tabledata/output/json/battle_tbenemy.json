@@ -1,0 +1,67 @@
+[
+  {
+    "id": "enemy_forest_bandit",
+    "name_key": "enemy.forest_bandit.name",
+    "rank": 1,
+    "level": 2,
+    "attribute_set_id": "combat_default",
+    "max_hp": 100,
+    "max_mp": 30,
+    "atk": 16,
+    "def": 8,
+    "spd": 12,
+    "exp_reward": 50,
+    "gold_reward": 30,
+    "ability_ids": [
+      "ability_firebolt"
+    ],
+    "loot_pool_id": "loot_forest_bandit",
+    "hit_cue_id": "cue.combat.hit",
+    "sprite_path": "enemies/placeholder_bandit.tres",
+    "portrait_path": "portraits/placeholder_bandit_portrait.tres"
+  },
+  {
+    "id": "enemy_venom_viper",
+    "name_key": "enemy.venom_viper.name",
+    "rank": 2,
+    "level": 3,
+    "attribute_set_id": "combat_default",
+    "max_hp": 145,
+    "max_mp": 45,
+    "atk": 24,
+    "def": 10,
+    "spd": 17,
+    "exp_reward": 105,
+    "gold_reward": 60,
+    "ability_ids": [
+      "ability_poison_strike"
+    ],
+    "loot_pool_id": "loot_venom_viper",
+    "hit_cue_id": "cue.combat.hit",
+    "sprite_path": "enemies/placeholder_viper.tres",
+    "portrait_path": "portraits/placeholder_viper_portrait.tres"
+  },
+  {
+    "id": "enemy_bandit_chief",
+    "name_key": "enemy.bandit_chief.name",
+    "rank": 3,
+    "level": 5,
+    "attribute_set_id": "combat_default",
+    "max_hp": 375,
+    "max_mp": 100,
+    "atk": 43,
+    "def": 16,
+    "spd": 15,
+    "exp_reward": 450,
+    "gold_reward": 250,
+    "ability_ids": [
+      "ability_firebolt",
+      "ability_poison_strike",
+      "ability_heal_pulse"
+    ],
+    "loot_pool_id": "loot_bandit_chief",
+    "hit_cue_id": "cue.combat.hit",
+    "sprite_path": "enemies/placeholder_chief.tres",
+    "portrait_path": "portraits/placeholder_chief_portrait.tres"
+  }
+]

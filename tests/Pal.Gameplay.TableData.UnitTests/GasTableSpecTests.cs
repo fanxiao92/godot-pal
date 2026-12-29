@@ -516,6 +516,13 @@ public sealed class GasTableSpecTests
             "gas_tbattributeset" => ParseJson(attributeSetsJson ?? defaultAttributeSets),
             "gas_tbeffect" => ParseJson(effectsJson ?? "[]"),
             "gas_tbability" => ParseJson(abilitiesJson ?? "[]"),
+            "rpg_tbitemcategory" => ParseJson("[]"),
+            "rpg_tbitem" => ParseJson("[]"),
+            "rpg_tbcharactergrowth" => ParseJson("[]"),
+            "rpg_tbshop" => ParseJson("[]"),
+            "battle_tblootpool" => ParseJson("[]"),
+            "battle_tbenemy" => ParseJson("[]"),
+            "battle_tbencounter" => ParseJson("[]"),
             _ => throw new TableDataLoadException($"Unexpected table request '{tableName}'."),
         });
     }

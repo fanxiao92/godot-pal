@@ -12,6 +12,10 @@
     "zh_cn": "聚气"
   },
   {
+    "key": "tag.state.boss.enraged.name",
+    "zh_cn": "首领狂暴"
+  },
+  {
     "key": "tag.ability.element.fire.name",
     "zh_cn": "火系"
   },
@@ -38,6 +42,14 @@
   {
     "key": "cue.combat.buff.name",
     "zh_cn": "增益提示"
+  },
+  {
+    "key": "cue.encounter.boss_roar.name",
+    "zh_cn": "首领咆哮提示"
+  },
+  {
+    "key": "cue.bgm.boss_theme.name",
+    "zh_cn": "首领战配乐提示"
   },
   {
     "key": "attr.hp.name",
@@ -118,5 +130,133 @@
   {
     "key": "ability.heal_pulse.desc",
     "zh_cn": "恢复自身生命值并驱散中毒状态"
+  },
+  {
+    "key": "item_cat.consumable_herb.name",
+    "zh_cn": "草药"
+  },
+  {
+    "key": "item_cat.consumable_tonic.name",
+    "zh_cn": "丹药"
+  },
+  {
+    "key": "item_cat.material_monster.name",
+    "zh_cn": "妖兽材料"
+  },
+  {
+    "key": "item_cat.quest_token.name",
+    "zh_cn": "剧情信物"
+  },
+  {
+    "key": "item.healing_herb.name",
+    "zh_cn": "止血草"
+  },
+  {
+    "key": "item.healing_herb.desc",
+    "zh_cn": "采自林间的疗伤草药，使用后恢复生命值并驱散中毒"
+  },
+  {
+    "key": "item.focus_elixir.name",
+    "zh_cn": "聚气丹"
+  },
+  {
+    "key": "item.focus_elixir.desc",
+    "zh_cn": "服用后进入战意专注状态，提升攻击力并免疫眩晕"
+  },
+  {
+    "key": "item.venom_sac.name",
+    "zh_cn": "毒囊"
+  },
+  {
+    "key": "item.venom_sac.desc",
+    "zh_cn": "赤练毒蛇身上取得的毒囊，可售予药铺换取盘缠"
+  },
+  {
+    "key": "item.bandit_emblem.name",
+    "zh_cn": "山贼令牌"
+  },
+  {
+    "key": "item.bandit_emblem.desc",
+    "zh_cn": "刻有黑风寨徽记的铜牌，击败寨主后的重要凭证"
+  },
+  {
+    "key": "shop.village_apothecary.name",
+    "zh_cn": "余杭药铺"
+  },
+  {
+    "key": "shop.village_apothecary.desc",
+    "zh_cn": "售卖常见疗伤草药与行气丹药"
+  },
+  {
+    "key": "shop.camp_quartermaster.name",
+    "zh_cn": "营地军需处"
+  },
+  {
+    "key": "shop.camp_quartermaster.desc",
+    "zh_cn": "补给草药并收购各类妖兽材料"
+  },
+  {
+    "key": "loot.forest_bandit.name",
+    "zh_cn": "林间山贼战利品"
+  },
+  {
+    "key": "loot.venom_viper.name",
+    "zh_cn": "赤练毒蛇战利品"
+  },
+  {
+    "key": "loot.bandit_chief.name",
+    "zh_cn": "黑风寨主战利品"
+  },
+  {
+    "key": "enemy.forest_bandit.name",
+    "zh_cn": "林间山贼"
+  },
+  {
+    "key": "enemy.venom_viper.name",
+    "zh_cn": "赤练毒蛇"
+  },
+  {
+    "key": "enemy.bandit_chief.name",
+    "zh_cn": "黑风寨主"
+  },
+  {
+    "key": "encounter.forest_ambush.name",
+    "zh_cn": "林间伏击"
+  },
+  {
+    "key": "encounter.forest_ambush.desc",
+    "zh_cn": "林间小道上遭遇山贼与赤练毒蛇的联合伏击"
+  },
+  {
+    "key": "encounter.bandit_chief_boss.name",
+    "zh_cn": "黑风寨首领战"
+  },
+  {
+    "key": "encounter.bandit_chief_boss.desc",
+    "zh_cn": "直面黑风寨主及其部众，触发多阶段 EncounterDirector 导演规则"
+  },
+  {
+    "key": "encounter.banner.forest_ambush_start",
+    "zh_cn": "林间草木微动，山贼从暗处杀出！"
+  },
+  {
+    "key": "encounter.banner.boss_start",
+    "zh_cn": "黑风寨主冷笑拔刀，周身泛起凌厉战意！"
+  },
+  {
+    "key": "encounter.banner.boss_reinforcement",
+    "zh_cn": "寨主吹响哨笛，一条赤练毒蛇自侧翼窜出！"
+  },
+  {
+    "key": "encounter.banner.boss_enrage",
+    "zh_cn": "黑风寨主怒喝一声，进入狂暴状态并凝聚烈焰！"
+  },
+  {
+    "key": "encounter.banner.boss_firebolt_telegraph",
+    "zh_cn": "炙热火光在敌方掌心汇聚，注意防御火球术！"
+  },
+  {
+    "key": "encounter.banner.boss_defeated",
+    "zh_cn": "黑风寨主轰然倒地，掉落了一枚黑风寨令牌！"
   }
 ]

@@ -1,0 +1,20 @@
+{
+  "id": "loot_forest_bandit",
+  "name_key": "loot.forest_bandit.name",
+  "roll_count": 1,
+  "guaranteed_gold": 35,
+  "entries": [
+    {
+      "item_id": "item_healing_herb",
+      "weight": 70,
+      "min_quantity": 1,
+      "max_quantity": 2
+    },
+    {
+      "item_id": "item_focus_elixir",
+      "weight": 30,
+      "min_quantity": 1,
+      "max_quantity": 1
+    }
+  ]
+}

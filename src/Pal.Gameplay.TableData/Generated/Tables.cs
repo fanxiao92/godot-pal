@@ -27,6 +27,18 @@ public partial class Tables
     /// </summary>
     public TbCueRef TbCueRef {get; }
     /// <summary>
+    /// 掉落池表
+    /// </summary>
+    public battle.TbLootPool TbLootPool {get; }
+    /// <summary>
+    /// 敌人数值定义表
+    /// </summary>
+    public battle.TbEnemy TbEnemy {get; }
+    /// <summary>
+    /// 战斗遭遇表
+    /// </summary>
+    public battle.TbEncounter TbEncounter {get; }
+    /// <summary>
     /// GAS 属性定义表
     /// </summary>
     public gas.TbAttribute TbAttribute {get; }
@@ -42,16 +54,39 @@ public partial class Tables
     /// GAS 能力定义表
     /// </summary>
     public gas.TbAbility TbAbility {get; }
+    /// <summary>
+    /// 物品开集分类注册表
+    /// </summary>
+    public rpg.TbItemCategory TbItemCategory {get; }
+    /// <summary>
+    /// 物品主表
+    /// </summary>
+    public rpg.TbItem TbItem {get; }
+    /// <summary>
+    /// 角色成长曲线表（联合唯一主键 character_id+level）
+    /// </summary>
+    public rpg.TbCharacterGrowth TbCharacterGrowth {get; }
+    /// <summary>
+    /// 商店主表
+    /// </summary>
+    public rpg.TbShop TbShop {get; }
 
     public Tables(System.Func<string, JsonElement> loader)
     {
         TbText = new l10n.TbText(loader("l10n_tbtext"));
         TbGameplayTag = new TbGameplayTag(loader("tbgameplaytag"));
         TbCueRef = new TbCueRef(loader("tbcueref"));
+        TbLootPool = new battle.TbLootPool(loader("battle_tblootpool"));
+        TbEnemy = new battle.TbEnemy(loader("battle_tbenemy"));
+        TbEncounter = new battle.TbEncounter(loader("battle_tbencounter"));
         TbAttribute = new gas.TbAttribute(loader("gas_tbattribute"));
         TbAttributeSet = new gas.TbAttributeSet(loader("gas_tbattributeset"));
         TbEffect = new gas.TbEffect(loader("gas_tbeffect"));
         TbAbility = new gas.TbAbility(loader("gas_tbability"));
+        TbItemCategory = new rpg.TbItemCategory(loader("rpg_tbitemcategory"));
+        TbItem = new rpg.TbItem(loader("rpg_tbitem"));
+        TbCharacterGrowth = new rpg.TbCharacterGrowth(loader("rpg_tbcharactergrowth"));
+        TbShop = new rpg.TbShop(loader("rpg_tbshop"));
         ResolveRef();
     }
     
@@ -60,10 +95,17 @@ public partial class Tables
         TbText.ResolveRef(this);
         TbGameplayTag.ResolveRef(this);
         TbCueRef.ResolveRef(this);
+        TbLootPool.ResolveRef(this);
+        TbEnemy.ResolveRef(this);
+        TbEncounter.ResolveRef(this);
         TbAttribute.ResolveRef(this);
         TbAttributeSet.ResolveRef(this);
         TbEffect.ResolveRef(this);
         TbAbility.ResolveRef(this);
+        TbItemCategory.ResolveRef(this);
+        TbItem.ResolveRef(this);
+        TbCharacterGrowth.ResolveRef(this);
+        TbShop.ResolveRef(this);
     }
 }
 

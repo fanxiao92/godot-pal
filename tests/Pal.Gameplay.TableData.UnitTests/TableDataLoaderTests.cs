@@ -116,6 +116,13 @@ public sealed class TableDataLoaderTests
             "gas_tbattributeset" => ParseJson("[]"),
             "gas_tbeffect" => ParseJson("[]"),
             "gas_tbability" => ParseJson("[]"),
+            "rpg_tbitemcategory" => ParseJson("[]"),
+            "rpg_tbitem" => ParseJson("[]"),
+            "rpg_tbcharactergrowth" => ParseJson("[]"),
+            "rpg_tbshop" => ParseJson("[]"),
+            "battle_tblootpool" => ParseJson("[]"),
+            "battle_tbenemy" => ParseJson("[]"),
+            "battle_tbencounter" => ParseJson("[]"),
             _ => throw new TableDataLoadException($"Unknown table '{name}'."),
         }));
 
@@ -129,7 +136,54 @@ public sealed class TableDataLoaderTests
             "gas_tbattributeset" => ParseJson("[]"),
             "gas_tbeffect" => ParseJson("[]"),
             "gas_tbability" => ParseJson("[]"),
+            "rpg_tbitemcategory" => ParseJson("[]"),
+            "rpg_tbitem" => ParseJson("[]"),
+            "rpg_tbcharactergrowth" => ParseJson("[]"),
+            "rpg_tbshop" => ParseJson("[]"),
+            "battle_tblootpool" => ParseJson("[]"),
+            "battle_tbenemy" => ParseJson("[]"),
+            "battle_tbencounter" => ParseJson("[]"),
             _ => throw new TableDataLoadException($"Unknown table '{name}'."),
+        }));
+
+        // Broken open-set item category reference fails closed
+        Assert.Throws<TableDataLoadException>(() => TableDataLoader.Load(name => name switch
+        {
+            "l10n_tbtext" => ParseJson("""[{"key":"k1","zh_cn":"文本"}]"""),
+            "tbgameplaytag" => ParseJson("[]"),
+            "tbcueref" => ParseJson("[]"),
+            "gas_tbattribute" => ParseJson("[]"),
+            "gas_tbattributeset" => ParseJson("[]"),
+            "gas_tbeffect" => ParseJson("[]"),
+            "gas_tbability" => ParseJson("[]"),
+            "rpg_tbitemcategory" => ParseJson("[]"),
+            "rpg_tbitem" => ParseJson("""[{"id":"item_bad","name_key":"k1","desc_key":"k1","category_id":"missing_cat","rarity":1,"flags":1,"max_stack":10,"buy_price":10,"sell_price":5,"icon_path":"icons/a.tres"}]"""),
+            "rpg_tbcharactergrowth" => ParseJson("[]"),
+            "rpg_tbshop" => ParseJson("[]"),
+            "battle_tblootpool" => ParseJson("[]"),
+            "battle_tbenemy" => ParseJson("[]"),
+            "battle_tbencounter" => ParseJson("[]"),
+            _ => throw new TableDataLoadException($"Unknown table '{name}'."),
+        }));
+
+        // Broken shop stock item reference fails closed
+        Assert.Throws<TableDataLoadException>(() => TableDataLoader.Load(name => name switch
+        {
+            "l10n_tbtext" => ParseJson("""[{"key":"k1","zh_cn":"文本"}]"""),
+            "tbgameplaytag" => ParseJson("[]"),
+            "tbcueref" => ParseJson("[]"),
+            "gas_tbattribute" => ParseJson("[]"),
+            "gas_tbattributeset" => ParseJson("[]"),
+            "gas_tbeffect" => ParseJson("[]"),
+            "gas_tbability" => ParseJson("[]"),
+            "rpg_tbitemcategory" => ParseJson("[]"),
+            "rpg_tbitem" => ParseJson("[]"),
+            "rpg_tbcharactergrowth" => ParseJson("[]"),
+            "rpg_tbshop" => ParseJson("""[{"id":"shop_bad","name_key":"k1","desc_key":"k1","buy_rate_percent":100,"sell_rate_percent":50,"stock_item_ids":["missing_item"]}]"""),
+            "battle_tblootpool" => ParseJson("[]"),
+            "battle_tbenemy" => ParseJson("[]"),
+            "battle_tbencounter" => ParseJson("[]"),
+            _ => throw new TableDataLoadException($"Unknown table request '{name}'."),
         }));
     }
 
@@ -152,6 +206,13 @@ public sealed class TableDataLoaderTests
             "gas_tbattributeset" => ParseJson("[]"),
             "gas_tbeffect" => ParseJson("[]"),
             "gas_tbability" => ParseJson("[]"),
+            "rpg_tbitemcategory" => ParseJson("[]"),
+            "rpg_tbitem" => ParseJson("[]"),
+            "rpg_tbcharactergrowth" => ParseJson("[]"),
+            "rpg_tbshop" => ParseJson("[]"),
+            "battle_tblootpool" => ParseJson("[]"),
+            "battle_tbenemy" => ParseJson("[]"),
+            "battle_tbencounter" => ParseJson("[]"),
             _ => throw new TableDataLoadException($"Unexpected table request '{tableName}'."),
         });
     }

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using Pal.Build.Cli;
 using Pal.Build.Core;
@@ -34,6 +35,15 @@ public sealed class TableDataPipelineTests
         Assert.True(File.Exists(Path.Combine(jsonDir, "gas_tbattributeset.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "gas_tbeffect.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "gas_tbability.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "rpg_tbitemcategory.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "rpg_tbitem.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "rpg_tbcharactergrowth.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "rpg_tbshop.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "battle_tblootpool.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "battle_tbenemy.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "battle_tbencounter.json")));
+        Assert.True(File.Exists(Path.Combine(codeDir, "rpg", "TbCharacterGrowth.cs")));
+        Assert.True(File.Exists(Path.Combine(codeDir, "battle", "TbEncounter.cs")));
 
         foreach (var file in Directory.EnumerateFiles(codeDir, "*", SearchOption.AllDirectories)
                      .Concat(Directory.EnumerateFiles(jsonDir, "*", SearchOption.AllDirectories)))
@@ -214,6 +224,194 @@ public sealed class TableDataPipelineTests
             oldToken: "\"State.Status.Poison\"",
             newToken: "\"State.Status.GhostTag\"",
             expectedDiagnosticTokens: ["gas.TbEffect", "effect_heal_pulse", "remove_effects_query", "State.Status.GhostTag"]);
+    }
+
+    [Fact]
+    public async Task TableDataGen_RpgAndBattleBadTables_FailClosedWithExactTableRecordAndFieldDiagnostics()
+    {
+        using var fixture = CreateIsolatedTableDataRepo();
+        var baselineGen = await RunCliAsync(["tabledata", "gen", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("rpg-battle-baseline")]);
+        Assert.Equal(0, baselineGen.ExitCode);
+
+        var encounterJsonPath = Path.Combine(fixture.RepoDir, "tabledata", "output", "json", "battle_tbencounter.json");
+        var committedBefore = await File.ReadAllBytesAsync(encounterJsonPath);
+
+        // 1. Duplicate composite primary key (character_id, level) in rpg/character_growth.xlsx
+        await AssertXlsxSheetBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "dup-composite-growth-key",
+            relativeXlsxFile: "tabledata/data/rpg/character_growth.xlsx",
+            oldToken: "<c r=\"C5\"><v>2</v></c>",
+            newToken: "<c r=\"C5\"><v>1</v></c>",
+            expectedDiagnosticTokens: ["rpg.TbCharacterGrowth", "character_id+level", "hero_xiaoyao"]);
+
+        // 2. Broken cross-table ItemId in battle/loot_pools
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-item-id-loot",
+            relativeDataFile: "tabledata/data/battle/loot_pools/loot_forest_bandit.json",
+            oldToken: "\"item_id\": \"item_healing_herb\"",
+            newToken: "\"item_id\": \"item_missing_herb\"",
+            expectedDiagnosticTokens: ["battle.TbLootPool", "loot_forest_bandit", "item_id", "item_missing_herb"]);
+
+        // 3. Broken cross-table EnemyId in battle/encounters
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-enemy-id-encounter",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_forest_ambush.json",
+            oldToken: "\"enemy_id\": \"enemy_forest_bandit\"",
+            newToken: "\"enemy_id\": \"enemy_missing_bandit\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_forest_ambush", "enemy_id", "enemy_missing_bandit"]);
+
+        // 4. Broken cross-table SkillId/AbilityId in battle/enemies.xlsx
+        await AssertXlsxSheetBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-ability-id-enemy",
+            relativeXlsxFile: "tabledata/data/battle/enemies.xlsx",
+            oldToken: "<t>ability_firebolt</t>",
+            newToken: "<t>ability_missing_skill</t>",
+            expectedDiagnosticTokens: ["battle.TbEnemy", "enemy_forest_bandit", "ability_ids", "ability_missing_skill"]);
+
+        // 5. Broken cross-table EffectId in rpg/items.xlsx
+        await AssertXlsxSheetBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-effect-id-item",
+            relativeXlsxFile: "tabledata/data/rpg/items.xlsx",
+            oldToken: "<t>effect_heal_pulse</t>",
+            newToken: "<t>effect_missing_heal</t>",
+            expectedDiagnosticTokens: ["rpg.TbItem", "item_healing_herb", "use_effect_id", "effect_missing_heal"]);
+
+        // 6. Broken cross-table LootPoolId in battle/encounters
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-loot-pool-id-encounter",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_forest_ambush.json",
+            oldToken: "\"bonus_loot_pool_id\": \"loot_forest_bandit\"",
+            newToken: "\"bonus_loot_pool_id\": \"loot_missing_pool\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_forest_ambush", "bonus_loot_pool_id", "loot_missing_pool"]);
+
+        // 7. Broken EffectId inside EncounterDirector polymorphic ApplyEffectAction
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-director-action-effect",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_bandit_chief_boss.json",
+            oldToken: "\"effect_id\": \"effect_battle_focus\"",
+            newToken: "\"effect_id\": \"effect_missing_focus\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "effect_id", "effect_missing_focus"]);
+
+        // 8. Broken TagId inside EncounterDirector polymorphic GrantTagAction
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-director-action-tag",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_bandit_chief_boss.json",
+            oldToken: "\"$type\": \"GrantTagAction\",\n          \"target_scope\": \"BossUnit\",\n          \"tag_id\": \"State.Boss.Enraged\"",
+            newToken: "\"$type\": \"GrantTagAction\",\n          \"target_scope\": \"BossUnit\",\n          \"tag_id\": \"State.Boss.MissingTag\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "tag_id", "State.Boss.MissingTag"]);
+
+        // 9. Broken EnemyId inside EncounterDirector polymorphic SpawnReinforcementAction
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-director-action-enemy",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_bandit_chief_boss.json",
+            oldToken: "\"$type\": \"SpawnReinforcementAction\",\n          \"enemy_id\": \"enemy_venom_viper\"",
+            newToken: "\"$type\": \"SpawnReinforcementAction\",\n          \"enemy_id\": \"enemy_missing_viper\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "enemy_id", "enemy_missing_viper"]);
+
+        // 10. Broken CueId inside EncounterDirector polymorphic PlayCueAction
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-director-action-cue",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_bandit_chief_boss.json",
+            oldToken: "\"cue_id\": \"cue.combat.hit\"",
+            newToken: "\"cue_id\": \"cue.combat.missing_action_cue\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "cue_id", "cue.combat.missing_action_cue"]);
+    }
+
+    private static async Task AssertXlsxSheetBadMutationFailsAsync(
+        FakeRepoFixture fixture,
+        string committedOutputPath,
+        byte[] committedBefore,
+        string caseName,
+        string relativeXlsxFile,
+        string oldToken,
+        string newToken,
+        string[] expectedDiagnosticTokens)
+    {
+        var targetFile = Path.Combine(fixture.RepoDir, relativeXlsxFile.Replace('/', Path.DirectorySeparatorChar));
+        var originalBytes = await File.ReadAllBytesAsync(targetFile);
+        try
+        {
+            var mutatedBytes = ReplaceTokenInXlsxSheet1(originalBytes, oldToken, newToken);
+            await File.WriteAllBytesAsync(targetFile, mutatedBytes);
+
+            var res = await RunCliAsync(["tabledata", "gen", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir($"{caseName}-fail")]);
+            Assert.Equal(1, res.ExitCode);
+            foreach (var token in expectedDiagnosticTokens)
+            {
+                Assert.Contains(token, res.StdErr, StringComparison.Ordinal);
+            }
+
+            Assert.Equal(committedBefore, await File.ReadAllBytesAsync(committedOutputPath));
+        }
+        finally
+        {
+            await File.WriteAllBytesAsync(targetFile, originalBytes);
+        }
+    }
+
+    private static byte[] ReplaceTokenInXlsxSheet1(byte[] originalXlsx, string oldToken, string newToken)
+    {
+        using var inputStream = new MemoryStream(originalXlsx, writable: false);
+        using var outputStream = new MemoryStream();
+        using (var sourceArchive = new ZipArchive(inputStream, ZipArchiveMode.Read))
+        using (var destArchive = new ZipArchive(outputStream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var replaced = false;
+            foreach (var entry in sourceArchive.Entries)
+            {
+                var destEntry = destArchive.CreateEntry(entry.FullName, CompressionLevel.Optimal);
+                using var src = entry.Open();
+                using var dst = destEntry.Open();
+                if (string.Equals(entry.FullName, "xl/worksheets/sheet1.xml", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var reader = new StreamReader(src, Utf8NoBom);
+                    var xml = reader.ReadToEnd();
+                    Assert.Contains(oldToken, xml, StringComparison.Ordinal);
+                    var updated = xml.Replace(oldToken, newToken, StringComparison.Ordinal);
+                    var bytes = Utf8NoBom.GetBytes(updated);
+                    dst.Write(bytes, 0, bytes.Length);
+                    replaced = true;
+                }
+                else
+                {
+                    src.CopyTo(dst);
+                }
+            }
+
+            Assert.True(replaced, "Expected xl/worksheets/sheet1.xml entry inside .xlsx archive.");
+        }
+
+        return outputStream.ToArray();
     }
 
     private static async Task AssertGasBadMutationFailsAsync(

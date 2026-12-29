@@ -1,0 +1,60 @@
+<module name="rpg">
+  <enum name="ItemRarity" comment="物品稀有度（闭集枚举 + 中文别名）">
+    <var name="Common" alias="普通" value="1" comment="普通品质"/>
+    <var name="Uncommon" alias="精良" value="2" comment="精良品质"/>
+    <var name="Rare" alias="稀有" value="3" comment="稀有品质"/>
+    <var name="Epic" alias="史诗" value="4" comment="史诗品质"/>
+  </enum>
+
+  <enum name="ItemFlags" flags="1" comment="物品位标志（闭集位掩码 + 中文别名）">
+    <var name="None" alias="无" value="0"/>
+    <var name="Consumable" alias="可消耗" value="1"/>
+    <var name="Tradeable" alias="可交易" value="2"/>
+    <var name="QuestItem" alias="任务物品" value="4"/>
+    <var name="BattleUsable" alias="战斗可用" value="8"/>
+  </enum>
+
+  <bean name="ItemCategoryRow" comment="物品开集分类注册表条目（新增分类无需修改 C# 代码）">
+    <var name="id" type="string" comment="分类ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="分类名称稳定文本键"/>
+    <var name="default_max_stack" type="int#range=[1,999]" comment="默认堆叠上限"/>
+  </bean>
+  <table name="TbItemCategory" value="ItemCategoryRow" input="rpg/item_categories.csv" comment="物品开集分类注册表"/>
+
+  <bean name="ItemRow" comment="物品主表条目">
+    <var name="id" type="string" comment="物品ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="物品名称稳定文本键"/>
+    <var name="desc_key" type="string#ref=l10n.TbText" comment="物品描述稳定文本键"/>
+    <var name="category_id" type="string#ref=rpg.TbItemCategory" comment="物品开集分类ID"/>
+    <var name="rarity" type="ItemRarity" comment="物品稀有度"/>
+    <var name="flags" type="ItemFlags" comment="物品位标志（支持中文别名按 | 组合）"/>
+    <var name="max_stack" type="int#range=[1,999]" comment="单格最大堆叠数"/>
+    <var name="buy_price" type="int#range=[0,999999]" comment="商店购入价"/>
+    <var name="sell_price" type="int#range=[0,999999]" comment="商店卖出价"/>
+    <var name="icon_path" type="string#path=normal;*" comment="物品图标相对资源路径"/>
+    <var name="use_effect_id" type="string?#ref=gas.TbEffect" comment="使用时触发的 GAS 效果ID（可选）"/>
+  </bean>
+  <table name="TbItem" value="ItemRow" input="rpg/items.xlsx" comment="物品主表"/>
+
+  <bean name="CharacterGrowthRow" comment="角色成长曲线表条目（无代理自增ID，采用 character_id+level 联合主键）">
+    <var name="character_id" type="string" comment="角色ID"/>
+    <var name="level" type="int#range=[1,99]" comment="等级"/>
+    <var name="exp_required" type="int#range=[0,9999999]" comment="升至该等级累计经验"/>
+    <var name="max_hp" type="int#range=[1,99999]" comment="最大生命值"/>
+    <var name="max_mp" type="int#range=[0,99999]" comment="最大真气值"/>
+    <var name="atk" type="int#range=[1,9999]" comment="攻击力"/>
+    <var name="def" type="int#range=[0,9999]" comment="防御力"/>
+    <var name="spd" type="int#range=[1,999]" comment="速度"/>
+  </bean>
+  <table name="TbCharacterGrowth" value="CharacterGrowthRow" mode="list" index="character_id+level" input="rpg/character_growth.xlsx" comment="角色成长曲线表（联合唯一主键 character_id+level）"/>
+
+  <bean name="ShopRow" comment="商店主表条目">
+    <var name="id" type="string" comment="商店ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="商店名称稳定文本键"/>
+    <var name="desc_key" type="string#ref=l10n.TbText" comment="商店描述稳定文本键"/>
+    <var name="buy_rate_percent" type="int#range=[10,300]" comment="买入价格倍率（百分比）"/>
+    <var name="sell_rate_percent" type="int#range=[10,100]" comment="回收价格倍率（百分比）"/>
+    <var name="stock_item_ids" type="(list#sep=;),string#ref=rpg.TbItem" comment="在售物品ID列表"/>
+  </bean>
+  <table name="TbShop" value="ShopRow" input="rpg/shops.xlsx" comment="商店主表"/>
+</module>

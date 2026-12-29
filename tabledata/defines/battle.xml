@@ -1,0 +1,151 @@
+<module name="battle">
+  <enum name="EnemyRank" comment="敌人阶位">
+    <var name="Normal" alias="普通" value="1" comment="普通敌人"/>
+    <var name="Elite" alias="精英" value="2" comment="精英敌人"/>
+    <var name="Boss" alias="首领" value="3" comment="首领敌人"/>
+  </enum>
+
+  <enum name="EncounterHook" comment="EncounterDirector 6 个确定性触发钩子">
+    <var name="OnBattleStart" alias="战斗开始" value="0" comment="战斗开局初始化后触发"/>
+    <var name="OnRoundStart" alias="回合开始" value="1" comment="每个逻辑回合开始时触发"/>
+    <var name="OnRoundEnd" alias="回合结束" value="2" comment="每个逻辑回合结束时触发"/>
+    <var name="OnHpBelow" alias="生命低于阈值" value="3" comment="目标单位生命比例跌破阈值时触发"/>
+    <var name="OnBeforeAction" alias="行动前" value="4" comment="单位执行行动前触发"/>
+    <var name="OnUnitDefeated" alias="单位倒下" value="5" comment="战斗单位被击败时触发"/>
+  </enum>
+
+  <enum name="EncounterTargetScope" comment="遭遇导演规则目标范围">
+    <var name="Self" alias="自身" value="0"/>
+    <var name="AllEnemies" alias="敌方全体" value="1"/>
+    <var name="AllAllies" alias="我方全体" value="2"/>
+    <var name="TriggeringUnit" alias="触发单位" value="3"/>
+    <var name="BossUnit" alias="首领单位" value="4"/>
+  </enum>
+
+  <bean name="LootDropEntry" comment="掉落池加权条目">
+    <var name="item_id" type="string#ref=rpg.TbItem" comment="掉落物品ID"/>
+    <var name="weight" type="int#range=[1,10000]" comment="权重"/>
+    <var name="min_quantity" type="int#range=[1,99]" comment="最小数量"/>
+    <var name="max_quantity" type="int#range=[1,99]" comment="最大数量"/>
+  </bean>
+
+  <bean name="LootPoolRow" comment="掉落池定义表条目（JSON）">
+    <var name="id" type="string" comment="掉落池ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="掉落池名称稳定文本键"/>
+    <var name="roll_count" type="int#range=[1,10]" comment="独立抽取次数"/>
+    <var name="guaranteed_gold" type="int#range=[0,999999]" comment="保底金钱奖励"/>
+    <var name="entries" type="list,LootDropEntry" comment="加权掉落条目列表"/>
+  </bean>
+  <table name="TbLootPool" value="LootPoolRow" input="battle/loot_pools" comment="掉落池表"/>
+
+  <bean name="EnemyRow" comment="敌人数值定义表条目">
+    <var name="id" type="string" comment="敌人ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="敌人名称稳定文本键"/>
+    <var name="rank" type="EnemyRank" comment="敌人阶位"/>
+    <var name="level" type="int#range=[1,99]" comment="敌人等级"/>
+    <var name="attribute_set_id" type="string#ref=gas.TbAttributeSet" comment="关联 GAS 属性集ID"/>
+    <var name="max_hp" type="int#range=[1,999999]" comment="最大生命值"/>
+    <var name="max_mp" type="int#range=[0,99999]" comment="最大真气值"/>
+    <var name="atk" type="int#range=[1,9999]" comment="攻击力"/>
+    <var name="def" type="int#range=[0,9999]" comment="防御力"/>
+    <var name="spd" type="int#range=[1,999]" comment="速度"/>
+    <var name="exp_reward" type="int#range=[0,999999]" comment="击败经验奖励"/>
+    <var name="gold_reward" type="int#range=[0,999999]" comment="击败金钱奖励"/>
+    <var name="ability_ids" type="(list#sep=;),string#ref=gas.TbAbility" comment="敌人可用技能/能力ID列表"/>
+    <var name="loot_pool_id" type="string?#ref=battle.TbLootPool" comment="专属掉落池ID（可选）"/>
+    <var name="hit_cue_id" type="string?#ref=TbCueRef" comment="受击表现提示ID（可选）"/>
+    <var name="sprite_path" type="string#path=normal;*" comment="战斗精灵占位资源相对路径"/>
+    <var name="portrait_path" type="string#path=normal;*" comment="头像占位资源相对路径"/>
+  </bean>
+  <table name="TbEnemy" value="EnemyRow" input="battle/enemies.xlsx" comment="敌人数值定义表"/>
+
+  <bean name="EncounterEnemySlot" comment="遭遇战敌方站位编组条目">
+    <var name="slot_index" type="int#range=[0,5]" comment="敌方站位槽索引"/>
+    <var name="enemy_id" type="string#ref=battle.TbEnemy" comment="敌人ID"/>
+    <var name="level_override" type="int?#range=[1,99]" comment="可选等级覆写"/>
+  </bean>
+
+  <bean name="EncounterCondition" comment="EncounterDirector 纯状态触发条件（多态）">
+    <bean name="RoundAtLeastCondition" comment="当前逻辑回合数不低于指定值">
+      <var name="min_round" type="int#range=[1,999]" comment="最小回合数"/>
+    </bean>
+    <bean name="HpRatioBelowCondition" comment="目标敌人生命比例低于阈值百分比">
+      <var name="enemy_id" type="string?#ref=battle.TbEnemy" comment="限定敌人ID（为空表示触发单位自身）"/>
+      <var name="threshold_percent" type="int#range=[1,99]" comment="生命比例阈值百分比"/>
+    </bean>
+    <bean name="UnitHasTagCondition" comment="指定目标范围持有指定游戏标签">
+      <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+      <var name="tag_id" type="string#ref=TbGameplayTag" comment="游戏标签ID"/>
+    </bean>
+    <bean name="AliveEnemyCountAtMostCondition" comment="存活敌人数不超过指定上限">
+      <var name="max_alive_enemies" type="int#range=[0,16]" comment="存活敌人数量上限"/>
+    </bean>
+    <bean name="TargetEnemyDefeatedCondition" comment="指定敌人ID已被击败">
+      <var name="enemy_id" type="string#ref=battle.TbEnemy" comment="被击败的敌人ID"/>
+    </bean>
+    <bean name="ActionUsesAbilityCondition" comment="即将执行的行动使用指定技能/能力">
+      <var name="ability_id" type="string#ref=gas.TbAbility" comment="技能/能力ID"/>
+    </bean>
+  </bean>
+
+  <bean name="EncounterAction" comment="EncounterDirector 规则动作（多态，显式二分逻辑动作与演出动作）">
+    <bean name="EncounterLogicAction" comment="逻辑动作基类（改变确定性战斗状态）">
+      <bean name="ApplyEffectAction" comment="向目标施加 GAS 效果">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="effect_id" type="string#ref=gas.TbEffect" comment="效果ID"/>
+      </bean>
+      <bean name="GrantTagAction" comment="向目标授予游戏标签">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="tag_id" type="string#ref=TbGameplayTag" comment="标签ID"/>
+      </bean>
+      <bean name="QueueAbilityAction" comment="为指定敌人插入一次能力行动">
+        <var name="caster_enemy_id" type="string#ref=battle.TbEnemy" comment="施法敌人ID"/>
+        <var name="ability_id" type="string#ref=gas.TbAbility" comment="技能/能力ID"/>
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+      </bean>
+      <bean name="SpawnReinforcementAction" comment="在指定槽位召唤增援敌人">
+        <var name="enemy_id" type="string#ref=battle.TbEnemy" comment="增援敌人ID"/>
+        <var name="formation_slot" type="int#range=[0,5]" comment="目标站位槽索引"/>
+      </bean>
+      <bean name="GrantBonusItemAction" comment="追加战利品物品奖励">
+        <var name="item_id" type="string#ref=rpg.TbItem" comment="物品ID"/>
+        <var name="quantity" type="int#range=[1,99]" comment="奖励数量"/>
+      </bean>
+      <bean name="SwapBonusLootPoolAction" comment="切换或追加额外战利品掉落池">
+        <var name="loot_pool_id" type="string#ref=battle.TbLootPool" comment="掉落池ID"/>
+      </bean>
+    </bean>
+    <bean name="EncounterPresentationAction" comment="演出动作基类（纯视听表现，不影响战斗数值状态）">
+      <bean name="PlayCueAction" comment="播放视听提示">
+        <var name="cue_id" type="string#ref=TbCueRef" comment="提示ID"/>
+        <var name="target_scope" type="EncounterTargetScope" comment="表现目标范围"/>
+      </bean>
+      <bean name="ShowBannerTextAction" comment="显示战斗横幅提示文案">
+        <var name="text_key" type="string#ref=l10n.TbText" comment="稳定文本键"/>
+      </bean>
+    </bean>
+  </bean>
+
+  <bean name="EncounterDirectorRule" comment="EncounterDirector 单条确定性钩子规则">
+    <var name="rule_id" type="string" comment="规则ID（遭遇内唯一）"/>
+    <var name="hook" type="EncounterHook" comment="触发钩子"/>
+    <var name="priority" type="int#range=[-100,100]" comment="同钩子内调度优先级（数值越大越优先）"/>
+    <var name="once" type="bool" comment="是否整场战斗仅触发一次"/>
+    <var name="conditions" type="list,EncounterCondition" comment="纯状态前置条件列表（逻辑与）"/>
+    <var name="actions" type="list,EncounterAction" comment="按序执行的动作列表（逻辑/演出显式二分）"/>
+  </bean>
+
+  <bean name="EncounterRow" comment="战斗遭遇与 EncounterDirector 规则表条目（JSON）">
+    <var name="id" type="string" comment="遭遇ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="遭遇名称稳定文本键"/>
+    <var name="desc_key" type="string#ref=l10n.TbText" comment="遭遇描述稳定文本键"/>
+    <var name="can_escape" type="bool" comment="是否允许逃跑"/>
+    <var name="recommended_level" type="int#range=[1,99]" comment="推荐挑战等级"/>
+    <var name="backdrop_path" type="string#path=normal;*" comment="战场背景占位资源相对路径"/>
+    <var name="bgm_cue_id" type="string?#ref=TbCueRef" comment="战斗背景音乐提示ID（可选）"/>
+    <var name="bonus_loot_pool_id" type="string?#ref=battle.TbLootPool" comment="通关额外掉落池ID（可选）"/>
+    <var name="enemies" type="list,EncounterEnemySlot" comment="敌方初始编组"/>
+    <var name="director_rules" type="list,EncounterDirectorRule" comment="EncounterDirector 规则列表"/>
+  </bean>
+  <table name="TbEncounter" value="EncounterRow" input="battle/encounters" comment="战斗遭遇表"/>
+</module>
