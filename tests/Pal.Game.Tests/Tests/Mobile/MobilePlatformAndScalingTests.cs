@@ -9,6 +9,7 @@ using Pal.Core.Events;
 using Pal.Core.Input;
 using Pal.Core.Settings;
 using Pal.Game.Tests.Synthetic;
+using Pal.Game.UI;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests.Mobile;
@@ -252,7 +253,9 @@ public sealed class MobilePlatformAndScalingTests
         AssertThat(host.Main.MobileGameDisplayRect!.Position).IsEqual(new Vector2(306f, 0f));
         AssertThat(host.Main.MobileGameDisplayRect!.Size).IsEqual(new Vector2(1728f, 1080f));
         AssertThat(phoneLayout.LeftJoystick.DefaultCenter.X - phoneLayout.LeftJoystick.OuterRadius >= 110f).IsTrue();
-        AssertThat(phoneLayout.LeftJoystick.DefaultCenter.X + phoneLayout.LeftJoystick.OuterRadius <= 306f).IsTrue();
+        AssertThat(phoneLayout.LeftJoystick.DefaultCenter.X + phoneLayout.LeftJoystick.OuterRadius > 306f).IsTrue();
+        AssertThat(phoneLayout.LeftJoystick.Zone.X >= 110f).IsTrue();
+        AssertThat(phoneLayout.LeftJoystick.Zone.Bottom <= 1040f).IsTrue();
         AssertThat(phoneLayout.SettingsGearSlot.X >= phoneLayout.GameRect.Right).IsTrue();
         AssertThat(phoneLayout.InteractActionSlot.Bottom <= 1040f).IsTrue();
 
@@ -266,6 +269,121 @@ public sealed class MobilePlatformAndScalingTests
         AssertThat(tabletLayout.HasSidePillarbox).IsFalse();
         AssertThat(tabletLayout.SettingsGearSlot.Right <= 1024f).IsTrue();
         AssertThat(tabletLayout.InteractActionSlot.Bottom <= 744f).IsTrue();
+
+        host.Main.ClearMobileViewportTestOverride();
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 25000)]
+    public async Task Android_left_joystick_adapts_across_ample_pillarbox_deep_cutout_narrow_18_9_and_tablets()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var config = fixture.CreateConfiguration(
+            language: "en",
+            battleSeed: 1,
+            platformOverride: RuntimePlatform.Android);
+
+        using var host = new WorldBoundaryHost(config);
+        await host.WaitFor(
+            () => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring } && host.Main.ActiveWorldTransition is null,
+            "android startup");
+
+        var outerHud = host.Main.MobileOuterHud!;
+        var joyHud = host.Main.MobileOuterJoystickHud!;
+
+        static void AssertJoystickContainedAndDisjoint(
+            MobileViewportLayoutResult layout,
+            MobileJoystickRegion region,
+            PalMobileOuterHud hud)
+        {
+            AssertThat(region.DefaultCenter.X - region.OuterRadius).IsGreaterEqual(layout.SafeArea.X - 0.01f);
+            AssertThat(region.DefaultCenter.X + region.OuterRadius).IsLessEqual(layout.SafeArea.Right + 0.01f);
+            AssertThat(region.DefaultCenter.Y - region.OuterRadius).IsGreaterEqual(layout.SafeArea.Y - 0.01f);
+            AssertThat(region.DefaultCenter.Y + region.OuterRadius).IsLessEqual(layout.SafeArea.Bottom + 0.01f);
+            AssertThat(region.Zone.X).IsGreaterEqual(layout.SafeArea.X - 0.01f);
+            AssertThat(region.Zone.Y).IsGreaterEqual(layout.SafeArea.Y - 0.01f);
+            AssertThat(region.Zone.Right).IsLessEqual(layout.SafeArea.Right + 0.01f);
+            AssertThat(region.Zone.Bottom).IsLessEqual(layout.SafeArea.Bottom + 0.01f);
+
+            var zoneRect = new Rect2(region.Zone.X, region.Zone.Y, region.Zone.Width, region.Zone.Height);
+            AssertThat(zoneRect.Intersects(hud.SettingsGearRect)).IsFalse();
+            AssertThat(zoneRect.Intersects(hud.ContextActionRect)).IsFalse();
+            AssertThat(zoneRect.Intersects(hud.InteractActionRect)).IsFalse();
+        }
+
+        // 1. Ultrawide with ample left pillarbox (21:9 2520x1080 @ 420 dpi, 396px left pillarbox)
+        // -> centered in left pillarbox with zero GameRect overlap
+        host.Main.SetMobileViewportTestOverride(new Vector2I(2520, 1080), new Rect2I(0, 0, 2520, 1040), dpi: 420);
+        await host.AwaitUpdates(1);
+        var ultrawideLayout = host.Main.MobileLayout!.Value;
+        MobileJoystickRegion ultrawideJoy = joyHud.Region;
+        const float dp420 = 420f / 160f;
+        AssertThat(ultrawideJoy.DefaultCenter.X).IsEqualApprox(ultrawideLayout.GameRect.X * 0.5f, 0.5f);
+        AssertThat(ultrawideJoy.DefaultCenter.X + ultrawideJoy.OuterRadius).IsLessEqual(ultrawideLayout.GameRect.X);
+        AssertThat(ultrawideJoy.Zone.Right).IsLessEqual(ultrawideLayout.GameRect.X + 0.01f);
+        AssertThat(ultrawideJoy.OuterRadius / dp420).IsBetween(58f, 92f);
+        AssertJoystickContainedAndDisjoint(ultrawideLayout, ultrawideJoy, outerHud);
+
+        // 2. Deep cutout 19.5:9 phone (2340x1080, 110px left cutout -> 196px usable pillarbox @ 420 dpi)
+        // -> keeps comfortable radius, overlays left edge of GameRect, strictly inside SafeArea
+        host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1040), dpi: 420);
+        await host.AwaitUpdates(1);
+        var cutoutLayout = host.Main.MobileLayout!.Value;
+        MobileJoystickRegion cutoutJoy = joyHud.Region;
+        AssertThat(cutoutJoy.OuterRadius / dp420).IsBetween(58f, 92f);
+        AssertThat(cutoutJoy.OuterRadius * 2f).IsGreater(196f);
+        AssertThat(cutoutJoy.DefaultCenter.X + cutoutJoy.OuterRadius).IsGreater(cutoutLayout.GameRect.X);
+        AssertJoystickContainedAndDisjoint(cutoutLayout, cutoutJoy, outerHud);
+
+        // Live drag + spring-back on semi-overlaid joystick works cleanly while GameRect mapping stays exact
+        var down = new Vector2(cutoutJoy.DefaultCenter.X, cutoutJoy.DefaultCenter.Y);
+        SceneRunnerInput.SendScreenTouch(host.Main, down, pressed: true, index: 0);
+        SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, down + new Vector2(cutoutJoy.OuterRadius * 0.85f, 0f));
+        await host.AwaitUpdates(2);
+        AssertThat(joyHud.Joystick.CurrentDirection).IsEqual(LogicalDirection.East);
+        SceneRunnerInput.SendScreenTouch(host.Main, down, pressed: false, index: 0);
+        await host.AwaitUpdates(1);
+        AssertThat(joyHud.Joystick.IsActive).IsFalse();
+
+        Vector2 mappedCenter = host.Main.MapGameCanvasToScreen(new Vector2(160f, 100f));
+        AssertThat(host.Main.TryMapScreenToGameCanvas(mappedCenter, out Vector2 roundTripCutout)).IsTrue();
+        AssertThat(roundTripCutout.X).IsEqualApprox(160f, 0.25f);
+        AssertThat(roundTripCutout.Y).IsEqualApprox(100f, 0.25f);
+        AssertThat(host.Main.TryMapScreenToGameCanvas(new Vector2(150f, 540f), out _)).IsFalse();
+
+        // 3. Narrow pillarbox 18:9 phone (2160x1080 @ 420 dpi, 216px left pillarbox)
+        host.Main.SetMobileViewportTestOverride(new Vector2I(2160, 1080), new Rect2I(0, 0, 2160, 1040), dpi: 420);
+        await host.AwaitUpdates(1);
+        var narrow189Layout = host.Main.MobileLayout!.Value;
+        MobileJoystickRegion narrow189Joy = joyHud.Region;
+        AssertThat(narrow189Joy.OuterRadius / dp420).IsBetween(58f, 92f);
+        AssertThat(narrow189Joy.DefaultCenter.X + narrow189Joy.OuterRadius).IsGreater(narrow189Layout.GameRect.X);
+        AssertJoystickContainedAndDisjoint(narrow189Layout, narrow189Joy, outerHud);
+
+        // 4. No-pillarbox tablets: 16:10 (2560x1600 @ 280 dpi) and 4:3 (2048x1536 @ 264 dpi)
+        (Vector2I size, Rect2I safe, int dpi)[] tablets =
+        [
+            (new Vector2I(2560, 1600), new Rect2I(0, 0, 2560, 1600), 280),
+            (new Vector2I(2048, 1536), new Rect2I(0, 32, 2048, 1472), 264),
+        ];
+
+        foreach ((Vector2I size, Rect2I safe, int dpi) in tablets)
+        {
+            host.Main.SetMobileViewportTestOverride(size, safe, dpi: dpi);
+            await host.AwaitUpdates(1);
+            var tabLayout = host.Main.MobileLayout!.Value;
+            MobileJoystickRegion tabJoy = joyHud.Region;
+            float tabDpScale = dpi / 160f;
+
+            AssertThat(tabLayout.HasSidePillarbox).IsFalse();
+            AssertThat(tabJoy.OuterRadius / tabDpScale).IsBetween(58f, 92f);
+            AssertJoystickContainedAndDisjoint(tabLayout, tabJoy, outerHud);
+
+            Vector2 tabCenterScreen = host.Main.MapGameCanvasToScreen(new Vector2(160f, 100f));
+            AssertThat(host.Main.TryMapScreenToGameCanvas(tabCenterScreen, out Vector2 tabRoundTrip)).IsTrue();
+            AssertThat(tabRoundTrip.X).IsEqualApprox(160f, 0.25f);
+            AssertThat(tabRoundTrip.Y).IsEqualApprox(100f, 0.25f);
+        }
 
         host.Main.ClearMobileViewportTestOverride();
         host.AssertHealthy();

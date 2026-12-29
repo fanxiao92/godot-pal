@@ -150,7 +150,7 @@ public sealed class MobileExplorationHudTests
             var startPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
 
             // 1. Touch-down in left safe-area pillarbox (outside 320x200 GameRect) lands semi-floating
-            var downPos = new Vector2(region.DefaultCenter.X, region.DefaultCenter.Y - 18f);
+            var downPos = new Vector2(region.Zone.X + region.OuterRadius + 8f, region.DefaultCenter.Y - 18f);
             AssertThat(layout.IsInsideGameRect(downPos.X, downPos.Y)).IsFalse();
             SceneRunnerInput.SendScreenTouch(host.Main, downPos, pressed: true, index: 0);
             await host.AwaitUpdates(1);
