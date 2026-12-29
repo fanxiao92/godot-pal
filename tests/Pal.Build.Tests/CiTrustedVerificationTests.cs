@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
@@ -698,10 +699,20 @@ public sealed class CiTrustedVerificationTests
         return ms.ToArray();
     }
 
+    [Fact]
+    public async Task LoopbackGitHubServer_RepeatedStartAndImmediateDispose_DoesNotThrowShutdownRace()
+    {
+        for (var i = 0; i < 64; i++)
+        {
+            await using var server = new LoopbackGitHubServer();
+            server.AddJson("/health", new { ok = true });
+        }
+    }
+
     private sealed class LoopbackGitHubServer : IAsyncDisposable
     {
         private readonly HttpListener _listener;
-        private readonly Dictionary<string, (byte[] Body, string ContentType)> _routes = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, (byte[] Body, string ContentType)> _routes = new(StringComparer.Ordinal);
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _loop;
         public string BaseUrl { get; }
@@ -710,10 +721,14 @@ public sealed class CiTrustedVerificationTests
         {
             for (var attempt = 0; ; attempt++)
             {
-                var tcp = new TcpListener(IPAddress.Loopback, 0);
-                tcp.Start();
-                var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-                tcp.Stop();
+                int port;
+                using (var tcp = new TcpListener(IPAddress.Loopback, 0))
+                {
+                    tcp.Start();
+                    port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+                    tcp.Stop();
+                }
+
                 var candidate = $"http://127.0.0.1:{port}";
                 var listener = new HttpListener();
                 listener.Prefixes.Add(candidate + "/");
@@ -724,7 +739,7 @@ public sealed class CiTrustedVerificationTests
                     BaseUrl = candidate;
                     break;
                 }
-                catch (HttpListenerException) when (attempt < 7)
+                catch (Exception ex) when (attempt < 31 && ex is HttpListenerException or SocketException)
                 {
                     listener.Close();
                 }
@@ -746,9 +761,14 @@ public sealed class CiTrustedVerificationTests
             while (!_cts.IsCancellationRequested)
             {
                 HttpListenerContext ctx;
-                try { ctx = await _listener.GetContextAsync().ConfigureAwait(false); }
-                catch (HttpListenerException) { break; }
-                catch (ObjectDisposedException) { break; }
+                try
+                {
+                    ctx = await _listener.GetContextAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
+                {
+                    break;
+                }
 
                 try
                 {
@@ -770,10 +790,10 @@ public sealed class CiTrustedVerificationTests
                     }
                     ctx.Response.Close();
                 }
-                catch (Exception ex) when (_cts.IsCancellationRequested &&
-                    ex is HttpListenerException or ObjectDisposedException or IOException or OperationCanceledException)
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or IOException or InvalidOperationException or OperationCanceledException)
                 {
-                    break;
+                    if (_cts.IsCancellationRequested)
+                        break;
                 }
             }
         }
@@ -781,13 +801,15 @@ public sealed class CiTrustedVerificationTests
         public async ValueTask DisposeAsync()
         {
             _cts.Cancel();
-            _listener.Stop();
-            _listener.Close();
+            try { _listener.Stop(); }
+            catch (ObjectDisposedException) { }
+            try { _listener.Close(); }
+            catch (ObjectDisposedException) { }
             try
             {
                 await _loop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is OperationCanceledException or HttpListenerException or ObjectDisposedException or IOException)
+            catch (Exception ex) when (ex is OperationCanceledException or HttpListenerException or ObjectDisposedException or IOException or InvalidOperationException)
             {
                 Assert.True(_cts.IsCancellationRequested);
             }
