@@ -530,7 +530,7 @@ public sealed class CiTrustedVerificationTests
             ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
             ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
             ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
-            ("prepare", "Pal.Prepare.Tests"), ("game:*", "Pal.Game.Tests"),
+            ("prepare", "Pal.Prepare.Tests"), ("gas-godot", "Pal.Gameplay.GAS.GodotTests"), ("game:*", "Pal.Game.Tests"),
         ];
         string[] otherSmoke =
         [
@@ -549,7 +549,9 @@ public sealed class CiTrustedVerificationTests
                     new { type = suite, method = "Plain", parameterized = false, categories = new[] { "Smoke" }, adapterId = (Guid?)null },
                     .. otherSmoke.Select(s => new { type = "Pal.Game.Tests." + s, method = "Plain", parameterized = false, categories = new[] { "Smoke" }, adapterId = (Guid?)null }),
                 ]
-                : [new { type = factClass, method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)FactId(p.Assembly, factClass, "Check") }],
+                : p.Check == "gas-godot"
+                    ? [new { type = "Pal.Gameplay.GAS.GodotTests.GasEditorPluginLifecycleTests", method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)null }]
+                    : [new { type = factClass, method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)FactId(p.Assembly, factClass, "Check") }],
         }))!;
 
         foreach (var job in new[] { "dotnet", "prepare", "game" })
@@ -596,13 +598,16 @@ public sealed class CiTrustedVerificationTests
                 error = (string?)null, failedPhase = (string?)null,
             }));
 
-            foreach (var (check, asm) in projects.Where(p => (p.Check switch { "prepare" => "prepare", "game:*" => "game", _ => "dotnet" }) == job))
+            foreach (var (check, asm) in projects.Where(p => (p.Check switch { "prepare" => "prepare", "gas-godot" or "game:*" => "game", _ => "dotnet" }) == job))
             {
                 var isGame = check == "game:*";
+                var isGdUnit = isGame || check == "gas-godot";
                 var testRunId = Guid.NewGuid();
                 (string Type, string Method)[] cases = isGame
                     ? [(suite, "Plain"), .. otherSmoke.Select(s => ("Pal.Game.Tests." + s, "Plain"))]
-                    : [(factClass, "Check")];
+                    : check == "gas-godot"
+                        ? [("Pal.Gameplay.GAS.GodotTests.GasEditorPluginLifecycleTests", "Check")]
+                        : [(factClass, "Check")];
 
                 var defs = new XElement(Trx + "TestDefinitions");
                 var results = new XElement(Trx + "Results");
@@ -612,7 +617,7 @@ public sealed class CiTrustedVerificationTests
 
                 foreach (var (type, method) in cases)
                 {
-                    var testId = isGame ? Guid.NewGuid() : FactId(asm, type, method);
+                    var testId = isGdUnit ? Guid.NewGuid() : FactId(asm, type, method);
                     var execId = Guid.NewGuid();
                     defs.Add(new XElement(Trx + "UnitTest",
                         new XAttribute("name", method), new XAttribute("id", testId),
@@ -656,8 +661,10 @@ public sealed class CiTrustedVerificationTests
                 trxFiles.Add(trxRel);
                 totalCases += cases.Length;
 
-                string[] phases = isGame || check == "prepare"
-                    ? ["godot-import:src/Pal.Game", "godot-import:tests/Pal.Game.Tests"] : [];
+                string[] phases = check == "gas-godot"
+                    ? ["godot-import:tests/Pal.Gameplay.GAS.GodotTests"]
+                    : isGame || check == "prepare"
+                        ? ["godot-import:src/Pal.Game", "godot-import:tests/Pal.Game.Tests"] : [];
                 steps.Add(JsonSerializer.SerializeToNode(new { name = asm, durationSec = 1, total = cases.Length, passed = cases.Length, failed = 0, skipped = 0 }));
                 executed.Add(JsonSerializer.SerializeToNode(new
                 {

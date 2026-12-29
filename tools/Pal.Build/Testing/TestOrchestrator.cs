@@ -557,6 +557,74 @@ public static class TestOrchestrator
         }
     }
 
+    public static async Task RunGasGodotTargetAsync(
+        PalCommandContext context,
+        string? filter,
+        string? godotPath,
+        bool emitJunit = false,
+        bool blameHang = false,
+        bool noBuild = false,
+        string lockOwner = "test-gas-godot",
+        bool forceImportWarmup = false,
+        CancellationToken cancellationToken = default)
+    {
+        const string projectRelDir = "tests/Pal.Gameplay.GAS.GodotTests";
+        const string projectRelPath = "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj";
+        const string runSettingsRelPath = "tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings";
+
+        using var engineLock = PalLockManager.AcquireEngineLock(context.RepoRoot, lockOwner);
+        var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(godotPath, context.RepoRoot, cancellationToken).ConfigureAwait(false);
+
+        var projectDir = Path.Combine(context.RepoRoot, "tests", "Pal.Gameplay.GAS.GodotTests");
+        var mirroredAddonDir = Path.Combine(projectDir, "addons", "pal_gameplay_gas");
+        var needsImport = forceImportWarmup || !HasGodotImportCache(projectDir);
+
+        if (needsImport)
+        {
+            if (!noBuild && !Directory.Exists(mirroredAddonDir))
+            {
+                var projFull = Path.Combine(context.RepoRoot, projectRelPath.Replace('/', Path.DirectorySeparatorChar));
+                var buildExit = await ProcessRunner.RunStreamingAsync(
+                    "dotnet",
+                    ["build", projFull, "--configuration", "Debug", "--nologo", "-v", "minimal"],
+                    context.RepoRoot,
+                    cancellationToken).ConfigureAwait(false);
+                if (buildExit != 0)
+                {
+                    throw new CheckProcessException("build", buildExit, $"Pre-import mirror build failed for {projectRelPath} (exit {buildExit}).");
+                }
+            }
+
+            var isolatedEnv = PalUserIsolation.GetIsolatedUserEnv(context.RepoRoot, godotExe: godotExe);
+            var envOverrides = isolatedEnv.ToDictionary(kv => kv.Key, kv => (string?)kv.Value, StringComparer.Ordinal);
+            var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
+            await GodotCommandModule.WarmGodotProjectImportAsync(
+                context,
+                godotExe,
+                envOverrides,
+                projectRelDir,
+                logger,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        if (context.Verification == null)
+        {
+            context.TestScope = new("gas-godot", VerificationOptions.FilterDigest(filter));
+        }
+
+        var options = new DotnetTestStepOptions(
+            Name: "Pal.Gameplay.GAS.GodotTests",
+            ProjectRelPath: projectRelPath,
+            RunSettingsRelPath: runSettingsRelPath,
+            Filter: filter,
+            EmitJunit: emitJunit,
+            BlameHang: emitJunit || blameHang,
+            NoBuild: noBuild,
+            GodotExe: godotExe);
+
+        await RunDotnetTestStepAsync(context, options, cancellationToken).ConfigureAwait(false);
+    }
+
     public static async Task RunGameTargetAsync(
         PalCommandContext context,
         IReadOnlyList<string> categories,

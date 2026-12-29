@@ -16,6 +16,7 @@ internal sealed class AffectedRules
     {
         ["tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj"] = "core-unit",
         ["tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj"] = "gas-unit",
+        ["tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj"] = "gas-godot",
         ["tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj"] = "analyzers-unit",
         ["tests/Pal.Build.Tests/Pal.Build.Tests.csproj"] = "build-unit",
         ["tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj"] = "extract-unit",
@@ -94,7 +95,8 @@ internal sealed class AffectedRules
             {
                 if (entry.Name is "bin" or "obj" or ".godot" or "TestResults" or ".git" or ".artifacts" ||
                     path is "tests/Pal.Game.Tests/Fixtures/DotnetBoundary" or "tests/Pal.Game.Tests/gdunit4_testadapter_v5" or
-                        "tests/Pal.Game.Tests/Assets" or "tests/Pal.Game.Tests/T3Real" or "tests/Pal.Game/Assets") continue;
+                        "tests/Pal.Game.Tests/Assets" or "tests/Pal.Game.Tests/T3Real" or "tests/Pal.Game/Assets" or
+                        "tests/Pal.Gameplay.GAS.GodotTests/gdunit4_testadapter_v5" or "tests/Pal.Gameplay.GAS.GodotTests/addons") continue;
                 foreach (var file in TestSources(root, path + "/")) yield return file;
             }
             else if (entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) yield return path;
@@ -110,6 +112,8 @@ internal sealed class AffectedRules
     {
         if (!ProjectBindings.TryGetValue(project, out var target) ||
             file.StartsWith("tests/Pal.Game.Tests/gdunit4_testadapter_v5/", StringComparison.Ordinal) ||
+            file.StartsWith("tests/Pal.Gameplay.GAS.GodotTests/gdunit4_testadapter_v5/", StringComparison.Ordinal) ||
+            file.StartsWith("tests/Pal.Gameplay.GAS.GodotTests/addons/", StringComparison.Ordinal) ||
             file.StartsWith(ProjectDirectory(project) + "TestResults/", StringComparison.Ordinal)) return;
         var matches = Matches(file);
         // Only a whole-project full rule (Build/Analyzers) may omit its own target. A full fallback
@@ -395,7 +399,10 @@ internal sealed class AffectedRules
                     glob.StartsWith("tests/", StringComparison.Ordinal)) && rule.Action != "none" &&
                     glob.IndexOfAny(['*', '?']) < 0 && !MappedFileExists(root, glob))
                     missingSources.Add((glob, index + 1));
-                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) &&
+                var isStandaloneAddonGlob = glob.StartsWith("addons/", StringComparison.Ordinal) &&
+                    rule.Project == null && rule.Modules.Count > 0 && targets.Count > 0 &&
+                    targets.All(t => !t.StartsWith("game:", StringComparison.Ordinal));
+                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) && !isStandaloneAddonGlob &&
                     (rule.Project == null || rule.Modules.Count == 0 || glob.Contains('*') || glob.Contains('?')))
                     InvalidRule("Production targeting requires explicit owned files, not a catch-all.", "affected.rule-conflict");
                 if (rule.Action == null && glob.StartsWith("tests/", StringComparison.Ordinal) &&

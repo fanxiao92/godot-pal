@@ -1,0 +1,33 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <NoWarn>$(NoWarn);NU1605</NoWarn>
+    <RunSettingsFilePath>$(MSBuildThisFileDirectory)gas-godot.runsettings</RunSettingsFilePath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);addons\pal_gameplay_gas\**;addons/pal_gameplay_gas/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
+    <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="gdUnit4.api" Version="5.1.0-rc7" />
+    <PackageReference Include="gdUnit4.test.adapter" Version="3.2.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+  </ItemGroup>
+  <Target Name="SyncStandaloneAddonMirror" BeforeTargets="BeforeBuild;CoreCompile">
+    <ItemGroup>
+      <_StandaloneAddonSourceFiles Include="../../addons/pal_gameplay_gas/**/*" />
+    </ItemGroup>
+    <RemoveDir Directories="addons/pal_gameplay_gas" />
+    <MakeDir Directories="addons/pal_gameplay_gas" />
+    <Copy SourceFiles="@(_StandaloneAddonSourceFiles)"
+          DestinationFiles="@(_StandaloneAddonSourceFiles->'addons/pal_gameplay_gas/%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="false" />
+    <ItemGroup>
+      <Compile Include="addons/pal_gameplay_gas/**/*.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

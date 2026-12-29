@@ -171,7 +171,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
+.PHONY: help lint unit integration gas-godot game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -181,6 +181,7 @@ help:
 	$(info   make lint                     Rebuild Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine))
 	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|gas|analyzers|extract|solver|build))
 	$(info   make integration              Run integration tests (PROJECT=extract|solver|build|prepare))
+	$(info   make gas-godot                Run standalone Pal.Gameplay.GAS.GodotTests headless smoke suite with engine lock)
 	$(info   make game                     Run Pal.Game.Tests with lint and engine lock; ARGS=--export-manifest exports a full inventory)
 	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
 	$(info   make ui-qa                    Capture local UI review (PANEL=all|title|menu|status|equip|shop|system|slots|items|magic, ASSETS_PCK_DIR=<dir>))
@@ -265,6 +266,9 @@ check-arch:
 
 check-ledger:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test check-ledger $(ARGS)
+
+gas-godot:
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test gas-godot $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 game:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test game $(CATEGORY_ARG) $(GAME_SET_ARGS) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)

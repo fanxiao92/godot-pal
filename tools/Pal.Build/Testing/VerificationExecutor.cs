@@ -168,6 +168,11 @@ internal static class VerificationExecutor
                 await TestOrchestrator.RunIntegrationTargetAsync(ctx, id.Split('-')[0], options.Filter, options.GodotPath,
                     emitJunit: ci, cancellationToken: token).ConfigureAwait(false);
                 break;
+            case "gas-godot":
+                await TestOrchestrator.RunGasGodotTargetAsync(ctx, options.Filter, options.GodotPath,
+                    emitJunit: ci, blameHang: ci, lockOwner: ci ? "ci-game" : "test-gas-godot",
+                    forceImportWarmup: boundJob, cancellationToken: token).ConfigureAwait(false);
+                break;
             case var game when game.StartsWith("game:", StringComparison.Ordinal):
                 var categories = game == "game:*" ? Array.Empty<string>() : game[5..].Split('|');
                 await TestOrchestrator.RunGameTargetAsync(ctx, categories, options.Filter, options.GodotPath, options.IncludeRealAssets,

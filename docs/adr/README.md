@@ -22,6 +22,7 @@
 | ADR-0023 | [独立游戏子系统库（`Pal.Gameplay.*`）的仓内目录布局、命名与护栏隔离边界](0023-standalone-gameplay-library-layout-and-guardrails.md) | 2026-12-25 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md) |
 | ADR-0024 | [GAS 效果采用独立效果实例与纯投影生效集/压制模型](0024-gas-independent-effect-instances-and-stack-projection.md) | 2026-12-26 | [GLOSSARY.md](../../GLOSSARY.md) |
 | ADR-0025 | [持续架构巡检、双 Bot 有界校准与护栏固化闭环](0025-continuous-architecture-patrol-and-calibration-loop.md) | 2026-12-29 | [arch-patrol/README.md](../agents/arch-patrol/README.md) |
+| ADR-0026 | [独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制](0026-standalone-library-godot-addon-layout-and-mirror-sync.md) | 2026-12-29 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md)、[testing.md](../testing.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 
