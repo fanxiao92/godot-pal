@@ -1,0 +1,56 @@
+[
+  {
+    "id": "MaxHP",
+    "name_key": "attr.max_hp.name",
+    "default_base_value": 100,
+    "min_value": 1,
+    "max_value": 9999,
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "HP",
+    "name_key": "attr.hp.name",
+    "default_base_value": 100,
+    "min_value": 0,
+    "max_attribute_id": "MaxHP",
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "MaxMP",
+    "name_key": "attr.max_mp.name",
+    "default_base_value": 50,
+    "min_value": 0,
+    "max_value": 9999,
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "MP",
+    "name_key": "attr.mp.name",
+    "default_base_value": 50,
+    "min_value": 0,
+    "max_attribute_id": "MaxMP",
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "ATK",
+    "name_key": "attr.atk.name",
+    "default_base_value": 20,
+    "min_value": 0,
+    "max_value": 9999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "DEF",
+    "name_key": "attr.def.name",
+    "default_base_value": 10,
+    "min_value": 0,
+    "max_value": 9999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  }
+]

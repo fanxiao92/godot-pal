@@ -26,12 +26,32 @@ public partial class Tables
     /// 提示注册表
     /// </summary>
     public TbCueRef TbCueRef {get; }
+    /// <summary>
+    /// GAS 属性定义表
+    /// </summary>
+    public gas.TbAttribute TbAttribute {get; }
+    /// <summary>
+    /// GAS 属性集定义表
+    /// </summary>
+    public gas.TbAttributeSet TbAttributeSet {get; }
+    /// <summary>
+    /// GAS 复合效果表
+    /// </summary>
+    public gas.TbEffect TbEffect {get; }
+    /// <summary>
+    /// GAS 能力定义表
+    /// </summary>
+    public gas.TbAbility TbAbility {get; }
 
     public Tables(System.Func<string, JsonElement> loader)
     {
         TbText = new l10n.TbText(loader("l10n_tbtext"));
         TbGameplayTag = new TbGameplayTag(loader("tbgameplaytag"));
         TbCueRef = new TbCueRef(loader("tbcueref"));
+        TbAttribute = new gas.TbAttribute(loader("gas_tbattribute"));
+        TbAttributeSet = new gas.TbAttributeSet(loader("gas_tbattributeset"));
+        TbEffect = new gas.TbEffect(loader("gas_tbeffect"));
+        TbAbility = new gas.TbAbility(loader("gas_tbability"));
         ResolveRef();
     }
     
@@ -40,6 +60,10 @@ public partial class Tables
         TbText.ResolveRef(this);
         TbGameplayTag.ResolveRef(this);
         TbCueRef.ResolveRef(this);
+        TbAttribute.ResolveRef(this);
+        TbAttributeSet.ResolveRef(this);
+        TbEffect.ResolveRef(this);
+        TbAbility.ResolveRef(this);
     }
 }
 

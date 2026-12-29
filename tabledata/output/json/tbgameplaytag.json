@@ -8,11 +8,23 @@
     "name_key": "tag.state.status.stun.name"
   },
   {
+    "id": "State.Buff.Focus",
+    "name_key": "tag.state.buff.focus.name"
+  },
+  {
     "id": "Ability.Element.Fire",
     "name_key": "tag.ability.element.fire.name"
   },
   {
     "id": "Ability.Element.Heal",
     "name_key": "tag.ability.element.heal.name"
+  },
+  {
+    "id": "Cooldown.Ability.Firebolt",
+    "name_key": "tag.cooldown.ability.firebolt.name"
+  },
+  {
+    "id": "Cooldown.Ability.PoisonStrike",
+    "name_key": "tag.cooldown.ability.poison_strike.name"
   }
 ]

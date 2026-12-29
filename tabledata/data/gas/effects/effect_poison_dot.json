@@ -1,0 +1,45 @@
+{
+  "id": "effect_poison_dot",
+  "name_key": "effect.poison_dot.name",
+  "duration_policy": "持续",
+  "duration_steps": 3,
+  "effect_tags": [
+    "State.Status.Poison"
+  ],
+  "application_query": null,
+  "instant_changes": [],
+  "modifiers": [
+    {
+      "attribute_id": "DEF",
+      "operation": "加算",
+      "magnitude": {
+        "$type": "ConstantMagnitude",
+        "value": -5
+      },
+      "priority": 0
+    }
+  ],
+  "granted_tags": [
+    "State.Status.Poison"
+  ],
+  "immunity_query": null,
+  "periodic": {
+    "period_steps": 1,
+    "execute_on_application": false,
+    "changes": [
+      {
+        "attribute_id": "HP",
+        "operation": "加算",
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": -10
+        }
+      }
+    ]
+  },
+  "remove_effects_query": null,
+  "stacking_policy": "刷新时长",
+  "max_stacks": 3,
+  "cue_id": "cue.combat.hit",
+  "icon_path": "icons/placeholder_poison.tres"
+}

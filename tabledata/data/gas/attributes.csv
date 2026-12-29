@@ -1,0 +1,9 @@
+##var,id,name_key,default_base_value,min_value,max_value,max_attribute_id,clamp_base_value,icon_path
+##type,string,string,double,double?,double?,string?,bool,string
+##,属性ID,名称文本键,默认基础值,静态下界,静态上界,动态上界属性ID,是否钳制基础值,图标资源路径
+,MaxHP,attr.max_hp.name,100,1,9999,null,true,icons/placeholder_attr.tres
+,HP,attr.hp.name,100,0,null,MaxHP,true,icons/placeholder_attr.tres
+,MaxMP,attr.max_mp.name,50,0,9999,null,true,icons/placeholder_attr.tres
+,MP,attr.mp.name,50,0,null,MaxMP,true,icons/placeholder_attr.tres
+,ATK,attr.atk.name,20,0,9999,null,false,icons/placeholder_attr.tres
+,DEF,attr.def.name,10,0,9999,null,false,icons/placeholder_attr.tres

@@ -10,6 +10,7 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.TableData.txt" Link="BannedSymbols.TableData.txt" />
+    <ProjectReference Include="../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
     <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

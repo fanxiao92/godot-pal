@@ -112,6 +112,10 @@ public sealed class TableDataLoaderTests
             "l10n_tbtext" => ParseJson("""[{"key":"k1","zh_cn":"文本"}]"""),
             "tbgameplaytag" => ParseJson("""[{"id":"Tag.A","name_key":"missing.key"}]"""),
             "tbcueref" => ParseJson("[]"),
+            "gas_tbattribute" => ParseJson("[]"),
+            "gas_tbattributeset" => ParseJson("[]"),
+            "gas_tbeffect" => ParseJson("[]"),
+            "gas_tbability" => ParseJson("[]"),
             _ => throw new TableDataLoadException($"Unknown table '{name}'."),
         }));
 
@@ -121,6 +125,10 @@ public sealed class TableDataLoaderTests
             "l10n_tbtext" => ParseJson("""[{"key":"k1","zh_cn":"文本"}]"""),
             "tbgameplaytag" => ParseJson("[]"),
             "tbcueref" => ParseJson("""[{"id":"cue.bad","name_key":"k1","asset_path":"../escape.tres"}]"""),
+            "gas_tbattribute" => ParseJson("[]"),
+            "gas_tbattributeset" => ParseJson("[]"),
+            "gas_tbeffect" => ParseJson("[]"),
+            "gas_tbability" => ParseJson("[]"),
             _ => throw new TableDataLoadException($"Unknown table '{name}'."),
         }));
     }
@@ -140,6 +148,10 @@ public sealed class TableDataLoaderTests
             "l10n_tbtext" => ParseJson(textJson),
             "tbgameplaytag" => ParseJson(tagJson),
             "tbcueref" => ParseJson(cueJson),
+            "gas_tbattribute" => ParseJson("[]"),
+            "gas_tbattributeset" => ParseJson("[]"),
+            "gas_tbeffect" => ParseJson("[]"),
+            "gas_tbability" => ParseJson("[]"),
             _ => throw new TableDataLoadException($"Unexpected table request '{tableName}'."),
         });
     }

@@ -1,0 +1,22 @@
+{
+  "id": "effect_cd_firebolt",
+  "name_key": "effect.cd_firebolt.name",
+  "duration_policy": "持续",
+  "duration_steps": 2,
+  "effect_tags": [
+    "Cooldown.Ability.Firebolt"
+  ],
+  "application_query": null,
+  "instant_changes": [],
+  "modifiers": [],
+  "granted_tags": [
+    "Cooldown.Ability.Firebolt"
+  ],
+  "immunity_query": null,
+  "periodic": null,
+  "remove_effects_query": null,
+  "stacking_policy": "刷新时长",
+  "max_stacks": 1,
+  "cue_id": null,
+  "icon_path": "icons/placeholder_cooldown.tres"
+}
