@@ -46,7 +46,7 @@ jobs:
       - name: Build Pal.Build
         id: build_pal
         run: |
-          dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
+          dotnet build tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Run Pal.Build ci preflight
         # Adapter/process streams may contain private diagnostics. Publish only the fixed-scope bundle.
@@ -54,7 +54,7 @@ jobs:
         run: |
           out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
           echo "out=$out" >> "$GITHUB_OUTPUT"
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci preflight --out "$out" > "$RUNNER_TEMP/preflight.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- ci preflight --out "$out" > "$RUNNER_TEMP/preflight.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Stage confirmed evidence or isolated failure diagnostics
         id: evidence
@@ -221,14 +221,14 @@ jobs:
       - name: Build Pal.Build
         id: build_pal
         run: |
-          dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
+          dotnet build tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Run Pal.Build ci dotnet
         id: verify
         run: |
           out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
           echo "out=$out" >> "$GITHUB_OUTPUT"
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci dotnet --out "$out" > "$RUNNER_TEMP/dotnet.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- ci dotnet --out "$out" > "$RUNNER_TEMP/dotnet.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Stage confirmed evidence or isolated failure diagnostics
         id: evidence
@@ -387,26 +387,26 @@ jobs:
       - name: Build Pal.Build
         id: build_pal
         run: |
-          dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
+          dotnet build tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Install pinned Godot
         id: install
         run: |
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install" > "$RUNNER_TEMP/godot-install.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install" > "$RUNNER_TEMP/godot-install.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Warm Godot import cache
         id: import_cache
         # PR and main push jobs verify the clean checkout before importing under the same Pal.Build lock.
         if: github.event_name == 'workflow_dispatch'
         run: |
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot import --out "${{ runner.temp }}/pal-godot-import" > "$RUNNER_TEMP/godot-import.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- godot import --out "${{ runner.temp }}/pal-godot-import" > "$RUNNER_TEMP/godot-import.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Run Pal.Build ci prepare
         id: verify
         run: |
           out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
           echo "out=$out" >> "$GITHUB_OUTPUT"
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci prepare --out "$out" > "$RUNNER_TEMP/prepare.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- ci prepare --out "$out" > "$RUNNER_TEMP/prepare.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Stage confirmed evidence or isolated failure diagnostics
         id: evidence
@@ -565,26 +565,26 @@ jobs:
       - name: Build Pal.Build
         id: build_pal
         run: |
-          dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
+          dotnet build tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Install pinned Godot
         id: install
         run: |
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install" > "$RUNNER_TEMP/godot-install.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install" > "$RUNNER_TEMP/godot-install.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Warm Godot import cache
         id: import_cache
         # PR and main push jobs verify the clean checkout before importing under the same Pal.Build lock.
         if: github.event_name == 'workflow_dispatch'
         run: |
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- godot import --out "${{ runner.temp }}/pal-godot-import" > "$RUNNER_TEMP/godot-import.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- godot import --out "${{ runner.temp }}/pal-godot-import" > "$RUNNER_TEMP/godot-import.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Run Pal.Build ci game
         id: verify
         run: |
           out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
           echo "out=$out" >> "$GITHUB_OUTPUT"
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci game --out "$out" > "$RUNNER_TEMP/game.log" 2>&1 ||
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- ci game --out "$out" > "$RUNNER_TEMP/game.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Stage confirmed evidence or isolated failure diagnostics
         id: evidence
@@ -738,7 +738,7 @@ jobs:
       - name: Build Pal.Build
         id: build_pal
         run: |
-          dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
+          dotnet build tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Allocate isolated input and output directories
         id: dirs
@@ -762,7 +762,7 @@ jobs:
           INPUT: ${{ steps.dirs.outputs.from }}
           OUT: ${{ steps.dirs.outputs.out }}
         run: |
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci shadow --from "$INPUT" --out "$OUT" > "$RUNNER_TEMP/ci-shadow.log" 2>&1
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- ci shadow --from "$INPUT" --out "$OUT" > "$RUNNER_TEMP/ci-shadow.log" 2>&1
       - name: Confirm the shadow report bytes
         id: evidence
         if: always() && !cancelled() && steps.dirs.outcome == 'success'
@@ -822,7 +822,7 @@ jobs:
       - name: Build Pal.Build
         id: build_pal
         run: |
-          dotnet build tools/Pal.Build/Pal.Build.csproj > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
+          dotnet build tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host > "$RUNNER_TEMP/build-pal.log" 2>&1 ||
             { rc=$?; echo "$rc" > "$RUNNER_TEMP/ci.exit"; exit "$rc"; }
       - name: Allocate isolated gate inputs
         id: dirs
@@ -845,7 +845,7 @@ jobs:
         run: |
           out=$(mktemp -d "$RUNNER_TEMP/pal-ci-$GITHUB_JOB.XXXXXXXX")
           echo "out=$out" >> "$GITHUB_OUTPUT"
-          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj -- ci gate --from "$INPUT" --out "$out" > "$RUNNER_TEMP/ci-gate.log" 2>&1
+          dotnet run --no-build --project tools/Pal.Build/Pal.Build.csproj --artifacts-path .artifacts/pal-build-host -- ci gate --from "$INPUT" --out "$out" > "$RUNNER_TEMP/ci-gate.log" 2>&1
       - name: Stage confirmed evidence or isolated failure diagnostics
         id: evidence
         if: always()

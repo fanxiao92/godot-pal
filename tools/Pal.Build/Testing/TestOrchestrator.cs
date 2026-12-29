@@ -84,6 +84,35 @@ public static class TestOrchestrator
         await GodotCommandModule.RunGodotImportWarmupAsync(context, godotPath, cancellationToken).ConfigureAwait(false);
     }
 
+    public static void EnsureHostIsolatedFromSolutionOutput(
+        string repoRoot,
+        string? hostAssemblyPath = null,
+        bool? isWindows = null)
+    {
+        if (!(isWindows ?? OperatingSystem.IsWindows()))
+        {
+            return;
+        }
+
+        var assemblyPath = hostAssemblyPath ?? typeof(TestOrchestrator).Assembly.Location;
+        if (string.IsNullOrWhiteSpace(assemblyPath))
+        {
+            return;
+        }
+
+        var palBuildBinDir = Path.GetFullPath(Path.Combine(repoRoot, "tools", "Pal.Build", "bin"));
+        var normalizedBinPrefix = palBuildBinDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var fullAssemblyPath = Path.GetFullPath(assemblyPath);
+        if (fullAssemblyPath.StartsWith(normalizedBinPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Pal.Build is executing from the solution build output ('tools/Pal.Build/bin/') on Windows, " +
+                "which locks assemblies against child MSBuild targets. " +
+                "Invoke via 'make <target>' or pass '--artifacts-path .artifacts/pal-build-host' to 'dotnet run'.");
+        }
+    }
+
     public static async Task RunDotnetTestStepAsync(
         PalCommandContext context,
         DotnetTestStepOptions options,
@@ -116,10 +145,9 @@ public static class TestOrchestrator
         {
             args.Add("--no-build");
         }
-        else if (string.Equals(options.Name, "Pal.Prepare.Tests", StringComparison.Ordinal))
+        else if (options.Name is "Pal.Build.Tests" or "Pal.Prepare.Tests")
         {
-            // Pal.Build is already built and executing the current process; avoid MSB3027 apphost lock after lint rebuilds Pal.Analyzers.
-            args.Add("-p:PalSkipBuildPalBuild=true");
+            EnsureHostIsolatedFromSolutionOutput(context.RepoRoot);
         }
 
         if (!string.IsNullOrWhiteSpace(options.RunSettingsRelPath))
