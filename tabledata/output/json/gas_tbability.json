@@ -1,0 +1,63 @@
+[
+  {
+    "id": "ability_firebolt",
+    "name_key": "ability.firebolt.name",
+    "desc_key": "ability.firebolt.desc",
+    "icon_path": "icons/placeholder_firebolt.tres",
+    "cast_cue_id": "cue.combat.hit",
+    "flags": 5,
+    "activation_match_mode": 0,
+    "required_tags": [],
+    "blocked_tags": [
+      "State.Status.Stun",
+      "Cooldown.Ability.Firebolt"
+    ],
+    "cost_attribute_id": "MP",
+    "cost_amount": 15,
+    "cooldown_effect_id": "effect_cd_firebolt",
+    "self_effect_ids": [],
+    "target_effect_ids": [
+      "effect_firebolt_damage"
+    ]
+  },
+  {
+    "id": "ability_poison_strike",
+    "name_key": "ability.poison_strike.name",
+    "desc_key": "ability.poison_strike.desc",
+    "icon_path": "icons/placeholder_poison.tres",
+    "cast_cue_id": "cue.combat.hit",
+    "flags": 5,
+    "activation_match_mode": 0,
+    "required_tags": [],
+    "blocked_tags": [
+      "State.Status.Stun",
+      "Cooldown.Ability.PoisonStrike"
+    ],
+    "cost_attribute_id": "MP",
+    "cost_amount": 10,
+    "cooldown_effect_id": "effect_cd_poison_strike",
+    "self_effect_ids": [],
+    "target_effect_ids": [
+      "effect_poison_dot"
+    ]
+  },
+  {
+    "id": "ability_heal_pulse",
+    "name_key": "ability.heal_pulse.name",
+    "desc_key": "ability.heal_pulse.desc",
+    "icon_path": "icons/placeholder_heal.tres",
+    "cast_cue_id": "cue.combat.heal",
+    "flags": 14,
+    "activation_match_mode": 1,
+    "required_tags": [],
+    "blocked_tags": [
+      "State.Status.Stun"
+    ],
+    "cost_attribute_id": "MP",
+    "cost_amount": 20,
+    "self_effect_ids": [
+      "effect_heal_pulse"
+    ],
+    "target_effect_ids": []
+  }
+]

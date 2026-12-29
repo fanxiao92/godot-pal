@@ -15,6 +15,8 @@ public sealed class TableDatabase : ITextResolver
 
     public Tables Tables { get; }
 
+    public GasCatalogSpec ToGasSpec() => GasTableMapper.ToSpec(Tables);
+
     public string ResolveText(string key, string lang)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);

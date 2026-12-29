@@ -30,6 +30,10 @@ public sealed class TableDataPipelineTests
         Assert.True(File.Exists(Path.Combine(jsonDir, "l10n_tbtext.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "tbgameplaytag.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "tbcueref.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "gas_tbattribute.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "gas_tbattributeset.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "gas_tbeffect.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "gas_tbability.json")));
 
         foreach (var file in Directory.EnumerateFiles(codeDir, "*", SearchOption.AllDirectories)
                      .Concat(Directory.EnumerateFiles(jsonDir, "*", SearchOption.AllDirectories)))
@@ -122,6 +126,128 @@ public sealed class TableDataPipelineTests
         Assert.Equal(1, badPathRes.ExitCode);
         Assert.Contains("TbCueRef", badPathRes.StdErr, StringComparison.Ordinal);
         Assert.Equal(committedBefore, await File.ReadAllBytesAsync(cueJsonPath));
+    }
+
+    [Fact]
+    public async Task TableDataGen_GasBadTables_FailClosedWithExactTableRecordAndFieldDiagnostics()
+    {
+        using var fixture = CreateIsolatedTableDataRepo();
+        var baselineGen = await RunCliAsync(["tabledata", "gen", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("gas-bad-baseline")]);
+        Assert.Equal(0, baselineGen.ExitCode);
+
+        var effectJsonPath = Path.Combine(fixture.RepoDir, "tabledata", "output", "json", "gas_tbeffect.json");
+        var committedBefore = await File.ReadAllBytesAsync(effectJsonPath);
+
+        // 1. Broken TagId inside JSON effect granted_tags
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            effectJsonPath,
+            committedBefore,
+            caseName: "bad-tag-id",
+            relativeDataFile: "tabledata/data/gas/effects/effect_poison_dot.json",
+            oldToken: "\"granted_tags\": [\n    \"State.Status.Poison\"\n  ]",
+            newToken: "\"granted_tags\": [\n    \"State.Status.MissingTag\"\n  ]",
+            expectedDiagnosticTokens: ["gas.TbEffect", "effect_poison_dot", "granted_tags", "State.Status.MissingTag"]);
+
+        // 2. Broken CueId inside JSON effect
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            effectJsonPath,
+            committedBefore,
+            caseName: "bad-cue-id",
+            relativeDataFile: "tabledata/data/gas/effects/effect_firebolt_damage.json",
+            oldToken: "\"cue_id\": \"cue.combat.hit\"",
+            newToken: "\"cue_id\": \"cue.combat.missing\"",
+            expectedDiagnosticTokens: ["gas.TbEffect", "effect_firebolt_damage", "cue_id", "cue.combat.missing"]);
+
+        // 3. Broken TextKey inside CSV attribute table
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            effectJsonPath,
+            committedBefore,
+            caseName: "bad-text-key",
+            relativeDataFile: "tabledata/data/gas/attributes.csv",
+            oldToken: ",HP,attr.hp.name,",
+            newToken: ",HP,attr.hp.missing_key,",
+            expectedDiagnosticTokens: ["gas.TbAttribute", "HP", "name_key", "attr.hp.missing_key"]);
+
+        // 4. Invalid Chinese enum alias inside JSON effect
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            effectJsonPath,
+            committedBefore,
+            caseName: "bad-enum-alias",
+            relativeDataFile: "tabledata/data/gas/effects/effect_poison_dot.json",
+            oldToken: "\"duration_policy\": \"持续\"",
+            newToken: "\"duration_policy\": \"非法持续策略\"",
+            expectedDiagnosticTokens: ["gas.EffectRow", "effect_poison_dot", "duration_policy", "gas.DurationPolicy"]);
+
+        // 5. Out-of-range numeric value violating Luban range validator
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            effectJsonPath,
+            committedBefore,
+            caseName: "bad-range",
+            relativeDataFile: "tabledata/data/gas/effects/effect_poison_dot.json",
+            oldToken: "\"duration_steps\": 3",
+            newToken: "\"duration_steps\": 0",
+            expectedDiagnosticTokens: ["gas.TbEffect", "effect_poison_dot", "duration_steps"]);
+
+        // 6. Missing relative asset path violating Luban native path validator
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            effectJsonPath,
+            committedBefore,
+            caseName: "bad-asset-path",
+            relativeDataFile: "tabledata/data/gas/effects/effect_firebolt_damage.json",
+            oldToken: "\"icon_path\": \"icons/placeholder_firebolt.tres\"",
+            newToken: "\"icon_path\": \"icons/missing_icon.tres\"",
+            expectedDiagnosticTokens: ["gas.TbEffect", "effect_firebolt_damage", "icon_path", "icons/missing_icon.tres"]);
+
+        // 7. Broken TagId nested inside polymorphic JSON TagQueryExpr
+        await AssertGasBadMutationFailsAsync(
+            fixture,
+            effectJsonPath,
+            committedBefore,
+            caseName: "bad-polymorphic-query-tag",
+            relativeDataFile: "tabledata/data/gas/effects/effect_heal_pulse.json",
+            oldToken: "\"State.Status.Poison\"",
+            newToken: "\"State.Status.GhostTag\"",
+            expectedDiagnosticTokens: ["gas.TbEffect", "effect_heal_pulse", "remove_effects_query", "State.Status.GhostTag"]);
+    }
+
+    private static async Task AssertGasBadMutationFailsAsync(
+        FakeRepoFixture fixture,
+        string effectJsonPath,
+        byte[] committedBefore,
+        string caseName,
+        string relativeDataFile,
+        string oldToken,
+        string newToken,
+        string[] expectedDiagnosticTokens)
+    {
+        var targetFile = Path.Combine(fixture.RepoDir, relativeDataFile.Replace('/', Path.DirectorySeparatorChar));
+        var originalBytes = await File.ReadAllBytesAsync(targetFile);
+        try
+        {
+            var content = Utf8NoBom.GetString(originalBytes).Replace("\r\n", "\n", StringComparison.Ordinal);
+            Assert.Contains(oldToken, content, StringComparison.Ordinal);
+            await File.WriteAllTextAsync(targetFile, content.Replace(oldToken, newToken, StringComparison.Ordinal), Utf8NoBom);
+
+            var res = await RunCliAsync(["tabledata", "gen", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir($"{caseName}-fail")]);
+            Assert.Equal(1, res.ExitCode);
+            foreach (var token in expectedDiagnosticTokens)
+            {
+                Assert.Contains(token, res.StdErr, StringComparison.Ordinal);
+            }
+
+            // Outputs must remain untouched on failure
+            Assert.Equal(committedBefore, await File.ReadAllBytesAsync(effectJsonPath));
+        }
+        finally
+        {
+            await File.WriteAllBytesAsync(targetFile, originalBytes);
+        }
     }
 
     private static FakeRepoFixture CreateIsolatedTableDataRepo()

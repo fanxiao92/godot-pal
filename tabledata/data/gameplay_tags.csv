@@ -3,5 +3,8 @@
 ##,标签ID,显示名称文本键
 ,State.Status.Poison,tag.state.status.poison.name
 ,State.Status.Stun,tag.state.status.stun.name
+,State.Buff.Focus,tag.state.buff.focus.name
 ,Ability.Element.Fire,tag.ability.element.fire.name
 ,Ability.Element.Heal,tag.ability.element.heal.name
+,Cooldown.Ability.Firebolt,tag.cooldown.ability.firebolt.name
+,Cooldown.Ability.PoisonStrike,tag.cooldown.ability.poison_strike.name

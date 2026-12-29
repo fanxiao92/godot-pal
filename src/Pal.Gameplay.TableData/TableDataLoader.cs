@@ -146,5 +146,104 @@ public static class TableDataLoader
                     ex);
             }
         }
+
+        ValidateGasTables(tables);
+    }
+
+    private static void ValidateGasTables(Tables tables)
+    {
+        foreach (var row in tables.TbAttribute.DataList)
+        {
+            if (string.IsNullOrWhiteSpace(row.Id))
+            {
+                throw new TableDataLoadException("gas.TbAttribute contains a row with an empty or whitespace id.");
+            }
+
+            if (string.IsNullOrWhiteSpace(row.NameKey) || row.NameKey_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"gas.TbAttribute['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
+            }
+
+            ValidateAssetPath("gas.TbAttribute", row.Id, "icon_path", row.IconPath);
+        }
+
+        foreach (var row in tables.TbAttributeSet.DataList)
+        {
+            if (string.IsNullOrWhiteSpace(row.Id))
+            {
+                throw new TableDataLoadException("gas.TbAttributeSet contains a row with an empty or whitespace id.");
+            }
+
+            if (string.IsNullOrWhiteSpace(row.NameKey) || row.NameKey_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"gas.TbAttributeSet['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
+            }
+        }
+
+        foreach (var row in tables.TbEffect.DataList)
+        {
+            if (string.IsNullOrWhiteSpace(row.Id))
+            {
+                throw new TableDataLoadException("gas.TbEffect contains a row with an empty or whitespace id.");
+            }
+
+            if (string.IsNullOrWhiteSpace(row.NameKey) || row.NameKey_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"gas.TbEffect['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
+            }
+
+            if (!string.IsNullOrEmpty(row.CueId) && row.CueId_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"gas.TbEffect['{row.Id}'].cue_id '{row.CueId}' does not resolve in TbCueRef.");
+            }
+
+            ValidateAssetPath("gas.TbEffect", row.Id, "icon_path", row.IconPath);
+        }
+
+        foreach (var row in tables.TbAbility.DataList)
+        {
+            if (string.IsNullOrWhiteSpace(row.Id))
+            {
+                throw new TableDataLoadException("gas.TbAbility contains a row with an empty or whitespace id.");
+            }
+
+            if (string.IsNullOrWhiteSpace(row.NameKey) || row.NameKey_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"gas.TbAbility['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
+            }
+
+            if (string.IsNullOrWhiteSpace(row.DescKey) || row.DescKey_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"gas.TbAbility['{row.Id}'].desc_key '{row.DescKey}' does not resolve in l10n.TbText.");
+            }
+
+            if (!string.IsNullOrEmpty(row.CastCueId) && row.CastCueId_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"gas.TbAbility['{row.Id}'].cast_cue_id '{row.CastCueId}' does not resolve in TbCueRef.");
+            }
+
+            ValidateAssetPath("gas.TbAbility", row.Id, "icon_path", row.IconPath);
+        }
+    }
+
+    private static void ValidateAssetPath(string tableName, string rowId, string fieldName, string? path)
+    {
+        try
+        {
+            _ = AssetPathHelper.ToGodotResPath(path ?? string.Empty);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new TableDataLoadException(
+                $"{tableName}['{rowId}'].{fieldName} '{path}' is invalid: {ex.Message}",
+                ex);
+        }
     }
 }

@@ -286,7 +286,7 @@ public sealed class AffectedSelectionTests
             ("tests/Fixtures/SolverBattleFixture.cs", "L3", FullTargets),
             ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", "L1", ["solver-unit", "game:Smoke"]),
             ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration", "game:Smoke"]),
-            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-unit", "tabledata-unit", "game:Smoke"]),
             ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit", "game:Smoke"]),
             ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L2", ["tabledata-unit", "game:Smoke"]),
             ("tests/Pal.Gameplay.TableData.UnitTests/TableDataLoaderTests.cs", "L1", ["tabledata-unit", "game:Smoke"]),

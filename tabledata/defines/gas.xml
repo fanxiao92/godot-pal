@@ -1,0 +1,142 @@
+<module name="gas">
+  <enum name="ModifierOp" comment="GAS 属性修饰运算类型">
+    <var name="Add" alias="加算" value="0" comment="线性加减"/>
+    <var name="Multiply" alias="乘算" value="1" comment="百分比乘算系数"/>
+    <var name="Override" alias="覆写" value="2" comment="直接覆写目标属性"/>
+  </enum>
+
+  <enum name="DurationPolicy" comment="GAS 效果持续策略">
+    <var name="Instant" alias="瞬时" value="0" comment="立即修改 BaseValue 且不驻留"/>
+    <var name="Duration" alias="持续" value="1" comment="持续指定离散步数"/>
+    <var name="Infinite" alias="永久" value="2" comment="永久驻留直至显式撤销或驱散"/>
+  </enum>
+
+  <enum name="StackingPolicy" comment="GAS 效果堆叠策略">
+    <var name="None" alias="无堆叠限制" value="0" comment="不限制叠加层数且不刷新持续时间"/>
+    <var name="LimitStacks" alias="上限堆叠" value="1" comment="达到最大层数上限后拒绝新增实例"/>
+    <var name="LimitAndRefresh" alias="刷新时长" value="2" comment="叠加并刷新已有有限实例剩余步数"/>
+  </enum>
+
+  <enum name="TagMatchMode" comment="GAS 标签查询匹配模式">
+    <var name="Hierarchical" alias="层级匹配" value="0" comment="匹配标签及其所有子标签"/>
+    <var name="Exact" alias="精确匹配" value="1" comment="仅精确匹配当前标签"/>
+  </enum>
+
+  <enum name="AbilityFlags" flags="1" comment="GAS 能力位标志">
+    <var name="None" alias="无" value="0"/>
+    <var name="RequiresTarget" alias="需选目标" value="1"/>
+    <var name="TargetsSelf" alias="作用于自身" value="2"/>
+    <var name="CanCastInCombat" alias="战斗可用" value="4"/>
+    <var name="CanCastOutOfCombat" alias="非战斗可用" value="8"/>
+  </enum>
+
+  <bean name="MagnitudeSpec" comment="效果数值来源（多态）">
+    <bean name="ConstantMagnitude" comment="常量数值">
+      <var name="value" type="double#range=[-99999,99999]" comment="常量数值"/>
+    </bean>
+    <bean name="ParameterMagnitude" comment="运行期命名参数数值">
+      <var name="parameter_key" type="string" comment="参数键名"/>
+      <var name="default_value" type="double?#range=[-99999,99999]" comment="可选默认值"/>
+    </bean>
+  </bean>
+
+  <bean name="TagQueryExpr" comment="层级化标签布尔查询表达式（多态）">
+    <bean name="AllTagsQuery" comment="必须满足全部标签">
+      <var name="match_mode" type="TagMatchMode" comment="匹配模式"/>
+      <var name="tags" type="list,string#ref=TbGameplayTag" comment="标签列表"/>
+    </bean>
+    <bean name="AnyTagsQuery" comment="满足任意标签之一">
+      <var name="match_mode" type="TagMatchMode" comment="匹配模式"/>
+      <var name="tags" type="list,string#ref=TbGameplayTag" comment="标签列表"/>
+    </bean>
+    <bean name="NoTagsQuery" comment="不得包含任何指定标签">
+      <var name="match_mode" type="TagMatchMode" comment="匹配模式"/>
+      <var name="tags" type="list,string#ref=TbGameplayTag" comment="标签列表"/>
+    </bean>
+    <bean name="AndQuery" comment="逻辑与组合查询">
+      <var name="children" type="list,TagQueryExpr" comment="子查询列表"/>
+    </bean>
+    <bean name="OrQuery" comment="逻辑或组合查询">
+      <var name="children" type="list,TagQueryExpr" comment="子查询列表"/>
+    </bean>
+    <bean name="NotQuery" comment="逻辑非查询">
+      <var name="operand" type="TagQueryExpr" comment="取反子查询"/>
+    </bean>
+  </bean>
+
+  <bean name="BaseValueChangeSpec" comment="瞬时或周期性 BaseValue 变更条目">
+    <var name="attribute_id" type="string#ref=gas.TbAttribute" comment="目标属性ID"/>
+    <var name="operation" type="ModifierOp" comment="运算类型"/>
+    <var name="magnitude" type="MagnitudeSpec" comment="数值来源"/>
+  </bean>
+
+  <bean name="ModifierSpec" comment="持续/永久效果属性修饰器条目">
+    <var name="attribute_id" type="string#ref=gas.TbAttribute" comment="目标属性ID"/>
+    <var name="operation" type="ModifierOp" comment="运算类型"/>
+    <var name="magnitude" type="MagnitudeSpec" comment="数值来源"/>
+    <var name="priority" type="int#range=[-100,100]" comment="覆写运算优先级"/>
+  </bean>
+
+  <bean name="PeriodicSpec" comment="周期性触发配置">
+    <var name="period_steps" type="int#range=[1,999]" comment="周期步长"/>
+    <var name="execute_on_application" type="bool" comment="施加时是否立即触发一次"/>
+    <var name="changes" type="list,BaseValueChangeSpec" comment="每次周期触发的 BaseValue 变更"/>
+  </bean>
+
+  <bean name="AttributeRow" comment="GAS 属性定义表条目">
+    <var name="id" type="string" comment="属性ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="属性名称稳定文本键"/>
+    <var name="default_base_value" type="double#range=[0,999999]" comment="默认基础值"/>
+    <var name="min_value" type="double?#range=[0,999999]" comment="静态下界（可选）"/>
+    <var name="max_value" type="double?#range=[0,999999]" comment="静态上界（可选）"/>
+    <var name="max_attribute_id" type="string?#ref=gas.TbAttribute" comment="动态上界属性ID（可选）"/>
+    <var name="clamp_base_value" type="bool" comment="是否钳制 BaseValue"/>
+    <var name="icon_path" type="string#path=normal;*" comment="属性图标相对资源路径"/>
+  </bean>
+  <table name="TbAttribute" value="AttributeRow" input="gas/attributes.csv" comment="GAS 属性定义表"/>
+
+  <bean name="AttributeSetRow" comment="GAS 属性集定义表条目">
+    <var name="id" type="string" comment="属性集ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="属性集名称稳定文本键"/>
+    <var name="attribute_ids" type="(list#sep=;),string#ref=gas.TbAttribute" comment="包含的属性ID列表"/>
+  </bean>
+  <table name="TbAttributeSet" value="AttributeSetRow" input="gas/attribute_sets.csv" comment="GAS 属性集定义表"/>
+
+  <bean name="EffectRow" comment="GAS 复合游戏效果定义表条目（JSON）">
+    <var name="id" type="string" comment="效果ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="效果名称稳定文本键"/>
+    <var name="duration_policy" type="DurationPolicy" comment="持续策略"/>
+    <var name="duration_steps" type="int?#range=[1,999]" comment="持续步数（仅 Duration 效果）"/>
+    <var name="effect_tags" type="list,string#ref=TbGameplayTag" comment="效果自身标签"/>
+    <var name="application_query" type="TagQueryExpr?" comment="施加前置标签查询"/>
+    <var name="instant_changes" type="list,BaseValueChangeSpec" comment="瞬时 BaseValue 变更列表"/>
+    <var name="modifiers" type="list,ModifierSpec" comment="持续/永久属性修饰器列表"/>
+    <var name="granted_tags" type="list,string#ref=TbGameplayTag" comment="持续期间授予目标的标签"/>
+    <var name="immunity_query" type="TagQueryExpr?" comment="动态免疫标签查询"/>
+    <var name="periodic" type="PeriodicSpec?" comment="周期性触发配置"/>
+    <var name="remove_effects_query" type="TagQueryExpr?" comment="驱散目标已有效果的标签查询"/>
+    <var name="stacking_policy" type="StackingPolicy" comment="堆叠策略"/>
+    <var name="max_stacks" type="int?#range=[1,99]" comment="最大叠加层数"/>
+    <var name="cue_id" type="string?#ref=TbCueRef" comment="关联表现提示ID（可选）"/>
+    <var name="icon_path" type="string#path=normal;*" comment="效果图标相对资源路径"/>
+  </bean>
+  <table name="TbEffect" value="EffectRow" input="gas/effects" comment="GAS 复合效果表"/>
+
+  <bean name="AbilityRow" comment="GAS 技能/能力数值表条目">
+    <var name="id" type="string" comment="能力ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="能力名称稳定文本键"/>
+    <var name="desc_key" type="string#ref=l10n.TbText" comment="能力描述稳定文本键"/>
+    <var name="icon_path" type="string#path=normal;*" comment="能力图标相对资源路径"/>
+    <var name="cast_cue_id" type="string?#ref=TbCueRef" comment="施法表现提示ID（可选）"/>
+    <var name="flags" type="AbilityFlags" comment="能力标志位（支持中文别名按 | 组合）"/>
+    <var name="activation_match_mode" type="TagMatchMode" comment="激活标签匹配模式"/>
+    <var name="required_tags" type="(list#sep=;),string#ref=TbGameplayTag" comment="激活必需标签"/>
+    <var name="blocked_tags" type="(list#sep=;),string#ref=TbGameplayTag" comment="激活阻塞标签"/>
+    <var name="cost_attribute_id" type="string?#ref=gas.TbAttribute" comment="消耗属性ID（可选）"/>
+    <var name="cost_amount" type="double#range=[0,9999]" comment="消耗数值"/>
+    <var name="cooldown_effect_id" type="string?#ref=gas.TbEffect" comment="冷却效果ID（可选）"/>
+    <var name="self_effect_ids" type="(list#sep=;),string#ref=gas.TbEffect" comment="施法者自身效果ID列表"/>
+    <var name="target_effect_ids" type="(list#sep=;),string#ref=gas.TbEffect" comment="目标效果ID列表"/>
+  </bean>
+  <table name="TbAbility" value="AbilityRow" input="gas/abilities.xlsx" comment="GAS 能力定义表"/>
+</module>

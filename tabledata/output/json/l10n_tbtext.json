@@ -8,6 +8,10 @@
     "zh_cn": "眩晕"
   },
   {
+    "key": "tag.state.buff.focus.name",
+    "zh_cn": "聚气"
+  },
+  {
     "key": "tag.ability.element.fire.name",
     "zh_cn": "火系"
   },
@@ -16,11 +20,103 @@
     "zh_cn": "治疗"
   },
   {
+    "key": "tag.cooldown.ability.firebolt.name",
+    "zh_cn": "火球术冷却"
+  },
+  {
+    "key": "tag.cooldown.ability.poison_strike.name",
+    "zh_cn": "毒刃冷却"
+  },
+  {
     "key": "cue.combat.hit.name",
     "zh_cn": "受击提示"
   },
   {
     "key": "cue.combat.heal.name",
     "zh_cn": "治疗提示"
+  },
+  {
+    "key": "cue.combat.buff.name",
+    "zh_cn": "增益提示"
+  },
+  {
+    "key": "attr.hp.name",
+    "zh_cn": "生命值"
+  },
+  {
+    "key": "attr.max_hp.name",
+    "zh_cn": "最大生命值"
+  },
+  {
+    "key": "attr.mp.name",
+    "zh_cn": "真气值"
+  },
+  {
+    "key": "attr.max_mp.name",
+    "zh_cn": "最大真气值"
+  },
+  {
+    "key": "attr.atk.name",
+    "zh_cn": "攻击力"
+  },
+  {
+    "key": "attr.def.name",
+    "zh_cn": "防御力"
+  },
+  {
+    "key": "attr_set.combat_default.name",
+    "zh_cn": "默认战斗属性集"
+  },
+  {
+    "key": "effect.firebolt_damage.name",
+    "zh_cn": "火球伤害"
+  },
+  {
+    "key": "effect.poison_dot.name",
+    "zh_cn": "剧毒侵蚀"
+  },
+  {
+    "key": "effect.heal_pulse.name",
+    "zh_cn": "净愈回春"
+  },
+  {
+    "key": "effect.cd_firebolt.name",
+    "zh_cn": "火球术冷却效果"
+  },
+  {
+    "key": "effect.cd_poison_strike.name",
+    "zh_cn": "毒刃冷却效果"
+  },
+  {
+    "key": "effect.battle_focus.name",
+    "zh_cn": "战意专注"
+  },
+  {
+    "key": "effect.stun_debuff.name",
+    "zh_cn": "眩晕控制"
+  },
+  {
+    "key": "ability.firebolt.name",
+    "zh_cn": "火球术"
+  },
+  {
+    "key": "ability.firebolt.desc",
+    "zh_cn": "消耗真气发射火球造成瞬时火系伤害"
+  },
+  {
+    "key": "ability.poison_strike.name",
+    "zh_cn": "毒刃"
+  },
+  {
+    "key": "ability.poison_strike.desc",
+    "zh_cn": "施加可堆叠剧毒状态并降低目标防御"
+  },
+  {
+    "key": "ability.heal_pulse.name",
+    "zh_cn": "净愈术"
+  },
+  {
+    "key": "ability.heal_pulse.desc",
+    "zh_cn": "恢复自身生命值并驱散中毒状态"
   }
 ]

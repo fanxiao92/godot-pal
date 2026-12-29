@@ -906,6 +906,12 @@ public sealed class ProjectGuardrailTests : IDisposable
         ProjectGuardrailChecker.Verify(realRepo, writer);
 
         Assert.Contains("PASS project-guardrails:", writer.ToString(), StringComparison.Ordinal);
+
+        // Explicitly confirm one-way TableData -> GAS reference and zero reverse reference in real repo
+        var tableDataCsproj = File.ReadAllText(Path.Combine(realRepo, "src", "Pal.Gameplay.TableData", "Pal.Gameplay.TableData.csproj"), Utf8NoBom);
+        var gasCsproj = File.ReadAllText(Path.Combine(realRepo, "src", "Pal.Gameplay.GAS", "Pal.Gameplay.GAS.csproj"), Utf8NoBom);
+        Assert.Contains("../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", tableDataCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Gameplay.TableData", gasCsproj, StringComparison.Ordinal);
     }
 
     [Theory]
