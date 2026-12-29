@@ -1,6 +1,6 @@
 # 持续架构巡检与重构闭环（Arch Patrol）
 
-本目录定义 `godot-pal` 的长效架构腐坏治理协议与双角色有界校准资产，对应决策记录见 [ADR-0024](../../adr/0024-continuous-architecture-patrol-and-calibration-loop.md)。
+本目录定义 `godot-pal` 的长效架构腐坏治理协议与双角色有界校准资产，对应决策记录见 [ADR-0025](../../adr/0025-continuous-architecture-patrol-and-calibration-loop.md)。
 
 ## 1. 词汇边界（仅限本治理工作流）
 

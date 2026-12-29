@@ -32,7 +32,7 @@ public readonly record struct AttributeValueResult
 
         return new AttributeValueResult(
             isSuccess: true,
-            AttributeDefinition.NormalizeZero(value),
+            GasValueGuards.NormalizeZero(value),
             GasFailureReason.None,
             message: null);
     }

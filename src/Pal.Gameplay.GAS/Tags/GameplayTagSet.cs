@@ -15,9 +15,10 @@ public sealed class GameplayTagSet
     private readonly Dictionary<GameplayTag, int> _exactCounts = new();
     private readonly Dictionary<GameplayTag, int> _hierarchicalCounts = new();
     private readonly Dictionary<GameplayTag, GameplayTag> _canonicalTags = new();
-    private readonly Dictionary<GrantHandle, TagGrantRecord> _activeGrants = new();
+    private readonly Dictionary<GrantHandle, TagGrantEntry> _activeGrants = new();
     private readonly Dictionary<GrantSource, List<GrantHandle>> _handlesBySource = new();
     private readonly HashSet<GrantHandle> _revokedHandles = new();
+    private int _directGrantCount;
 
     private readonly Dictionary<GameplayTag, BatchTagSnapshot> _batchSnapshots = new();
     private int _batchDepth;
@@ -44,10 +45,18 @@ public sealed class GameplayTagSet
 
     public int ActiveGrantCount => _activeGrants.Count;
 
+    internal int DirectGrantCount => _directGrantCount;
+
     public IDisposable Subscribe(Action<TagChangedEvent> handler)
         => _eventHub.Subscribe(handler);
 
     public GrantResult Grant(GameplayTag tag, GrantSource source)
+        => GrantCore(tag, source, GasGrantOrigin.Direct);
+
+    internal GrantResult GrantDerived(GameplayTag tag, GrantSource source)
+        => GrantCore(tag, source, GasGrantOrigin.Derived);
+
+    private GrantResult GrantCore(GameplayTag tag, GrantSource source, GasGrantOrigin origin)
     {
         if (!tag.IsValid)
         {
@@ -61,7 +70,11 @@ public sealed class GameplayTagSet
 
         var handle = _handleGenerator.Next();
         var record = new TagGrantRecord(handle, tag, source);
-        _activeGrants.Add(handle, record);
+        _activeGrants.Add(handle, new TagGrantEntry(record, origin));
+        if (origin == GasGrantOrigin.Direct)
+        {
+            _directGrantCount++;
+        }
 
         if (!_handlesBySource.TryGetValue(source, out var sourceHandles))
         {
@@ -111,14 +124,56 @@ public sealed class GameplayTagSet
             return GasResult.Failure(GasFailureReason.InvalidHandle, "GrantHandle must be valid.");
         }
 
-        if (!_activeGrants.Remove(handle, out var record))
+        if (!_activeGrants.TryGetValue(handle, out var entry))
         {
             return _revokedHandles.Contains(handle)
                 ? GasResult.Failure(GasFailureReason.AlreadyRevoked, $"GrantHandle {handle} was already revoked.")
                 : GasResult.Failure(GasFailureReason.InvalidHandle, $"GrantHandle {handle} is not recognized by this GameplayTagSet.");
         }
 
-        _revokedHandles.Add(handle);
+        if (entry.Origin != GasGrantOrigin.Direct)
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidHandle,
+                $"GrantHandle {handle} is managed internally and cannot be revoked directly.");
+        }
+
+        RevokeCore(handle, entry, recordRevokedHistory: true);
+        return GasResult.Success();
+    }
+
+    internal GasResult RevokeDerived(GrantHandle handle)
+    {
+        if (!handle.IsValid)
+        {
+            return GasResult.Failure(GasFailureReason.InvalidHandle, "GrantHandle must be valid.");
+        }
+
+        if (!_activeGrants.TryGetValue(handle, out var entry) || entry.Origin != GasGrantOrigin.Derived)
+        {
+            return GasResult.Failure(
+                GasFailureReason.InvalidHandle,
+                $"GrantHandle {handle} does not belong to an active derived grant in this GameplayTagSet.");
+        }
+
+        RevokeCore(handle, entry, recordRevokedHistory: false);
+        return GasResult.Success();
+    }
+
+    private void RevokeCore(GrantHandle handle, TagGrantEntry entry, bool recordRevokedHistory)
+    {
+        _activeGrants.Remove(handle);
+        if (entry.Origin == GasGrantOrigin.Direct)
+        {
+            _directGrantCount--;
+        }
+
+        if (recordRevokedHistory)
+        {
+            _revokedHandles.Add(handle);
+        }
+
+        var record = entry.Record;
         RemoveHandleFromSourceIndex(record.Source, handle);
 
         var hierarchy = record.Tag.HierarchySpan;
@@ -158,8 +213,6 @@ public sealed class GameplayTagSet
         {
             _dispatchCoordinator.EnqueueAndDrain(immediateItems);
         }
-
-        return GasResult.Success();
     }
 
     public TagRevokeBySourceResult RevokeBySource(GrantSource source)
@@ -174,16 +227,32 @@ public sealed class GameplayTagSet
             return TagRevokeBySourceResult.Success(source, ReadOnlyCollection<TagGrantRecord>.Empty);
         }
 
-        var revokedRecords = new TagGrantRecord[sourceHandles.Count];
+        List<GrantHandle>? directHandles = null;
+        for (var i = 0; i < sourceHandles.Count; i++)
+        {
+            var handle = sourceHandles[i];
+            if (_activeGrants[handle].Origin == GasGrantOrigin.Direct)
+            {
+                directHandles ??= new List<GrantHandle>();
+                directHandles.Add(handle);
+            }
+        }
+
+        if (directHandles is null || directHandles.Count == 0)
+        {
+            return TagRevokeBySourceResult.Success(source, ReadOnlyCollection<TagGrantRecord>.Empty);
+        }
+
+        directHandles.Sort(static (a, b) => a.CompareTo(b));
+        var revokedRecords = new TagGrantRecord[directHandles.Count];
         using (BeginBatch())
         {
-            // Snapshot handles before revoking so iteration is unaffected by mutations.
-            var handlesSnapshot = sourceHandles.ToArray();
-            for (var i = 0; i < handlesSnapshot.Length; i++)
+            for (var i = 0; i < directHandles.Count; i++)
             {
-                var handle = handlesSnapshot[i];
-                revokedRecords[i] = _activeGrants[handle];
-                Revoke(handle);
+                var handle = directHandles[i];
+                var entry = _activeGrants[handle];
+                revokedRecords[i] = entry.Record;
+                RevokeCore(handle, entry, recordRevokedHistory: true);
             }
         }
 
@@ -344,13 +413,95 @@ public sealed class GameplayTagSet
 
     public bool TryGetGrant(GrantHandle handle, out TagGrantRecord grant)
     {
-        if (!handle.IsValid)
+        if (handle.IsValid && _activeGrants.TryGetValue(handle, out var entry))
         {
-            grant = default;
-            return false;
+            grant = entry.Record;
+            return true;
         }
 
-        return _activeGrants.TryGetValue(handle, out grant);
+        grant = default;
+        return false;
+    }
+
+    internal bool IsDerivedGrant(GrantHandle handle)
+        => handle.IsValid && _activeGrants.TryGetValue(handle, out var entry) && entry.Origin == GasGrantOrigin.Derived;
+
+    internal IReadOnlyList<TagGrantRecord> GetDirectGrants()
+    {
+        if (_directGrantCount == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        var result = new TagGrantRecord[_directGrantCount];
+        var index = 0;
+        foreach (var entry in _activeGrants.Values)
+        {
+            if (entry.Origin == GasGrantOrigin.Direct)
+            {
+                result[index++] = entry.Record;
+            }
+        }
+
+        Array.Sort(result, static (a, b) => a.Handle.CompareTo(b.Handle));
+        return Array.AsReadOnly(result);
+    }
+
+    internal IReadOnlyList<TagGrantRecord> GetDirectGrantsBySource(GrantSource source)
+    {
+        if (!source.IsValid
+            || _directGrantCount == 0
+            || !_handlesBySource.TryGetValue(source, out var handles)
+            || handles.Count == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        List<TagGrantRecord>? matches = null;
+        for (var i = 0; i < handles.Count; i++)
+        {
+            var entry = _activeGrants[handles[i]];
+            if (entry.Origin == GasGrantOrigin.Direct)
+            {
+                matches ??= [];
+                matches.Add(entry.Record);
+            }
+        }
+
+        if (matches is null || matches.Count == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        matches.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
+        return Array.AsReadOnly(matches.ToArray());
+    }
+
+    internal IReadOnlyList<TagGrantRecord> GetDirectGrantsByCategory(string category)
+    {
+        if (string.IsNullOrWhiteSpace(category) || _directGrantCount == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        List<TagGrantRecord>? matches = null;
+        foreach (var entry in _activeGrants.Values)
+        {
+            if (entry.Origin == GasGrantOrigin.Direct
+                && string.Equals(entry.Record.Source.Category, category, StringComparison.Ordinal))
+            {
+                matches ??= [];
+                matches.Add(entry.Record);
+            }
+        }
+
+        if (matches is null || matches.Count == 0)
+        {
+            return ReadOnlyCollection<TagGrantRecord>.Empty;
+        }
+
+        matches.Sort(static (a, b) => a.Handle.CompareTo(b.Handle));
+        return Array.AsReadOnly(matches.ToArray());
     }
 
     public IReadOnlyList<TagGrantRecord> GetActiveGrants()
@@ -362,9 +513,9 @@ public sealed class GameplayTagSet
 
         var result = new TagGrantRecord[_activeGrants.Count];
         var index = 0;
-        foreach (var record in _activeGrants.Values)
+        foreach (var entry in _activeGrants.Values)
         {
-            result[index++] = record;
+            result[index++] = entry.Record;
         }
 
         Array.Sort(result, static (a, b) => a.Handle.CompareTo(b.Handle));
@@ -381,7 +532,7 @@ public sealed class GameplayTagSet
         var result = new TagGrantRecord[handles.Count];
         for (var i = 0; i < handles.Count; i++)
         {
-            result[i] = _activeGrants[handles[i]];
+            result[i] = _activeGrants[handles[i]].Record;
         }
 
         Array.Sort(result, static (a, b) => a.Handle.CompareTo(b.Handle));
@@ -396,8 +547,9 @@ public sealed class GameplayTagSet
         }
 
         List<TagGrantRecord>? matches = null;
-        foreach (var record in _activeGrants.Values)
+        foreach (var entry in _activeGrants.Values)
         {
+            var record = entry.Record;
             if (string.Equals(record.Source.Category, category, StringComparison.Ordinal))
             {
                 matches ??= new List<TagGrantRecord>();
@@ -435,6 +587,135 @@ public sealed class GameplayTagSet
     internal void EnterExternalBatch()
     {
         _batchDepth++;
+    }
+
+    internal RestoreRollbackState CaptureRollbackState()
+    {
+        var handlesBySourceCopy = new Dictionary<GrantSource, List<GrantHandle>>(_handlesBySource.Count);
+        foreach (var pair in _handlesBySource)
+        {
+            handlesBySourceCopy.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        return new RestoreRollbackState(
+            new Dictionary<GameplayTag, int>(_exactCounts),
+            new Dictionary<GameplayTag, int>(_hierarchicalCounts),
+            new Dictionary<GameplayTag, GameplayTag>(_canonicalTags),
+            new Dictionary<GrantHandle, TagGrantEntry>(_activeGrants),
+            handlesBySourceCopy,
+            new HashSet<GrantHandle>(_revokedHandles),
+            _directGrantCount,
+            new Dictionary<GameplayTag, BatchTagSnapshot>(_batchSnapshots));
+    }
+
+    internal void ApplyRollbackState(RestoreRollbackState rollback)
+    {
+        _exactCounts.Clear();
+        foreach (var pair in rollback.ExactCounts)
+        {
+            _exactCounts.Add(pair.Key, pair.Value);
+        }
+
+        _hierarchicalCounts.Clear();
+        foreach (var pair in rollback.HierarchicalCounts)
+        {
+            _hierarchicalCounts.Add(pair.Key, pair.Value);
+        }
+
+        _canonicalTags.Clear();
+        foreach (var pair in rollback.CanonicalTags)
+        {
+            _canonicalTags.Add(pair.Key, pair.Value);
+        }
+
+        _activeGrants.Clear();
+        foreach (var pair in rollback.ActiveGrants)
+        {
+            _activeGrants.Add(pair.Key, pair.Value);
+        }
+
+        _handlesBySource.Clear();
+        foreach (var pair in rollback.HandlesBySource)
+        {
+            _handlesBySource.Add(pair.Key, new List<GrantHandle>(pair.Value));
+        }
+
+        _revokedHandles.Clear();
+        foreach (var handle in rollback.RevokedHandles)
+        {
+            _revokedHandles.Add(handle);
+        }
+
+        _directGrantCount = rollback.DirectGrantCount;
+
+        _batchSnapshots.Clear();
+        foreach (var pair in rollback.BatchSnapshots)
+        {
+            _batchSnapshots.Add(pair.Key, pair.Value);
+        }
+    }
+
+    internal void RestoreDirectGrants(ReadOnlySpan<DirectTagGrantSnapshot> directGrants)
+    {
+        foreach (var pair in _hierarchicalCounts)
+        {
+            if (!_batchSnapshots.TryGetValue(pair.Key, out var existing))
+            {
+                _batchSnapshots.Add(
+                    pair.Key,
+                    new BatchTagSnapshot(pair.Key, pair.Value, default, HasMultipleSources: true));
+            }
+            else if (!existing.HasMultipleSources)
+            {
+                _batchSnapshots[pair.Key] = existing with { HasMultipleSources = true };
+            }
+        }
+
+        _exactCounts.Clear();
+        _hierarchicalCounts.Clear();
+        _canonicalTags.Clear();
+        _activeGrants.Clear();
+        _handlesBySource.Clear();
+        _revokedHandles.Clear();
+        _directGrantCount = 0;
+
+        for (var i = 0; i < directGrants.Length; i++)
+        {
+            var grant = directGrants[i];
+            GrantCore(grant.Tag, grant.Source, GasGrantOrigin.Direct);
+        }
+    }
+
+    internal sealed class RestoreRollbackState
+    {
+        internal RestoreRollbackState(
+            Dictionary<GameplayTag, int> exactCounts,
+            Dictionary<GameplayTag, int> hierarchicalCounts,
+            Dictionary<GameplayTag, GameplayTag> canonicalTags,
+            Dictionary<GrantHandle, TagGrantEntry> activeGrants,
+            Dictionary<GrantSource, List<GrantHandle>> handlesBySource,
+            HashSet<GrantHandle> revokedHandles,
+            int directGrantCount,
+            Dictionary<GameplayTag, BatchTagSnapshot> batchSnapshots)
+        {
+            ExactCounts = exactCounts;
+            HierarchicalCounts = hierarchicalCounts;
+            CanonicalTags = canonicalTags;
+            ActiveGrants = activeGrants;
+            HandlesBySource = handlesBySource;
+            RevokedHandles = revokedHandles;
+            DirectGrantCount = directGrantCount;
+            BatchSnapshots = batchSnapshots;
+        }
+
+        internal Dictionary<GameplayTag, int> ExactCounts { get; }
+        internal Dictionary<GameplayTag, int> HierarchicalCounts { get; }
+        internal Dictionary<GameplayTag, GameplayTag> CanonicalTags { get; }
+        internal Dictionary<GrantHandle, TagGrantEntry> ActiveGrants { get; }
+        internal Dictionary<GrantSource, List<GrantHandle>> HandlesBySource { get; }
+        internal HashSet<GrantHandle> RevokedHandles { get; }
+        internal int DirectGrantCount { get; }
+        internal Dictionary<GameplayTag, BatchTagSnapshot> BatchSnapshots { get; }
     }
 
     internal void ExitExternalBatch(List<GasDispatchItem> destination)
@@ -575,7 +856,9 @@ public sealed class GameplayTagSet
         }
     }
 
-    private readonly record struct BatchTagSnapshot(
+    internal readonly record struct TagGrantEntry(TagGrantRecord Record, GasGrantOrigin Origin);
+
+    internal readonly record struct BatchTagSnapshot(
         GameplayTag CanonicalTag,
         int InitialCount,
         GrantSource SingleSource,

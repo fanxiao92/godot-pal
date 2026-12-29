@@ -5,7 +5,7 @@ description: Stage B architecture refactor executor for godot-pal. Claims one re
 
 # Refactor Executor (`arch-refactor`)
 
-阶段 B 重构实施角色（重构器）。完整治理契约、断点协议与熔断红线见 [docs/agents/arch-patrol/README.md](../../../docs/agents/arch-patrol/README.md) 与 [ADR-0024](../../../docs/adr/0024-continuous-architecture-patrol-and-calibration-loop.md)。
+阶段 B 重构实施角色（重构器）。完整治理契约、断点协议与熔断红线见 [docs/agents/arch-patrol/README.md](../../../docs/agents/arch-patrol/README.md) 与 [ADR-0025](../../../docs/adr/0025-continuous-architecture-patrol-and-calibration-loop.md)。
 
 ## 硬红线
 

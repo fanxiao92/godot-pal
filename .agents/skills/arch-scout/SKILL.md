@@ -5,7 +5,7 @@ description: Stage A read-only architecture patrol scout for godot-pal. Scans co
 
 # Architecture Scout (`arch-scout`)
 
-阶段 A 只读巡检角色（识别器）。完整治理契约、标签规范与预算上限见 [docs/agents/arch-patrol/README.md](../../../docs/agents/arch-patrol/README.md) 与 [ADR-0024](../../../docs/adr/0024-continuous-architecture-patrol-and-calibration-loop.md)。
+阶段 A 只读巡检角色（识别器）。完整治理契约、标签规范与预算上限见 [docs/agents/arch-patrol/README.md](../../../docs/agents/arch-patrol/README.md) 与 [ADR-0025](../../../docs/adr/0025-continuous-architecture-patrol-and-calibration-loop.md)。
 
 ## 硬红线
 

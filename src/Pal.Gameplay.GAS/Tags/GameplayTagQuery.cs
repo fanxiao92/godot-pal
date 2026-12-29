@@ -123,6 +123,27 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
         return EvaluateCore(tagSet);
     }
 
+    public bool MatchesTags(ReadOnlySpan<GameplayTag> tags)
+        => EvaluateCore(new SpanTagCandidateSource(tags));
+
+    public bool MatchesTags(IEnumerable<GameplayTag> tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+
+        if (tags is GameplayTag[] array)
+        {
+            return EvaluateCore(new SpanTagCandidateSource(array.AsSpan()));
+        }
+
+        if (tags is IReadOnlyList<GameplayTag> list)
+        {
+            return EvaluateCore(new ListTagCandidateSource(list));
+        }
+
+        var copy = CopyTags(tags);
+        return EvaluateCore(new SpanTagCandidateSource(copy.AsSpan()));
+    }
+
     public bool Equals(GameplayTagQuery? other)
     {
         if (other is null)
@@ -221,6 +242,124 @@ public sealed class GameplayTagQuery : IEquatable<GameplayTagQuery>
             default:
                 throw new InvalidOperationException($"Unsupported GameplayTagQueryKind '{Kind}'.");
         }
+    }
+
+    private bool EvaluateCore<TSource>(TSource candidates)
+        where TSource : ITagCandidateSource, allows ref struct
+    {
+        switch (Kind)
+        {
+            case GameplayTagQueryKind.AllTags:
+                return HasAll(candidates, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.AnyTags:
+                return HasAny(candidates, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.NoTags:
+                return !HasAny(candidates, _tags, MatchMode == GameplayTagMatchMode.Exact);
+
+            case GameplayTagQueryKind.And:
+                for (var i = 0; i < _children.Length; i++)
+                {
+                    if (!_children[i].EvaluateCore(candidates))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+
+            case GameplayTagQueryKind.Or:
+                for (var i = 0; i < _children.Length; i++)
+                {
+                    if (_children[i].EvaluateCore(candidates))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+
+            case GameplayTagQueryKind.Not:
+                return !_children[0].EvaluateCore(candidates);
+
+            default:
+                throw new InvalidOperationException($"Unsupported GameplayTagQueryKind '{Kind}'.");
+        }
+    }
+
+    private static bool ContainsMatch<TSource>(TSource candidates, GameplayTag required, bool exact)
+        where TSource : ITagCandidateSource, allows ref struct
+    {
+        if (!required.IsValid)
+        {
+            return false;
+        }
+
+        var count = candidates.Count;
+        for (var i = 0; i < count; i++)
+        {
+            var candidate = candidates[i];
+            if (exact ? candidate.MatchesExact(required) : candidate.Matches(required))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasAll<TSource>(TSource candidates, GameplayTag[] required, bool exact)
+        where TSource : ITagCandidateSource, allows ref struct
+    {
+        for (var i = 0; i < required.Length; i++)
+        {
+            if (!ContainsMatch(candidates, required[i], exact))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HasAny<TSource>(TSource candidates, GameplayTag[] required, bool exact)
+        where TSource : ITagCandidateSource, allows ref struct
+    {
+        for (var i = 0; i < required.Length; i++)
+        {
+            if (ContainsMatch(candidates, required[i], exact))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private interface ITagCandidateSource
+    {
+        int Count { get; }
+
+        GameplayTag this[int index] { get; }
+    }
+
+    private readonly ref struct SpanTagCandidateSource(ReadOnlySpan<GameplayTag> tags) : ITagCandidateSource
+    {
+        private readonly ReadOnlySpan<GameplayTag> _tags = tags;
+
+        public int Count => _tags.Length;
+
+        public GameplayTag this[int index] => _tags[index];
+    }
+
+    private readonly struct ListTagCandidateSource(IReadOnlyList<GameplayTag> tags) : ITagCandidateSource
+    {
+        private readonly IReadOnlyList<GameplayTag> _tags = tags;
+
+        public int Count => _tags.Count;
+
+        public GameplayTag this[int index] => _tags[index];
     }
 
     private void AppendExpression(StringBuilder sb)

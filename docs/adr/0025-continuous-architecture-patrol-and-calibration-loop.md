@@ -3,7 +3,7 @@ status: Accepted
 date: 2026-12-29
 ---
 
-# ADR-0024：持续架构巡检、双 Bot 有界校准与护栏固化闭环
+# ADR-0025：持续架构巡检、双 Bot 有界校准与护栏固化闭环
 
 - **现状文档**：总契约、状态机、毕业规则与校准集见 [docs/agents/arch-patrol/README.md](../agents/arch-patrol/README.md)；双角色规程见 [arch-scout](../../.agents/skills/arch-scout/SKILL.md) 与 [arch-refactor](../../.agents/skills/arch-refactor/SKILL.md)；验证与护栏边界见 [testing.md](../testing.md) 与 [ADR-0020](0020-roslyn-semantic-guardrails-and-project-meta-check.md)。
 - **演进关系**：延续 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md) 的多 worktree 并发隔离、[ADR-0020](0020-roslyn-semantic-guardrails-and-project-meta-check.md) 的机械门禁优先原则，以及 [context-audit](../../.agents/skills/context-audit/SKILL.md) 的 Enforce-Before-Delete 与 Single-Home 思想，将原本只能人工临时触发的交互式架构评审演进为跨会话、可中断续跑、低噪音、防回退的长效工程治理闭环。
