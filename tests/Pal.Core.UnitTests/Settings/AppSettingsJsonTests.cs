@@ -29,6 +29,7 @@ public sealed class AppSettingsJsonTests
         JsonElement mobile = root.GetProperty("mobile");
         Assert.Equal("auto", mobile.GetProperty("touchHudVisibility").GetString());
         Assert.Equal(80, mobile.GetProperty("touchHudOpacity").GetInt32());
+        Assert.Equal(100, mobile.GetProperty("touchHudScalePercent").GetInt32());
         Assert.True(mobile.GetProperty("hapticsEnabled").GetBoolean());
         Assert.Equal("fractional", mobile.GetProperty("scaleMode").GetString());
     }
@@ -196,5 +197,93 @@ public sealed class AppSettingsJsonTests
         Assert.Equal(0.0, normalized.Common.BgmVolume);
         Assert.Equal(1.0, normalized.Common.SfxVolume);
         Assert.Equal(expectedOpacity, normalized.Mobile.TouchHudOpacity);
+    }
+
+    [Theory]
+    [InlineData(85)]
+    [InlineData(100)]
+    [InlineData(115)]
+    [InlineData(130)]
+    public void RoundTrip_preserves_all_allowed_touch_hud_scale_percents(int scalePercent)
+    {
+        var original = AppSettings.Default with
+        {
+            Mobile = MobileSettings.Default with { TouchHudScalePercent = scalePercent },
+        };
+
+        byte[] utf8 = AppSettingsJson.EncodeToUtf8(original);
+        bool ok = AppSettingsJson.TryDecode(utf8, out AppSettings decoded, out string? reason);
+
+        Assert.True(ok, reason);
+        Assert.Null(reason);
+        Assert.Equal(scalePercent, decoded.Mobile.TouchHudScalePercent);
+        Assert.Equal(original, decoded);
+    }
+
+    [Fact]
+    public void TryDecode_legacy_three_section_without_touch_hud_scale_percent_falls_back_to_100()
+    {
+        const string legacyThreeSection = """
+            {
+              "common": { "masterVolume": 0.9 },
+              "pc": { "fullscreen": false },
+              "mobile": {
+                "touchHudVisibility": "auto",
+                "touchHudOpacity": 80,
+                "hapticsEnabled": true,
+                "scaleMode": "fractional"
+              }
+            }
+            """;
+
+        bool ok = AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(legacyThreeSection), out AppSettings decoded, out string? reason);
+
+        Assert.True(ok, reason);
+        Assert.Null(reason);
+        Assert.Equal(100, decoded.Mobile.TouchHudScalePercent);
+    }
+
+    [Theory]
+    [InlineData(0, 100)]
+    [InlineData(-10, 100)]
+    [InlineData(50, 85)]
+    [InlineData(85, 85)]
+    [InlineData(92, 85)]
+    [InlineData(93, 100)]
+    [InlineData(100, 100)]
+    [InlineData(107, 100)]
+    [InlineData(108, 115)]
+    [InlineData(115, 115)]
+    [InlineData(122, 115)]
+    [InlineData(123, 130)]
+    [InlineData(130, 130)]
+    [InlineData(999, 130)]
+    public void Normalize_and_TryDecode_normalize_invalid_or_off_step_touch_hud_scale_percent(int rawScalePercent, int expectedScalePercent)
+    {
+        var raw = AppSettings.Default with
+        {
+            Mobile = MobileSettings.Default with { TouchHudScalePercent = rawScalePercent },
+        };
+        Assert.Equal(expectedScalePercent, raw.Normalize().Mobile.TouchHudScalePercent);
+
+        string json = $"{{\"mobile\":{{\"touchHudScalePercent\":{rawScalePercent}}}}}";
+        bool ok = AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(json), out AppSettings decoded, out string? reason);
+        Assert.True(ok, reason);
+        Assert.Null(reason);
+        Assert.Equal(expectedScalePercent, decoded.Mobile.TouchHudScalePercent);
+    }
+
+    [Theory]
+    [InlineData("""{"mobile": {"touchHudScalePercent": "115"}}""")]
+    [InlineData("""{"mobile": {"touchHudScalePercent": 115.5}}""")]
+    [InlineData("""{"mobile": {"touchHudScalePercent": null}}""")]
+    public void TryDecode_rejects_non_integer_touch_hud_scale_percent_and_falls_back_to_default(string json)
+    {
+        bool ok = AppSettingsJson.TryDecode(Encoding.UTF8.GetBytes(json), out AppSettings decoded, out string? reason);
+
+        Assert.False(ok);
+        Assert.Equal("invalid-touchHudScalePercent", reason);
+        Assert.Equal(AppSettings.Default, decoded);
+        Assert.Equal(100, decoded.Mobile.TouchHudScalePercent);
     }
 }

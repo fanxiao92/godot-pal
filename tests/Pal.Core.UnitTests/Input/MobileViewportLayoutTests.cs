@@ -423,6 +423,102 @@ public sealed class MobileViewportLayoutTests
         }
     }
 
+    [Fact]
+    public void Hud_scale_percent_monotonically_scales_outer_buttons_and_joystick_while_preserving_invariants()
+    {
+        // Uncapped tablet profile (2560x1600 @ 280 dpi): all four presets strictly increase both button and joystick sizes
+        MobileViewportLayoutResult t85 = MobileViewportLayout.Compute(2560, 1600, null, MobileScaleMode.Fractional, dpi: 280f, hudScalePercent: 85);
+        MobileViewportLayoutResult t100 = MobileViewportLayout.Compute(2560, 1600, null, MobileScaleMode.Fractional, dpi: 280f, hudScalePercent: 100);
+        MobileViewportLayoutResult t115 = MobileViewportLayout.Compute(2560, 1600, null, MobileScaleMode.Fractional, dpi: 280f, hudScalePercent: 115);
+        MobileViewportLayoutResult t130 = MobileViewportLayout.Compute(2560, 1600, null, MobileScaleMode.Fractional, dpi: 280f, hudScalePercent: 130);
+
+        Assert.True(t85.ContextActionSlot.Width < t100.ContextActionSlot.Width);
+        Assert.True(t100.ContextActionSlot.Width < t115.ContextActionSlot.Width);
+        Assert.True(t115.ContextActionSlot.Width < t130.ContextActionSlot.Width);
+
+        Assert.True(t85.InteractActionSlot.Width < t100.InteractActionSlot.Width);
+        Assert.True(t100.InteractActionSlot.Width < t115.InteractActionSlot.Width);
+        Assert.True(t115.InteractActionSlot.Width < t130.InteractActionSlot.Width);
+
+        Assert.True(t85.LeftJoystick.OuterRadius < t100.LeftJoystick.OuterRadius);
+        Assert.True(t100.LeftJoystick.OuterRadius < t115.LeftJoystick.OuterRadius);
+        Assert.True(t115.LeftJoystick.OuterRadius < t130.LeftJoystick.OuterRadius);
+
+        // 16:10 canvas geometry stays strictly invariant across HUD scale presets
+        Assert.Equal(t100.GameRect, t85.GameRect);
+        Assert.Equal(t100.GameRect, t115.GameRect);
+        Assert.Equal(t100.GameRect, t130.GameRect);
+        Assert.Equal(t100.Scale, t130.Scale);
+
+        // Multi-device matrix: monotonic non-decreasing + safe area containment + non-overlap + battle corner avoidance
+        var partyCard2 = new LayoutRect(198f, 2f, 96f, 22f);
+        var drawerBack = new LayoutRect(288f, 25f, 28f, 18f);
+        (int W, int H, MobileSafeArea? Safe, float Dpi)[] profiles =
+        [
+            (1280, 720, new MobileSafeArea(40, 0, 1240, 700), 280f),
+            (2340, 1080, new MobileSafeArea(110, 0, 2230, 1040), 400f),
+            (3120, 1440, new MobileSafeArea(140, 0, 2980, 1400), 520f),
+            (2560, 1600, null, 280f),
+            (2048, 1536, new MobileSafeArea(0, 32, 2048, 1472), 264f),
+            (1024, 768, new MobileSafeArea(0, 24, 1024, 720), 264f),
+            (800, 400, new MobileSafeArea(20, 10, 760, 380), 320f),
+        ];
+
+        int[] steps = [85, 100, 115, 130];
+        foreach (var (w, h, safe, dpi) in profiles)
+        {
+            MobileViewportLayoutResult? prev = null;
+            MobileViewportLayoutResult baseline = MobileViewportLayout.Compute(w, h, safe, MobileScaleMode.Fractional, dpi: dpi);
+            foreach (int step in steps)
+            {
+                MobileViewportLayoutResult current = MobileViewportLayout.Compute(
+                    w, h, safe, MobileScaleMode.Fractional, dpi: dpi, hudScalePercent: step);
+
+                AssertControlsInsideSafeArea(current);
+                Assert.Equal(baseline.GameRect, current.GameRect);
+                Assert.Equal(baseline.Scale, current.Scale);
+
+                if (prev is { } p)
+                {
+                    Assert.True(current.ContextActionSlot.Width >= p.ContextActionSlot.Width);
+                    Assert.True(current.InteractActionSlot.Width >= p.InteractActionSlot.Width);
+                    Assert.True(current.SettingsGearSlot.Width >= p.SettingsGearSlot.Width);
+                    Assert.True(current.LeftJoystick.OuterRadius >= p.LeftJoystick.OuterRadius);
+                }
+
+                if (!current.HasSidePillarbox)
+                {
+                    LayoutPoint tl = current.MapScreenToGameCanvasUnclamped(current.SettingsGearSlot.X, current.SettingsGearSlot.Y);
+                    LayoutPoint br = current.MapScreenToGameCanvasUnclamped(current.SettingsGearSlot.Right, current.SettingsGearSlot.Bottom);
+                    var gearLogical = new LayoutRect(tl.X, tl.Y, br.X - tl.X, br.Y - tl.Y);
+                    Assert.False(RectsOverlap(gearLogical, partyCard2));
+                    Assert.False(RectsOverlap(gearLogical, drawerBack));
+                }
+
+                prev = current;
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 100)]
+    [InlineData(-10, 100)]
+    [InlineData(50, 85)]
+    [InlineData(92, 85)]
+    [InlineData(107, 100)]
+    [InlineData(108, 115)]
+    [InlineData(999, 130)]
+    public void Hud_scale_percent_normalizes_invalid_or_off_step_values_deterministically(int rawScalePercent, int expectedCanonicalScale)
+    {
+        MobileViewportLayoutResult actual = MobileViewportLayout.Compute(
+            2560, 1600, null, MobileScaleMode.Fractional, dpi: 280f, hudScalePercent: rawScalePercent);
+        MobileViewportLayoutResult expected = MobileViewportLayout.Compute(
+            2560, 1600, null, MobileScaleMode.Fractional, dpi: 280f, hudScalePercent: expectedCanonicalScale);
+
+        Assert.Equal(expected, actual);
+        AssertControlsInsideSafeArea(actual);
+    }
+
     private static bool RectsOverlap(LayoutRect a, LayoutRect b) =>
         a.X < b.Right - 0.01f && a.Right > b.X + 0.01f
         && a.Y < b.Bottom - 0.01f && a.Bottom > b.Y + 0.01f;

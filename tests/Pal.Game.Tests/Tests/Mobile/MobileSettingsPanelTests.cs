@@ -770,6 +770,170 @@ public sealed class MobileSettingsPanelTests
         }
     }
 
+    [TestCase(Timeout = 25000)]
+    public async Task Hud_scale_presets_live_resize_outer_hud_and_joystick_persist_across_restart_and_leave_desktop_untouched()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string root = $"user://mobile-723-hud-scale-{fixture.Guid}";
+        string settingsPath = $"{root}/settings.json";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+        try
+        {
+            var viewportSize = new Vector2I(2560, 1600);
+            var safeArea = new Rect2I(0, 0, 2560, 1600);
+            const int testDpi = 280;
+
+            float btn130Width;
+            float joy130Radius;
+
+            // Part A: Live hot-apply via 7-row bitmap-font Mobile Settings Panel (85% / 100% / 115% / 130%)
+            var androidConfig = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: settingsPath,
+                platformOverride: RuntimePlatform.Android);
+
+            using (var host = new WorldBoundaryHost(androidConfig))
+            {
+                await host.WaitFor(
+                    () => host.Main.MobileSettingsPanel is not null
+                        && host.Main.MobileOuterHud is not null
+                        && host.Main.MobileOuterJoystickHud is not null
+                        && host.Main.MobileExplorationHud is { IsHudActive: true },
+                    "mobile hud and settings panel ready");
+
+                host.Main.SetMobileViewportTestOverride(viewportSize, safeArea, dpi: testDpi);
+                await host.AwaitUpdates(1);
+
+                var panel = host.Main.MobileSettingsPanel!;
+                var outerHud = host.Main.MobileOuterHud!;
+                var joyHud = host.Main.MobileOuterJoystickHud!;
+
+                // Verify 7-row panel geometry fits inside 320x200 with backdrop margin and non-overlapping HUD scale buttons
+                AssertThat(panel.PanelRect.Position.X).IsGreater(0f);
+                AssertThat(panel.PanelRect.Position.Y).IsGreater(0f);
+                AssertThat(panel.PanelRect.End.X).IsLess(320f);
+                AssertThat(panel.PanelRect.End.Y).IsLess(200f);
+                AssertThat(panel.HudScaleRects.Length).IsEqual(4);
+                foreach (Rect2 rect in panel.HudScaleRects)
+                {
+                    AssertThat(panel.PanelRect.Encloses(rect)).IsTrue();
+                    AssertThat(rect.Position.Y).IsGreater(panel.OpacityRects[0].End.Y);
+                    AssertThat(rect.End.Y).IsLess(panel.HapticsOnRect.Position.Y);
+                }
+
+                // Baseline 100%
+                AssertThat(host.Main.MobileSettings.TouchHudScalePercent).IsEqual(100);
+                LayoutRect gameRect100 = host.Main.MobileLayout!.Value.GameRect;
+                float btn100Width = outerHud.ContextActionRect.Size.X;
+                float interact100Width = outerHud.InteractActionRect.Size.X;
+                float joy100Radius = joyHud.Region.OuterRadius;
+
+                // Open settings panel via outer gear and verify ADR-0015 bitmap font glyph rendering
+                SceneRunnerInput.TapScreenTouch(host.Main, outerHud.SettingsGearRect.GetCenter(), index: 0);
+                await host.WaitFor(() => panel.IsPanelOpen, "settings panel opened");
+                AssertThat(panel.TextBuffer.DrawnGlyphCount).IsGreaterEqual(40);
+
+                // Tap 85% -> shrinks outer buttons & outer joystick immediately without restart
+                SceneRunnerInput.TapTouch(host.Main, panel.HudScaleRects[0].GetCenter());
+                await host.AwaitUpdates(1);
+                AssertThat(host.Main.MobileSettings.TouchHudScalePercent).IsEqual(85);
+                float btn85Width = outerHud.ContextActionRect.Size.X;
+                float interact85Width = outerHud.InteractActionRect.Size.X;
+                float joy85Radius = joyHud.Region.OuterRadius;
+                AssertThat(btn85Width).IsLess(btn100Width);
+                AssertThat(interact85Width).IsLess(interact100Width);
+                AssertThat(joy85Radius).IsLess(joy100Radius);
+                AssertThat(host.Main.MobileLayout!.Value.GameRect).IsEqual(gameRect100);
+
+                // Tap 115% -> grows beyond 100%
+                SceneRunnerInput.TapTouch(host.Main, panel.HudScaleRects[2].GetCenter());
+                await host.AwaitUpdates(1);
+                AssertThat(host.Main.MobileSettings.TouchHudScalePercent).IsEqual(115);
+                float btn115Width = outerHud.ContextActionRect.Size.X;
+                float interact115Width = outerHud.InteractActionRect.Size.X;
+                float joy115Radius = joyHud.Region.OuterRadius;
+                AssertThat(btn115Width).IsGreater(btn100Width);
+                AssertThat(interact115Width).IsGreater(interact100Width);
+                AssertThat(joy115Radius).IsGreater(joy100Radius);
+                AssertThat(host.Main.MobileLayout!.Value.GameRect).IsEqual(gameRect100);
+
+                // Tap 130% -> grows beyond 115% and persists immediately to settings.json
+                SceneRunnerInput.TapTouch(host.Main, panel.HudScaleRects[3].GetCenter());
+                await host.AwaitUpdates(1);
+                AssertThat(host.Main.MobileSettings.TouchHudScalePercent).IsEqual(130);
+                btn130Width = outerHud.ContextActionRect.Size.X;
+                float interact130Width = outerHud.InteractActionRect.Size.X;
+                joy130Radius = joyHud.Region.OuterRadius;
+                AssertThat(btn130Width).IsGreater(btn115Width);
+                AssertThat(interact130Width).IsGreater(interact115Width);
+                AssertThat(joy130Radius).IsGreater(joy115Radius);
+                AssertThat(joyHud.Region.Zone.Width).IsGreater(0f);
+                AssertThat(host.Main.MobileLayout!.Value.GameRect).IsEqual(gameRect100);
+
+                using (JsonDocument doc = JsonDocument.Parse(FileAccess.GetFileAsString(settingsPath)))
+                {
+                    AssertThat(doc.RootElement.GetProperty("mobile").GetProperty("touchHudScalePercent").GetInt32()).IsEqual(130);
+                }
+
+                SceneRunnerInput.TapTouch(host.Main, panel.CloseButtonRect.GetCenter());
+                await host.WaitFor(() => !panel.IsPanelOpen, "settings panel closed");
+            }
+
+            // Part B: Restart Android host -> persisted 130% HUD scale loads and applies automatically
+            using (var restarted = new WorldBoundaryHost(androidConfig))
+            {
+                await restarted.WaitFor(
+                    () => restarted.Main.MobileOuterHud is not null && restarted.Main.MobileOuterJoystickHud is not null,
+                    "restarted mobile host ready");
+
+                restarted.Main.SetMobileViewportTestOverride(viewportSize, safeArea, dpi: testDpi);
+                await restarted.AwaitUpdates(1);
+
+                AssertThat(restarted.Main.MobileSettings.TouchHudScalePercent).IsEqual(130);
+                AssertThat(restarted.Main.MobileOuterHud!.ContextActionRect.Size.X).IsEqualApprox(btn130Width, 0.5f);
+                AssertThat(restarted.Main.MobileOuterJoystickHud!.Region.OuterRadius).IsEqualApprox(joy130Radius, 0.5f);
+            }
+
+            // Part C: Desktop platform ignores mobile touchHudScalePercent and remains zero-change
+            var desktopConfig = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: settingsPath,
+                platformOverride: RuntimePlatform.Desktop);
+
+            using (var desktop = new WorldBoundaryHost(desktopConfig))
+            {
+                await desktop.WaitFor(() => desktop.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }, "desktop ready");
+
+                AssertThat(desktop.Main.IsMobilePlatform).IsFalse();
+                AssertThat(desktop.Main.MobileLayout).IsNull();
+                AssertThat(desktop.Main.MobileOuterHud).IsNull();
+                AssertThat(desktop.Main.MobileOuterJoystickHud).IsNull();
+                AssertThat(desktop.Main.MobileSettingsPanel).IsNull();
+                AssertThat(desktop.Main.GetWindow().ContentScaleStretch).IsEqual(Window.ContentScaleStretchEnum.Integer);
+            }
+
+            // Part D: Legacy 3-section settings.json missing touchHudScalePercent falls back cleanly to 100%
+            string legacySettingsPath = $"{root}/legacy-settings.json";
+            File.WriteAllText(
+                ProjectSettings.GlobalizePath(legacySettingsPath),
+                """{"common":{"masterVolume":1.0},"pc":{"fullscreen":false},"mobile":{"touchHudVisibility":"auto","touchHudOpacity":80,"hapticsEnabled":true,"scaleMode":"fractional"}}""");
+            var legacyConfig = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: legacySettingsPath,
+                platformOverride: RuntimePlatform.Android);
+
+            using (var legacyHost = new WorldBoundaryHost(legacyConfig))
+            {
+                await legacyHost.WaitFor(() => legacyHost.Main.MobileOuterHud is not null, "legacy mobile host ready");
+                AssertThat(legacyHost.Main.MobileSettings.TouchHudScalePercent).IsEqual(100);
+            }
+        }
+        finally
+        {
+            CleanupUserDirectory(root);
+        }
+    }
+
     private static async Task AssertOpenAndCloseFromGearAsync(WorldBoundaryHost host, string context)
     {
         var outerHud = host.Main.MobileOuterHud!;

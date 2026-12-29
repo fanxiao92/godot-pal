@@ -104,10 +104,12 @@ public sealed class DialogueFontUnionTests
             zh.OnLabel, zh.OffLabel, zh.ReturnToTitleLabel, zh.QuitGameLabel,
             zh.ClassicMovementLabel, zh.SmoothMovementLabel,
             ExplorationSystemMenuLabels.English.ClassicMovementLabel, ExplorationSystemMenuLabels.English.SmoothMovementLabel,
-            "设置", "虚拟触控", "按键透明度", "触觉反馈", "画面缩放", "声音开关", "主音量",
+            "设置", "虚拟触控", "按键透明度", "按键缩放", "触觉反馈", "画面缩放", "声音开关", "主音量",
             "自动", "隐藏", "等比铺满", "整数像素", "音乐:开", "音乐:关", "音效:开", "音效:关",
             "是否退出游戏？", "无可选项", "阵亡", "防毒疯定眠封", "上页", "下页", "买", "卖"
         ];
+        Assert.Contains(DesktopExtensionUiStrings.Manifest, entry =>
+            entry.Key == "mobile.settings.hud_scale" && entry.ZhHans == "按键缩放");
         foreach (string label in requiredLabels)
         {
             foreach (Rune rune in label.EnumerateRunes())

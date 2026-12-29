@@ -77,6 +77,7 @@ public static class DesktopExtensionUiStrings
             new("mobile.settings.touch_auto", "mobile-settings", "自动", "AUTO"),
             new("mobile.settings.touch_hidden", "mobile-settings", "隐藏", "HIDDEN"),
             new("mobile.settings.opacity", "mobile-settings", "按键透明度", "OPACITY"),
+            new("mobile.settings.hud_scale", "mobile-settings", "按键缩放", "HUD SCALE"),
             new("mobile.settings.haptics", "mobile-settings", "触觉反馈", "HAPTICS"),
             new("mobile.settings.scale_mode", "mobile-settings", "画面缩放", "SCALING"),
             new("mobile.settings.scale_fractional", "mobile-settings", "等比铺满", "FILL"),
