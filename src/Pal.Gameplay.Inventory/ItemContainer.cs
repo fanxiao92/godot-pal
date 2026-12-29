@@ -8,7 +8,7 @@ namespace Pal.Gameplay.Inventory;
 /// Supports both fixed-capacity (<see cref="InventoryCapacityMode.Bounded"/>) and dynamically
 /// trimmed unlimited (<see cref="InventoryCapacityMode.Unbounded"/>) storage under one contract.
 /// </summary>
-public sealed class ItemContainer
+public sealed partial class ItemContainer
 {
     private readonly List<SlotCell> _slots;
     private readonly SortedSet<int> _emptySlots = new();

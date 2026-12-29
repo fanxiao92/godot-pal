@@ -251,8 +251,8 @@
         "src/Pal.Gameplay.Inventory/InventoryValidationSeverity.cs", "src/Pal.Gameplay.Inventory/InventoryValidationStatus.cs",
         "src/Pal.Gameplay.Inventory/InventoryValueGuards.cs", "src/Pal.Gameplay.Inventory/ItemCatalogEntry.cs",
         "src/Pal.Gameplay.Inventory/ItemCatalogEntryDescriptor.cs", "src/Pal.Gameplay.Inventory/ItemCategory.cs",
-        "src/Pal.Gameplay.Inventory/ItemContainer.cs", "src/Pal.Gameplay.Inventory/ItemId.cs",
-        "src/Pal.Gameplay.Inventory/SimpleInventoryItem.cs"
+        "src/Pal.Gameplay.Inventory/ItemContainer.CompoundOperations.cs", "src/Pal.Gameplay.Inventory/ItemContainer.cs",
+        "src/Pal.Gameplay.Inventory/ItemId.cs", "src/Pal.Gameplay.Inventory/SimpleInventoryItem.cs"
       ],
       "project": "src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", "modules": ["GameplayInventory"], "sets": ["GameplayInventory"]
     },
