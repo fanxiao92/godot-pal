@@ -272,6 +272,128 @@ public sealed class MobilePlatformAndScalingTests
     }
 
     [TestCase(Timeout = 25000)]
+    public async Task Android_dpi_override_and_safe_area_changes_sync_outer_hud_and_joystick_and_desktop_stays_untouched()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+
+        // 1. Android: DPI override, invalid DPI clamping, safe-area flip, and live window resize
+        using (var host = new WorldBoundaryHost(fixture.CreateConfiguration(
+            language: "en",
+            battleSeed: 1,
+            platformOverride: RuntimePlatform.Android)))
+        {
+            await host.WaitFor(
+                () => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring } && host.Main.ActiveWorldTransition is null,
+                "android startup");
+
+            var outerHud = host.Main.MobileOuterHud!;
+            var joystickHud = host.Main.MobileOuterJoystickHud!;
+
+            // 2K high-DPI phone (3200x1440 @ 520 dpi)
+            host.Main.SetMobileViewportTestOverride(new Vector2I(3200, 1440), new Rect2I(0, 0, 3200, 1400), dpi: 520);
+            var layout2k = host.Main.MobileLayout!.Value;
+            const float dpScale2k = 520f / 160f;
+
+            AssertThat(outerHud.SettingsGearRect.Size.X).IsEqualApprox(layout2k.SettingsGearSlot.Width, 0.5f);
+            AssertThat(outerHud.ContextActionRect.Size.X).IsEqualApprox(layout2k.ContextActionSlot.Width, 0.5f);
+            AssertThat(outerHud.InteractActionRect.Size.X).IsEqualApprox(layout2k.InteractActionSlot.Width, 0.5f);
+            AssertThat(outerHud.SettingsGearRect.Size.X).IsGreater(136f);
+            AssertThat(outerHud.SettingsGearRect.Size.X / dpScale2k).IsBetween(48f, 68f);
+
+            AssertThat(joystickHud.Region.OuterRadius).IsEqualApprox(layout2k.LeftJoystick.OuterRadius, 0.5f);
+            AssertThat(joystickHud.Region.KnobRadius).IsEqualApprox(layout2k.LeftJoystick.KnobRadius, 0.5f);
+            AssertThat(joystickHud.Region.DeadzoneRadius).IsEqualApprox(layout2k.LeftJoystick.DeadzoneRadius, 0.5f);
+            AssertThat(joystickHud.Region.OuterRadius).IsGreater(108f);
+            AssertThat(joystickHud.Region.OuterRadius / dpScale2k).IsBetween(58f, 92f);
+
+            // 16:10 tablet (2560x1600 @ 280 dpi): immediate hit-rect & joystick sync + battle corner avoidance
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2560, 1600), new Rect2I(0, 0, 2560, 1600), dpi: 280);
+            var tabletLayout = host.Main.MobileLayout!.Value;
+            const float dpScaleTablet = 280f / 160f;
+            AssertThat(outerHud.ContextActionRect.Size.X).IsEqualApprox(tabletLayout.ContextActionSlot.Width, 0.5f);
+            AssertThat(outerHud.ContextActionRect.Size.X / dpScaleTablet).IsBetween(48f, 68f);
+            AssertThat(joystickHud.Region.OuterRadius / dpScaleTablet).IsBetween(58f, 92f);
+            AssertThat(outerHud.SettingsGearRect.Size.X).IsLess(layout2k.SettingsGearSlot.Width);
+
+            var partyCard2 = new Rect2(198f, 2f, 96f, 22f);
+            var drawerBack = new Rect2(288f, 25f, 28f, 18f);
+            LayoutPoint gearTl = tabletLayout.MapScreenToGameCanvasUnclamped(outerHud.SettingsGearRect.Position.X, outerHud.SettingsGearRect.Position.Y);
+            LayoutPoint gearBr = tabletLayout.MapScreenToGameCanvasUnclamped(outerHud.SettingsGearRect.End.X, outerHud.SettingsGearRect.End.Y);
+            var gearLogical = new Rect2(gearTl.X, gearTl.Y, gearBr.X - gearTl.X, gearBr.Y - gearTl.Y);
+            AssertThat(gearLogical.Intersects(partyCard2)).IsFalse();
+            AssertThat(gearLogical.Intersects(drawerBack)).IsFalse();
+
+            // Abnormal DPI values (0, negative, huge) fall back / clamp without exceptions or out-of-bounds controls
+            foreach (int badDpi in new[] { 0, -240, 100000 })
+            {
+                host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1040), dpi: badDpi);
+                var safeLayout = host.Main.MobileLayout!.Value;
+                AssertThat(outerHud.SettingsGearRect.Position.X).IsGreaterEqual(safeLayout.SafeArea.X);
+                AssertThat(outerHud.SettingsGearRect.End.X).IsLessEqual(safeLayout.SafeArea.Right);
+                AssertThat(outerHud.InteractActionRect.End.Y).IsLessEqual(safeLayout.SafeArea.Bottom);
+                AssertThat(joystickHud.Region.DefaultCenter.X - joystickHud.Region.OuterRadius).IsGreaterEqual(safeLayout.SafeArea.X);
+                AssertThat(joystickHud.Region.DefaultCenter.Y + joystickHud.Region.OuterRadius).IsLessEqual(safeLayout.SafeArea.Bottom);
+            }
+
+            // Runtime safe-area change at constant resolution (e.g. 180-degree cutout flip) shifts controls cleanly
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(110, 0, 2230, 1040), dpi: 420);
+            float gearRightBeforeFlip = outerHud.SettingsGearRect.End.X;
+            float joyZoneLeftBeforeFlip = joystickHud.Region.Zone.X;
+            AssertThat(joyZoneLeftBeforeFlip).IsGreaterEqual(110f);
+
+            host.Main.SetMobileViewportTestOverride(new Vector2I(2340, 1080), new Rect2I(0, 0, 2230, 1040), dpi: 420);
+            AssertThat(outerHud.SettingsGearRect.End.X).IsLessEqual(2230f);
+            AssertThat(outerHud.SettingsGearRect.End.X).IsLess(gearRightBeforeFlip);
+            AssertThat(joystickHud.Region.Zone.X).IsEqualApprox(0f, 0.5f);
+
+            // Clearing override and resizing the live Godot window auto-refreshes outer HUD & joystick geometry
+            var window = host.Main.GetWindow();
+            Vector2I oldSize = window.Size;
+            try
+            {
+                host.Main.ClearMobileViewportTestOverride();
+                window.Size = new Vector2I(1100, 500);
+                await host.AwaitUpdates(3);
+                Rect2 smallGear = outerHud.SettingsGearRect;
+                float smallJoyRadius = joystickHud.Region.OuterRadius;
+
+                window.Size = new Vector2I(1600, 800);
+                await host.AwaitUpdates(3);
+                AssertThat(host.Main.MobileLayout!.Value.ScreenWidth).IsEqual(1600);
+                AssertThat(outerHud.SettingsGearRect.Position.X).IsGreater(smallGear.Position.X);
+                AssertThat(joystickHud.Region.OuterRadius).IsGreater(smallJoyRadius);
+            }
+            finally
+            {
+                window.Size = oldSize;
+            }
+
+            host.AssertHealthy();
+        }
+
+        // 2. Desktop: viewport DPI override stays completely inert with zero mobile HUD instantiation
+        using (var desktopHost = new WorldBoundaryHost(fixture.CreateConfiguration(
+            language: "en",
+            battleSeed: 1,
+            platformOverride: RuntimePlatform.Desktop)))
+        {
+            await desktopHost.WaitFor(() => desktopHost.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }, "desktop startup");
+
+            desktopHost.Main.SetMobileViewportTestOverride(new Vector2I(3200, 1440), new Rect2I(0, 0, 3200, 1400), dpi: 520);
+            await desktopHost.AwaitUpdates(2);
+
+            AssertThat(desktopHost.Main.IsMobilePlatform).IsFalse();
+            AssertThat(desktopHost.Main.MobileLayout).IsNull();
+            AssertThat(desktopHost.Main.MobileOuterHud).IsNull();
+            AssertThat(desktopHost.Main.MobileOuterJoystickHud).IsNull();
+            AssertThat(desktopHost.Main.MobileGameSubViewport).IsNull();
+
+            desktopHost.Main.ClearMobileViewportTestOverride();
+            desktopHost.AssertHealthy();
+        }
+    }
+
+    [TestCase(Timeout = 25000)]
     public async Task Android_19_5_by_9_screen_touch_maps_accurately_to_game_canvas_and_blocks_letterbox_penetration()
     {
         const string dialogueAndConfirmScript = """

@@ -25,6 +25,8 @@ public partial class Main
     private WindowScaleSnapshot? previousWindowScaleState;
     private Window? observedMobileWindow;
     private Vector2I lastObservedMobileWindowSize;
+    private Rect2I? lastObservedMobileSafeArea;
+    private int? lastObservedMobileScreenDpi;
     private ColorRect? mobileLetterboxBackground;
     private SubViewport? mobileGameSubViewport;
     private TextureRect? mobileGameDisplayRect;
@@ -32,6 +34,7 @@ public partial class Main
     private MobileViewportLayoutResult? mobileLayout;
     private Vector2I? mobileWindowSizeOverride;
     private Rect2I? mobileSafeAreaOverride;
+    private int? mobileDpiOverride;
 
     /// <summary>Centered 320x200 game sub-viewport on Android mobile (null on Desktop).</summary>
     public SubViewport? MobileGameSubViewport => mobileGameSubViewport;
@@ -60,20 +63,22 @@ public partial class Main
             host.MoveChild(child, host.GetChildCount() - 1);
     }
 
-    /// <summary>Test seam: overrides outer physical window size and optional display safe area on Mobile and recomputes layout immediately.</summary>
-    public void SetMobileViewportTestOverride(Vector2I? windowSize, Rect2I? safeArea = null)
+    /// <summary>Test seam: overrides outer physical window size, optional display safe area, and optional screen DPI on Mobile and recomputes layout immediately.</summary>
+    public void SetMobileViewportTestOverride(Vector2I? windowSize, Rect2I? safeArea = null, int? dpi = null)
     {
         mobileWindowSizeOverride = windowSize;
         mobileSafeAreaOverride = safeArea;
+        mobileDpiOverride = dpi;
         if (IsMobilePlatform)
             RefreshMobileViewportLayout();
     }
 
-    /// <summary>Test seam: clears window size and safe area overrides and recomputes layout from the live Godot window.</summary>
+    /// <summary>Test seam: clears window size, safe area, and DPI overrides and recomputes layout from the live Godot window.</summary>
     public void ClearMobileViewportTestOverride()
     {
         mobileWindowSizeOverride = null;
         mobileSafeAreaOverride = null;
+        mobileDpiOverride = null;
         if (IsMobilePlatform)
             RefreshMobileViewportLayout();
     }
@@ -191,12 +196,34 @@ public partial class Main
             RefreshMobileViewportLayout();
     }
 
+    private static int? TryReadRuntimeScreenDpi()
+    {
+        if (IsHeadlessDisplay())
+            return null;
+
+        int screenIndex = DisplayServer.WindowGetCurrentScreen();
+        int rawDpi = DisplayServer.ScreenGetDpi(screenIndex);
+        return rawDpi > 0 ? rawDpi : null;
+    }
+
     private void SyncMobileViewportLayoutIfWindowResized()
     {
         if (!IsMobilePlatform || mobileWindowSizeOverride is not null)
             return;
 
+        bool needsRefresh = false;
         if (GetWindow() is { } window && GodotObject.IsInstanceValid(window) && window.Size != lastObservedMobileWindowSize)
+            needsRefresh = true;
+
+        if (!needsRefresh && !IsHeadlessDisplay())
+        {
+            if (mobileSafeAreaOverride is null && DisplayServer.GetDisplaySafeArea() != lastObservedMobileSafeArea)
+                needsRefresh = true;
+            else if (mobileDpiOverride is null && TryReadRuntimeScreenDpi() != lastObservedMobileScreenDpi)
+                needsRefresh = true;
+        }
+
+        if (needsRefresh)
             RefreshMobileViewportLayout();
     }
 
@@ -235,6 +262,7 @@ public partial class Main
         else if (mobileWindowSizeOverride is null && !IsHeadlessDisplay())
         {
             Rect2I displaySafe = DisplayServer.GetDisplaySafeArea();
+            lastObservedMobileSafeArea = displaySafe;
             if (displaySafe.Size.X > 0 && displaySafe.Size.Y > 0)
             {
                 safeArea = new MobileSafeArea(
@@ -245,11 +273,24 @@ public partial class Main
             }
         }
 
+        float? screenDpi = null;
+        if (mobileDpiOverride is { } forcedDpi)
+        {
+            screenDpi = forcedDpi;
+        }
+        else if (mobileWindowSizeOverride is null && !IsHeadlessDisplay())
+        {
+            int? runtimeDpi = TryReadRuntimeScreenDpi();
+            lastObservedMobileScreenDpi = runtimeDpi;
+            screenDpi = runtimeDpi;
+        }
+
         MobileViewportLayoutResult layout = MobileViewportLayout.Compute(
             screenW,
             screenH,
             safeArea,
-            desktopSettings.Mobile.ScaleMode);
+            desktopSettings.Mobile.ScaleMode,
+            dpi: screenDpi);
         mobileLayout = layout;
 
         if (mobileLetterboxBackground is not null && GodotObject.IsInstanceValid(mobileLetterboxBackground))
@@ -283,6 +324,8 @@ public partial class Main
             observedMobileWindow.SizeChanged -= OnMobileWindowSizeChanged;
         observedMobileWindow = null;
         lastObservedMobileWindowSize = default;
+        lastObservedMobileSafeArea = null;
+        lastObservedMobileScreenDpi = null;
 
         if (mobileGameDisplayRect is not null && GodotObject.IsInstanceValid(mobileGameDisplayRect))
         {
