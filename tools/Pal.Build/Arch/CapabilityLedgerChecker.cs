@@ -54,7 +54,9 @@ public sealed class DotnetPalExtractLedgerExporter : ICapabilityLedgerExporter
         CancellationToken cancellationToken = default) =>
         ExportLedgerAsync("export-asset-consumption-ledger", repositoryRoot, outputPath, logger, cancellationToken);
 
-    private static async Task ExportLedgerAsync(
+    internal Action<string, int>? ProcessExited { get; init; }
+
+    private async Task ExportLedgerAsync(
         string subcommand,
         string repositoryRoot,
         string outputPath,
@@ -70,9 +72,10 @@ public sealed class DotnetPalExtractLedgerExporter : ICapabilityLedgerExporter
             repositoryRoot,
             cancellationToken,
             logger: logger).ConfigureAwait(false);
+        ProcessExited?.Invoke(subcommand, exitCode);
         if (exitCode != 0)
         {
-            throw new InvalidOperationException($"Pal.Extract {subcommand} failed (exit {exitCode}).");
+            throw new CheckProcessException(subcommand, exitCode, $"Pal.Extract {subcommand} failed (exit {exitCode}).");
         }
     }
 

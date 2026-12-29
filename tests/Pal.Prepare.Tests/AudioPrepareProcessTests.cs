@@ -8,6 +8,7 @@ namespace Pal.Prepare.Tests;
 
 // Process contracts for offline PrepareAudio (M9-5 #310): argv/marker/exit/rejection
 // through the real Godot editor scene and PowerShell wrapper using 100% synthetic WAV fixtures.
+[Collection("SharedGameProject")]
 public sealed class AudioPrepareProcessTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "pal-audio-process-" + Guid.NewGuid().ToString("N"));

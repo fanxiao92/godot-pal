@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Pal.Prepare.Tests;
 
+[Collection("SharedGameProject")]
 public sealed class DialoguePrepareProcessTests : IDisposable
 {
     private readonly OwnedFixtureDirectory inputs = new();

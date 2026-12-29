@@ -150,7 +150,7 @@ public sealed class ArchitectureBoundaryAnalyzerTests
         var gasToUnitTests = await AnalyzeAsync("Pal.Gameplay.GAS",
             "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Pal.Gameplay.GAS.UnitTests\")]");
         var diag1 = Assert.Single(gasToUnitTests, d => d.Id == ArchitectureBoundaryAnalyzer.FriendAssemblyViolationId);
-        Assert.Contains("ADR-0021", diag1.GetMessage());
+        Assert.Contains("ADR-0023", diag1.GetMessage());
 
         var gasToExtract = await AnalyzeAsync("Pal.Gameplay.GAS",
             "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Pal.Extract\")]");

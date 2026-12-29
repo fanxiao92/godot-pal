@@ -63,12 +63,17 @@ public partial class PrepareWorld : Node
                 eventsData = LoadAndValidateEvents(eventsFull);
             }
 
-            using var bundle = new WorldImportBundle(root);
-            bundle.Validate();
-
-            SaveNativeWorld(bundle, eventsData);
+            using (var bundle = new WorldImportBundle(root))
+            {
+                bundle.Validate();
+                SaveNativeWorld(bundle, eventsData);
+            }
             ProtocolOutput.WriteLine("PAL_PREPARE_WORLD_NATIVE");
             loggingHost.FlushAndDispose();
+            // SaveNativeWorld has returned. Drain discarded Godot arrays (including replaced
+            // default resource arrays) while their native destructors can still run safely.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
             GetTree().Quit(0);
         }
         catch (Exception e)

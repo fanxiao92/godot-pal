@@ -81,26 +81,23 @@ public class SpriteDecoderTests
         Assert.Equal(new byte[] { 255 }, image.Alpha);
     }
 
-    public static TheoryData<byte[]> InvalidSprites => new()
-    {
-        Array.Empty<byte>(), new byte[] {0, 0}, new byte[] {3, 0, 0, 0}, // missing/zero/truncated table
-        new byte[] {2, 0, 1, 0, 1, 0, 1, 0, 1, 1}, // offset into table
-        new byte[] {2, 0, 255, 255, 1, 0, 1, 0, 1, 1}, // offset beyond buffer
-        new byte[] {2, 0, 0, 0, 1, 0}, // dimensions truncated
-        new byte[] {2, 0, 0, 0, 0, 0, 1, 0}, // zero width
-        new byte[] {2, 0, 0, 0, 1, 0, 0, 0}, // zero height
-        new byte[] {2, 0, 0, 0, 255, 255, 255, 255}, // multiplication/resource excess
-        new byte[] {2, 0, 0, 0, 1, 0, 1, 0}, // command missing
-        new byte[] {2, 0, 0, 0, 1, 0, 1, 0, 0}, // zero opaque progress
-        new byte[] {2, 0, 0, 0, 1, 0, 1, 0, 0x80}, // zero skip progress
-        new byte[] {2, 0, 0, 0, 1, 0, 1, 0, 2, 7, 8}, // opaque overflow
-        new byte[] {2, 0, 0, 0, 2, 0, 1, 0, 2, 7}, // missing literal
-        new byte[] {2, 0, 0, 0, 2, 0, 1, 0, 1, 7, 0x82}, // skip overflow
-        new byte[] {3, 0, 6, 0, 9, 0, 2, 0, 1, 0, 2, 7, 1, 0, 1, 0, 1, 42} // must not read next frame as literal
-    };
-
     [Theory]
-    [MemberData(nameof(InvalidSprites))]
+    [InlineData(new byte[] { })] // missing table
+    [InlineData(new byte[] {0, 0})] // zero table
+    [InlineData(new byte[] {3, 0, 0, 0})] // truncated table
+    [InlineData(new byte[] {2, 0, 1, 0, 1, 0, 1, 0, 1, 1})] // offset into table
+    [InlineData(new byte[] {2, 0, 255, 255, 1, 0, 1, 0, 1, 1})] // offset beyond buffer
+    [InlineData(new byte[] {2, 0, 0, 0, 1, 0})] // dimensions truncated
+    [InlineData(new byte[] {2, 0, 0, 0, 0, 0, 1, 0})] // zero width
+    [InlineData(new byte[] {2, 0, 0, 0, 1, 0, 0, 0})] // zero height
+    [InlineData(new byte[] {2, 0, 0, 0, 255, 255, 255, 255})] // multiplication/resource excess
+    [InlineData(new byte[] {2, 0, 0, 0, 1, 0, 1, 0})] // command missing
+    [InlineData(new byte[] {2, 0, 0, 0, 1, 0, 1, 0, 0})] // zero opaque progress
+    [InlineData(new byte[] {2, 0, 0, 0, 1, 0, 1, 0, 0x80})] // zero skip progress
+    [InlineData(new byte[] {2, 0, 0, 0, 1, 0, 1, 0, 2, 7, 8})] // opaque overflow
+    [InlineData(new byte[] {2, 0, 0, 0, 2, 0, 1, 0, 2, 7})] // missing literal
+    [InlineData(new byte[] {2, 0, 0, 0, 2, 0, 1, 0, 1, 7, 0x82})] // skip overflow
+    [InlineData(new byte[] {3, 0, 6, 0, 9, 0, 2, 0, 1, 0, 2, 7, 1, 0, 1, 0, 1, 42})] // must not read next frame as literal
     public void DecodeFrame_rejects_malformed_or_excessive_data(byte[] sprite) =>
         Assert.Throws<InvalidDataException>(() => SpriteDecoder.DecodeFrame(sprite, 0));
 

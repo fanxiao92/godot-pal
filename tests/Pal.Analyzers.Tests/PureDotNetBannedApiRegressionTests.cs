@@ -102,9 +102,20 @@ public sealed class PureDotNetBannedApiRegressionTests
     }
 
     [Theory]
-    [MemberData(nameof(BannedApiViolationCases))]
-    public async Task Negative_real_banned_api_usages_trigger_RS0030(string caseName, string source, string expectedSymbolFragment)
+    [InlineData("Direct File call")]
+    [InlineData("Direct Directory call")]
+    [InlineData("Direct Path.GetTempPath call")]
+    [InlineData("Direct ProcessStartInfo construction")]
+    [InlineData("Fully qualified System.IO.File call")]
+    [InlineData("Type alias using F = System.IO.File")]
+    [InlineData("Static import using static System.IO.File")]
+    [InlineData("DllImport attribute shorthand")]
+    [InlineData("LibraryImport attribute shorthand")]
+    [InlineData("Method group reference")]
+    [InlineData("Real call inside interpolated string")]
+    public async Task Negative_real_banned_api_usages_trigger_RS0030(string caseName)
     {
+        var (source, expectedSymbolFragment) = BannedApiViolationCases[caseName];
         ImmutableArray<Diagnostic> diagnostics = await AnalyzeWithRealBannedApiAsync(source);
 
         Assert.DoesNotContain(diagnostics, d => d.Id == DuplicateBannedApiDiagnosticId);
@@ -117,148 +128,138 @@ public sealed class PureDotNetBannedApiRegressionTests
             d => d.GetMessage().Contains(expectedSymbolFragment, StringComparison.Ordinal));
     }
 
-    public static TheoryData<string, string, string> BannedApiViolationCases => new()
-    {
+    private static readonly IReadOnlyDictionary<string, (string Source, string ExpectedSymbolFragment)> BannedApiViolationCases =
+        new Dictionary<string, (string Source, string ExpectedSymbolFragment)>(StringComparer.Ordinal)
         {
-            "Direct File call",
-            """
-            using System.IO;
-            namespace Sample;
-            public sealed class C
-            {
-                public string Read() => File.ReadAllText("a.txt");
-            }
-            """,
-            "File"
-        },
-        {
-            "Direct Directory call",
-            """
-            using System.IO;
-            namespace Sample;
-            public sealed class C
-            {
-                public string Cwd() => Directory.GetCurrentDirectory();
-            }
-            """,
-            "Directory"
-        },
-        {
-            "Direct Path.GetTempPath call",
-            """
-            using System.IO;
-            namespace Sample;
-            public sealed class C
-            {
-                public string Temp() => Path.GetTempPath();
-            }
-            """,
-            "GetTempPath"
-        },
-        {
-            "Direct ProcessStartInfo construction",
-            """
-            using System.Diagnostics;
-            namespace Sample;
-            public sealed class C
-            {
-                public ProcessStartInfo Create() => new ProcessStartInfo("cmd");
-            }
-            """,
-            "ProcessStartInfo"
-        },
-        {
-            "Fully qualified System.IO.File call",
-            """
-            namespace Sample;
-            public sealed class C
-            {
-                public string Read() => System.IO.File.ReadAllText("a.txt");
-            }
-            """,
-            "File"
-        },
-        {
-            "Type alias using F = System.IO.File",
-            """
-            using F = System.IO.File;
-            namespace Sample;
-            public sealed class C
-            {
-                public string Read() => F.ReadAllText("a.txt");
-            }
-            """,
-            "File"
-        },
-        {
-            "Static import using static System.IO.File",
-            """
-            using static System.IO.File;
-            namespace Sample;
-            public sealed class C
-            {
-                public string Read() => ReadAllText("a.txt");
-            }
-            """,
-            "File"
-        },
-        {
-            "DllImport attribute shorthand",
-            """
-            using System.Runtime.InteropServices;
-            namespace Sample;
-            public static class NativeBridge
-            {
-                [DllImport("x")]
-                public static extern void Call();
-            }
-            """,
-            "DllImportAttribute"
-        },
-        {
-            "LibraryImport attribute shorthand",
-            """
-            using System.Runtime.InteropServices;
-            namespace Sample;
-            public static partial class NativeBridge
-            {
-                [LibraryImport("x")]
-                private static partial void Call();
-                private static partial void Call() { }
-            }
-            """,
-            "LibraryImportAttribute"
-        },
-        {
-            "Method group reference",
-            """
-            using System;
-            using System.IO;
-            namespace Sample;
-            public sealed class C
-            {
-                public Func<string, string> CreateDelegate()
+            ["Direct File call"] = (
+                """
+                using System.IO;
+                namespace Sample;
+                public sealed class C
                 {
-                    Func<string, string> f = File.ReadAllText;
-                    return f;
+                    public string Read() => File.ReadAllText("a.txt");
                 }
-            }
-            """,
-            "File"
-        },
-        {
-            "Real call inside interpolated string",
-            """
-            using System.IO;
-            namespace Sample;
-            public sealed class C
-            {
-                public string Check() => $"{File.Exists("a")}";
-            }
-            """,
-            "File"
-        },
-    };
+                """,
+                "File"
+            ),
+            ["Direct Directory call"] = (
+                """
+                using System.IO;
+                namespace Sample;
+                public sealed class C
+                {
+                    public string Cwd() => Directory.GetCurrentDirectory();
+                }
+                """,
+                "Directory"
+            ),
+            ["Direct Path.GetTempPath call"] = (
+                """
+                using System.IO;
+                namespace Sample;
+                public sealed class C
+                {
+                    public string Temp() => Path.GetTempPath();
+                }
+                """,
+                "GetTempPath"
+            ),
+            ["Direct ProcessStartInfo construction"] = (
+                """
+                using System.Diagnostics;
+                namespace Sample;
+                public sealed class C
+                {
+                    public ProcessStartInfo Create() => new ProcessStartInfo("cmd");
+                }
+                """,
+                "ProcessStartInfo"
+            ),
+            ["Fully qualified System.IO.File call"] = (
+                """
+                namespace Sample;
+                public sealed class C
+                {
+                    public string Read() => System.IO.File.ReadAllText("a.txt");
+                }
+                """,
+                "File"
+            ),
+            ["Type alias using F = System.IO.File"] = (
+                """
+                using F = System.IO.File;
+                namespace Sample;
+                public sealed class C
+                {
+                    public string Read() => F.ReadAllText("a.txt");
+                }
+                """,
+                "File"
+            ),
+            ["Static import using static System.IO.File"] = (
+                """
+                using static System.IO.File;
+                namespace Sample;
+                public sealed class C
+                {
+                    public string Read() => ReadAllText("a.txt");
+                }
+                """,
+                "File"
+            ),
+            ["DllImport attribute shorthand"] = (
+                """
+                using System.Runtime.InteropServices;
+                namespace Sample;
+                public static class NativeBridge
+                {
+                    [DllImport("x")]
+                    public static extern void Call();
+                }
+                """,
+                "DllImportAttribute"
+            ),
+            ["LibraryImport attribute shorthand"] = (
+                """
+                using System.Runtime.InteropServices;
+                namespace Sample;
+                public static partial class NativeBridge
+                {
+                    [LibraryImport("x")]
+                    private static partial void Call();
+                    private static partial void Call() { }
+                }
+                """,
+                "LibraryImportAttribute"
+            ),
+            ["Method group reference"] = (
+                """
+                using System;
+                using System.IO;
+                namespace Sample;
+                public sealed class C
+                {
+                    public Func<string, string> CreateDelegate()
+                    {
+                        Func<string, string> f = File.ReadAllText;
+                        return f;
+                    }
+                }
+                """,
+                "File"
+            ),
+            ["Real call inside interpolated string"] = (
+                """
+                using System.IO;
+                namespace Sample;
+                public sealed class C
+                {
+                    public string Check() => $"{File.Exists("a")}";
+                }
+                """,
+                "File"
+            ),
+        };
 
     [Fact]
     public async Task Suppressing_RS0030_around_banned_call_in_pure_assembly_is_caught_by_PAL0017()

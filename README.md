@@ -56,10 +56,15 @@ make assets-status  # 校验外部双包就绪状态
 make help          # 查看完整任务目录与变量说明
 make check-arch    # 架构边界、仓库卫生、账本零漂移与分析器守卫
 make unit          # 运行全部纯 .NET 单元测试
-make full          # 运行可提交全量本地验证套件（含 headless 游戏测试）
+make unit PROJECT=build FILTER=AffectedSelectionTests  # 最小复现：指定类或方法
+make affected ARGS=--explain  # 只预览计划，未执行检查
+make affected      # 先预检，再执行命中项；纯文档不跑测试
+make full          # L3：架构检查、解决方案构建、资源 Lint、.NET、Prepare、无版权 Game
 make ui-qa PANEL=status ASSETS_PCK_DIR=<双包目录>  # 本机 GPU，移除 PANEL 跑全部 UI 状态
 make ui-qa-report FROM=.artifacts/ui-qa/<运行目录名>  # 只重建本机 HTML 和 JSON
 ```
+
+提交前按[验证指南](docs/testing.md)核对影响计划、实际结果与未验证项。PR 在干净检出中独立执行完整无版权检查；[影子报告](docs/ci-shadow.md)只观察、不减测。本分支的 PR 工作流并行运行 `ci-shadow` 和[严格汇总](docs/ci-gate.md) `ci-gate`，并配有默认分支只读 `workflow_run` 核验工作流 `ci-trusted-verify.yml`（`make ci-verify`），均只作观察与核验，不替换原有必需检查。`make ci-shadow`、`make ci-gate` 与 `make ci-verify` 仅适用于各自的 Actions 上下文。`make ci-recovery ARGS="--affected Menu"` 仅[预览恢复限制](docs/ci-recovery.md)，不能授权合入。
 
 UI 截图只保存在本机。采集成功不代表验收通过；[人工确认与增量回归](docs/testing.md#ui-qa)说明基准登记和 `--strict` 用法。更多验证分层、多 worktree 并发规则与本地实机 GPU E2E 说明见 [docs/testing.md](docs/testing.md)。
 

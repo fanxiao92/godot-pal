@@ -5,6 +5,11 @@ using Pal.Build.Core;
 
 namespace Pal.Build.Arch;
 
+internal sealed class HygieneViolationException(string code, string detail) : InvalidOperationException($"[hygiene:{code}] {detail}")
+{
+    public string Code { get; } = code;
+}
+
 public static class RepoHygieneChecker
 {
     private static readonly Regex FenceStartRegex = new(@"^(`{3,}|~{3,})", RegexOptions.Compiled);
@@ -151,6 +156,8 @@ public static class RepoHygieneChecker
         @"\Atests/(?:pal-fixture|repo-hygiene)-[0-9a-f]{32}(?:/|\z)",
         RegexOptions.Compiled | (OperatingSystem.IsWindows() ? RegexOptions.IgnoreCase | RegexOptions.CultureInvariant : RegexOptions.None));
 
+    internal static bool IsTestStagingDirectory(string relativePath) => TestStagingDirectory.IsMatch(relativePath);
+
     private static readonly HashSet<string> ExcludedMdScanDirs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git",
@@ -174,53 +181,59 @@ public static class RepoHygieneChecker
         ".cs", ".ps1", ".psm1", ".psd1", ".yaml", ".yml", ".json", ".gd", ".tscn", ".tres", ".cfg", ".csproj", ".md",
     };
 
-    private static async Task VerifyLfsAsync(string root, CancellationToken cancellationToken)
+    private static async Task VerifyLfsAsync(string root, CancellationToken cancellationToken, Action<string, int>? processExited)
     {
-        Task<CapturedProcessResult> Git(params string[] args) =>
-            ProcessRunner.RunCaptureAsync("git", args, root, cancellationToken);
+        async Task<CapturedProcessResult> Git(string phase, params string[] args)
+        {
+            var result = await ProcessRunner.RunCaptureAsync("git", args, root, cancellationToken).ConfigureAwait(false);
+            processExited?.Invoke(phase, result.ExitCode);
+            return result;
+        }
 
         // fsck --pointers reads a commit. When staging changes (including repairs),
         // check the proposed index instead of rejecting files from the old HEAD.
-        var staged = await Git("diff", "--cached", "--quiet").ConfigureAwait(false);
+        var staged = await Git("git-diff-index", "diff", "--cached", "--quiet").ConfigureAwait(false);
         if (staged.ExitCode == 0)
         {
-            var head = await Git("rev-parse", "--verify", "--quiet", "HEAD").ConfigureAwait(false);
+            var head = await ProcessRunner.RunCaptureAsync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], root, cancellationToken)
+                .ConfigureAwait(false);
             if (head.ExitCode == 0)
             {
-                var fsck = await Git("-c", "lfs.fetchexclude=reference/**", "lfs", "fsck", "--pointers", "--dry-run", "HEAD")
+                var fsck = await Git("git-lfs-fsck", "-c", "lfs.fetchexclude=reference/**", "lfs", "fsck", "--pointers", "--dry-run", "HEAD")
                     .ConfigureAwait(false);
                 if (fsck.ExitCode != 0)
                 {
-                    throw new InvalidOperationException($"[hygiene:lfs-storage] git lfs fsck failed: {fsck.StdOut}{fsck.StdErr}");
+                    throw new CheckProcessException("git-lfs-fsck", fsck.ExitCode,
+                        $"[hygiene:lfs-storage] git lfs fsck failed: {fsck.StdOut}{fsck.StdErr}");
                 }
             }
         }
         else if (staged.ExitCode == 1)
         {
-            var rawFiles = await Git("grep", "--cached", "-L", "-e", @"^version https://git-lfs\.github\.com/spec/v1$", "--",
+            await CheckGrepAsync("git-grep-index", "lfs-storage", "Expected LFS pointers in the index",
+                "grep", "--cached", "-L", "-e", @"^version https://git-lfs\.github\.com/spec/v1$", "--",
                 ":(attr:filter=lfs)src", ":(attr:filter=lfs)tests", ":(attr:filter=lfs)tools").ConfigureAwait(false);
-            CheckGrep(rawFiles, "[hygiene:lfs-storage] Expected LFS pointers in the index");
         }
         else
         {
-            throw new InvalidOperationException($"git diff --cached failed with exit {staged.ExitCode}.");
+            throw new CheckProcessException("git-diff-index", staged.ExitCode, $"git diff --cached failed with exit {staged.ExitCode}.");
         }
 
         // The build needs the actual files, while the index intentionally retains pointers.
-        var unresolved = await Git("grep", "-l", "-e", "^version https://git-lfs", "--", "src", "tests", "tools")
-            .ConfigureAwait(false);
-        CheckGrep(unresolved, "[hygiene:lfs-checkout] Unresolved Git LFS pointers in the working tree");
+        await CheckGrepAsync("git-grep-checkout", "lfs-checkout", "Unresolved Git LFS pointers in the working tree",
+            "grep", "-l", "-e", "^version https://git-lfs", "--", "src", "tests", "tools").ConfigureAwait(false);
 
-        static void CheckGrep(CapturedProcessResult result, string message)
+        async Task CheckGrepAsync(string phase, string code, string message, params string[] args)
         {
+            var result = await Git(phase, args).ConfigureAwait(false);
             if (result.ExitCode == 0)
             {
-                throw new InvalidOperationException($"{message}: {result.StdOut.Trim()}");
+                throw new HygieneViolationException(code, $"{message}: {result.StdOut.Trim()}");
             }
 
             if (result.ExitCode != 1)
             {
-                throw new InvalidOperationException($"git grep failed with exit {result.ExitCode}.");
+                throw new CheckProcessException(phase, result.ExitCode, $"git grep failed with exit {result.ExitCode}.");
             }
         }
     }
@@ -229,11 +242,12 @@ public static class RepoHygieneChecker
         string repositoryRoot,
         bool allDocs = false,
         TextWriter? output = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string, int>? processExited = null)
     {
         try
         {
-            await VerifyCoreAsync(repositoryRoot, allDocs, output ?? TextWriter.Null, cancellationToken).ConfigureAwait(false);
+            await VerifyCoreAsync(repositoryRoot, allDocs, output ?? TextWriter.Null, cancellationToken, processExited).ConfigureAwait(false);
         }
         catch (LinkedPathException ex)
         {
@@ -245,7 +259,12 @@ public static class RepoHygieneChecker
         }
     }
 
-    private static async Task VerifyCoreAsync(string repositoryRoot, bool allDocs, TextWriter writer, CancellationToken cancellationToken)
+    private static async Task VerifyCoreAsync(
+        string repositoryRoot,
+        bool allDocs,
+        TextWriter writer,
+        CancellationToken cancellationToken,
+        Action<string, int>? processExited)
     {
         var root = Path.GetFullPath(repositoryRoot);
         var failures = new List<string>();
@@ -257,9 +276,9 @@ public static class RepoHygieneChecker
         // 1. No stray .uid files inside .gdignore-isolated directories under Godot projects.
         CheckGdignoreStrayUids(root, failures);
 
-        // 2 & 3. Relative Markdown links, #anchor fragments, private paths, and orphan doc reachability.
+        // 2 & 3 & 7 & 8 & 11. Relative Markdown links, #anchor fragments, private paths, orphan doc reachability, tracked-asset isolation, reference/sdlpal read-only, UTF-8 no BOM.
         // Use the index to authorize the single documentation exception before resolving any links.
-        var allowRawReadme = await CheckGitTrackedAndReferenceIsolationAsync(root, isValidGitRepo, failures, cancellationToken).ConfigureAwait(false);
+        var allowRawReadme = await CheckGitTrackedAndReferenceIsolationAsync(root, isValidGitRepo, failures, cancellationToken, processExited).ConfigureAwait(false);
         var docFiles = CollectMarkdownFiles(root, allDocs, allowRawReadme, out var reachabilityPool);
         var adjacency = CheckMarkdownLinksAndPrivatePaths(root, docFiles, allowRawReadme, headingSlugCache, failures);
         if (allDocs)
@@ -690,11 +709,9 @@ public static class RepoHygieneChecker
             var relDoc = RepoRootResolver.ConvertToRepoRelativePath(root, doc);
             var rawText = File.ReadAllText(doc, Encoding.UTF8);
 
-            var privMatch = PrivatePathRegex.Match(rawText);
-            if (privMatch.Success)
-            {
-                failures.Add($"[hygiene:private-path] {DiagnosticPath(relDoc)} contains a machine-specific user path");
-            }
+            // Stop before link diagnostics can echo the same private target.
+            if (PrivatePathRegex.IsMatch(rawText))
+                throw new HygieneViolationException("private-path", $"{DiagnosticPath(relDoc)} contains a machine-specific user path.");
 
             if (!ArchiveDocExemptRegex.IsMatch(relDoc) &&
                 rawText.Contains(RetiredAssetRootLiteral, StringComparison.OrdinalIgnoreCase))
@@ -998,7 +1015,8 @@ public static class RepoHygieneChecker
         string root,
         bool isValidGitRepo,
         List<string> failures,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<string, int>? processExited)
     {
         var sdlpalDir = Path.Combine(root, "reference", "sdlpal");
         if (IsScanDirectory(root, sdlpalDir))
@@ -1019,9 +1037,12 @@ public static class RepoHygieneChecker
         bool allowRawReadme = gitAttributes is null;
         if (isValidGitRepo && !allowRawReadme)
         {
-            await VerifyLfsAsync(root, cancellationToken).ConfigureAwait(false);
+            await VerifyLfsAsync(root, cancellationToken, processExited).ConfigureAwait(false);
             var index = await ProcessRunner.RunCaptureAsync("git", ["-C", root, "ls-files", "--stage", "-z"], root, cancellationToken).ConfigureAwait(false);
-            if (index.ExitCode != 0 || index.StdErr.Length != 0) throw new IOException();
+            processExited?.Invoke("git-ls-files", index.ExitCode);
+            if (index.ExitCode != 0)
+                throw new CheckProcessException("git-ls-files", index.ExitCode, "Cannot verify tracked files.");
+            if (index.StdErr.Length != 0) throw new IOException();
             // ProcessRunner adds one line ending. NUL records preserve Unicode and spaces without Git quoting.
             var records = index.StdOut.TrimEnd('\r', '\n');
             if (records.Length != 0 && !records.EndsWith('\0')) throw new IOException();
@@ -1049,7 +1070,7 @@ public static class RepoHygieneChecker
 
                 if (!trk.StartsWith("tests/", StringComparison.OrdinalIgnoreCase) && TrackedSourcePrivateScanExt.IsMatch(trk) &&
                     PrivatePathRegex.IsMatch(File.ReadAllText(fullTrk, Encoding.UTF8)))
-                    failures.Add($"[hygiene:private-path] {DiagnosticPath(trk)} contains a machine-specific user path");
+                    throw new HygieneViolationException("private-path", $"{DiagnosticPath(trk)} contains a machine-specific user path.");
 
                 if (BomCheckExt.IsMatch(trk) && File.ReadAllBytes(fullTrk) is [0xEF, 0xBB, 0xBF, ..])
                     failures.Add($"[hygiene:utf8-no-bom] UTF-8 BOM is forbidden on tracked text file: {DiagnosticPath(trk)}");
@@ -1059,7 +1080,10 @@ public static class RepoHygieneChecker
             var status = await ProcessRunner.RunCaptureAsync("git",
                 ["-C", root, "--no-optional-locks", "status", "--porcelain", "--ignored", "--", "reference/sdlpal"],
                 root, cancellationToken).ConfigureAwait(false);
-            if (status.ExitCode != 0 || status.StdErr.Length != 0) throw new IOException();
+            processExited?.Invoke("git-status-reference", status.ExitCode);
+            if (status.ExitCode != 0)
+                throw new CheckProcessException("git-status-reference", status.ExitCode, "Cannot verify reference status.");
+            if (status.StdErr.Length != 0) throw new IOException();
             if (status.StdOut.Length != 0)
                 failures.Add("[hygiene:reference-readonly] reference/sdlpal must remain strictly unmodified and clean.");
         }

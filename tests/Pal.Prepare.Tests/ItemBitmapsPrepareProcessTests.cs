@@ -10,6 +10,7 @@ namespace Pal.Prepare.Tests;
 // Process contracts only (#218): argv/marker/exit/rejection through the real Godot
 // editor scene and wrapper. The literal native roundtrip and checked-load contracts
 // live in the Pal.Game GdUnit suite; nothing here derives expectations from output.
+[Collection("SharedGameProject")]
 public sealed class ItemBitmapsPrepareProcessTests : IDisposable
 {
     private readonly string root = Path.Combine(Path.GetTempPath(), "pal-ball-process-" + Guid.NewGuid().ToString("N"));

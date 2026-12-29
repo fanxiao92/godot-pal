@@ -38,7 +38,7 @@ public sealed class LintCommandModule : IPalCommandModule
         rootCommand.Subcommands.Add(rootLintGuardAlias);
     }
 
-    public static async Task RunResourceLintAsync(
+    public static async Task<int> RunResourceLintAsync(
         string repoRoot,
         string configuration = "Debug",
         CancellationToken cancellationToken = default,
@@ -78,8 +78,9 @@ public sealed class LintCommandModule : IPalCommandModule
         var exitCode = await ProcessRunner.RunStreamingAsync("dotnet", args, repoRoot, cancellationToken).ConfigureAwait(false);
         if (exitCode != 0)
         {
-            throw new InvalidOperationException($"lint failed: resource-loading compile guard (exit {exitCode}).");
+            throw new CheckProcessException("build", exitCode, $"lint failed: resource-loading compile guard (exit {exitCode}).");
         }
+        return exitCode;
     }
 
     public static string ResolveLintTargetsPath(string repoRoot)

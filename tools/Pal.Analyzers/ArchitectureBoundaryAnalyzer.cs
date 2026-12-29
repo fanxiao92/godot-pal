@@ -114,7 +114,7 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
                     location,
                     assemblyName,
                     friend,
-                    "独立游戏子系统库（Pal.Gameplay.*）遵循公开契约黑盒边界（ADR-0021），禁止通过 InternalsVisibleTo 向测试或其他程序集暴露内部实现。",
+                    "独立游戏子系统库（Pal.Gameplay.*）遵循公开契约黑盒边界（ADR-0023），禁止通过 InternalsVisibleTo 向测试或其他程序集暴露内部实现。",
                     "请移除该 InternalsVisibleTo 声明，仅通过显式 public API 暴露契约并开展测试。"));
             }
         }

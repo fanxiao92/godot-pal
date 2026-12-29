@@ -29,7 +29,7 @@ public static class PalCliApp
         var parseResult = rootCommand.Parse(args);
         if (parseResult.Errors.Count > 0)
         {
-            return HandleParseErrors(args, parseResult, globalOptions, effectiveIo);
+            return HandleParseErrors(args, parseResult, globalOptions, effectiveIo, ErrorCommand(rootCommand, parseResult, args));
         }
 
         try
@@ -38,7 +38,7 @@ public static class PalCliApp
         }
         catch (Exception ex)
         {
-            return HandleUnhandledException(args, parseResult, globalOptions, effectiveIo, ex);
+            return HandleUnhandledException(args, parseResult, globalOptions, effectiveIo, ex, ErrorCommand(rootCommand, parseResult, args));
         }
     }
 
@@ -53,7 +53,7 @@ public static class PalCliApp
         IPalCommandModule[] modules =
         [
             new LintCommandModule(),
-            new ArchAndAffectedCommandModule(new OrchestratedAffectedTargetRunner(), ledgerExporter),
+            new ArchAndAffectedCommandModule(ledgerExporter),
             new GodotCommandModule(),
             new TestOrchestrationCommandModule(),
             new CiCommandModule(),
@@ -75,19 +75,22 @@ public static class PalCliApp
         return rootCommand;
     }
 
-    private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions, PalCliIo io)
+    private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions, PalCliIo io, string command)
     {
-        var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
-        var isSolveBattle = IsSolveBattleInvocation(rawArgs, parseResult);
+        var protectedOutput = VerificationRun.ProtectsEvidence(command);
+        var errorMsg = protectedOutput
+            ? $"Invalid arguments for {command} ({parseResult.Errors.Count} errors); see '{command} --help'."
+            : string.Join("; ", parseResult.Errors.Select(e => e.Message));
+        var isSolveBattle = !protectedOutput && IsSolveBattleInvocation(rawArgs, parseResult);
         if (isSolveBattle)
         {
             var solveBattleError = $"Check required input and option values ({errorMsg}). {SolveBattleCommandModule.Usage}";
             io.StdErr.WriteLine(solveBattleError);
-            PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, solveBattleError, isSolveBattle: true);
+            PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, solveBattleError, "solve-battle", isSolveBattle: true);
             return 1;
         }
 
-        var isSingleDomainPrepare = IsSingleDomainPrepareInvocation(rawArgs);
+        var isSingleDomainPrepare = !protectedOutput && IsSingleDomainPrepareInvocation(rawArgs);
         if (isSingleDomainPrepare)
         {
             io.StdErr.WriteLine($"Prepare argument error: {errorMsg}");
@@ -97,7 +100,7 @@ public static class PalCliApp
             io.StdErr.WriteLine($"pal: {errorMsg}");
         }
 
-        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, errorMsg);
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, errorMsg, command);
         return isSingleDomainPrepare ? 2 : 1;
     }
 
@@ -140,10 +143,12 @@ public static class PalCliApp
         ParseResult parseResult,
         PalGlobalOptions globalOptions,
         PalCliIo io,
-        Exception ex)
+        Exception ex,
+        string command)
     {
-        io.StdErr.WriteLine($"pal: {ex.Message}");
-        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, ex.Message);
+        var message = VerificationRun.ProtectsEvidence(command) ? $"{command} execution failed ({ex.GetType().Name})." : ex.Message;
+        io.StdErr.WriteLine($"pal: {message}");
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, message, command);
         return 1;
     }
 
@@ -153,15 +158,24 @@ public static class PalCliApp
         PalGlobalOptions globalOptions,
         PalCliIo io,
         string errorMsg,
+        string commandLabel,
         bool isSolveBattle = false)
     {
         var explicitRepoRoot = TryGetOptionValue(parseResult, globalOptions.RepoRoot, rawArgs, "--repo-root");
         var emitJson = TryGetBoolFlag(parseResult, globalOptions.Json, rawArgs, "--json");
 
-        var commandLabel = isSolveBattle ? "solve-battle" : InferCommandLabel(rawArgs);
         if (string.Equals(commandLabel, "inspect", StringComparison.Ordinal))
         {
             // inspect guarantees zero disk writes inside the repository even on parse errors.
+            return;
+        }
+
+        if (VerificationRun.ProtectsEvidence(commandLabel))
+        {
+            // Only a plan command may use an explicitly requested, unused output on parse failure.
+            var output = VerificationRun.IsVerification(commandLabel) && parseResult.Errors.Count > 0
+                ? TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out") : null;
+            PersistEvidenceError(io, commandLabel, errorMsg, emitJson, explicitRepoRoot, output);
             return;
         }
 
@@ -174,8 +188,8 @@ public static class PalCliApp
         else
         {
             var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
-            // Parse errors bypass the executor's fresh-output guard. Never overwrite a prior UI run.
-            if (commandLabel is "test ui-qa" or "test ui-qa-report") explicitOut = null;
+            // Parse errors bypass the executor's fresh-output guard.
+            if (commandLabel is "test ui-qa" or "test ui-qa-report" || VerificationRun.HasEvidence(repoRoot, explicitOut)) explicitOut = null;
             artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
         }
 
@@ -192,6 +206,46 @@ public static class PalCliApp
         if (emitJson)
         {
             io.StdOut.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
+        }
+    }
+
+    private static string ErrorCommand(RootCommand root, ParseResult result, string[] args)
+    {
+        // A flag value can look like a command. Prefer the actual registered command over raw argument positions.
+        var command = result.CommandResult.Command;
+        var parent = root.Subcommands.FirstOrDefault(group => group.Subcommands.Contains(command));
+        var label = parent == null ? command.Name : $"{parent.Name} {command.Name}";
+        return VerificationRun.ProtectsEvidence(label) || label == "inspect" ? label : InferCommandLabel(args);
+    }
+
+    internal static void PersistEvidenceError(PalCliIo io, string command, string message, bool emitJson,
+        string? requestedRoot, string? output = null)
+    {
+        try
+        {
+            string root;
+            try
+            {
+                root = RepoRootResolver.Resolve(requestedRoot);
+                if (!Directory.Exists(root)) { root = RepoRootResolver.Resolve(null); output = null; }
+                if (VerificationRun.HasEvidence(root, output)) output = null;
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+            {
+                root = RepoRootResolver.Resolve(null);
+                output = null;
+            }
+            var directory = RunSummaryWriter.ResolveArtifactsDirectory(root, output, $"{command}-error-{Guid.NewGuid():N}");
+            var path = RunSummaryWriter.Write(directory, new RunSummary
+            {
+                Command = command, Status = "error", ExitCode = 1, ErrorMsg = message, DurationSec = 0,
+                ArtifactsDir = VerificationRun.OutputLabel(root, directory),
+            });
+            if (emitJson) io.StdOut.WriteLine($"PAL_SUMMARY_JSON={path}");
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException or UnauthorizedAccessException)
+        {
+            io.StdErr.WriteLine($"Cannot persist {command} error summary ({ex.GetType().Name}).");
         }
     }
 

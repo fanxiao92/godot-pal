@@ -31,10 +31,11 @@ public sealed class ApkPackageAuditorTests
     }
 
     [Theory]
-    [InlineData(ApkAuditMode.Shell)]
-    [InlineData(ApkAuditMode.Embedded)]
-    public void OfflineAssemblies_FailApkAudit(ApkAuditMode mode)
+    [InlineData("Shell")]
+    [InlineData("Embedded")]
+    public void OfflineAssemblies_FailApkAudit(string modeName)
     {
+        var mode = Enum.Parse<ApkAuditMode>(modeName);
         const string leak = "assets/data_Pal.Game_android_arm64/ZstdSharp.dll";
         string[] entries = mode == ApkAuditMode.Embedded
             ? [.. ApkTestFixture.CleanShellEntries, .. ApkTestFixture.CleanEmbeddedCoreAssetEntries, leak]

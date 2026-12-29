@@ -33,7 +33,7 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
         if (PureDotNetAssemblies.Contains(assemblyName))
             return true;
 
-        // ADR-0021 standalone gameplay libraries (Pal.Gameplay.*) and their pure unit tests
+        // ADR-0023 standalone gameplay libraries (Pal.Gameplay.*) and their pure unit tests
         // must enforce PAL0017, while Godot adapter assemblies (*.Godot*) belong to the engine boundary.
         return assemblyName.StartsWith("Pal.Gameplay.", StringComparison.Ordinal) &&
                assemblyName.IndexOf(".Godot", StringComparison.Ordinal) < 0;

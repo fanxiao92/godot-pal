@@ -180,7 +180,7 @@ public static class ProjectGuardrailChecker
         new("src/Pal.Core/Pal.Core.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, []),
         new("src/Pal.BattleSolver/Pal.BattleSolver.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
 
-        // 1 standalone gameplay subsystem library (ADR-0021)
+        // 1 standalone gameplay subsystem library (ADR-0023)
         new("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
 
         // 3 pure .NET unit test projects
@@ -188,7 +188,7 @@ public static class ProjectGuardrailChecker
         new("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"], IsTestProject: true),
         new("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"], IsTestProject: true),
 
-        // 1 standalone gameplay subsystem unit test project (ADR-0021)
+        // 1 standalone gameplay subsystem unit test project (ADR-0023)
         new("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"], IsTestProject: true),
 
         // 3 production CLI projects
@@ -1077,7 +1077,7 @@ public static class ProjectGuardrailChecker
             {
                 throw new ProjectGuardrailException(
                     "project-reference",
-                    $"{spec.RelativePath} violates ADR-0021 standalone core library invariants (must be non-Godot pure .NET with zero runtime ProjectReferences and PureDotNet banned symbols).");
+                    $"{spec.RelativePath} violates ADR-0023 standalone core library invariants (must be non-Godot pure .NET with zero runtime ProjectReferences and PureDotNet banned symbols).");
             }
         }
         else if (spec.Tier == ProjectTier.StandaloneLibraryUnitTest)
@@ -1090,7 +1090,7 @@ public static class ProjectGuardrailChecker
             {
                 throw new ProjectGuardrailException(
                     "project-reference",
-                    $"{spec.RelativePath} violates ADR-0021 standalone unit test invariants (must target exactly one src/Pal.Gameplay.* library with PureDotNet banned symbols).");
+                    $"{spec.RelativePath} violates ADR-0023 standalone unit test invariants (must target exactly one src/Pal.Gameplay.* library with PureDotNet banned symbols).");
             }
         }
     }

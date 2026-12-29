@@ -954,4 +954,25 @@ public sealed class ProjectGuardrailTests : IDisposable
 
         AssertFailsWithCode("compile-boundary");
     }
+
+    [Fact]
+    public async Task CiPreflight_ReportsForbiddenDependencyBeforeAnyTestOrBuild()
+    {
+        ReplaceInFile("src/Pal.BattleSolver/Pal.BattleSolver.csproj",
+            "<ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" />",
+            "<ProjectReference Include=\"../Pal.Game/Pal.Game.csproj\" />");
+        using var processes = new FakeRepoFixture();
+        processes.WriteFakeDotnet();
+        var output = processes.CreateArtifactDir();
+        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--repo-root", _root, "--out", output],
+            environmentOverrides: processes.CreateIsolatedEnv());
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("[guardrail:project-reference]", result.StdErr, StringComparison.Ordinal);
+        using var summary = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        Assert.Equal("ci preflight", summary.RootElement.GetProperty("command").GetString());
+        Assert.Contains("[guardrail:project-reference]", summary.RootElement.GetProperty("errorMsg").GetString(), StringComparison.Ordinal);
+        Assert.Empty(summary.RootElement.GetProperty("trxFiles").EnumerateArray());
+        Assert.False(File.Exists(processes.CallsLogPath));
+    }
 }

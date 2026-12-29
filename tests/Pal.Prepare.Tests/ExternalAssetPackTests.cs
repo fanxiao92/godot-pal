@@ -11,6 +11,7 @@ namespace Pal.Prepare.Tests;
 /// manifest embedding, metadata exclusion (<c>.gdignore</c>/<c>.stamps</c>/<c>cache-manifest.json</c>),
 /// and fail-closed rejection of <c>*.import</c> residue and non-allowlisted directories.
 /// Zero real copyrighted assets used.</summary>
+[Collection("SharedGameProject")]
 public sealed class ExternalAssetPackTests : IDisposable
 {
     private readonly OwnedFixtureDirectory fixture = new();

@@ -125,7 +125,7 @@ public class ExternalPolicyBridgeTests
         string lease = Path.Combine(Path.GetTempPath(), $"policy-{Guid.NewGuid():N}.lock");
         try
         {
-            await using var control = new ProcessFixtureControl(lease);
+            await using var control = ProcessFixtureControl.WithLeaseReady(lease, expectInterruption: true);
             await Fixture("Silent", control).RunAndDisposeAsync(async policy =>
             {
                 using var cancel = new CancellationTokenSource();
@@ -135,6 +135,9 @@ public class ExternalPolicyBridgeTests
                 else cancel.Cancel();
                 var error = await pending.WaitAsync(TimeSpan.FromSeconds(3));
                 await control.ConfirmAsync();
+                // Silent writes one byte after 256 KiB of stderr; normal completion would append a second byte.
+                using (var released = File.Open(lease, FileMode.Open, FileAccess.Read, FileShare.None))
+                    AssertThat(released.Length).IsEqual(1L);
                 if (dispose) AssertThat(error is ObjectDisposedException).IsTrue();
                 else
                 {
