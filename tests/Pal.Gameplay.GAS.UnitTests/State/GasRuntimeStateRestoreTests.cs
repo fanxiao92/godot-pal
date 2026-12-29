@@ -75,134 +75,41 @@ public sealed class GasRuntimeStateRestoreTests
         return new AbilitySystemDefinition(attrs, clampPolicy, registry: registry);
     }
 
-    public static IEnumerable<object[]> InvalidSnapshots()
+    private static GasRuntimeStateSnapshot? CreateInvalidSnapshot(string caseName)
     {
         var validSrc = new GrantSource("src.valid", "Buff");
 
-        yield return ["NullSnapshot", null!];
-        yield return
-        [
-            "UnknownAttribute",
-            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("Luck", 10.0)]),
-        ];
-        yield return
-        [
-            "DuplicateAttributeCaseInsensitive",
-            new GasRuntimeStateSnapshot(attributeBaseValues:
+        return caseName switch
+        {
+            "NullSnapshot" => null,
+            "UnknownAttribute" => new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("Luck", 10.0)]),
+            "DuplicateAttributeCaseInsensitive" => new GasRuntimeStateSnapshot(attributeBaseValues:
             [
                 new AttributeBaseValueSnapshot("HP", 80.0),
                 new AttributeBaseValueSnapshot("hp", 90.0),
             ]),
-        ];
-        yield return
-        [
-            "NaNBaseValue",
-            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.NaN)]),
-        ];
-        yield return
-        [
-            "PositiveInfinityBaseValue",
-            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.PositiveInfinity)]),
-        ];
-        yield return
-        [
-            "NegativeInfinityBaseValue",
-            new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.NegativeInfinity)]),
-        ];
-        yield return
-        [
-            "InvalidDirectTag",
-            new GasRuntimeStateSnapshot(directTagGrants: [new DirectTagGrantSnapshot(default, validSrc)]),
-        ];
-        yield return
-        [
-            "InvalidDirectTagSource",
-            new GasRuntimeStateSnapshot(directTagGrants: [new DirectTagGrantSnapshot(TagBuffFocus, default)]),
-        ];
-        yield return
-        [
-            "UnknownDirectModifierAttribute",
-            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Luck", AttributeModifierOp.Add, 5.0, 0, validSrc)]),
-        ];
-        yield return
-        [
-            "InvalidDirectModifierOp",
-            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", (AttributeModifierOp)99, 5.0, 0, validSrc)]),
-        ];
-        yield return
-        [
-            "NaNDirectModifierMagnitude",
-            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", AttributeModifierOp.Add, double.NaN, 0, validSrc)]),
-        ];
-        yield return
-        [
-            "InvalidDirectModifierSource",
-            new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", AttributeModifierOp.Add, 5.0, 0, default)]),
-        ];
-        yield return
-        [
-            "NullActiveEffectEntry",
-            new GasRuntimeStateSnapshot(activeEffects: [null!]),
-        ];
-        yield return
-        [
-            "InvalidActiveEffectSource",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(default, "Effect.Focus", false, 2, 0)]),
-        ];
-        yield return
-        [
-            "UnknownActiveEffectId",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.DoesNotExist", false, 2, 0)]),
-        ];
-        yield return
-        [
-            "InstantEffectInActiveEffects",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.InstantHeal", false, 1, 0)]),
-        ];
-        yield return
-        [
-            "InfiniteEffectWithRemainingStepsZero",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.ArmorAura", true, 0, 0)]),
-        ];
-        yield return
-        [
-            "InfiniteEffectWithRemainingStepsPositive",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.ArmorAura", true, 3, 0)]),
-        ];
-        yield return
-        [
-            "FiniteEffectWithNullRemainingSteps",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, null, 0)]),
-        ];
-        yield return
-        [
-            "FiniteEffectWithZeroRemainingSteps",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, 0, 0)]),
-        ];
-        yield return
-        [
-            "FiniteEffectWithNegativeRemainingSteps",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, -2, 0)]),
-        ];
-        yield return
-        [
-            "NegativePeriodElapsedSteps",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.PoisonImmediate", false, 3, -1)]),
-        ];
-        yield return
-        [
-            "PeriodElapsedStepsEqualsPeriodSteps",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.PoisonImmediate", false, 3, 2)]),
-        ];
-        yield return
-        [
-            "NonZeroPeriodElapsedOnNonPeriodicEffect",
-            new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, 2, 1)]),
-        ];
-        yield return
-        [
-            "ResolvedPeriodicChangesOnNonPeriodicEffect",
-            new GasRuntimeStateSnapshot(activeEffects:
+            "NaNBaseValue" => new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.NaN)]),
+            "PositiveInfinityBaseValue" => new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.PositiveInfinity)]),
+            "NegativeInfinityBaseValue" => new GasRuntimeStateSnapshot(attributeBaseValues: [new AttributeBaseValueSnapshot("HP", double.NegativeInfinity)]),
+            "InvalidDirectTag" => new GasRuntimeStateSnapshot(directTagGrants: [new DirectTagGrantSnapshot(default, validSrc)]),
+            "InvalidDirectTagSource" => new GasRuntimeStateSnapshot(directTagGrants: [new DirectTagGrantSnapshot(TagBuffFocus, default)]),
+            "UnknownDirectModifierAttribute" => new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Luck", AttributeModifierOp.Add, 5.0, 0, validSrc)]),
+            "InvalidDirectModifierOp" => new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", (AttributeModifierOp)99, 5.0, 0, validSrc)]),
+            "NaNDirectModifierMagnitude" => new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", AttributeModifierOp.Add, double.NaN, 0, validSrc)]),
+            "InvalidDirectModifierSource" => new GasRuntimeStateSnapshot(directAttributeModifiers: [new DirectAttributeModifierSnapshot("Attack", AttributeModifierOp.Add, 5.0, 0, default)]),
+            "NullActiveEffectEntry" => new GasRuntimeStateSnapshot(activeEffects: [null!]),
+            "InvalidActiveEffectSource" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(default, "Effect.Focus", false, 2, 0)]),
+            "UnknownActiveEffectId" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.DoesNotExist", false, 2, 0)]),
+            "InstantEffectInActiveEffects" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.InstantHeal", false, 1, 0)]),
+            "InfiniteEffectWithRemainingStepsZero" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.ArmorAura", true, 0, 0)]),
+            "InfiniteEffectWithRemainingStepsPositive" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.ArmorAura", true, 3, 0)]),
+            "FiniteEffectWithNullRemainingSteps" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, null, 0)]),
+            "FiniteEffectWithZeroRemainingSteps" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, 0, 0)]),
+            "FiniteEffectWithNegativeRemainingSteps" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, -2, 0)]),
+            "NegativePeriodElapsedSteps" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.PoisonImmediate", false, 3, -1)]),
+            "PeriodElapsedStepsEqualsPeriodSteps" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.PoisonImmediate", false, 3, 2)]),
+            "NonZeroPeriodElapsedOnNonPeriodicEffect" => new GasRuntimeStateSnapshot(activeEffects: [new ActiveEffectInstanceSnapshot(validSrc, "Effect.Focus", false, 2, 1)]),
+            "ResolvedPeriodicChangesOnNonPeriodicEffect" => new GasRuntimeStateSnapshot(activeEffects:
             [
                 new ActiveEffectInstanceSnapshot(
                     validSrc,
@@ -212,11 +119,7 @@ public sealed class GasRuntimeStateRestoreTests
                     0,
                     resolvedPeriodicChanges: [new ResolvedBaseValueChange("HP", AttributeModifierOp.Add, -1.0)]),
             ]),
-        ];
-        yield return
-        [
-            "DefaultInvalidResolvedModifierInActiveEffect",
-            new GasRuntimeStateSnapshot(activeEffects:
+            "DefaultInvalidResolvedModifierInActiveEffect" => new GasRuntimeStateSnapshot(activeEffects:
             [
                 new ActiveEffectInstanceSnapshot(
                     validSrc,
@@ -226,11 +129,7 @@ public sealed class GasRuntimeStateRestoreTests
                     0,
                     resolvedModifiers: [default]),
             ]),
-        ];
-        yield return
-        [
-            "UnknownAttributeInEffectResolvedModifier",
-            new GasRuntimeStateSnapshot(activeEffects:
+            "UnknownAttributeInEffectResolvedModifier" => new GasRuntimeStateSnapshot(activeEffects:
             [
                 new ActiveEffectInstanceSnapshot(
                     validSrc,
@@ -240,11 +139,7 @@ public sealed class GasRuntimeStateRestoreTests
                     0,
                     resolvedModifiers: [new AttributeModifier("Luck", AttributeModifierOp.Add, 5.0)]),
             ]),
-        ];
-        yield return
-        [
-            "DefaultInvalidResolvedPeriodicChangeInActiveEffect",
-            new GasRuntimeStateSnapshot(activeEffects:
+            "DefaultInvalidResolvedPeriodicChangeInActiveEffect" => new GasRuntimeStateSnapshot(activeEffects:
             [
                 new ActiveEffectInstanceSnapshot(
                     validSrc,
@@ -254,11 +149,7 @@ public sealed class GasRuntimeStateRestoreTests
                     0,
                     resolvedPeriodicChanges: [default]),
             ]),
-        ];
-        yield return
-        [
-            "UnknownAttributeInEffectResolvedPeriodicChange",
-            new GasRuntimeStateSnapshot(activeEffects:
+            "UnknownAttributeInEffectResolvedPeriodicChange" => new GasRuntimeStateSnapshot(activeEffects:
             [
                 new ActiveEffectInstanceSnapshot(
                     validSrc,
@@ -268,26 +159,47 @@ public sealed class GasRuntimeStateRestoreTests
                     0,
                     resolvedPeriodicChanges: [new ResolvedBaseValueChange("Luck", AttributeModifierOp.Add, -5.0)]),
             ]),
-        ];
-        yield return
-        [
-            "UnknownAbilityId",
-            new GasRuntimeStateSnapshot(abilityGrants: [new AbilityGrantSnapshot("Ability.Missing", validSrc)]),
-        ];
-        yield return
-        [
-            "InvalidAbilityGrantSource",
-            new GasRuntimeStateSnapshot(abilityGrants: [new AbilityGrantSnapshot("Ability.Fireball", default)]),
-        ];
+            "UnknownAbilityId" => new GasRuntimeStateSnapshot(abilityGrants: [new AbilityGrantSnapshot("Ability.Missing", validSrc)]),
+            "InvalidAbilityGrantSource" => new GasRuntimeStateSnapshot(abilityGrants: [new AbilityGrantSnapshot("Ability.Fireball", default)]),
+            _ => throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown invalid snapshot case."),
+        };
     }
 
     [Theory]
-    [MemberData(nameof(InvalidSnapshots))]
-    public void RestoreState_InvalidSnapshot_ReturnsInvalidSnapshotWithZeroMutationAndZeroEvents(
-        string caseName,
-        GasRuntimeStateSnapshot invalidSnapshot)
+    [InlineData("NullSnapshot")]
+    [InlineData("UnknownAttribute")]
+    [InlineData("DuplicateAttributeCaseInsensitive")]
+    [InlineData("NaNBaseValue")]
+    [InlineData("PositiveInfinityBaseValue")]
+    [InlineData("NegativeInfinityBaseValue")]
+    [InlineData("InvalidDirectTag")]
+    [InlineData("InvalidDirectTagSource")]
+    [InlineData("UnknownDirectModifierAttribute")]
+    [InlineData("InvalidDirectModifierOp")]
+    [InlineData("NaNDirectModifierMagnitude")]
+    [InlineData("InvalidDirectModifierSource")]
+    [InlineData("NullActiveEffectEntry")]
+    [InlineData("InvalidActiveEffectSource")]
+    [InlineData("UnknownActiveEffectId")]
+    [InlineData("InstantEffectInActiveEffects")]
+    [InlineData("InfiniteEffectWithRemainingStepsZero")]
+    [InlineData("InfiniteEffectWithRemainingStepsPositive")]
+    [InlineData("FiniteEffectWithNullRemainingSteps")]
+    [InlineData("FiniteEffectWithZeroRemainingSteps")]
+    [InlineData("FiniteEffectWithNegativeRemainingSteps")]
+    [InlineData("NegativePeriodElapsedSteps")]
+    [InlineData("PeriodElapsedStepsEqualsPeriodSteps")]
+    [InlineData("NonZeroPeriodElapsedOnNonPeriodicEffect")]
+    [InlineData("ResolvedPeriodicChangesOnNonPeriodicEffect")]
+    [InlineData("DefaultInvalidResolvedModifierInActiveEffect")]
+    [InlineData("UnknownAttributeInEffectResolvedModifier")]
+    [InlineData("DefaultInvalidResolvedPeriodicChangeInActiveEffect")]
+    [InlineData("UnknownAttributeInEffectResolvedPeriodicChange")]
+    [InlineData("UnknownAbilityId")]
+    [InlineData("InvalidAbilityGrantSource")]
+    public void RestoreState_InvalidSnapshot_ReturnsInvalidSnapshotWithZeroMutationAndZeroEvents(string caseName)
     {
-        _ = caseName;
+        var invalidSnapshot = CreateInvalidSnapshot(caseName);
         var system = new AbilitySystem("hero.1", CreateRpgDefinition());
         var existingSrc = new GrantSource("existing.1", "Buff");
 
@@ -304,7 +216,7 @@ public sealed class GasRuntimeStateRestoreTests
         system.Tags.TagChanged += tagEvents.Add;
 
         var callbackInvoked = false;
-        var result = system.RestoreState(invalidSnapshot, _ => callbackInvoked = true);
+        var result = system.RestoreState(invalidSnapshot!, _ => callbackInvoked = true);
 
         Assert.True(result.IsFailure);
         Assert.Equal(GasFailureReason.InvalidSnapshot, result.FailureReason);
