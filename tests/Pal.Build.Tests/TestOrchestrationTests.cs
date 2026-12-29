@@ -117,8 +117,7 @@ public sealed class TestOrchestrationTests
         var sha = await fixture.InitializeVerificationRepositoryAsync();
         WriteFakeSmartDotnet(fixture);
         var godot = WriteFakeGodot(fixture);
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src/Pal.Game/.godot"));
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/.godot"));
+        SeedWarmGodotImportCache(fixture.RepoDir);
         var trx = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(trx, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
@@ -908,8 +907,7 @@ public sealed class TestOrchestrationTests
         await fixture.InitializeVerificationRepositoryAsync();
         WriteFakeSmartDotnet(fixture);
         var fake = WriteFakeGodot(fixture);
-        foreach (var project in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
-            Directory.CreateDirectory(Path.Combine(fixture.RepoDir, project, ".godot"));
+        SeedWarmGodotImportCache(fixture.RepoDir);
         File.AppendAllText(Path.Combine(fixture.RepoDir, ".git/info/exclude"), "\n.artifacts/\n.godot/\n");
         var trx = Path.Combine(fixture.RootDir, "audio.trx");
         var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
@@ -971,8 +969,7 @@ public sealed class TestOrchestrationTests
     {
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src/Pal.Game/.godot"));
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/.godot"));
+        SeedWarmGodotImportCache(fixture.RepoDir);
         const string message = "Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.";
         const string marker = "PAL_GAME_BLAME_COMPLETE";
         static string Notice(string text) => $"<RunInfo outcome=\"Warning\"><Text>{text}</Text></RunInfo>";
@@ -1038,8 +1035,7 @@ public sealed class TestOrchestrationTests
         FakeRepoFixture.WriteFile(testPath + ".uid", "uid://sample\n");
         await fixture.InitializeVerificationRepositoryAsync();
         FakeRepoFixture.WriteFile(testPath, "namespace Pal.Game.Tests;\n[TestSuite][TestCategory(\"Map\")][TestCategory(\"Smoke\")] public class SampleTests {}\n");
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src/Pal.Game/.godot"));
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/.godot"));
+        SeedWarmGodotImportCache(fixture.RepoDir);
         WriteFakeSmartDotnet(fixture);
         var trx = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(trx, PassingTrxXml);
@@ -1148,8 +1144,7 @@ public sealed class TestOrchestrationTests
         };
         FakeRepoFixture.WriteFile(source, xml.Replace("PassingCase", "PassingCase(path: /private/example.txt)"));
         var output = fixture.CreateArtifactDir();
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src/Pal.Game/.godot"));
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests/Pal.Game.Tests/.godot"));
+        SeedWarmGodotImportCache(fixture.RepoDir);
         var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--godot-path", WriteFakeGodot(fixture), "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
@@ -1377,8 +1372,7 @@ public sealed class TestOrchestrationTests
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
         var godotExe = WriteFakeGodot(fixture);
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src", "Pal.Game", ".godot"));
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", ".godot"));
+        SeedWarmGodotImportCache(fixture.RepoDir);
 
         var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
@@ -1586,8 +1580,7 @@ public sealed class TestOrchestrationTests
         using var fixture = new FakeRepoFixture();
         WriteFakeSmartDotnet(fixture);
         var godotExe = WriteFakeGodot(fixture);
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src", "Pal.Game", ".godot"));
-        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", ".godot"));
+        SeedWarmGodotImportCache(fixture.RepoDir);
 
         var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
@@ -1842,5 +1835,66 @@ public sealed class TestOrchestrationTests
             """;
 
         fixture.WriteFakeExecutable("dotnet", winScript.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixScript + "\n");
+    }
+
+    private static void SeedWarmGodotImportCache(string repoDir)
+    {
+        foreach (var project in new[] { Path.Combine("src", "Pal.Game"), Path.Combine("tests", "Pal.Game.Tests") })
+        {
+            var godotDir = Path.Combine(repoDir, project, ".godot");
+            Directory.CreateDirectory(Path.Combine(godotDir, "imported"));
+            FakeRepoFixture.WriteFile(Path.Combine(godotDir, "uid_cache.bin"), "warm\n");
+            FakeRepoFixture.WriteFile(Path.Combine(godotDir, "global_script_class_cache.cfg"), "list=[]\n");
+        }
+
+        var excludePath = Path.Combine(repoDir, ".git", "info", "exclude");
+        if (File.Exists(excludePath))
+        {
+            var content = File.ReadAllText(excludePath);
+            if (!content.Contains(".godot/", StringComparison.Ordinal))
+            {
+                File.AppendAllText(excludePath, "\n.godot/\n");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TestGame_MonoOnlyDotGodotDirFromDotnetBuild_StillTriggersGodotImportWarmup()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var godotExe = WriteFakeGodot(fixture);
+
+        foreach (var project in new[] { Path.Combine("src", "Pal.Game"), Path.Combine("tests", "Pal.Game.Tests") })
+        {
+            var projDir = Path.Combine(fixture.RepoDir, project);
+            FakeRepoFixture.WriteFile(Path.Combine(projDir, "project.godot"), "config_version=5\n");
+            // Simulate Godot.NET.Sdk creating .godot/mono/ during solution-build without any Godot asset import.
+            Directory.CreateDirectory(Path.Combine(projDir, ".godot", "mono", "temp", "bin", "Debug"));
+            Assert.False(Pal.Build.Testing.TestOrchestrator.HasGodotImportCache(projDir));
+        }
+
+        var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
+        var outDir = fixture.CreateArtifactDir("game-cold-mono-only");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trxSource,
+            ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+        });
+
+        var result = await PalCliProcessRunner.RunCliAsync(
+            ["test", "game", "--godot-path", godotExe, "--out", outDir],
+            fixture.RepoDir,
+            env);
+
+        Assert.True(result.ExitCode == 0, result.StdErr);
+        var calls = fixture.ReadCalls();
+        Assert.Contains(calls, c => c.StartsWith("godot ", StringComparison.Ordinal) && c.Contains("--editor --import", StringComparison.Ordinal) && c.Contains("Pal.Game", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c.StartsWith("godot ", StringComparison.Ordinal) && c.Contains("--editor --import", StringComparison.Ordinal) && c.Contains("Pal.Game.Tests", StringComparison.Ordinal));
+
+        SeedWarmGodotImportCache(fixture.RepoDir);
+        Assert.True(Pal.Build.Testing.TestOrchestrator.HasGodotImportCache(Path.Combine(fixture.RepoDir, "src", "Pal.Game")));
+        Assert.True(Pal.Build.Testing.TestOrchestrator.HasGodotImportCache(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests")));
     }
 }

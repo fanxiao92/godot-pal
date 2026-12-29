@@ -69,14 +69,22 @@ public static class TestOrchestrator
         }
     }
 
+    public static bool HasGodotImportCache(string projectDir)
+    {
+        var godotDir = Path.Combine(projectDir, ".godot");
+        return File.Exists(Path.Combine(godotDir, "uid_cache.bin"))
+            && File.Exists(Path.Combine(godotDir, "global_script_class_cache.cfg"))
+            && Directory.Exists(Path.Combine(godotDir, "imported"));
+    }
+
     public static async Task EnsureGodotImportCacheAsync(
         PalCommandContext context,
         string? godotPath,
         CancellationToken cancellationToken = default)
     {
-        var gameCache = Path.Combine(context.RepoRoot, "src", "Pal.Game", ".godot");
-        var testsCache = Path.Combine(context.RepoRoot, "tests", "Pal.Game.Tests", ".godot");
-        if (Directory.Exists(gameCache) && Directory.Exists(testsCache))
+        var gameDir = Path.Combine(context.RepoRoot, "src", "Pal.Game");
+        var testsDir = Path.Combine(context.RepoRoot, "tests", "Pal.Game.Tests");
+        if (HasGodotImportCache(gameDir) && HasGodotImportCache(testsDir))
         {
             return;
         }
