@@ -95,6 +95,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("check-ledger", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("tabledata-gen", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("check-tabledata", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tabledata-setup-git-diff", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-install", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
@@ -603,6 +604,10 @@ public sealed class MakefileSmokeTests
         var checkRes = await RunMakeAsync("-n", "check-tabledata");
         Assert.Equal(0, checkRes.ExitCode);
         Assert.Contains("-- tabledata check", checkRes.StdOut, StringComparison.Ordinal);
+
+        var setupDiffRes = await RunMakeAsync("-n", "tabledata-setup-git-diff");
+        Assert.Equal(0, setupDiffRes.ExitCode);
+        Assert.Contains("-- tabledata setup-git-diff", setupDiffRes.StdOut, StringComparison.Ordinal);
 
         var unitRes = await RunMakeAsync("-n", "unit", "PROJECT=tabledata");
         Assert.Equal(0, unitRes.ExitCode);

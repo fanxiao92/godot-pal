@@ -2,7 +2,7 @@
 * text=auto eol=lf
 
 # Spreadsheet sources for Luban TableData pipeline (never apply text EOL conversion)
-*.xlsx binary
+*.xlsx binary diff=xlsx
 
 # Git LFS Tracking (Assets)
 

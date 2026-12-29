@@ -172,7 +172,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger tabledata-gen check-tabledata godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger tabledata-gen check-tabledata tabledata-setup-git-diff godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -202,6 +202,7 @@ help:
 	$(info   make check-ledger             Verify capability & asset ledgers have zero drift (ARGS=--update))
 	$(info   make tabledata-gen            Generate C# code & JSON tables via vendored Luban (UTF-8 no-BOM, LF))
 	$(info   make check-tabledata          Verify double-run Luban determinism and zero drift against committed outputs)
+	$(info   make tabledata-setup-git-diff Configure local repo Git diff.xlsx.textconv & cachetextconv for .xlsx workbooks)
 	$(info   make lint-guard               Run Pal.Build resource-lint guard and self-tests)
 	$(info   make godot-install            Download and verify pinned Godot 4.7.2-stable mono)
 	$(info   make godot-install-templates  Download and install pinned Godot 4.7.2-stable mono export templates)
@@ -274,6 +275,9 @@ tabledata-gen:
 
 check-tabledata:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) tabledata check $(OUT_ARG) $(ARGS)
+
+tabledata-setup-git-diff:
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) tabledata setup-git-diff $(OUT_ARG) $(ARGS)
 
 game:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) test game $(CATEGORY_ARG) $(GAME_SET_ARGS) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
