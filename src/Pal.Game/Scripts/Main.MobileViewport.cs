@@ -290,7 +290,8 @@ public partial class Main
             screenH,
             safeArea,
             desktopSettings.Mobile.ScaleMode,
-            dpi: screenDpi);
+            dpi: screenDpi,
+            hudScalePercent: desktopSettings.Mobile.TouchHudScalePercent);
         mobileLayout = layout;
 
         if (mobileLetterboxBackground is not null && GodotObject.IsInstanceValid(mobileLetterboxBackground))

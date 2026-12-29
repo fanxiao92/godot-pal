@@ -60,22 +60,28 @@ public sealed record PcSettings(bool Fullscreen = false, ExplorationMovementMode
         ? this with { MovementMode = null } : this;
 }
 
-/// <summary>Android tablet preferences persisted under the <c>mobile</c> section.</summary>
+/// <summary>Android mobile preferences persisted under the <c>mobile</c> section.</summary>
 public sealed record MobileSettings(
     TouchHudVisibility TouchHudVisibility = TouchHudVisibility.Auto,
     int TouchHudOpacity = 80,
     bool HapticsEnabled = true,
-    MobileScaleMode ScaleMode = MobileScaleMode.Fractional)
+    MobileScaleMode ScaleMode = MobileScaleMode.Fractional,
+    int TouchHudScalePercent = MobileSettings.DefaultTouchHudScalePercent)
 {
+    public const int DefaultTouchHudScalePercent = 100;
+
     public static MobileSettings Default { get; } = new();
 
     public static ReadOnlySpan<int> AllowedTouchHudOpacities => [40, 60, 80, 100];
+
+    public static ReadOnlySpan<int> AllowedTouchHudScalePercents => [85, 100, 115, 130];
 
     public MobileSettings Normalize() => new(
         TouchHudVisibility: Enum.IsDefined(TouchHudVisibility) ? TouchHudVisibility : TouchHudVisibility.Auto,
         TouchHudOpacity: NormalizeTouchHudOpacity(TouchHudOpacity),
         HapticsEnabled: HapticsEnabled,
-        ScaleMode: Enum.IsDefined(ScaleMode) ? ScaleMode : MobileScaleMode.Fractional);
+        ScaleMode: Enum.IsDefined(ScaleMode) ? ScaleMode : MobileScaleMode.Fractional,
+        TouchHudScalePercent: NormalizeTouchHudScalePercent(TouchHudScalePercent));
 
     public static int NormalizeTouchHudOpacity(int opacity) => opacity switch
     {
@@ -83,6 +89,15 @@ public sealed record MobileSettings(
         <= 70 => 60,
         <= 90 => 80,
         _ => 100,
+    };
+
+    public static int NormalizeTouchHudScalePercent(int scalePercent) => scalePercent switch
+    {
+        <= 0 => DefaultTouchHudScalePercent,
+        <= 92 => 85,
+        <= 107 => 100,
+        <= 122 => 115,
+        _ => 130,
     };
 }
 

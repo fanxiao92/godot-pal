@@ -10,16 +10,17 @@ using Pal.Game.Resources;
 namespace Pal.Game.UI;
 
 /// <summary>
-/// Android centered 6-row single-page Mobile Settings Panel (#668 / #707):
+/// Android centered 7-row single-page Mobile Settings Panel (#668 / #707 / #723):
 /// - Mounted at root Main with ZIndex=240 (strictly above MobileOuterHudRoot=100, below exit confirm=250)
 /// - Fullscreen dim backdrop covering the entire physical screen (uncropped by letterbox/pillarbox)
 /// - Crisp 320x200 pixel-art modal scaled onto the centered game display rect:
 ///   1. 虚拟触控: 自动 / 隐藏
 ///   2. 按键透明度: 40% / 60% / 80% / 100%
-///   3. 触觉反馈: 开 / 关
-///   4. 画面缩放: 等比铺满 / 整数像素
-///   5. 声音开关: 音乐:开/关 + 音效:开/关
-///   6. 主音量: [ - ] XX% [ + ] (10% step)
+///   3. 按键缩放: 85% / 100% / 115% / 130%
+///   4. 触觉反馈: 开 / 关
+///   5. 画面缩放: 等比铺满 / 整数像素
+///   6. 声音开关: 音乐:开/关 + 音效:开/关
+///   7. 主音量: [ - ] XX% [ + ] (10% step)
 /// - Strict ADR-0015 bitmap font rendering (zero system fonts) and explicit emulated-mouse ignore.
 /// </summary>
 public sealed partial class PalMobileSettingsPanel : Node2D
@@ -29,43 +30,53 @@ public sealed partial class PalMobileSettingsPanel : Node2D
     public const byte HighlightTextPaletteIndex = 0x2D;
     public const byte MutedTextPaletteIndex = 0x1A;
 
-    /// <summary>Centered 6-row modal frame on the 320x200 logical canvas.</summary>
-    public static readonly Rect2 DefaultPanelRect = new(20f, 18f, 280f, 164f);
+    /// <summary>Centered 7-row modal frame on the 320x200 logical canvas.</summary>
+    public static readonly Rect2 DefaultPanelRect = new(20f, 8f, 280f, 184f);
 
     /// <summary>Top-right pixel '×' close button inside the modal header.</summary>
-    public static readonly Rect2 DefaultCloseButtonRect = new(278f, 21f, 16f, 14f);
+    public static readonly Rect2 DefaultCloseButtonRect = new(278f, 11f, 16f, 14f);
 
     // Row 1: 虚拟触控
-    public static readonly Rect2 DefaultTouchAutoRect = new(132f, 40f, 76f, 18f);
-    public static readonly Rect2 DefaultTouchHiddenRect = new(214f, 40f, 76f, 18f);
+    public static readonly Rect2 DefaultTouchAutoRect = new(132f, 31f, 76f, 18f);
+    public static readonly Rect2 DefaultTouchHiddenRect = new(214f, 31f, 76f, 18f);
 
     // Row 2: 按键透明度
     public static readonly Rect2[] DefaultOpacityRects =
     [
-        new(132f, 62f, 37f, 18f),
-        new(172f, 62f, 37f, 18f),
-        new(212f, 62f, 37f, 18f),
-        new(252f, 62f, 38f, 18f),
+        new(132f, 53f, 37f, 18f),
+        new(172f, 53f, 37f, 18f),
+        new(212f, 53f, 37f, 18f),
+        new(252f, 53f, 38f, 18f),
     ];
 
-    // Row 3: 触觉反馈
-    public static readonly Rect2 DefaultHapticsOnRect = new(132f, 84f, 76f, 18f);
-    public static readonly Rect2 DefaultHapticsOffRect = new(214f, 84f, 76f, 18f);
+    // Row 3: 按键缩放
+    public static readonly Rect2[] DefaultHudScaleRects =
+    [
+        new(132f, 75f, 37f, 18f),
+        new(172f, 75f, 37f, 18f),
+        new(212f, 75f, 37f, 18f),
+        new(252f, 75f, 38f, 18f),
+    ];
 
-    // Row 4: 画面缩放
-    public static readonly Rect2 DefaultScaleFractionalRect = new(132f, 106f, 76f, 18f);
-    public static readonly Rect2 DefaultScaleIntegerRect = new(214f, 106f, 76f, 18f);
+    // Row 4: 触觉反馈
+    public static readonly Rect2 DefaultHapticsOnRect = new(132f, 97f, 76f, 18f);
+    public static readonly Rect2 DefaultHapticsOffRect = new(214f, 97f, 76f, 18f);
 
-    // Row 5: 声音开关 (merged single row: 音乐 + 音效)
-    public static readonly Rect2 DefaultMusicToggleRect = new(132f, 128f, 76f, 18f);
-    public static readonly Rect2 DefaultSoundToggleRect = new(214f, 128f, 76f, 18f);
+    // Row 5: 画面缩放
+    public static readonly Rect2 DefaultScaleFractionalRect = new(132f, 119f, 76f, 18f);
+    public static readonly Rect2 DefaultScaleIntegerRect = new(214f, 119f, 76f, 18f);
 
-    // Row 6: 主音量
-    public static readonly Rect2 DefaultMasterVolumeDownRect = new(132f, 150f, 32f, 18f);
-    public static readonly Rect2 DefaultMasterVolumeValueRect = new(168f, 150f, 86f, 18f);
-    public static readonly Rect2 DefaultMasterVolumeUpRect = new(258f, 150f, 32f, 18f);
+    // Row 6: 声音开关 (merged single row: 音乐 + 音效)
+    public static readonly Rect2 DefaultMusicToggleRect = new(132f, 141f, 76f, 18f);
+    public static readonly Rect2 DefaultSoundToggleRect = new(214f, 141f, 76f, 18f);
 
-    private static readonly int[] OpacitySteps = [40, 60, 80, 100];
+    // Row 7: 主音量
+    public static readonly Rect2 DefaultMasterVolumeDownRect = new(132f, 163f, 32f, 18f);
+    public static readonly Rect2 DefaultMasterVolumeValueRect = new(168f, 163f, 86f, 18f);
+    public static readonly Rect2 DefaultMasterVolumeUpRect = new(258f, 163f, 32f, 18f);
+
+    private static readonly int[] OpacitySteps = MobileSettings.AllowedTouchHudOpacities.ToArray();
+    private static readonly int[] HudScaleSteps = MobileSettings.AllowedTouchHudScalePercents.ToArray();
 
     // 7x7 pixel close '×' icon bitmap
     private static readonly string[] CloseIcon7x7 =
@@ -106,6 +117,7 @@ public sealed partial class PalMobileSettingsPanel : Node2D
     public Rect2 TouchAutoRect => DefaultTouchAutoRect;
     public Rect2 TouchHiddenRect => DefaultTouchHiddenRect;
     public Rect2[] OpacityRects => DefaultOpacityRects;
+    public Rect2[] HudScaleRects => DefaultHudScaleRects;
     public Rect2 HapticsOnRect => DefaultHapticsOnRect;
     public Rect2 HapticsOffRect => DefaultHapticsOffRect;
     public Rect2 ScaleFractionalRect => DefaultScaleFractionalRect;
@@ -245,7 +257,17 @@ public sealed partial class PalMobileSettingsPanel : Node2D
             }
         }
 
-        // Row 3: 触觉反馈
+        // Row 3: 按键缩放
+        for (int i = 0; i < DefaultHudScaleRects.Length; i++)
+        {
+            if (DefaultHudScaleRects[i].HasPoint(pos))
+            {
+                EmitUpdatedSettings(settings with { Mobile = settings.Mobile with { TouchHudScalePercent = HudScaleSteps[i] } });
+                return;
+            }
+        }
+
+        // Row 4: 触觉反馈
         if (DefaultHapticsOnRect.HasPoint(pos))
         {
             EmitUpdatedSettings(settings with { Mobile = settings.Mobile with { HapticsEnabled = true } });
@@ -257,7 +279,7 @@ public sealed partial class PalMobileSettingsPanel : Node2D
             return;
         }
 
-        // Row 4: 画面缩放
+        // Row 5: 画面缩放
         if (DefaultScaleFractionalRect.HasPoint(pos))
         {
             EmitUpdatedSettings(settings with { Mobile = settings.Mobile with { ScaleMode = MobileScaleMode.Fractional } });
@@ -269,7 +291,7 @@ public sealed partial class PalMobileSettingsPanel : Node2D
             return;
         }
 
-        // Row 5: 声音开关 (merged single row)
+        // Row 6: 声音开关 (merged single row)
         if (DefaultMusicToggleRect.HasPoint(pos))
         {
             EmitUpdatedSettings(settings with { MusicMuted = !settings.MusicMuted });
@@ -281,7 +303,7 @@ public sealed partial class PalMobileSettingsPanel : Node2D
             return;
         }
 
-        // Row 6: 主音量 (10% step, synced with ExplorationMenuSession)
+        // Row 7: 主音量 (10% step, synced with ExplorationMenuSession)
         if (DefaultMasterVolumeDownRect.HasPoint(pos))
         {
             int nextPercent = Math.Clamp(settings.MasterVolumePercent - 10, 0, 100);
@@ -328,15 +350,16 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         }
 
         // Header title
-        textBuffer.DrawText(font, "设置", 28, 20, HighlightTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "设置", 28, 10, HighlightTextPaletteIndex, withShadow: true);
 
         // Row labels
-        textBuffer.DrawText(font, "虚拟触控", 28, 41, NormalTextPaletteIndex, withShadow: true);
-        textBuffer.DrawText(font, "按键透明度", 28, 63, NormalTextPaletteIndex, withShadow: true);
-        textBuffer.DrawText(font, "触觉反馈", 28, 85, NormalTextPaletteIndex, withShadow: true);
-        textBuffer.DrawText(font, "画面缩放", 28, 107, NormalTextPaletteIndex, withShadow: true);
-        textBuffer.DrawText(font, "声音开关", 28, 129, NormalTextPaletteIndex, withShadow: true);
-        textBuffer.DrawText(font, "主音量", 28, 151, NormalTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "虚拟触控", 28, 32, NormalTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "按键透明度", 28, 54, NormalTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "按键缩放", 28, 76, NormalTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "触觉反馈", 28, 98, NormalTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "画面缩放", 28, 120, NormalTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "声音开关", 28, 142, NormalTextPaletteIndex, withShadow: true);
+        textBuffer.DrawText(font, "主音量", 28, 164, NormalTextPaletteIndex, withShadow: true);
 
         // Row 1 options
         DrawCenteredText(DefaultTouchAutoRect, "自动",
@@ -353,18 +376,26 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         }
 
         // Row 3 options
+        for (int i = 0; i < DefaultHudScaleRects.Length; i++)
+        {
+            int pct = HudScaleSteps[i];
+            DrawCenteredText(DefaultHudScaleRects[i], $"{pct}%",
+                settings.Mobile.TouchHudScalePercent == pct ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+        }
+
+        // Row 4 options
         DrawCenteredText(DefaultHapticsOnRect, "开",
             settings.Mobile.HapticsEnabled ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
         DrawCenteredText(DefaultHapticsOffRect, "关",
             !settings.Mobile.HapticsEnabled ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
 
-        // Row 4 options
+        // Row 5 options
         DrawCenteredText(DefaultScaleFractionalRect, "等比铺满",
             settings.Mobile.ScaleMode == MobileScaleMode.Fractional ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
         DrawCenteredText(DefaultScaleIntegerRect, "整数像素",
             settings.Mobile.ScaleMode == MobileScaleMode.Integer ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
 
-        // Row 5 merged audio toggles
+        // Row 6 merged audio toggles
         string musicText = settings.MusicMuted ? "音乐:关" : "音乐:开";
         string soundText = settings.SoundMuted ? "音效:关" : "音效:开";
         DrawCenteredText(DefaultMusicToggleRect, musicText,
@@ -372,7 +403,7 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         DrawCenteredText(DefaultSoundToggleRect, soundText,
             settings.SoundMuted ? MutedTextPaletteIndex : HighlightTextPaletteIndex);
 
-        // Row 6 master volume stepper
+        // Row 7 master volume stepper
         DrawCenteredText(DefaultMasterVolumeDownRect, "-", NormalTextPaletteIndex);
         DrawCenteredText(DefaultMasterVolumeValueRect, $"{settings.MasterVolumePercent}%", HighlightTextPaletteIndex);
         DrawCenteredText(DefaultMasterVolumeUpRect, "+", NormalTextPaletteIndex);
@@ -417,8 +448,8 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         // 2. Centered modal panel box + header divider
         DrawRect(DefaultPanelRect, PanelFillColor, filled: true);
         DrawRect(DefaultPanelRect, PanelBorderColor, filled: false, width: 1f);
-        DrawLine(new Vector2(DefaultPanelRect.Position.X + 4f, 37f),
-            new Vector2(DefaultPanelRect.End.X - 4f, 37f), HeaderSeparatorColor, width: 1f);
+        DrawLine(new Vector2(DefaultPanelRect.Position.X + 4f, 27f),
+            new Vector2(DefaultPanelRect.End.X - 4f, 27f), HeaderSeparatorColor, width: 1f);
 
         // 3. Top-right '×' close button
         DrawOptionBox(DefaultCloseButtonRect, selected: false);
@@ -432,19 +463,23 @@ public sealed partial class PalMobileSettingsPanel : Node2D
         for (int i = 0; i < DefaultOpacityRects.Length; i++)
             DrawOptionBox(DefaultOpacityRects[i], settings.Mobile.TouchHudOpacity == OpacitySteps[i]);
 
-        // 6. Row 3: 触觉反馈
+        // 6. Row 3: 按键缩放
+        for (int i = 0; i < DefaultHudScaleRects.Length; i++)
+            DrawOptionBox(DefaultHudScaleRects[i], settings.Mobile.TouchHudScalePercent == HudScaleSteps[i]);
+
+        // 7. Row 4: 触觉反馈
         DrawOptionBox(DefaultHapticsOnRect, settings.Mobile.HapticsEnabled);
         DrawOptionBox(DefaultHapticsOffRect, !settings.Mobile.HapticsEnabled);
 
-        // 7. Row 4: 画面缩放
+        // 8. Row 5: 画面缩放
         DrawOptionBox(DefaultScaleFractionalRect, settings.Mobile.ScaleMode == MobileScaleMode.Fractional);
         DrawOptionBox(DefaultScaleIntegerRect, settings.Mobile.ScaleMode == MobileScaleMode.Integer);
 
-        // 8. Row 5: 声音开关
+        // 9. Row 6: 声音开关
         DrawOptionBox(DefaultMusicToggleRect, !settings.MusicMuted);
         DrawOptionBox(DefaultSoundToggleRect, !settings.SoundMuted);
 
-        // 9. Row 6: 主音量 stepper
+        // 10. Row 7: 主音量 stepper
         DrawOptionBox(DefaultMasterVolumeDownRect, selected: false);
         DrawOptionBox(DefaultMasterVolumeUpRect, selected: false);
 

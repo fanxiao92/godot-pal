@@ -135,13 +135,15 @@ public static class MobileViewportLayout
         int screenHeight,
         MobileSafeArea? safeArea,
         MobileScaleMode scaleMode,
-        float? dpi = null)
+        float? dpi = null,
+        int hudScalePercent = MobileSettings.DefaultTouchHudScalePercent)
     {
         int clampedW = Math.Max(1, screenWidth);
         int clampedH = Math.Max(1, screenHeight);
         LayoutRect safe = NormalizeSafeArea(clampedW, clampedH, safeArea);
         float effectiveDpi = ResolveEffectiveDpi(dpi);
         float dpScale = effectiveDpi / BaselineDpi;
+        float hudScale = MobileSettings.NormalizeTouchHudScalePercent(hudScalePercent) / 100f;
         float safeShortSide = MathF.Min(safe.Width, safe.Height);
 
         float rawScale = MathF.Min(clampedW / (float)LogicalWidth, clampedH / (float)LogicalHeight);
@@ -166,7 +168,7 @@ public static class MobileViewportLayout
         float edgeMargin = MathF.Max(8f, MathF.Round(safe.Height * 0.025f));
 
         // Right safe-area icon slots (top: ⚙ gear, below: context icon 📜/↩/⏭, bottom: dynamic interact icon)
-        float targetBtnSize = MathF.Round(TargetButtonDp * dpScale);
+        float targetBtnSize = MathF.Round(TargetButtonDp * dpScale * hudScale);
         float maxBtnByShortSide = MathF.Floor(safeShortSide * MaxButtonShortSideRatio);
         float desiredBtnSize = MathF.Max(MinButtonSizePx, MathF.Min(targetBtnSize, maxBtnByShortSide));
         float slotGap = MathF.Max(8f, MathF.Round(desiredBtnSize * 0.18f));
@@ -219,7 +221,7 @@ public static class MobileViewportLayout
         var interactActionSlot = new LayoutRect(btnX, interactY, btnSize, btnSize);
 
         // Left safe-area joystick region
-        float targetOuterRadius = MathF.Round(TargetJoystickOuterRadiusDp * dpScale);
+        float targetOuterRadius = MathF.Round(TargetJoystickOuterRadiusDp * dpScale * hudScale);
         float maxRadiusByShortSide = MathF.Floor(safeShortSide * MaxJoystickRadiusShortSideRatio);
         float desiredOuterRadius = MathF.Max(MinJoystickOuterRadiusPx, MathF.Min(targetOuterRadius, maxRadiusByShortSide));
         float maxRadiusByHeight = MathF.Min(
