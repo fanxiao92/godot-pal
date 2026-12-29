@@ -79,7 +79,7 @@ public static class AttributeSetValidator
                 continue;
             }
 
-            var hasValidId = AttributeDefinition.IsValidIdentifier(descriptor.AttributeId);
+            var hasValidId = GasValueGuards.IsValidIdentifier(descriptor.AttributeId);
             var targetId = hasValidId ? descriptor.AttributeId! : $"[{i}]";
 
             if (!hasValidId)
@@ -145,7 +145,7 @@ public static class AttributeSetValidator
             }
 
             var hasValidMaxAttributeId = true;
-            if (descriptor.MaxAttributeId is not null && !AttributeDefinition.IsValidIdentifier(descriptor.MaxAttributeId))
+            if (descriptor.MaxAttributeId is not null && !GasValueGuards.IsValidIdentifier(descriptor.MaxAttributeId))
             {
                 hasValidMaxAttributeId = false;
                 diagnostics.Add(new GasValidationDiagnostic(
