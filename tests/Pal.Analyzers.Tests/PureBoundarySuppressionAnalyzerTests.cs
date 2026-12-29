@@ -8,10 +8,12 @@ public sealed class PureBoundarySuppressionAnalyzerTests
     [InlineData("Pal.Core")]
     [InlineData("Pal.BattleSolver")]
     [InlineData("Pal.Gameplay.GAS")]
+    [InlineData("Pal.Gameplay.Inventory")]
     [InlineData("Pal.Core.UnitTests")]
     [InlineData("Pal.BattleSolver.UnitTests")]
     [InlineData("Pal.Extract.UnitTests")]
     [InlineData("Pal.Gameplay.GAS.UnitTests")]
+    [InlineData("Pal.Gameplay.Inventory.UnitTests")]
     public async Task Pragma_warning_disable_RS0030_triggers_PAL0017_in_all_pure_assemblies(string assemblyName)
     {
         var diags = await AnalyzerTestHarness.AnalyzeAsync<PureBoundarySuppressionAnalyzer>(
