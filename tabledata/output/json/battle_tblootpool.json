@@ -1,0 +1,62 @@
+[
+  {
+    "id": "loot_bandit_chief",
+    "name_key": "loot.bandit_chief.name",
+    "roll_count": 2,
+    "guaranteed_gold": 180,
+    "entries": [
+      {
+        "item_id": "item_focus_elixir",
+        "weight": 60,
+        "min_quantity": 1,
+        "max_quantity": 2
+      },
+      {
+        "item_id": "item_bandit_emblem",
+        "weight": 40,
+        "min_quantity": 1,
+        "max_quantity": 1
+      }
+    ]
+  },
+  {
+    "id": "loot_forest_bandit",
+    "name_key": "loot.forest_bandit.name",
+    "roll_count": 1,
+    "guaranteed_gold": 35,
+    "entries": [
+      {
+        "item_id": "item_healing_herb",
+        "weight": 70,
+        "min_quantity": 1,
+        "max_quantity": 2
+      },
+      {
+        "item_id": "item_focus_elixir",
+        "weight": 30,
+        "min_quantity": 1,
+        "max_quantity": 1
+      }
+    ]
+  },
+  {
+    "id": "loot_venom_viper",
+    "name_key": "loot.venom_viper.name",
+    "roll_count": 1,
+    "guaranteed_gold": 55,
+    "entries": [
+      {
+        "item_id": "item_venom_sac",
+        "weight": 75,
+        "min_quantity": 1,
+        "max_quantity": 3
+      },
+      {
+        "item_id": "item_healing_herb",
+        "weight": 25,
+        "min_quantity": 1,
+        "max_quantity": 2
+      }
+    ]
+  }
+]

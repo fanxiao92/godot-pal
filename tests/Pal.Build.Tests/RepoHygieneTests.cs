@@ -785,6 +785,22 @@ public sealed class RepoHygieneTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TopLevelTableDataDirectory_IsAllowlisted_WithoutWeakeningDataRawCopyrightIsolation()
+    {
+        Put("tabledata/luban.conf", "{}\n");
+        Put("tabledata/assets/cues/placeholder.tres", "[gd_resource type=\"Resource\" format=3]\n");
+        await GitAsync("add", "tabledata/luban.conf", "tabledata/assets/cues/placeholder.tres");
+        var okRes = await RunHygieneAsync();
+        Assert.True(okRes.ExitCode == 0, Combined(okRes));
+
+        Put("data/raw/copyright.mkf", "raw-bytes");
+        await GitAsync("add", "data/raw/copyright.mkf");
+        var blockedRes = await RunHygieneAsync();
+        Assert.NotEqual(0, blockedRes.ExitCode);
+        Assert.Contains("data/raw/copyright.mkf", Combined(blockedRes), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task StandaloneAddonDirectory_AllowedAtRoot_AndEnforcesCsUidAndRunSettings()
     {
         Put("addons/pal_gameplay_gas/plugin.cfg", "[plugin]\nname=\"Pal Gameplay GAS\"\n");

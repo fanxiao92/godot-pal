@@ -289,7 +289,7 @@ public sealed class FakeRepoFixture : IDisposable
         var solution = File.ReadAllText(Path.Combine(repo, "GodotPal.sln"));
         WriteFile(Path.Combine(RepoDir, "GodotPal.sln"), solution);
         WriteFile(Path.Combine(RepoDir, ".editorconfig"), File.ReadAllText(Path.Combine(repo, ".editorconfig")));
-        foreach (var symbols in new[] { "BannedSymbols.PureDotNet.txt", "BannedSymbols.Cli.txt", "BannedSymbols.Game.txt" })
+        foreach (var symbols in new[] { "BannedSymbols.PureDotNet.txt", "BannedSymbols.TableData.txt", "BannedSymbols.Cli.txt", "BannedSymbols.Game.txt" })
         {
             var relSymbols = $"tools/Pal.Analyzers/{symbols}";
             WriteFile(Path.Combine(RepoDir, relSymbols.Replace('/', Path.DirectorySeparatorChar)), File.ReadAllText(Path.Combine(repo, relSymbols.Replace('/', Path.DirectorySeparatorChar))));
@@ -313,7 +313,7 @@ public sealed class FakeRepoFixture : IDisposable
             };
             WriteFile(Path.Combine(BinDir, Path.GetFileName(project) + ".items.json"), JsonSerializer.Serialize(new { Items = items }));
         }
-        foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Extract", "Pal.BattleSolver" })
+        foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Gameplay.TableData", "Pal.Extract", "Pal.BattleSolver" })
             WriteFile(Path.Combine(RepoDir, $"tests/{project}.UnitTests/Sample.cs"), "class Sample {}\n");
         var gasGodotSample = Path.Combine(RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/Tests/SampleTests.cs");
         WriteFile(gasGodotSample, "namespace Pal.Gameplay.GAS.GodotTests;\npublic sealed class SampleTests {}\n");
@@ -360,6 +360,10 @@ public sealed class FakeRepoFixture : IDisposable
         WriteFile(Path.Combine(RepoDir, "docs/README.md"), "[capabilities](generated/capabilities-ledger.md) [assets](generated/asset-consumption-ledger.md)\n");
         foreach (var ledger in new[] { "capabilities", "asset-consumption" })
             WriteFile(Path.Combine(RepoDir, $"docs/generated/{ledger}-ledger.md"), "# Ledger\n");
+        WriteFile(Path.Combine(RepoDir, "tools/Luban/Luban.dll"), "fake-luban\n");
+        WriteFile(Path.Combine(RepoDir, "tabledata/luban.conf"), "{}\n");
+        WriteFile(Path.Combine(RepoDir, "tabledata/assets/cues/placeholder_hit.tres"), "[gd_resource type=\"Resource\" format=3]\n");
+        WriteFile(Path.Combine(RepoDir, "tabledata/output/json/l10n_tbtext.json"), "[]\n");
 
         async Task<string> GitAsync(params string[] args)
         {

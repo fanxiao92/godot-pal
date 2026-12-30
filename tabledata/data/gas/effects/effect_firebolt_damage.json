@@ -1,0 +1,29 @@
+{
+  "id": "effect_firebolt_damage",
+  "name_key": "effect.firebolt_damage.name",
+  "duration_policy": "瞬时",
+  "duration_steps": null,
+  "effect_tags": [
+    "Ability.Element.Fire"
+  ],
+  "application_query": null,
+  "instant_changes": [
+    {
+      "attribute_id": "HP",
+      "operation": "加算",
+      "magnitude": {
+        "$type": "ConstantMagnitude",
+        "value": -35
+      }
+    }
+  ],
+  "modifiers": [],
+  "granted_tags": [],
+  "immunity_query": null,
+  "periodic": null,
+  "remove_effects_query": null,
+  "stacking_policy": "无堆叠限制",
+  "max_stacks": null,
+  "cue_id": "cue.combat.hit",
+  "icon_path": "icons/placeholder_firebolt.tres"
+}

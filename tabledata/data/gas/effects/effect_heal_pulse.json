@@ -1,0 +1,36 @@
+{
+  "id": "effect_heal_pulse",
+  "name_key": "effect.heal_pulse.name",
+  "duration_policy": "瞬时",
+  "duration_steps": null,
+  "effect_tags": [
+    "Ability.Element.Heal"
+  ],
+  "application_query": null,
+  "instant_changes": [
+    {
+      "attribute_id": "HP",
+      "operation": "加算",
+      "magnitude": {
+        "$type": "ParameterMagnitude",
+        "parameter_key": "heal_amount",
+        "default_value": 40
+      }
+    }
+  ],
+  "modifiers": [],
+  "granted_tags": [],
+  "immunity_query": null,
+  "periodic": null,
+  "remove_effects_query": {
+    "$type": "AnyTagsQuery",
+    "match_mode": "层级匹配",
+    "tags": [
+      "State.Status.Poison"
+    ]
+  },
+  "stacking_policy": "无堆叠限制",
+  "max_stacks": null,
+  "cue_id": "cue.combat.heal",
+  "icon_path": "icons/placeholder_heal.tres"
+}

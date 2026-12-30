@@ -1,0 +1,22 @@
+<module name="">
+  <module name="l10n">
+    <bean name="TextRow" comment="单真源稳定文本键条目">
+      <var name="key" type="string" comment="稳定文本键（Stable Text Key）"/>
+      <var name="zh_cn" type="string" comment="简体中文文案"/>
+    </bean>
+    <table name="TbText" value="TextRow" input="l10n/texts.xlsx" comment="单真源文本主表"/>
+  </module>
+
+  <bean name="GameplayTagRow" comment="层级化游戏标签主表条目">
+    <var name="id" type="string" comment="层级化标签标识"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="标签显示名称稳定文本键"/>
+  </bean>
+  <table name="TbGameplayTag" value="GameplayTagRow" input="gameplay_tags.csv" comment="游戏标签主表"/>
+
+  <bean name="CueRefRow" comment="视听提示占位注册表条目">
+    <var name="id" type="string" comment="提示标识（CueId）"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="提示名称稳定文本键"/>
+    <var name="asset_path" type="string#path=normal;*" comment="相对 tabledata/assets 根的无版权占位资源路径"/>
+  </bean>
+  <table name="TbCueRef" value="CueRefRow" input="cue_refs.csv" comment="提示注册表"/>
+</module>

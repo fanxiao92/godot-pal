@@ -1,0 +1,240 @@
+[
+  {
+    "id": "encounter_bandit_chief_boss",
+    "name_key": "encounter.bandit_chief_boss.name",
+    "desc_key": "encounter.bandit_chief_boss.desc",
+    "can_escape": false,
+    "recommended_level": 5,
+    "backdrop_path": "backdrops/placeholder_bandit_stronghold.tres",
+    "bgm_cue_id": "cue.bgm.boss_theme",
+    "bonus_loot_pool_id": "loot_bandit_chief",
+    "enemies": [
+      {
+        "slot_index": 0,
+        "enemy_id": "enemy_forest_bandit",
+        "level_override": 4
+      },
+      {
+        "slot_index": 1,
+        "enemy_id": "enemy_bandit_chief"
+      }
+    ],
+    "director_rules": [
+      {
+        "rule_id": "boss_opening_focus",
+        "hook": 0,
+        "priority": 20,
+        "once": true,
+        "conditions": [],
+        "actions": [
+          {
+            "$type": "ApplyEffectAction",
+            "target_scope": 4,
+            "effect_id": "effect_battle_focus"
+          },
+          {
+            "$type": "PlayCueAction",
+            "cue_id": "cue.encounter.boss_roar",
+            "target_scope": 4
+          },
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.boss_start"
+          }
+        ]
+      },
+      {
+        "rule_id": "boss_round_start_reinforcement",
+        "hook": 1,
+        "priority": 15,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "RoundAtLeastCondition",
+            "min_round": 2
+          },
+          {
+            "$type": "AliveEnemyCountAtMostCondition",
+            "max_alive_enemies": 1
+          }
+        ],
+        "actions": [
+          {
+            "$type": "SpawnReinforcementAction",
+            "enemy_id": "enemy_venom_viper",
+            "formation_slot": 2
+          },
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.boss_reinforcement"
+          }
+        ]
+      },
+      {
+        "rule_id": "boss_round_end_poison_aura",
+        "hook": 2,
+        "priority": 10,
+        "once": false,
+        "conditions": [
+          {
+            "$type": "UnitHasTagCondition",
+            "target_scope": 4,
+            "tag_id": "State.Boss.Enraged"
+          }
+        ],
+        "actions": [
+          {
+            "$type": "ApplyEffectAction",
+            "target_scope": 2,
+            "effect_id": "effect_poison_dot"
+          },
+          {
+            "$type": "PlayCueAction",
+            "cue_id": "cue.combat.hit",
+            "target_scope": 2
+          }
+        ]
+      },
+      {
+        "rule_id": "boss_phase2_enrage",
+        "hook": 3,
+        "priority": 30,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "HpRatioBelowCondition",
+            "enemy_id": "enemy_bandit_chief",
+            "threshold_percent": 50
+          }
+        ],
+        "actions": [
+          {
+            "$type": "GrantTagAction",
+            "target_scope": 4,
+            "tag_id": "State.Boss.Enraged"
+          },
+          {
+            "$type": "QueueAbilityAction",
+            "caster_enemy_id": "enemy_bandit_chief",
+            "ability_id": "ability_firebolt",
+            "target_scope": 2
+          },
+          {
+            "$type": "PlayCueAction",
+            "cue_id": "cue.encounter.boss_roar",
+            "target_scope": 4
+          },
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.boss_enrage"
+          }
+        ]
+      },
+      {
+        "rule_id": "boss_before_action_firebolt_warning",
+        "hook": 4,
+        "priority": 12,
+        "once": false,
+        "conditions": [
+          {
+            "$type": "ActionUsesAbilityCondition",
+            "ability_id": "ability_firebolt"
+          }
+        ],
+        "actions": [
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.boss_firebolt_telegraph"
+          }
+        ]
+      },
+      {
+        "rule_id": "boss_defeated_reward_upgrade",
+        "hook": 5,
+        "priority": 25,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "TargetEnemyDefeatedCondition",
+            "enemy_id": "enemy_bandit_chief"
+          }
+        ],
+        "actions": [
+          {
+            "$type": "GrantBonusItemAction",
+            "item_id": "item_bandit_emblem",
+            "quantity": 1
+          },
+          {
+            "$type": "SwapBonusLootPoolAction",
+            "loot_pool_id": "loot_bandit_chief"
+          },
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.boss_defeated"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "encounter_forest_ambush",
+    "name_key": "encounter.forest_ambush.name",
+    "desc_key": "encounter.forest_ambush.desc",
+    "can_escape": true,
+    "recommended_level": 2,
+    "backdrop_path": "backdrops/placeholder_forest_clearing.tres",
+    "bgm_cue_id": "cue.combat.buff",
+    "bonus_loot_pool_id": "loot_forest_bandit",
+    "enemies": [
+      {
+        "slot_index": 0,
+        "enemy_id": "enemy_forest_bandit"
+      },
+      {
+        "slot_index": 1,
+        "enemy_id": "enemy_venom_viper",
+        "level_override": 3
+      }
+    ],
+    "director_rules": [
+      {
+        "rule_id": "ambush_opening_banner",
+        "hook": 0,
+        "priority": 10,
+        "once": true,
+        "conditions": [],
+        "actions": [
+          {
+            "$type": "PlayCueAction",
+            "cue_id": "cue.combat.buff",
+            "target_scope": 1
+          },
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.forest_ambush_start"
+          }
+        ]
+      },
+      {
+        "rule_id": "ambush_viper_bonus_drop",
+        "hook": 5,
+        "priority": 5,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "TargetEnemyDefeatedCondition",
+            "enemy_id": "enemy_venom_viper"
+          }
+        ],
+        "actions": [
+          {
+            "$type": "GrantBonusItemAction",
+            "item_id": "item_venom_sac",
+            "quantity": 1
+          }
+        ]
+      }
+    ]
+  }
+]

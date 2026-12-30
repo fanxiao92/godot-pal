@@ -67,6 +67,7 @@ public sealed class ProjectGuardrailTests : IDisposable
 
         Write("tools/Pal.Analyzers/Pal.Analyzers.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />\n");
         Write("tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt", "T:System.IO.File\n");
+        Write("tools/Pal.Analyzers/BannedSymbols.TableData.txt", "M:System.IO.File.Delete(System.String)\n");
         Write("tools/Pal.Analyzers/BannedSymbols.Cli.txt", "T:System.Console\n");
         Write("tools/Pal.Analyzers/BannedSymbols.Game.txt", "T:System.Diagnostics.Process\n");
 
@@ -148,6 +149,49 @@ public sealed class ProjectGuardrailTests : IDisposable
                   <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
                 </PackageReference>
                 <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        Write("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.TableData.txt" Link="BannedSymbols.TableData.txt" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        Write("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <IsPackable>false</IsPackable>
+                <IsTestProject>true</IsTestProject>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+                <PackageReference Include="xunit" Version="2.9.3" />
+                <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+                <PackageReference Include="coverlet.collector" Version="6.0.4" />
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.TableData.txt" Link="BannedSymbols.TableData.txt" />
+                <ProjectReference Include="../../src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj" />
                 <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
               </ItemGroup>
             </Project>
@@ -947,6 +991,12 @@ public sealed class ProjectGuardrailTests : IDisposable
         ProjectGuardrailChecker.Verify(realRepo, writer);
 
         Assert.Contains("PASS project-guardrails:", writer.ToString(), StringComparison.Ordinal);
+
+        // Explicitly confirm one-way TableData -> GAS reference and zero reverse reference in real repo
+        var tableDataCsproj = File.ReadAllText(Path.Combine(realRepo, "src", "Pal.Gameplay.TableData", "Pal.Gameplay.TableData.csproj"), Utf8NoBom);
+        var gasCsproj = File.ReadAllText(Path.Combine(realRepo, "src", "Pal.Gameplay.GAS", "Pal.Gameplay.GAS.csproj"), Utf8NoBom);
+        Assert.Contains("../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", tableDataCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Gameplay.TableData", gasCsproj, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1121,6 +1171,79 @@ public sealed class ProjectGuardrailTests : IDisposable
             "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj",
             "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.0.1\" />",
             "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.0.1\" />\n    <Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" />");
+
+        AssertFailsWithCode("compile-boundary");
+    }
+
+    [Fact]
+    public void TableDataLibrary_AllowsOneWayReferenceToStandaloneCoreLibrary()
+    {
+        ReplaceInFile(
+            "src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj",
+            "</ItemGroup>",
+            "  <ProjectReference Include=\"../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj\" />\n  </ItemGroup>");
+
+        ProjectGuardrailChecker.Verify(_root);
+    }
+
+    [Theory]
+    [InlineData("../Pal.Core/Pal.Core.csproj")]
+    [InlineData("../Pal.Game/Pal.Game.csproj")]
+    [InlineData("../Pal.BattleSolver/Pal.BattleSolver.csproj")]
+    [InlineData("../../tools/Pal.Extract/Pal.Extract.csproj")]
+    public void TableDataLibrary_ReferencingGameBusinessProject_Fails(string refPath)
+    {
+        ReplaceInFile(
+            "src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj",
+            "</ItemGroup>",
+            $"  <ProjectReference Include=\"{refPath}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Fact]
+    public void StandaloneCoreLibrary_ReverseReferencingTableData_Fails()
+    {
+        ReplaceInFile(
+            "src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj",
+            "</ItemGroup>",
+            "  <ProjectReference Include=\"../Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", "GodotSharp", "4.7.2")]
+    [InlineData("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", "Newtonsoft.Json", "13.0.3")]
+    [InlineData("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", "GodotSharp", "4.7.2")]
+    public void TableDataTier_NonWhitelistedPackage_Fails(string projectPath, string packageId, string version)
+    {
+        ReplaceInFile(
+            projectPath,
+            "</ItemGroup>",
+            $"  <PackageReference Include=\"{packageId}\" Version=\"{version}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("package-policy");
+    }
+
+    [Fact]
+    public void TableDataLibrary_UsingPureDotNetOrMissingBannedSymbols_Fails()
+    {
+        ReplaceInFile(
+            "src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj",
+            "BannedSymbols.TableData.txt",
+            "BannedSymbols.PureDotNet.txt");
+
+        AssertFailsWithCode("analyzer-wiring");
+    }
+
+    [Fact]
+    public void TableDataUnitTest_ExplicitCompileLinkToSharedFixtures_Fails()
+    {
+        ReplaceInFile(
+            "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj",
+            "</ItemGroup>",
+            "  <Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" />\n  </ItemGroup>");
 
         AssertFailsWithCode("compile-boundary");
     }

@@ -1,0 +1,24 @@
+[
+  {
+    "id": "shop_village_apothecary",
+    "name_key": "shop.village_apothecary.name",
+    "desc_key": "shop.village_apothecary.desc",
+    "buy_rate_percent": 100,
+    "sell_rate_percent": 50,
+    "stock_item_ids": [
+      "item_healing_herb",
+      "item_focus_elixir"
+    ]
+  },
+  {
+    "id": "shop_camp_quartermaster",
+    "name_key": "shop.camp_quartermaster.name",
+    "desc_key": "shop.camp_quartermaster.desc",
+    "buy_rate_percent": 115,
+    "sell_rate_percent": 46,
+    "stock_item_ids": [
+      "item_healing_herb",
+      "item_venom_sac"
+    ]
+  }
+]

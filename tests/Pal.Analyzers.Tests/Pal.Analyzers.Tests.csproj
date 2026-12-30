@@ -25,5 +25,6 @@
     <None Include="$(PkgMicrosoft_CodeAnalysis_BannedApiAnalyzers)/analyzers/dotnet/cs/Microsoft.CodeAnalysis.BannedApiAnalyzers.dll" Link="Microsoft.CodeAnalysis.BannedApiAnalyzers.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(PkgMicrosoft_CodeAnalysis_BannedApiAnalyzers)/analyzers/dotnet/cs/Microsoft.CodeAnalysis.CSharp.BannedApiAnalyzers.dll" Link="Microsoft.CodeAnalysis.CSharp.BannedApiAnalyzers.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/Pal.Analyzers/BannedSymbols.TableData.txt" Link="BannedSymbols.TableData.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

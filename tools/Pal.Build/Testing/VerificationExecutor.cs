@@ -5,6 +5,7 @@ using Pal.Build.Arch;
 using Pal.Build.Cli;
 using Pal.Build.Commands;
 using Pal.Build.Core;
+using Pal.Build.TableData;
 
 namespace Pal.Build.Testing;
 
@@ -148,6 +149,10 @@ internal static class VerificationExecutor
                     logger: ctx.Io.LoggerFactory.CreateLogger(typeof(CapabilityLedgerChecker).FullName!), pathRedactor: ctx.Io.PathRedactor,
                     exporter: new DotnetPalExtractLedgerExporter { ProcessExited = step.RecordProcess }).ConfigureAwait(false);
                 break;
+            case "check-tabledata":
+                logger?.LogInformation("CI guard: verifying TableData double-run determinism and zero-drift");
+                await TableDataPipeline.CheckAsync(root, output: output, processExited: step.RecordProcess, pathRedactor: ctx.Io.PathRedactor, cancellationToken: token).ConfigureAwait(false);
+                break;
             case "solution-build":
                 TestOrchestrator.EnsureHostIsolatedFromSolutionOutput(root);
                 var exit = await ProcessRunner.RunStreamingAsync("dotnet",
@@ -159,7 +164,7 @@ internal static class VerificationExecutor
             case "resource-lint":
                 await TestOrchestrator.EnsureLintOnceAsync(ctx, cancellationToken: token).ConfigureAwait(false);
                 break;
-            case "core-unit" or "gas-unit" or "inventory-unit" or "analyzers-unit" or "build-unit" or "solver-unit" or "extract-unit":
+            case "core-unit" or "gas-unit" or "inventory-unit" or "tabledata-unit" or "analyzers-unit" or "build-unit" or "solver-unit" or "extract-unit":
                 if (arch) output.WriteLine("==> [check-arch 5/5] Compile-time guardrails tests & build");
                 await TestOrchestrator.RunUnitTargetAsync(ctx, id[..^5], options.Filter, options.Coverage,
                     emitJunit: ci, cancellationToken: token, includeCoreAnalyzers: false).ConfigureAwait(false);

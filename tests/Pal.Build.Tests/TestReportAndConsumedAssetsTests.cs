@@ -181,4 +181,21 @@ public sealed class TestReportAndConsumedAssetsTests
         using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Encoding.UTF8));
         Assert.Equal("error", doc.RootElement.GetProperty("status").GetString());
     }
+
+    [Fact]
+    public void FormatMarkdownReport_RecognizesTableDataCommandsIncludingSetupGitDiff()
+    {
+        using var genDoc = JsonDocument.Parse("""{"command":"tabledata gen","status":"passed","durationSec":0.4}""");
+        using var checkDoc = JsonDocument.Parse("""{"command":"tabledata check","status":"passed","durationSec":0.5}""");
+        using var setupDoc = JsonDocument.Parse("""{"command":"tabledata setup-git-diff","status":"passed","durationSec":0.2}""");
+
+        var md = Pal.Build.Testing.TestReportEngine.FormatMarkdownReport(
+            [genDoc.RootElement, checkDoc.RootElement, setupDoc.RootElement],
+            format: "summary");
+
+        Assert.Contains("tabledata gen", md, StringComparison.Ordinal);
+        Assert.Contains("tabledata check", md, StringComparison.Ordinal);
+        Assert.Contains("tabledata setup-git-diff", md, StringComparison.Ordinal);
+        Assert.DoesNotContain("未知命令", md, StringComparison.Ordinal);
+    }
 }
