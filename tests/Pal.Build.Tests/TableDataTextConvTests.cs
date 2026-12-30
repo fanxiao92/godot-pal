@@ -1,6 +1,6 @@
 using System.IO.Compression;
 using System.Text;
-using Pal.Build.Arch;
+using System.Text.Json;
 using Pal.Build.Cli;
 using Pal.Build.Core;
 using Pal.Build.Tests.Fixtures;
@@ -242,16 +242,61 @@ public sealed class TableDataTextConvTests
         Assert.Contains("-R2\t\t100\t=B2*1.5 [cached=150]\t初始平衡备注\tRichText", diffRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("+R2\t\t100\t=B2*2.0 [cached=200]\t调整后备注\tRichText", diffRes.StdOut, StringComparison.Ordinal);
 
-        // Verify AffectedGit (--no-textconv) is completely unaffected by configured textconv driver.
-        var affected = await AffectedSelector.GetChangedFilesFromGitAsync(repoDir, "HEAD");
+        // Verify AffectedGit (--no-textconv) via an isolated verification repository and CLI process
+        // (stripping host GITHUB_* PR env vars so CI pull_request runs do not hijack local Git comparison).
+        using var affectedFixture = new FakeRepoFixture();
+        await affectedFixture.InitializeVerificationRepositoryAsync();
+        var affectedRepo = affectedFixture.RepoDir;
+        var affectedEnv = affectedFixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["GIT_CONFIG_GLOBAL"] = Path.Combine(affectedFixture.RootDir, "affected-global.gitconfig"),
+            ["GIT_CONFIG_NOSYSTEM"] = "1",
+        });
+
+        FakeRepoFixture.WriteFile(Path.Combine(affectedRepo, ".gitattributes"), "*.xlsx binary diff=xlsx\n");
+        var affectedXlsx = Path.Combine(affectedRepo, "tabledata", "data", "balance.xlsx");
+        Directory.CreateDirectory(Path.GetDirectoryName(affectedXlsx)!);
+        WriteMinimalXlsx(affectedXlsx, formulaExpr: "B2*1.5", cachedValue: "150", commentText: "初始平衡备注");
+        await RunGitCheckedAsync(affectedRepo, affectedEnv, "config", "--local", "user.name", "Pal Test");
+        await RunGitCheckedAsync(affectedRepo, affectedEnv, "config", "--local", "user.email", "pal-test@example.invalid");
+        await RunGitCheckedAsync(affectedRepo, affectedEnv, "add", ".gitattributes", "tabledata/data/balance.xlsx");
+        await RunGitCheckedAsync(affectedRepo, affectedEnv, "commit", "-m", "add xlsx workbook");
+        await RunGitCheckedAsync(affectedRepo, affectedEnv, "config", "--local", "diff.xlsx.textconv", configuredCmd);
+        await RunGitCheckedAsync(affectedRepo, affectedEnv, "config", "--local", "diff.xlsx.cachetextconv", "true");
+
+        WriteMinimalXlsx(affectedXlsx, formulaExpr: "B2*2.0", cachedValue: "200", commentText: "调整后备注");
+        var affectedOutDir = affectedFixture.CreateArtifactDir("affected-with-textconv");
+        var affected = await RunAffectedExplainAsync(affectedRepo, affectedEnv, affectedOutDir);
         Assert.False(string.IsNullOrWhiteSpace(affected.BaseCommit));
-        Assert.Contains("balance.xlsx", affected.Files);
+        Assert.Contains("tabledata/data/balance.xlsx", affected.Files);
 
         // Even if diff.xlsx.textconv were broken, AffectedGit (--no-textconv) must still succeed without invoking it.
-        await RunGitCheckedAsync(repoDir, gitEnv, "config", "--local", "diff.xlsx.textconv", "nonexistent-textconv-command-must-not-run");
-        var affectedWithBrokenTextconv = await AffectedSelector.GetChangedFilesFromGitAsync(repoDir, "HEAD");
+        await RunGitCheckedAsync(affectedRepo, affectedEnv, "config", "--local", "diff.xlsx.textconv", "nonexistent-textconv-command-must-not-run");
+        var brokenOutDir = affectedFixture.CreateArtifactDir("affected-with-broken-textconv");
+        var affectedWithBrokenTextconv = await RunAffectedExplainAsync(affectedRepo, affectedEnv, brokenOutDir);
         Assert.False(string.IsNullOrWhiteSpace(affectedWithBrokenTextconv.BaseCommit));
-        Assert.Contains("balance.xlsx", affectedWithBrokenTextconv.Files);
+        Assert.Contains("tabledata/data/balance.xlsx", affectedWithBrokenTextconv.Files);
+    }
+
+    private static async Task<(string BaseCommit, string[] Files)> RunAffectedExplainAsync(
+        string repoDir,
+        IReadOnlyDictionary<string, string?> gitEnv,
+        string outDir)
+    {
+        var result = await PalCliProcessRunner.RunCliAsync(
+            ["test", "affected", "--base", "HEAD", "--explain", "--repo-root", repoDir, "--out", outDir],
+            workingDirectory: repoDir,
+            environmentOverrides: gitEnv);
+
+        Assert.True(
+            result.ExitCode == 0,
+            $"test affected --explain failed (exit {result.ExitCode}).\nSTDOUT:\n{result.StdOut}\nSTDERR:\n{result.StdErr}");
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "run-summary.json"), Utf8NoBom));
+        var plan = doc.RootElement.GetProperty("verification").GetProperty("plan");
+        var baseCommit = plan.GetProperty("baseCommit").GetString() ?? string.Empty;
+        var files = plan.GetProperty("changes").GetProperty("changedFiles").EnumerateArray().Select(static x => x.GetString() ?? string.Empty).ToArray();
+        return (baseCommit, files);
     }
 
     [Fact]
