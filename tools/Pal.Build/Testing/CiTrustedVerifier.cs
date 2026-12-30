@@ -54,8 +54,8 @@ internal sealed class CiTrustedVerifier
         try
         {
             token.ThrowIfCancellationRequested();
-            if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
-                Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") != "workflow_run")
+            if (PalEnvironment.Get("GITHUB_ACTIONS") != "true" ||
+                PalEnvironment.Get("GITHUB_EVENT_NAME") != "workflow_run")
                 throw new CiGateFailure("Trusted verification requires a clean default-branch workflow_run context.", CiGateError.ActionsContext);
             if (CiGatePlan.EnvironmentValue("PAL_CI_CANCELLED") != "false")
                 throw new CiGateFailure("Trusted verification cancelled.", CiGateError.Cancelled);
@@ -98,7 +98,7 @@ internal sealed class CiTrustedVerifier
             }
             else
             {
-                var apiUrl = Environment.GetEnvironmentVariable("GITHUB_API_URL");
+                var apiUrl = PalEnvironment.Get("GITHUB_API_URL");
                 if (string.IsNullOrWhiteSpace(apiUrl)) apiUrl = "https://api.github.com";
                 ownedApi = new GitHubTrustedClient(apiUrl, CiGatePlan.EnvironmentValue("GITHUB_TOKEN"));
                 api = ownedApi;
@@ -356,6 +356,7 @@ internal sealed class CiTrustedVerifier
         // Download preflight first to obtain the bound testedCommit and CiIdentity, then verify all fields against GitHub API.
         setStage("artifact-download");
         var downloaded = new Dictionary<string, (string Dir, JsonElement Summary, string Digest, Guid RunGuid, bool Failed)>(StringComparer.Ordinal);
+        var skippedJobs = new List<string>();
         CiIdentity? boundIdentity = null;
 
         foreach (var job in CiJobBinding.Jobs)
@@ -363,6 +364,11 @@ internal sealed class CiTrustedVerifier
             var remoteJob = jobsResult.Items.SingleOrDefault(j => j.Name == job);
             var artifactName = $"ci-{job}-{remoteRun.Id}-{remoteRun.Attempt}";
             var artifact = artifactsResult.Items.SingleOrDefault(a => a.Name == artifactName && !a.Expired);
+            if (job != "preflight" && remoteJob is { Status: "completed", Conclusion: "skipped" })
+            {
+                skippedJobs.Add(job);
+                continue;
+            }
             if (remoteJob == null || remoteJob.Status != "completed" || remoteJob.Conclusion != "success")
             {
                 reject(remoteJob?.Conclusion == "cancelled" ? CiGateError.UpstreamCancelled : CiGateError.UpstreamFailed, job, null);
@@ -387,7 +393,7 @@ internal sealed class CiTrustedVerifier
             using var doc = JsonDocument.Parse(summaryBytes, StrictJson);
             var summary = doc.RootElement.Clone();
             CiJobBinding.RequirePassed(summary);
-            var recorded = CiJobBinding.ReadRecorded(summary, out var recordedJob);
+            var recorded = CiJobBinding.ReadRecorded(summary, out var recordedJob, allowSupersetScope: true);
             if (recorded is not CiIdentity id || recordedJob != job ||
                 id.Repository != repository || id.PullRequest != prNumber ||
                 id.HeadCommit != pr.HeadSha || id.ActionsRunId != remoteRun.Id || id.Attempt != remoteRun.Attempt)
@@ -429,11 +435,47 @@ internal sealed class CiTrustedVerifier
         if (mergeBase == null) trustFailures.Add("missing-merge-base");
 
         var gitComparison = new GitComparison("pull_request", boundIdentity.BaseCommit, mergeBase, pr.HeadSha, boundIdentity.TestedCommit, [.. trustFailures]);
-        var selection = AffectedSelector.ResolveSelection(context.RepoRoot, new ComparedPaths(changedPaths, gitComparison), forceAll: trustFailures.Count > 0);
+        AffectedSelectionResult selection;
+        AffectedSelectionResult fullSelection;
+        try
+        {
+            selection = AffectedSelector.ResolveSelection(context.RepoRoot, new ComparedPaths(changedPaths, gitComparison), forceAll: trustFailures.Count > 0);
+            fullSelection = AffectedSelector.ResolveSelection(context.RepoRoot, new ComparedPaths(changedPaths, gitComparison), forceAll: true);
+        }
+        catch (AffectedAnalysisException ex) when (ex.Code == "affected.test-owner")
+        {
+            // PR introduces test files in a new test project not yet present in main's affected-map.
+            // Conservatively escalate to full L3 instead of failing trusted-impact with InvalidEvidence.
+            trustFailures.Add("pr-test-owner-outside-main-map");
+            var fallbackGit = gitComparison with { TrustFailures = [.. trustFailures] };
+            var mainSuites = AffectedSelector.ResolveSelection(context.RepoRoot, new ComparedPaths([], fallbackGit), forceAll: true).PublicSuiteCategories;
+            var fallbackDecisions = changedPaths
+                .Select(p => new AffectedFileDecision(p, [], "full", [], "Unmatched path: unknown production or shared input."))
+                .ToArray();
+            var fullTargets = VerificationPlan.FullTestChecks.ToArray();
+            var fallback = new AffectedSelectionResult(
+                2,
+                "full",
+                string.Join(' ', fallbackGit.TrustFailures),
+                changedPaths,
+                fallbackDecisions,
+                changedPaths,
+                fullTargets)
+            {
+                Git = fallbackGit,
+                CandidateLevel = "L3",
+                CandidateTargets = fullTargets,
+                Modules = [],
+                RequiredSets = [],
+                MandatoryReasons = [.. fallbackGit.TrustFailures],
+                UnadmittedModules = [],
+                PublicSuiteCategories = mainSuites,
+            };
+            selection = fallback;
+            fullSelection = fallback;
+        }
         var candidatePlan = VerificationPlan.FromSelection(mergeBase, selection, new VerificationOptions(true, null, false, null));
-        var fullPlan = VerificationPlan.FromSelection(mergeBase,
-            AffectedSelector.ResolveSelection(context.RepoRoot, new ComparedPaths(changedPaths, gitComparison), forceAll: true),
-            new VerificationOptions(true, null, false, null));
+        var fullPlan = VerificationPlan.FromSelection(mergeBase, fullSelection, new VerificationOptions(true, null, false, null));
 
         var affectedModules = selection.Modules.Where(CiRecoveryPolicy.IsModule).Distinct(StringComparer.Ordinal).ToArray();
         var candidateChange = new RecoveryChange(checked((int)prNumber), pr.HeadSha, boundIdentity.TestedCommit);
@@ -486,9 +528,11 @@ internal sealed class CiTrustedVerifier
             reject(CiGateError.RecoveryBlocked, null, null);
 
         // Replay all downloaded PR job artifacts with full row-level proof.
-        var gatePlan = new CiGatePlan(boundIdentity, fullPlan);
+        var isVerifiedL0FastPath = enforcedPlan.Level == "L0" && !monotoneFull.Required && !decision.RequireL3;
+        var gatePlan = new CiGatePlan(boundIdentity, isVerifiedL0FastPath ? enforcedPlan : fullPlan);
         var verifyCheckoutSuites = !changedPaths.Any(p => p.StartsWith("tests/Pal.Game.Tests/", StringComparison.Ordinal));
         var evidence = new CiPrEvidence(gatePlan, verifyCheckoutSuites);
+        var completedChecks = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var job in CiJobBinding.Jobs)
         {
@@ -497,7 +541,7 @@ internal sealed class CiTrustedVerifier
             string? currentCheck = null;
             try
             {
-                evidence.Replay(item.Dir, job, item.RunGuid, item.Summary, failed: false, token);
+                evidence.Replay(item.Dir, job, item.RunGuid, item.Summary, failed: false, token, allowSupersetScope: true);
                 setStage("collection-match");
                 var scope = VerificationPlan.ForScope($"ci {job}", null);
                 foreach (var id in scope.Required.Where(VerificationPlan.RequiresTrx))
@@ -511,6 +555,7 @@ internal sealed class CiTrustedVerifier
                 var passed = counts.GetProperty("passed").GetInt32();
                 var skipped = counts.GetProperty("skipped").GetInt32();
                 addCounts(passed, skipped);
+                completedChecks.UnionWith(scope.Required);
                 record(new { name = $"{job}: verified", runId = item.RunGuid, summarySha256 = item.Digest, passed, skipped },
                     $"`{job}` 已独立核实（`{item.RunGuid:D}`）：通过 {passed}，平台例外 {skipped}");
             }
@@ -520,9 +565,25 @@ internal sealed class CiTrustedVerifier
             }
         }
 
+        // Verify any skipped downstream jobs strictly against the authoritative main-branch enforced plan.
+        setStage("coverage");
+        foreach (var job in skippedJobs)
+        {
+            var omitted = VerificationPlan.ForScope($"ci {job}", null).Required.Except(completedChecks).ToArray();
+            var exempt = isVerifiedL0FastPath && omitted.Length > 0 && omitted.All(id =>
+                !enforcedPlan.Required.Contains(id) &&
+                enforcedPlan.AllowedSkips.TryGetValue(id, out var reason) && !string.IsNullOrWhiteSpace(reason));
+            if (exempt)
+                record(new { name = $"{job}: exempt", omitted }, $"`{job}` 计划豁免（L0 纯文档）：`{string.Join(", ", omitted)}`");
+            else
+                reject(CiGateError.UnplannedSkip, job, null);
+        }
+
         // Produce trusted shadow report with real GitHub Actions timing + main-branch ShadowSourceLookup.
+        // L0 fast-path runs intentionally skip full L3 jobs, so there is no full-run shadow comparison.
         setStage("shadow-sources");
-        if (mergeBase != null && downloaded.TryGetValue("preflight", out var preflightItem) &&
+        if (!(isVerifiedL0FastPath && skippedJobs.Count > 0) &&
+            mergeBase != null && downloaded.TryGetValue("preflight", out var preflightItem) &&
             preflightItem.Summary.GetProperty("verification").TryGetProperty("shadowPlan", out var stampEl) &&
             stampEl.TryGetProperty("candidateSha256", out var candShaEl) && candShaEl.ValueKind == JsonValueKind.String &&
             ShadowIdentity.Digest(candShaEl.GetString()))

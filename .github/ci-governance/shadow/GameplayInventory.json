@@ -1,0 +1,1571 @@
+{
+  "version": 1,
+  "module": "GameplayInventory",
+  "boundary": "LowRisk",
+  "rulesSourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "rulesSourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "ruleTestKeys": [
+    "build-unit/Pal.Build.Tests.AffectedSelectionTests/AffectedSelection_CoreSolverExtractFixturesAndGameCategories_SelectExactTargets/2075647f28f00c3b7137e8c903f1fc1f"
+  ],
+  "historySourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "historySourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "regressionKeys": [
+    "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/ExportAndRestore_RepeatedRunsWithIdenticalInputs_AreCompletelyDeterministic/0c51c4c1817dd1b57e03ab6a0f21536a",
+    "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/ExportState_EmptyBoundedAndUnboundedContainers_PreserveMetadataAndEmptySlots/2f1ee12d3cba320f281b560f78e191e6",
+    "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/ExportState_SparseBoundedAndUnboundedContainers_ReturnsAscendingOccupiedSlotsAndIsolatesFromFutureMutations/4d60c4581b96553bd8ff5556b1b61c3e",
+    "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/InventoryContainerSnapshot_UnorderedSlotsWithDuplicatesAndInvalidEntries_ExposesStableAscendingOrderAndPreservesDuplicates/ebb5206e63e315128a8475d3f6118037",
+    "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/SnapshotPublicApi_ExcludesRestoreEventChannelsCodecsAndInstanceIds/8dccc895f52df494443c258e7e2989bd"
+  ],
+  "filterSourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "filterSourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "filtered": [
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorAndParse_PreserveOriginalCasingForDisplay/69d68658c38f063f8e7c256dee8388cb",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001088
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/1df33ba1a5b8945a7a29d1db9c01129e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 3.5e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/21be4fb057a7d2070388ad25618c406d",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2.3e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/43a3b7240f6611ed19ded902e5cffc66",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/9c01c8319d8c6fe6cd20b599776a54a4",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2.9e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/a2e6a739896632eaad0094d39b06f3e2",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2.3e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/a8053db4e5b943b055764c71db99c630",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000206
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/da4ecb6852ca57c10490eae01e5e335f",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.00668
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/Default_IsInvalidSentinel/f494a967f27cb9cb91682d61b83ed978",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000116
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/EqualityHashAndOrdering_UseOrdinalIgnoreCase/d500a37234eadb2b0264df0ebbf0d99f",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001393
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ContainerIdTests/TryParse_WithValidName_ReturnsTrueAndPreservesDisplayText/59919a7483f0bfad036cde6195323082",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000205
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InMemoryItemCatalogTests/DirectConstructorAndCreate_WithValidInputs_BuildEquivalentCatalogs/abd30a464705907fb8ba2b43bb30ac50",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.011721
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InMemoryItemCatalogTests/MultipleCatalogInstances_AreCompletelyIsolatedWithZeroSharedStaticState/39852665077409ca32b12d2a46559320",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.01435
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InMemoryItemCatalogTests/TryCreate_ValidEntries_BuildsImmutableCatalogWithDeterministicOrderingAndCategoryFiltering/f179dfb7189c6442cfe8fe1dbe84d144",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002043
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InMemoryItemCatalogTests/TryCreate_WithDuplicateCaseInsensitiveCategoriesInDescriptor_SucceedsWithWarningAndPreservesFirstDisplayText/9d1d37f6fe82c19c4144bc4e6012fb09",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002293
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InMemoryItemCatalogTests/TryCreate_WithEntries_RejectsNullAndDuplicateItemIdsWithoutSilentOverwrite/6f5571ee657afeb82d2da9013790920c",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001974
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InMemoryItemCatalogTests/TryCreate_WithInvalidDescriptors_ReportsAllErrorsInSinglePassAndProducesNoCatalog/e1d6c0d12eeb6ba1c99233b28235da33",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.01751
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InMemoryItemCatalogTests/TryCreate_WithValidDescriptors_BuildsMatchingCatalogAndPreservesFirstDisplayCategory/bade6a4629be738ecf0624de4e39e793",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003597
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryCatalogValidatorTests/RepeatedRunsWithIdenticalInput_ProduceBitForBitIdenticalCatalogQueriesAndDiagnostics/79d45d46d519aa38f8cb2af64370cf4d",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.010568
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryCatalogValidatorTests/ValidateReferences_WithCatalog_VerifiesAllReferencesAndReportsValidWhenAllExist/8d19c12127a342fc039d5d9b5fc0c817",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001082
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryCatalogValidatorTests/ValidateReferences_WithoutCatalog_ReturnsExplicitUnverifiedStatusInsteadOfPassingSilently/1c0e5e7879b0820b80fdb76b2137ad65",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.007947
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryCatalogValidatorTests/Validate_EntriesAndTypedExternalReferences_ReportsDuplicatesNullsAndMissingIds/2ac79c1ad20e9e9f05682481be0ae972",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.005869
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryCatalogValidatorTests/Validate_InvalidNullOrBadReferenceSourceArguments_ThrowExpectedExceptions/e65a5e6c8903aaee6e8982a2b1e4a837",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002395
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryCatalogValidatorTests/Validate_SinglePass_ReportsAllDuplicateIdsInvalidDefinitionsAndBrokenExternalReferencesTogether/467caf389a1bdae4c7c5cf2c3b79fd8a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.007971
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryEndToEndContractAcceptanceTests/EndToEnd_CustomDomainItems_AllPrimitivesCatalogAndEvents_ReplayDeterministically/20926b54d0b081a1023c40db1e3b2a43",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.008168
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryEndToEndContractAcceptanceTests/EndToEnd_IndependentContainersAndCatalogs_NeverInterfereWithEachOther/00589039027d8e031d659c49f8719eb7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000497
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryEndToEndContractAcceptanceTests/EndToEnd_LootTablePlaceholderPreviewBeforeDeterministicRollAndCommit/ab0de9b3558e6e8cc2ec2991f086acb8",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.017491
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryItemContractTests/IInventoryItem_DeclaresMinimalReadOnlyContractWithoutMutableCount/c8c079be22ef971b0455d819127b6710",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004128
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryItemContractTests/InventoryItemStack_AcceptsValidBuiltInAndExternalCustomItems/3838915a14d5205a96e87bca7ae8e0e5",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004495
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryItemContractTests/InventoryItemStack_Default_IsInvalidValueTypeSentinel/335fad475c9da03a5ed7b758d7446552",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.006932
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryItemContractTests/InventoryItemStack_RejectsNullInvalidItemIdInvalidMaxStackAndInvalidCount/367a38f3b92ecdbed6459d8fe459a9fe",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001877
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryItemContractTests/SimpleInventoryItem_DefaultMaxStack_IsNonStackableInstance/7ecc66ad01924d00679c03c7891e0ef0",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000625
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryItemContractTests/SimpleInventoryItem_InvalidInputs_Throw/0536991a93f6a38784c682ec46eb2f34",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000454
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryItemContractTests/SimpleInventoryItem_Stackable_MatchesOnlyCompatibleSimpleItems/bd162f8945646f6c4682fe097bd69e4c",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.00028
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryReentrancyLimitExceededExceptionTests/Constructor_DefensivelyCopiesTargetsAndBuildsDiagnosticMessage/12d2db7815b83af08fe531cd3a9df465",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.007792
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryReentrancyLimitExceededExceptionTests/Constructor_WithNonPositiveMaxRounds_ThrowsArgumentOutOfRangeException/1e4667d704af024399573240dad4eb5b",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000623
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryReentrancyLimitExceededExceptionTests/Constructor_WithNonPositiveMaxRounds_ThrowsArgumentOutOfRangeException/5136606ddd33fcd7b9ce6f5f8722e7ec",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000158
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryReentrancyLimitExceededExceptionTests/Constructor_WithNullOrWhitespaceTarget_ThrowsArgumentException/7d9f9bc5b6b8a0fe548e41369ec57e97",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000615
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryReentrancyLimitExceededExceptionTests/Constructor_WithoutTargetsOrWithCustomMessage_WorksDeterministically/4e5e7189e79ea8ba26d53f1c50971404",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000353
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryReentrancyLimitExceededExceptionTests/DefaultMaxRounds_Is64/d07d27941aa0d01627f44ffe2ad14673",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.006928
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryBatchAddResult_SuccessFailureAndValidation_WorkDeterministically/5faa66e019a37e9385d50e7a792de594",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.00615
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/0c8d5516dd647ca27e7aaff5bfc2e04b",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 5e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/1912b8742901d08a6e7d25b19153d6df",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 8e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/211e6d3c32f6ee1707d01136724ac7c4",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000216
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/2ceaa7b078375a954423c729c3bf6297",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 6e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/34e7f59f63afc304fc21392831d01964",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 5e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/3ebf6588df3a53ed4f0148dde8d313ca",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 4e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/425d9444abcb0536a31193c206087a72",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 1.1e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/50ea91c3a9334adcd462304503d1105a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 6e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/70ca572c994f76e77cdb847748ad6ec5",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 3e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/7d46c9c3a714759f4cae29b93eeb57ef",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 7e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/8ec69e93c8dcf21fb23fe3af4f825ce3",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 6e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/a2bc1a81128ccdd8b869828348f56755",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 6e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/ea27be7055c5152855cfcda3a8b75ddd",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 5e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_PreservesReasonAndMessage/fa16099804610211d45759e9155c334a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000585
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_WithNoneOrUndefinedReason_ThrowsArgumentException/9bd0f53a19ec5596e14a90ef23888408",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.005004
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Failure_WithNoneOrUndefinedReason_ThrowsArgumentException/ae46d93e86707f5de01627f4dcd912c7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000356
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_Success_PreservesExecutionModeAndMessage/d1d997a208b095e269f118088440f6e0",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.00025
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryOperationResult_WithUndefinedExecutionMode_ThrowsArgumentException/9bd52494628c963c534e0ece93d4010b",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000414
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryQuantityResult_FailureAndInvalidArguments_BehaveDeterministically/af88431c8394dbb7f202db37a4ddabb7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001614
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryQuantityResult_FullAndPartialSuccess_PreserveQuantityConservation/2f637b722ac28b9f3c4f91bdc428bead",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000399
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryTransferResult_FailureAndInvalidArguments_RejectInconsistentStates/7fed35521559529096e2e54dc037d6c4",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.01127
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryTransferResult_Success_RespectsPartialModeAndConservation/88d9dde59e6bc237e3178dc6544c8400",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003559
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryTransferResult_Success_RespectsPartialModeAndConservation/b97d0d7e80f16c1716ea6e953ee8be82",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 1.3e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryResultTests/InventoryTransferResult_Success_RespectsPartialModeAndConservation/e5caa63afbf4a720c138928db0645d65",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000376
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryValidationReportTests/DiagnosticAndReport_RejectInvalidArguments/bfd670412dd9a2b34a0acb9d0396ecb9",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.006313
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryValidationReportTests/Errors_TakePrecedenceOverUnverifiedAndWarnings/0cc86de04f0e82e90f9cccb8e9cf3eba",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004047
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryValidationReportTests/Merge_CombinesDiagnosticsInOrderAndPropagatesUnverifiedFlag/1c12d01d045b8eb2d1da936960ca825a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002188
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryValidationReportTests/Unverified_WithoutErrors_ReportsUnverifiedStatusAndIsNotValid/b486e41f586a9856aa84e6e0e9a9a35b",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001512
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.InventoryValidationReportTests/Valid_WithNoDiagnostics_ProducesValidEmptyReport/32ec209b5febc55dc678a5ae037b90e3",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000797
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCatalogEntryTests/Constructor_Defaults_ProduceSingleStackNonUniqueEntryWithEmptyCategories/e326c6d0e64ca7002fb497579e5dc7d1",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002412
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCatalogEntryTests/Constructor_InvalidArguments_ThrowExpectedExceptions/b199f3533df55474130571b2e7887526",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000967
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCatalogEntryTests/Constructor_UniqueIdentityItem_AllowsMaxStackOneAndReportsNonStackable/051cdf8158043f76be9519fe68782e8f",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003814
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCatalogEntryTests/Constructor_ValidInputs_DeduplicatesCategoriesCaseInsensitivelyAndPreservesFirstDisplayText/1d887474fc321d7f8e24099c624ff70f",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003018
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCatalogEntryTests/Descriptor_PreservesRawInvalidFieldsWithoutThrowingAndCopiesCategoriesDefensively/4df3dabbb52c18c80104465a1878dd0e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.017912
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCatalogEntryTests/ToDescriptor_PreservesFieldsAndCategoriesAsImmutableCopy/7ceb88a79665ac6b442c1a98d8ff9c92",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000452
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorAndParse_PreserveOriginalCasingForDisplay/585ebe202a156f2afdbb8226f1fc89d7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000171
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/10c62b77d87e55b46af3373c015524e3",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 3.5e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/17b827ec9a353b108433b3176ad81953",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2.6e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/4a7d5163f5f6ec6e4a39c62f624cf81e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2.3e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/965c53b5d0b3636e75cb4b9d9037a63a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000225
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/b8abebf40ed544ed06e49eebfd2b10d9",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2.7e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/c2f9d105aeaaa447cc93ff35bfe37680",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 3.2e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/d13155a211e0aec648e09e5579de9108",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 3e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/e81b5d21bf6fccda8562d9d34c5156a7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 3.3e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/ConstructorParseAndTryParse_RejectNullEmptyWhitespaceOrOuterPadding/edac7e59f5255ea2f685dd33e3e99a97",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000909
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/Default_IsInvalidSentinel/ea0a749b73ca4b2c7e9ce186a88b1564",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003186
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/EqualityHashAndOrdering_UseOrdinalIgnoreCase/22324f6539a2ec714a4c19c97517e2c7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003094
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemCategoryTests/TryParse_WithValidName_ReturnsTrueAndPreservesDisplayText/1524f1c56a0eb5a5a2f55855cbcc0fcb",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000149
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/Bounded_ClearingMiddleSlot_PreservesSubsequentSlotIndicesAndReusesLowestEmptySlot/2881155bb4806d30670819d4adb045dc",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000979
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/CreateBoundedAndUnbounded_BindContainerIdAndCapacityMode_WithoutCatalogDependency/291efc9a91c8793bb3bc0b4a23cf5c95",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003789
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/Create_RejectsInvalidContainerIdAndNonPositiveCapacity/880a53b317dca040891881c4ef4eeb32",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002131
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/GetSlot_ValidatesBoundsForBoundedAndUnbounded/fb1a9d04c79e437b8a7563e2fc809552",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001173
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/GetTotalCountAndGetSlotsByItemId_StayStrictlyConservedAcrossMutations/45a55bc2f652674da3e0720d31da48ab",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.011141
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/InventorySlotEntry_ValidatesArgumentsAndExposesProperties/91d74e9e7834450ed4b78b80a6a8cc8c",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002481
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/MultipleContainers_CoexistIndependentlyWithZeroSharedState/ca5e9afea685e2c3ce642bb90fd7c4c9",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000307
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/TryFindSlot_LocatesNonStackableAndStackableReferencesAndHandlesMissingInputs/de955e10f8e66dfd04b7c09b4f30b7c8",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000537
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerCoreTests/Unbounded_ClearingSlot_PreservesIndices_ReusesLowestEmptySlot_AndTrimsTrailingEmptySlots/67dd922475cbbbb10302e60f5215e1f7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.008739
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerNotificationTests/CrossContainerTryTransfer_AllOrNothingAndAllowPartial_NotifySourceThenTargetAfterDualCommit/61154c7f7a84dbbf1f25db8f9f69e846",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004787
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerNotificationTests/CrossContainerTryTransfer_FailuresAndPreview_EmitZeroEvents_AndTargetOnlySubscriberWorks/28a4b9dcc1e2e1f7233a59f9a4a5af17",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000338
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerNotificationTests/FailedNoChangeAndPreviewOperations_EmitZeroEvents/e1cbec37a59b0844eb8bcca8f5515735",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001001
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerNotificationTests/IntMaxValueStack_MoveSplitAndCompactToLowerSlot_CommitAtomicallyWithoutOverflowAndEmitCompleteEvents/2a41221891835a74eae99c156acb74ec",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004669
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerNotificationTests/InventoryChangedEvent_ValidatesArgumentsAndCopiesSlotDeltasDefensively/d532a75390d44606572ddf1a78d0cb97",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003177
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerNotificationTests/SingleContainerCommits_EmitExactlyOneOrderedEventPerOperation/8bee00470f6cbd1b4da4e81b7918cbe7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.015224
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerNotificationTests/UnboundedContainer_SingleSlotAddAndClear_EmitExactSlotDeltasWithoutIndexShift/a90a391202de2f27345cb8d34afba7a5",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.021056
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/CrossContainerMutualAddCycle_ThrowsAtDefault64RoundsWithBothContainerDiagnostics/6ed2cc7cd596c47522fd075c89b1b4e0",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001428
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/CrossContainerMutualCycle_ThrowsAtDefault64Rounds_ClearsQueue_PreservesConsistencyAndRecovers/45f28a58f6787906880cc0cde554eca6",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.0061
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/CustomMaxReentrancyRounds_AllowsExactLimitAndThrowsOnNextRoundForSingleAndCrossContainer/6a50fe28545f079f28dbfc12063fb4fa",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001898
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/Exact64RoundReentrancyChain_CompletesWithoutThrowing_And65thRoundThrows/99653c9e3d0fcf35e6258d53add5eaca",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002998
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/ListenerException_ClearsPendingQueueAndSession_SoSubsequentOperationsWorkNormally/c7e7ae4d1450e97d1e0771f0c16f6568",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.02992
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/ReentrantSingleAndCrossContainerMutations_DrainInDeterministicFifoOrder/c772471357051f216dbe64592ce6b226",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001899
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/ReentrantWriteInsideTransferSourceCallback_DeliversTargetTransferInBeforeReentrantEvent/ed6668660ec77db8a66062d7f1750439",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001068
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/SnapshotIsolation_SelfUnsubscribeOtherUnsubscribeAndLateSubscribeInsideCallback_AreSafe/2f291ce895d5c6faec0cf74b47df788a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001492
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/Subscribe_RejectsNullHandler_AndDisposeIsIdempotent/78962a46c09c4c3597f22ce24c69334b",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000989
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerReentrancyAndSubscriptionTests/TransferSourceCallback_SubscribingToTarget_ReceivesSameTransferInEvent/a6861fc985f9d9a33510dfe33a362583",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001122
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/ExportAndRestore_RepeatedRunsWithIdenticalInputs_AreCompletelyDeterministic/0c51c4c1817dd1b57e03ab6a0f21536a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004203
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/ExportState_EmptyBoundedAndUnboundedContainers_PreserveMetadataAndEmptySlots/2f1ee12d3cba320f281b560f78e191e6",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.00558
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/ExportState_SparseBoundedAndUnboundedContainers_ReturnsAscendingOccupiedSlotsAndIsolatesFromFutureMutations/4d60c4581b96553bd8ff5556b1b61c3e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002743
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/InventoryContainerSnapshot_UnorderedSlotsWithDuplicatesAndInvalidEntries_ExposesStableAscendingOrderAndPreservesDuplicates/ebb5206e63e315128a8475d3f6118037",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000724
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/SnapshotPublicApi_ExcludesRestoreEventChannelsCodecsAndInstanceIds/8dccc895f52df494443c258e7e2989bd",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001733
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_AcceptsUnorderedInputSlots_NormalizesAscendingAndIsolatesSourceList/af2aa6aa3d2b98223e54ddc2e62eae15",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001623
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_BoundedLosslessRoundTrip_RestoresExactQueriesAndClearsOldResidue/0bc7d25d0f59e2f088fe839c24e97d48",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000956
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_DistinctNonStackableInstancesWithSameItemId_Succeeds/8949b4df38c9e4456d5a8c7de918cba2",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.008872
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_EmptySnapshot_ClearsPopulatedContainersAndSupportsEmptyToEmpty/70ee438a1b4f38b8ecd5403233fa2d61",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000316
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_ImmediateTryExchangeAfterRestore_FullBagInPlaceAndPartialStackExchangeSucceedAndEmitSingleEvent/6ba8bf4576661dd742f698aea0292d33",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002432
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_InvalidSlotEntries_FailsAtomicallyWithoutMutationOrEvents/574fd112132e769966be62d189d36bf5",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001511
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_IsStrictlySilentAcrossAllTransitions_AndKeepsSubscriptionsAliveForSubsequentWrites/2d871249403c51f75ee7763d70e66a99",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002372
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_NullOrMetadataMismatch_FailsAtomicallyWithoutMutationOrEvents/dfc896daabe87e5ca66bf7fdd96adb06",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000564
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_TotalCountOverflow_RejectsOverflowAndAllowsExactIntMaxValue/1125144bd861daba10f84c4cc68f2ae5",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000309
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_UnboundedLosslessRoundTrip_TrimsTrailingEmptySlotsAndPreservesInteriorHoles/b945832507b8814abe245c21f3ba4304",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.006862
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_UnboundedSlotIndexAtOrAboveArrayMaxLength_RejectedAtomicallyWithoutThrowing/daccf873bb1e3d5771c7718b300d2347",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000502
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerStateSnapshotTests/TryRestoreState_UnboundedSparseRestore_RebuildsEmptySlotsAndTrimsOnSubsequentRemoval/e65486c0f5272a24a41ffdac3bca9755",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000252
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/BatchTryAdd_FailsAtomicallyWithZeroMutation_OnInsufficientCapacityDuplicateRefOrInvalidEntry/7fcdd6628e742b7c26ced669998b041d",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001318
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/BatchTryAdd_MergesCompatibleEntries_SeparatesUniqueInstances_AndCommitsAtomically/3f0154d9bd73f4148ca851e3cc572ad8",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000899
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/Bounded_ZeroEmptySlots_StillAcceptsIntoCompatiblePartialStackHeadroom/331b6bf90b446e642c1aa5612faecec5",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.026271
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/EntryValidation_RejectsAllMalformedInputsAndGuardedEdgeCasesWithZeroMutation/81439a244c3965db08584bdb53468c5c",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001205
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/ExplicitTargetSlot_EnforcesBoundsHeadroomCompatibilityAndUnboundedSlotCountLimit/46f779975be91407987295e766101438",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000962
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/ExternalCustomItems_FlyweightStackable_DistinctUniqueInstances_AndCustomCanStackWith/ce6e285f2012f49d5b5432cf05b41cb6",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001075
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/SingleTryAdd_FillsCompatiblePartialStacksAscending_BeforeLowestEmptySlot/a2827dcb3b8a53c3a8cdbacdd8279e65",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000579
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryAddTests/SingleTryAdd_InsufficientCapacity_AllOrNothingMutatesNothing_AllowPartialAddsMaximum/f3cbab270e932256772c990b4ed886f2",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000627
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryCompactTests/TryCompact_EmptyAndAlreadyCompactContainersReturnNoChange_AndPreviewIsSideEffectFree/7904e9ce844e188e37b9953289fb78c6",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000869
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryCompactTests/TryCompact_WithMerge_MergesCompatibleStacksRespectsCustomCompatibilityAndTrimsUnboundedTail/b68d17c7b3ac2b08689b63a27a56c142",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.026248
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryCompactTests/TryCompact_WithoutMerge_PacksOccupiedSlotsToLowestIndicesAndPreservesTotalsAndReferences/09788e903d6ed945dae3d9f1b7072bcf",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000674
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_64BitTotalOverflowProtection_HandlesDifferentAndSameItemIdAccurately/8f51af6cb5fd636b3c0f376b2050a9cd",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000911
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_BoundedFullContainer_VacatedSourceSlot_ReplacesInPlaceAtomicallyAndPublishesSingleExchangeEvent/81db4ece68f5337abe2166bf7298fc3e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001058
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_DuplicateNonStackableReferenceAndNoChangeSemantics_EnforceInvariantsWithZeroEvents/241b1cb20dde3f3e502bd8f8ab1c7140",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.029789
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_EntryValidation_RejectsInvalidArgumentsOutOfRangeEmptyAndMalformedItemsWithZeroMutation/886ea4c807b71843be27ebe241222cb3",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001434
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_ExternalEquipmentCompositionWithCatalog_SupportsFullLifecycleWithoutModifyingContainer/237a2e6f7ca5a07dbd17bc80fb4b74fb",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.010677
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_IdenticalOperationSequence_ReplaysDeterministicallyAcrossRuns/8184ca9e5168dcf8fa3c3596f6e3a7ea",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004702
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_PartialDeduction_FullBoundedContainerWithNoSpace_FailsAtomicallyWithZeroMutationAndZeroEvents/eb302b28a6b3d1e09d339eeb6689a40c",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000369
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_PartialDeduction_PlacesIncomingViaAutoAddIntoCompatiblePartialStacksOrLowestEmptySlot/bcfcfb1af753cdfa663ed3b9a8412e50",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000915
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_PreviewHasZeroSideEffectsAndZeroEvents_AndCommitRevalidatesLiveState/a7ae605ce9fdc9cd099e29507619cb82",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000479
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_UnboundedContainer_FollowsInPlaceAndAutoAddRules_ReusesInteriorHolesAndAppendsOnlyWhenNeeded/70093b8463d819331d965e7a15f4289e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000308
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_VacatedSourceSlot_SpillExceedsCapacity_FailsAtomicallyWithZeroMutationAndZeroEvents/55b853d30c29aca72ded6ed25e465431",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000391
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryExchangeTests/TryExchange_VacatedSourceSlot_SpillsOverflowAboveMaxStackToPartialStacksThenLowestEmptySlot/0b6f71507243f2225f5eb508b233d90d",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000911
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryMoveOrSwapTests/TryMoveOrSwap_AtomicallySwapsIncompatibleFullOrNonStackableSlots/83e58ae56e45d2bb4af1644954bf209f",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.02623
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryMoveOrSwapTests/TryMoveOrSwap_IdenticalFullFlyweightOrUnmergeableSameReferenceStacks_ReturnsNoChangeWithZeroEvents/064a680c3048ab347c278d54392715ed",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002028
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryMoveOrSwapTests/TryMoveOrSwap_MergesCompatiblePartialStacks_LeavingRemainderInSource/d3f433c00abf7aae93bea3b3e8dd5848",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000459
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryMoveOrSwapTests/TryMoveOrSwap_MovesIntoEmptySlot_AndTrimsUnboundedTail/0a4d41719bebf55c46235a881de48012",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000784
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryMoveOrSwapTests/TryMoveOrSwap_PreviewHasZeroSideEffects_AndCommitRevalidatesLiveState/f38de3b7ebf5fa03ad2a3c125bb6ef8a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000371
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryMoveOrSwapTests/TryMoveOrSwap_RejectsSameSlotEmptySourceAndOutOfRangeWithZeroMutation/55c00aff1ac209370eae501bf9e3d9fa",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001067
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryRemoveAndPreviewTests/Commit_RevalidatesAgainstLiveState_AndRejectsStalePreview/f7cfeb174228a697838b7603de7a31b8",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000782
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryRemoveAndPreviewTests/IdenticalOperationSequences_ProduceIdenticalDeterministicLayoutsAcrossRuns/7fdee7cecbf4436a59323145d91d257a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002065
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryRemoveAndPreviewTests/PreviewMode_HasZeroSideEffectsAcrossAllTryAddAndTryRemoveOverloads/6bff5f1f6c6ac61c34d3f5603494796e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000844
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryRemoveAndPreviewTests/TotalCountOverflowProtection_RejectsAddingBeyondIntMaxValueWithoutCorruption/21ead88744788b435f949e0dc4cdc6b7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000548
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryRemoveAndPreviewTests/TryRemoveByItemId_DrainsStacksInDescendingSlotIndexOrder_AndTrimsUnboundedTail/7e4b63c4cb3c4ec084c58825e765d737",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001618
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryRemoveAndPreviewTests/TryRemoveByNonStackableReference_RemovesExactInstanceOnlyAndRejectsInvalidInputs/6a1081567268c03ca0998184963568d8",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001086
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryRemoveAndPreviewTests/TryRemoveBySlotIndex_HandlesPartialFullClearAndRejectionsWithZeroMutation/cbeef78ec7bc4797f7115a9b99102e2b",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000645
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTrySplitTests/TrySplit_AutoTarget_UsesLowestEmptySlotOrAppendsUnbounded_AndFailsWhenBoundedFull/40bc2d3a901cfa5f24b407cfd2163a76",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000781
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTrySplitTests/TrySplit_ExplicitTargetSlot_SupportsEmptyAndCompatibleTargetWithFullHeadroom/59994b6691044d240613bd482e397462",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.003838
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTrySplitTests/TrySplit_PreviewHasZeroSideEffects_AndCommitRevalidatesLiveState/80a994a123ac59add61e431cc6e7d28a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000479
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTrySplitTests/TrySplit_RejectsInvalidSourceCountNonStackableAndSameSlotWithZeroMutation/6bb08b931cf1b88cecce418e9e4e8b89",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000939
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryTransferTests/CompoundOperations_IdenticalSequencesProduceIdenticalDeterministicLayoutsAcrossRuns/3c19059ef4ffc72cbc11d8fd76351157",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.014432
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryTransferTests/TryTransfer_ByItemId_HandlesMixedCanStackWithVariantsNonStackablesAndDuplicateReferenceGuard/d851b41890f737b0426a3e548d0ae0b2",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001069
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryTransferTests/TryTransfer_ByItemId_MixedCapacityBlockedValidNonStackableAndDuplicateRef_ReportsInsufficientCapacity/3d56f78b04395d6d5cc07150cc2f4355",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000648
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryTransferTests/TryTransfer_ByNonStackableReference_TransfersExactInstanceAndGuardsAllInvalidPaths/a69f266496b7cbde9e471bad19fea082",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001246
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryTransferTests/TryTransfer_BySourceSlot_SupportsExplicitTargetPartialMinSourceTargetAndRejections/c7f2e59bd196d50f673e644d0dd3905f",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001841
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryTransferTests/TryTransfer_CoreAcceptance_TransferFiveWhenTargetAcceptsThree_EnforcesAllOrNothingAndAllowPartialConservation/51d52b87d03c7ce6df2c7a47d8e63a9a",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001024
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemContainerTryTransferTests/TryTransfer_PreviewHasZeroSideEffects_AndCommitRevalidatesLiveState/456653afa5bbbf95767c615d753d039e",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000766
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/Constructor_WithPositiveValue_ProducesValidItemId/19aa8af6646dc14921cb84c8c5ee3374",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.00111
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/Constructor_WithPositiveValue_ProducesValidItemId/2765913fd6a2224c65faa752874027a0",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000219
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/Constructor_WithPositiveValue_ProducesValidItemId/c87dda05124746f1f9b187568406d597",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 1.9e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/Constructor_WithZeroOrNegativeValue_ThrowsArgumentOutOfRangeException/34f16e7d07838da998ceeb7929319737",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000205
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/Constructor_WithZeroOrNegativeValue_ThrowsArgumentOutOfRangeException/bf1dba4a15cb61135845a04cef379d0d",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2e-05
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/Constructor_WithZeroOrNegativeValue_ThrowsArgumentOutOfRangeException/e2d83683455ad4e57e852a606e9d5ed1",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000378
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/Default_IsInvalidSentinelWithZeroValue/bbf4d94d5e0b2796bebad2f9c459356f",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000161
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/EqualityHashAndOrdering_AreDeterministicByNumericValue/10f78f39735d2364d3ca91fedd6409b7",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002116
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/TryCreate_WithPositiveValue_ReturnsTrueAndValidItemId/2c8c7b5940d689bef99363b8340c6bb1",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.006857
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/TryCreate_WithPositiveValue_ReturnsTrueAndValidItemId/8076bb706144fe783256b93336fb4048",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000202
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/TryCreate_WithZeroOrNegativeValue_ReturnsFalseAndInvalid/06c0b384accd36fe3cd2446aa7565083",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000239
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/TryCreate_WithZeroOrNegativeValue_ReturnsFalseAndInvalid/81efcba5d53f49315a9a799ed5939021",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 8e-06
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.ItemIdTests/TryCreate_WithZeroOrNegativeValue_ReturnsFalseAndInvalid/9af560b5b30fcb7e52addb66e803128c",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000131
+    },
+    {
+      "key": "inventory-unit/Pal.Gameplay.Inventory.UnitTests.StandaloneLibraryBoundaryTests/InventoryAssembly_HasZeroEngineGameOrSiblingLibraryReferences/fd02a214d76dcc2da2a895cb782b1dcf",
+      "sets": [
+        "inventory-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.006569
+    }
+  ],
+  "reviewSourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "reviewSourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "openMissIssues": [],
+  "moduleExtraWorkSec": 60.0
+}

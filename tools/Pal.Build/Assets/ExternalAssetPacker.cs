@@ -62,7 +62,7 @@ public static class ExternalAssetPacker
             cancellationToken).ConfigureAwait(false);
         var isolatedEnv = PalUserIsolation.GetIsolatedUserEnv(repoRoot, godotExe: godotExe);
 
-        if (!string.Equals(Environment.GetEnvironmentVariable("PAL_PACK_SKIP_BUILD"), "1", StringComparison.Ordinal))
+        if (!string.Equals(PalEnvironment.Get("PAL_PACK_SKIP_BUILD"), "1", StringComparison.Ordinal))
         {
             var gameProj = Path.Combine(projectDir, "Pal.Game.csproj");
             await SingleDomainPrepareExecutor.InvokeCheckedProcessAsync(

@@ -64,7 +64,30 @@ public static partial class PalLockManager
 
     private sealed record ActiveGpuSlotHolder(int SlotIndex, string LockPath, string Info);
 
-    private static readonly Dictionary<PalLockKind, ManagedLockState> Locks = new()
+    private static readonly Dictionary<PalLockKind, ManagedLockState> Locks = CreateLockTable();
+    private static readonly AsyncLocal<Dictionary<PalLockKind, ManagedLockState>?> ScopedLocks = new();
+
+    private static Dictionary<PalLockKind, ManagedLockState> CurrentLocks => ScopedLocks.Value ?? Locks;
+
+    internal static IDisposable PushScopedLocks()
+    {
+        var previous = ScopedLocks.Value;
+        ScopedLocks.Value = CreateLockTable();
+        return new ScopedLockRestore(previous);
+    }
+
+    private sealed class ScopedLockRestore(Dictionary<PalLockKind, ManagedLockState>? previous) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            ScopedLocks.Value = previous;
+        }
+    }
+
+    private static Dictionary<PalLockKind, ManagedLockState> CreateLockTable() => new()
     {
         [PalLockKind.Engine] = new ManagedLockState
         {
@@ -125,7 +148,7 @@ public static partial class PalLockManager
 
     public static string GetEngineLockPath(string repositoryRoot)
     {
-        var envPath = Environment.GetEnvironmentVariable("PAL_ENGINE_LOCK_PATH");
+        var envPath = PalEnvironment.Get("PAL_ENGINE_LOCK_PATH");
         if (!string.IsNullOrWhiteSpace(envPath))
         {
             return Path.GetFullPath(envPath);
@@ -137,7 +160,7 @@ public static partial class PalLockManager
 
     public static string GetSharedCacheWriteLockPath()
     {
-        var envPath = Environment.GetEnvironmentVariable("PAL_CACHE_WRITE_LOCK_PATH");
+        var envPath = PalEnvironment.Get("PAL_CACHE_WRITE_LOCK_PATH");
         if (!string.IsNullOrWhiteSpace(envPath))
         {
             return Path.GetFullPath(envPath);
@@ -148,7 +171,7 @@ public static partial class PalLockManager
 
     public static int GetGpuConcurrencyLimit()
     {
-        var raw = Environment.GetEnvironmentVariable("PAL_GPU_CONCURRENCY_LIMIT");
+        var raw = PalEnvironment.Get("PAL_GPU_CONCURRENCY_LIMIT");
         if (string.IsNullOrWhiteSpace(raw))
         {
             return 2;
@@ -168,7 +191,7 @@ public static partial class PalLockManager
 
     public static string GetGpuSlotLockDirectory()
     {
-        var envDir = Environment.GetEnvironmentVariable("PAL_GPU_SLOT_LOCK_DIR");
+        var envDir = PalEnvironment.Get("PAL_GPU_SLOT_LOCK_DIR");
         if (!string.IsNullOrWhiteSpace(envDir))
         {
             return Path.GetFullPath(envDir);
@@ -194,7 +217,7 @@ public static partial class PalLockManager
 
     public static string GetGoldenWriteLockPath()
     {
-        var envPath = Environment.GetEnvironmentVariable("PAL_GOLDEN_WRITE_LOCK_PATH");
+        var envPath = PalEnvironment.Get("PAL_GOLDEN_WRITE_LOCK_PATH");
         if (!string.IsNullOrWhiteSpace(envPath))
         {
             return Path.GetFullPath(envPath);
@@ -205,7 +228,7 @@ public static partial class PalLockManager
 
     public static string GetReferenceOracleLockPath()
     {
-        var envPath = Environment.GetEnvironmentVariable("PAL_ORACLE_LOCK_PATH");
+        var envPath = PalEnvironment.Get("PAL_ORACLE_LOCK_PATH");
         if (!string.IsNullOrWhiteSpace(envPath))
         {
             return Path.GetFullPath(envPath);
@@ -224,7 +247,7 @@ public static partial class PalLockManager
             {
                 ["worktreeKey"] = worktreeKey,
             };
-            EnterManagedFileLock(Locks[PalLockKind.Engine], lockPath, ownerLabel, extra);
+            EnterManagedFileLock(CurrentLocks[PalLockKind.Engine], lockPath, ownerLabel, extra);
             return new PalLockLease(PalLockKind.Engine, lockPath, () => ExitManagedFileLock(PalLockKind.Engine));
         }
     }
@@ -234,7 +257,7 @@ public static partial class PalLockManager
         lock (SyncRoot)
         {
             var lockPath = GetSharedCacheWriteLockPath();
-            EnterManagedFileLock(Locks[PalLockKind.CacheWrite], lockPath, ownerLabel, null);
+            EnterManagedFileLock(CurrentLocks[PalLockKind.CacheWrite], lockPath, ownerLabel, null);
             return new PalLockLease(PalLockKind.CacheWrite, lockPath, () => ExitManagedFileLock(PalLockKind.CacheWrite));
         }
     }
@@ -251,7 +274,7 @@ public static partial class PalLockManager
                 ["worktree"] = worktreeName,
                 ["worktreeKey"] = worktreeKey,
             };
-            EnterManagedFileLock(Locks[PalLockKind.GoldenWrite], lockPath, ownerLabel, extra);
+            EnterManagedFileLock(CurrentLocks[PalLockKind.GoldenWrite], lockPath, ownerLabel, extra);
             return new PalLockLease(PalLockKind.GoldenWrite, lockPath, () => ExitManagedFileLock(PalLockKind.GoldenWrite));
         }
     }
@@ -264,7 +287,7 @@ public static partial class PalLockManager
         lock (SyncRoot)
         {
             var limit = GetGpuConcurrencyLimit();
-            var lockState = Locks[PalLockKind.GpuSlot];
+            var lockState = CurrentLocks[PalLockKind.GpuSlot];
             var lockDir = GetGpuSlotLockDirectory();
 
             if (lockState.Depth > 0 && !string.IsNullOrWhiteSpace(lockState.PathHeld))
@@ -285,7 +308,7 @@ public static partial class PalLockManager
                 return new PalLockLease(PalLockKind.GpuSlot, lockState.PathHeld!, () => ExitManagedFileLock(PalLockKind.GpuSlot));
             }
 
-            var oracleState = Locks[PalLockKind.ReferenceOracle];
+            var oracleState = CurrentLocks[PalLockKind.ReferenceOracle];
             if (oracleState.Depth > 0 && !string.IsNullOrWhiteSpace(oracleState.PathHeld))
             {
                 throw new InvalidOperationException(FormatGpuBlockedByOracleMessage(oracleState.PathHeld));
@@ -370,7 +393,7 @@ public static partial class PalLockManager
     {
         lock (SyncRoot)
         {
-            var lockState = Locks[PalLockKind.ReferenceOracle];
+            var lockState = CurrentLocks[PalLockKind.ReferenceOracle];
             var oracleLockPath = GetReferenceOracleLockPath();
             var normOraclePath = NormalizePathForComparison(oracleLockPath);
 
@@ -391,7 +414,7 @@ public static partial class PalLockManager
                 return new PalLockLease(PalLockKind.ReferenceOracle, lockState.PathHeld!, () => ExitManagedFileLock(PalLockKind.ReferenceOracle));
             }
 
-            var gpuState = Locks[PalLockKind.GpuSlot];
+            var gpuState = CurrentLocks[PalLockKind.GpuSlot];
             if (gpuState.Depth > 0 && !string.IsNullOrWhiteSpace(gpuState.PathHeld))
             {
                 var gpuInfo = FormatLockHolderInfo(gpuState.PathHeld);
@@ -574,8 +597,8 @@ public static partial class PalLockManager
         string? expectedLockPath,
         string? expectedDirectory)
     {
-        var inheritedPath = Environment.GetEnvironmentVariable(lockState.HeldPathEnvVar);
-        var inheritedToken = Environment.GetEnvironmentVariable(lockState.TokenEnvVar);
+        var inheritedPath = PalEnvironment.Get(lockState.HeldPathEnvVar);
+        var inheritedToken = PalEnvironment.Get(lockState.TokenEnvVar);
         if (string.IsNullOrWhiteSpace(inheritedPath) || string.IsNullOrWhiteSpace(inheritedToken))
         {
             return false;
@@ -651,11 +674,11 @@ public static partial class PalLockManager
         lockState.PathHeld = lockPath;
         lockState.Depth = 1;
         lockState.Inherited = false;
-        lockState.PrevHeldPath = Environment.GetEnvironmentVariable(lockState.HeldPathEnvVar);
-        lockState.PrevToken = Environment.GetEnvironmentVariable(lockState.TokenEnvVar);
+        lockState.PrevHeldPath = PalEnvironment.Get(lockState.HeldPathEnvVar);
+        lockState.PrevToken = PalEnvironment.Get(lockState.TokenEnvVar);
 
-        Environment.SetEnvironmentVariable(lockState.HeldPathEnvVar, lockPath);
-        Environment.SetEnvironmentVariable(lockState.TokenEnvVar, token);
+        PalEnvironment.Set(lockState.HeldPathEnvVar, lockPath);
+        PalEnvironment.Set(lockState.TokenEnvVar, token);
 
         var ownerMetaPath = lockPath + ".owner.json";
         try
@@ -734,7 +757,7 @@ public static partial class PalLockManager
     {
         lock (SyncRoot)
         {
-            var lockState = Locks[kind];
+            var lockState = CurrentLocks[kind];
             if (lockState.Depth <= 0)
             {
                 return;
@@ -763,8 +786,8 @@ public static partial class PalLockManager
                 return;
             }
 
-            Environment.SetEnvironmentVariable(lockState.HeldPathEnvVar, prevHeldPath);
-            Environment.SetEnvironmentVariable(lockState.TokenEnvVar, prevToken);
+            PalEnvironment.Set(lockState.HeldPathEnvVar, prevHeldPath);
+            PalEnvironment.Set(lockState.TokenEnvVar, prevToken);
 
             if (!string.IsNullOrWhiteSpace(lockPath))
             {

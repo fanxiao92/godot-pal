@@ -13,7 +13,7 @@ public sealed class OracleCommandTests
         var lockEnv = CreateIsolatedLockEnv(fixture);
 
         // 1. Unset PAL_REFERENCE_RUNNER_DIR
-        var unsetRes = await PalCliProcessRunner.RunCliAsync(
+        var unsetRes = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("unset")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: lockEnv);
@@ -27,7 +27,7 @@ public sealed class OracleCommandTests
         {
             ["PAL_REFERENCE_RUNNER_DIR"] = inRepoDir,
         };
-        var inRepoRes = await PalCliProcessRunner.RunCliAsync(
+        var inRepoRes = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("in-repo")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: inRepoEnv);
@@ -40,7 +40,7 @@ public sealed class OracleCommandTests
         {
             ["PAL_REFERENCE_RUNNER_DIR"] = missingDir,
         };
-        var missingRes = await PalCliProcessRunner.RunCliAsync(
+        var missingRes = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("missing")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: missingEnv);
@@ -58,7 +58,7 @@ public sealed class OracleCommandTests
         FakeRepoFixture.WriteFile(Path.Combine(oracleDir, "sdlpal.exe"), "stub");
 
         var env = CreateIsolatedLockEnv(fixture, oracleDir);
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("status-ok")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -93,7 +93,7 @@ public sealed class OracleCommandTests
         // 1. Worktree engine lock held -> blocked
         await new CrossProcessLockHolder(engineLockPath, ownerLabel: "busy-engine").RunAsync(async () =>
         {
-            var blocked = await PalCliProcessRunner.RunCliAsync(
+            var blocked = await PalCliProcessRunner.RunInProcessAsync(
                 ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("lock-engine")],
                 workingDirectory: fixture.RepoDir,
                 environmentOverrides: env);
@@ -104,7 +104,7 @@ public sealed class OracleCommandTests
         // 2. Global Reference Oracle mutex held -> blocked
         await new CrossProcessLockHolder(oracleLockPath, ownerLabel: "busy-oracle").RunAsync(async () =>
         {
-            var blocked = await PalCliProcessRunner.RunCliAsync(
+            var blocked = await PalCliProcessRunner.RunInProcessAsync(
                 ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("lock-oracle")],
                 workingDirectory: fixture.RepoDir,
                 environmentOverrides: env);
@@ -116,7 +116,7 @@ public sealed class OracleCommandTests
         var gpuSlot0 = Path.Combine(gpuLockDir, "godot-pal-gpu-slot-0.lock");
         await new CrossProcessLockHolder(gpuSlot0, ownerLabel: "busy-gpu", slot: 0).RunAsync(async () =>
         {
-            var blocked = await PalCliProcessRunner.RunCliAsync(
+            var blocked = await PalCliProcessRunner.RunInProcessAsync(
                 ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("lock-gpu")],
                 workingDirectory: fixture.RepoDir,
                 environmentOverrides: env);
@@ -125,7 +125,7 @@ public sealed class OracleCommandTests
         });
 
         // 4. After release -> succeeds
-        var afterRelease = await PalCliProcessRunner.RunCliAsync(
+        var afterRelease = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "status", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("lock-clear")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -144,7 +144,7 @@ public sealed class OracleCommandTests
         var env = CreateIsolatedLockEnv(fixture, oracleDir);
 
         // Invalid target slot name -> fail-closed
-        var badSlot = await PalCliProcessRunner.RunCliAsync(
+        var badSlot = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "oracle", "sync-save",
                 "--repo-root", fixture.RepoDir,
@@ -158,7 +158,7 @@ public sealed class OracleCommandTests
         Assert.Contains("^[1-5]\\.rpg$", badSlot.StdErr, StringComparison.Ordinal);
 
         // Valid slot -> copies file
-        var okSync = await PalCliProcessRunner.RunCliAsync(
+        var okSync = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "oracle", "sync-save",
                 "--repo-root", fixture.RepoDir,
@@ -197,7 +197,7 @@ public sealed class OracleCommandTests
             """);
 
         // Out-dir outside .artifacts -> fail-closed
-        var badOutDir = await PalCliProcessRunner.RunCliAsync(
+        var badOutDir = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "oracle", "compose-review",
                 "--repo-root", fixture.RepoDir,
@@ -211,7 +211,7 @@ public sealed class OracleCommandTests
         Assert.Contains(".artifacts", badOutDir.StdErr, StringComparison.Ordinal);
 
         // Default out-dir (.artifacts/oracle-review) -> writes l4-review-template.json
-        var okCompose = await PalCliProcessRunner.RunCliAsync(
+        var okCompose = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "oracle", "compose-review",
                 "--repo-root", fixture.RepoDir,
@@ -258,13 +258,13 @@ public sealed class OracleCommandTests
             }
             """);
 
-        var validateOk = await PalCliProcessRunner.RunCliAsync(
+        var validateOk = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "validate-review", "--repo-root", fixture.RepoDir, "--report", validPath, "--out", fixture.CreateArtifactDir("val-ok")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
         Assert.Equal(0, validateOk.ExitCode);
 
-        var renderOk = await PalCliProcessRunner.RunCliAsync(
+        var renderOk = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "render-review", "--repo-root", fixture.RepoDir, "--report", validPath, "--out", fixture.CreateArtifactDir("ren-ok")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -289,7 +289,7 @@ public sealed class OracleCommandTests
             }
             """);
 
-        var validateBad = await PalCliProcessRunner.RunCliAsync(
+        var validateBad = await PalCliProcessRunner.RunInProcessAsync(
             ["oracle", "validate-review", "--repo-root", fixture.RepoDir, "--report", badPath, "--out", fixture.CreateArtifactDir("val-bad")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

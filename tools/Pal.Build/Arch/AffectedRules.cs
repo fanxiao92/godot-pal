@@ -387,7 +387,7 @@ internal sealed class AffectedRules
                 }
             }
             if (rule.Action == "none" && (targets.Count != 0 || rule.Project != null || rule.Modules.Count != 0 ||
-                rule.Paths.Any(path => path != "*.md" && !(path.StartsWith("docs/", StringComparison.Ordinal) && path.EndsWith(".md", StringComparison.Ordinal)) && path != "tools/Pal.BattleSolver.Cli/README.md")))
+                rule.Paths.Any(path => !IsAllowedDocumentationGlob(path))))
                 InvalidRule("Only an explicit documentation scope can be exempt.");
             if (rule.Action == null && rule.Project == null && targets.Count == 0)
                 InvalidRule("Empty selection rule.");
@@ -404,7 +404,13 @@ internal sealed class AffectedRules
                 var isStandaloneAddonGlob = glob.StartsWith("addons/", StringComparison.Ordinal) &&
                     rule.Project == null && rule.Modules.Count > 0 && targets.Count > 0 &&
                     targets.All(t => !t.StartsWith("game:", StringComparison.Ordinal));
-                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) && !isStandaloneAddonGlob &&
+                var isStandalonePureLibraryGlob = rule.Action == null && rule.Project != null &&
+                    rule.Project.StartsWith("src/Pal.Gameplay.", StringComparison.Ordinal) &&
+                    rule.Modules.Count == 1 &&
+                    projectTargets.TryGetValue(rule.Project, out var libConsumers) &&
+                    !libConsumers.Contains("game:*") &&
+                    glob == ProjectDirectory(rule.Project) + "**/*.cs";
+                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) && !isStandaloneAddonGlob && !isStandalonePureLibraryGlob &&
                     (rule.Project == null || rule.Modules.Count == 0 || glob.Contains('*') || glob.Contains('?')))
                     InvalidRule("Production targeting requires explicit owned files, not a catch-all.", "affected.rule-conflict");
                 if (rule.Action == null && glob.StartsWith("tests/", StringComparison.Ordinal) &&
@@ -531,6 +537,12 @@ internal sealed class AffectedRules
         return Combine(recorded.MapVersion, files, decisions, git, forceAll || recorded.MandatoryReasons.Contains(ExplicitFull));
     }
 
+    private static bool IsAllowedDocumentationGlob(string path) =>
+        path == "*.md" ||
+        (path.StartsWith("docs/", StringComparison.Ordinal) && path.EndsWith(".md", StringComparison.Ordinal)) ||
+        (path.StartsWith(".agents/", StringComparison.Ordinal) && path.EndsWith(".md", StringComparison.Ordinal)) ||
+        path == "tools/Pal.BattleSolver.Cli/README.md";
+
     private static bool ValidDecision(AffectedFileDecision d)
     {
         if (d.Rules == null || d.Modules == null || d.Sets == null || d.Targets == null ||
@@ -550,7 +562,9 @@ internal sealed class AffectedRules
             "targeted" => targeted && d.Reason == "Mapped impact and reverse dependencies.",
             "none" => !targeted && d.Modules.Length == 0 && d.Reason == "Documentation only." &&
                 d.File.EndsWith(".md", StringComparison.Ordinal) && (!d.File.Contains('/') ||
-                    d.File.StartsWith("docs/", StringComparison.Ordinal) || d.File == "tools/Pal.BattleSolver.Cli/README.md"),
+                    d.File.StartsWith("docs/", StringComparison.Ordinal) ||
+                    d.File.StartsWith(".agents/", StringComparison.Ordinal) ||
+                    d.File == "tools/Pal.BattleSolver.Cli/README.md"),
             _ => false,
         };
     }
@@ -565,10 +579,13 @@ internal sealed class AffectedRules
         var modules = Sorted(decisions.SelectMany(d => d.Modules));
         var sets = Sorted(decisions.SelectMany(d => d.Sets));
         var targets = Sorted(decisions.SelectMany(d => d.Targets));
+        var requiresEngine = sets.Any(GameRegressionSets.HasGameClasses) ||
+            targets.Any(t => t is "gas-godot" or "prepare" ||
+                (t.StartsWith("game:", StringComparison.Ordinal) && t != "game:Smoke"));
         var level = reasons.Count != 0 ? "L3" :
-            sets.Length != 0 || targets.Any(t => t.StartsWith("game:", StringComparison.Ordinal) && t != "game:Smoke") ? "L2" :
-            targets.Length != 0 ? "L1" : "L0";
-        if (level is "L1" or "L2")
+            requiresEngine ? "L2" :
+            targets.Length != 0 || sets.Length != 0 ? "L1" : "L0";
+        if (level == "L2")
         {
             targets = Sorted(targets.Append("game:Smoke"));
             sets = Sorted(sets.Append("Smoke"));

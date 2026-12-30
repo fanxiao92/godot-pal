@@ -73,6 +73,36 @@ internal sealed record VerificationPlan(
 
     public static VerificationPlan ForScope(string command, string? godotPath) => ForScope(command, godotPath, CurrentVersion);
 
+    internal static VerificationPlan ReadForSupersetReplay(string command, JsonElement recorded)
+    {
+        const string mismatch = "Verification plan disagrees with the command or recorded selection.";
+        if (command is not ("ci preflight" or "ci dotnet" or "ci prepare" or "ci game"))
+            return ReadForReplay(command, recorded);
+        var version = recorded.GetProperty("version").GetInt32();
+        if (version != CurrentVersion) throw new InvalidOperationException(mismatch);
+        var baseline = ForScope(command, null, version);
+        if (!recorded.TryGetProperty("required", out var reqEl) || reqEl.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException(mismatch);
+        var recordedRequired = reqEl.EnumerateArray().Select(e => e.GetString() ?? "").ToArray();
+        if (recordedRequired.Length < baseline.Required.Length ||
+            recordedRequired.Distinct(StringComparer.Ordinal).Count() != recordedRequired.Length ||
+            recordedRequired.Any(id => !IsSafeCheckId(id)))
+            throw new InvalidOperationException(mismatch);
+        var recordedSet = recordedRequired.ToHashSet(StringComparer.Ordinal);
+        if (!baseline.Required.All(recordedSet.Contains))
+            throw new InvalidOperationException(mismatch);
+        var expected = baseline with { Required = recordedRequired };
+        var canonical = JsonSerializer.SerializeToElement(expected, JsonSerializerOptions.Web);
+        if (!JsonElement.DeepEquals(recorded, canonical))
+            throw new InvalidOperationException(mismatch);
+        return expected;
+    }
+
+    private static bool IsSafeCheckId(string id) =>
+        id == "game:*" ||
+        (id.Length is >= 2 and <= 64 && char.IsAsciiLetterLower(id[0]) &&
+         id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'));
+
     private static VerificationPlan ForScope(string command, string? godotPath, int version)
     {
         // Fixed job scopes are not impact decisions. An omitted check is not an exemption from the other jobs.
@@ -345,7 +375,7 @@ internal sealed class VerificationRun(string? testedCommit, VerificationPlan pla
         if (options.IncludeRealAssets && (IsCi("GITHUB_ACTIONS") || IsCi("CI")))
             throw new InvalidOperationException("Verification planning: --include-real-assets is local-only.");
 
-        static bool IsCi(string key) => Environment.GetEnvironmentVariable(key)?.ToLowerInvariant() is "true" or "1";
+        static bool IsCi(string key) => PalEnvironment.Get(key)?.ToLowerInvariant() is "true" or "1";
         var stage = "Git HEAD";
         try
         {

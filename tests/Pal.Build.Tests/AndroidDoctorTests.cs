@@ -205,7 +205,7 @@ public sealed class AndroidDoctorTests
         var outDir = fixture.CreateArtifactDir("android-doctor-pass");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jdkDir,
@@ -273,7 +273,7 @@ public sealed class AndroidDoctorTests
                 ["ANDROID_HOME"] = envSdk,
                 ["GODOT_TEMPLATES_DIR"] = envTpl,
             });
-        var cliResult = await PalCliProcessRunner.RunCliAsync(
+        var cliResult = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--jdk-home", cliJdk,
@@ -292,7 +292,7 @@ public sealed class AndroidDoctorTests
         Assert.Contains("cli:--templates-dir", cliResult.StdOut, StringComparison.Ordinal);
 
         // 2. Explicit CLI bad path fails closed (never falls back to env)
-        var cliBadResult = await PalCliProcessRunner.RunCliAsync(
+        var cliBadResult = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--jdk-home", Path.Combine(fixture.RootDir, "nonexistent-jdk"),
@@ -308,7 +308,7 @@ public sealed class AndroidDoctorTests
         Assert.Contains("cli:--jdk-home", cliBadResult.StdOut, StringComparison.Ordinal);
 
         // 3. Process env wins over .env.local
-        var envResult = await PalCliProcessRunner.RunCliAsync(
+        var envResult = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -325,7 +325,7 @@ public sealed class AndroidDoctorTests
 
         // 4. .env.local wins when process env is unset (including ANDROID_SDK_ROOT alias)
         var envLocalOnly = CreateCleanAndroidEnv(fixture, disableEnvLocal: false);
-        var localEnvResult = await PalCliProcessRunner.RunCliAsync(
+        var localEnvResult = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -381,7 +381,7 @@ public sealed class AndroidDoctorTests
         CreateFakeTemplates(defaultTemplatesDir);
 
         var outDir = fixture.CreateArtifactDir("android-studio-autodetect");
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -414,7 +414,7 @@ public sealed class AndroidDoctorTests
                 ["GODOT_TEMPLATES_DIR"] = templatesDir,
             });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--repo-root", fixture.RepoDir,
@@ -441,7 +441,7 @@ public sealed class AndroidDoctorTests
         var env = CreateCleanAndroidEnv(fixture);
 
         var outJdk21 = fixture.CreateArtifactDir("fail-jdk21");
-        var res21 = await PalCliProcessRunner.RunCliAsync(
+        var res21 = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jdk21Dir,
@@ -466,7 +466,7 @@ public sealed class AndroidDoctorTests
             AssertNoHostUserProfileLeak(doc.RootElement.GetProperty("errorMsg").GetString() ?? string.Empty);
         }
 
-        var resJre = await PalCliProcessRunner.RunCliAsync(
+        var resJre = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jreOnlyDir,
@@ -500,7 +500,7 @@ public sealed class AndroidDoctorTests
         var env = CreateCleanAndroidEnv(fixture);
 
         var outDir = fixture.CreateArtifactDir("fail-partial");
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "android", "doctor",
                 "--jdk-home", jdkDir,

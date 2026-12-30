@@ -6,7 +6,25 @@ using Xunit;
 
 namespace Pal.Build.Tests;
 
-public sealed class CiPolicyContractTests
+public sealed class CiPolicySharedRepoFixture : IAsyncLifetime
+{
+    public FakeRepoFixture Repo { get; } = new();
+    public string Commit { get; private set; } = string.Empty;
+
+    public async Task InitializeAsync()
+    {
+        Commit = await Repo.InitializeVerificationRepositoryAsync();
+        TestOrchestrationTests.WriteFakeSmartDotnet(Repo);
+    }
+
+    public Task DisposeAsync()
+    {
+        Repo.Dispose();
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class CiPolicyContractTests(CiPolicySharedRepoFixture sharedRepo) : IClassFixture<CiPolicySharedRepoFixture>
 {
     private static string Digest(string file) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));
 
@@ -38,7 +56,7 @@ public sealed class CiPolicyContractTests
         Assert.Equal(["passed 1", $"{hash}  run-summary.json"], File.ReadAllLines(Path.Combine(output, "ci-upload.sha256")));
         Assert.Equal([file], Directory.GetFiles(published, "*", SearchOption.AllDirectories));
 
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", published], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", published], fixture.RepoDir);
         Assert.True(report.ExitCode == 0, report.StdErr);
         Assert.Contains("PASS（仅分项）", report.StdOut);
         Assert.Contains("离线批次核对 · push main", report.StdOut);
@@ -52,12 +70,12 @@ public sealed class CiPolicyContractTests
         summary["steps"]!.AsArray().RemoveAt(0);
         summary["verification"]!["runId"] = Guid.NewGuid();
         File.WriteAllText(otherFile, summary.ToJsonString());
-        var mixed = await PalCliProcessRunner.RunCliAsync(["report", "--from", other, "--from", published], fixture.RepoDir);
+        var mixed = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", other, "--from", published], fixture.RepoDir);
         Assert.Equal(1, mixed.ExitCode);
         Assert.Contains("cannot be combined", mixed.StdErr);
         Assert.DoesNotContain("PASS", mixed.StdOut);
         File.WriteAllText(otherFile, text.Replace("\"eventName\":\"push\"", "\"eventName\":\"push\",\"eventName\":\"push\""));
-        var invalid = await PalCliProcessRunner.RunCliAsync(["report", "--from", other], fixture.RepoDir);
+        var invalid = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", other], fixture.RepoDir);
         Assert.Equal(1, invalid.ExitCode);
         Assert.DoesNotContain("PASS", invalid.StdOut);
         Assert.Equal(hash, Digest(file));
@@ -86,7 +104,7 @@ public sealed class CiPolicyContractTests
             case "dirty": File.AppendAllText(Path.Combine(fixture.RepoDir, "docs/README.md"), "dirty\n"); break;
             case "receipt-write": env["GITHUB_OUTPUT"] = fixture.RootDir; break;
         }
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", output], fixture.RepoDir, env);
         Assert.Equal(1, result.ExitCode);
         Assert.False(File.Exists(env["GITHUB_OUTPUT"]));
         var markdown = File.ReadAllText(actions);
@@ -124,8 +142,13 @@ public sealed class CiPolicyContractTests
         // Only the synthetic repository has a merge: the two parents must differ from the tested tree.
         await GitAsync("switch", "-c", "fixture-change");
         foreach (var file in otherFiles.Prepend(changedFile))
-            File.AppendAllText(Path.Combine(fixture.RepoDir, file), "\n// Fixture change.\n");
-        await GitAsync("commit", "-am", "change");
+        {
+            var fullPath = Path.Combine(fixture.RepoDir, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            File.AppendAllText(fullPath, "\n// Fixture change.\n");
+            await GitAsync("add", "--", file);
+        }
+        await GitAsync("commit", "-m", "change");
         var head = await GitAsync("rev-parse", "HEAD");
         await GitAsync("switch", "main");
         await GitAsync("merge", "--no-ff", "-m", "fixture merge", "fixture-change");
@@ -143,7 +166,7 @@ public sealed class CiPolicyContractTests
             pull_request = new { @base = new { sha = baseTip }, head = new { sha = head }, labels = Array.Empty<object>() },
         }));
         var first = fixture.CreateArtifactDir("preflight");
-        var preflight = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", first], fixture.RepoDir, env);
+        var preflight = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", first], fixture.RepoDir, env);
         Assert.True(preflight.ExitCode == 0, preflight.StdErr);
         var outputs = File.ReadAllLines(env["GITHUB_OUTPUT"]!).Select(line => line.Split('=', 2)).ToDictionary(fields => fields[0], fields => fields[1]);
         var artifact = Path.Combine(download, "ci-preflight-123-2");
@@ -174,14 +197,20 @@ public sealed class CiPolicyContractTests
             env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, action + ".outputs");
             env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, action + ".md");
             var output = fixture.CreateArtifactDir(action);
-            var run = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", output], fixture.RepoDir, env);
+            var run = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", output], fixture.RepoDir, env);
             Assert.True(run.ExitCode == 0, run.StdErr);
             var receipt = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "public/run-summary.json")))!;
             var current = receipt["steps"]![0]!["ciBinding"]!["identity"]!;
             Assert.Equal(pr.Head, current["headCommit"]!.GetValue<string>());
             Assert.Equal(pr.Merge, current["testedCommit"]!.GetValue<string>());
-            Assert.Equal(identity["planSha256"]!.GetValue<string>(), current["planSha256"]!.GetValue<string>());
-            Assert.Equal(action is "synchronize" or "labeled" ? "ci:full" : "observation-no-trusted-history", current["fullReason"]!.GetValue<string>());
+            var expectedReason = action is "synchronize" or "labeled"
+                ? "ci:full"
+                : action == "unlabeled" ? "observation-no-trusted-history" : "l0-docs-fast-path";
+            Assert.Equal(expectedReason, current["fullReason"]!.GetValue<string>());
+            if (expectedReason != "l0-docs-fast-path")
+                Assert.Equal(identity["planSha256"]!.GetValue<string>(), current["planSha256"]!.GetValue<string>());
+            else
+                Assert.Contains("ci_fast_path=l0", File.ReadAllLines(env["GITHUB_OUTPUT"]!));
         }
         // Same event, head, tested tree, full reason, plan and attempt, but an older Actions run.
         var download = Path.Combine(fixture.RootDir, "same-head");
@@ -196,11 +225,45 @@ public sealed class CiPolicyContractTests
             prepare = new { result = "skipped" }, game = new { result = "skipped" },
         });
         var gate = fixture.CreateArtifactDir("gate");
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "gate", "--from", download, "--out", gate], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "gate", "--from", download, "--out", gate], fixture.RepoDir, env);
         Assert.Equal(1, result.ExitCode);
         var steps = JsonNode.Parse(File.ReadAllText(Path.Combine(gate, "run-summary.json")))!["steps"]!.AsArray();
         Assert.Empty(steps[0]!["allowedSkips"]!.AsObject());
         Assert.Contains(steps, s => s!["job"]?.GetValue<string>() == "preflight" && s["stage"]?.GetValue<string>() == "artifact-receipt");
+    }
+
+    [Fact]
+    public async Task PrBatch_L0DocsFastPath_EmitsFastPathOutputAndPassesGateWithSkippedJobs()
+    {
+        using var fixture = new FakeRepoFixture();
+        var pr = await PrCheckoutAsync(fixture, "synchronize", ".agents/skills/change-verify/SKILL.md");
+        Assert.Equal("l0", pr.Outputs["ci_fast_path"]);
+        var receipt = JsonNode.Parse(File.ReadAllText(pr.Receipt))!;
+        var identity = receipt["steps"]![0]!["ciBinding"]!["identity"]!;
+        Assert.Equal("l0-docs-fast-path", identity["fullReason"]!.GetValue<string>());
+        Assert.Equal("L0", receipt["verification"]!["shadowPlan"]!["level"]!.GetValue<string>());
+
+        var env = pr.Environment;
+        env["GITHUB_JOB"] = "ci-gate";
+        env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, "l0-gate.outputs");
+        env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, "l0-gate.md");
+        env["PAL_CI_NEEDS"] = JsonSerializer.Serialize(new
+        {
+            preflight = new { result = "success", outputs = pr.Outputs },
+            dotnet = new { result = "skipped" },
+            prepare = new { result = "skipped" },
+            game = new { result = "skipped" },
+        });
+        var gateOut = fixture.CreateArtifactDir("l0-gate");
+        var gateRes = await PalCliProcessRunner.RunInProcessAsync(["ci", "gate", "--from", pr.Download, "--out", gateOut], fixture.RepoDir, env);
+        Assert.True(gateRes.ExitCode == 0, gateRes.StdErr);
+        var gateSummary = JsonNode.Parse(File.ReadAllText(Path.Combine(gateOut, "run-summary.json")))!;
+        Assert.Equal("passed", gateSummary["status"]!.GetValue<string>());
+        var gateSteps = gateSummary["steps"]!.AsArray().ToString();
+        Assert.Contains("dotnet: exempt", gateSteps);
+        Assert.Contains("prepare: exempt", gateSteps);
+        Assert.Contains("game: exempt", gateSteps);
+        Assert.Contains("L0 纯文档快车道", File.ReadAllText(env["GITHUB_STEP_SUMMARY"]!));
     }
 
     [Theory]
@@ -229,7 +292,7 @@ public sealed class CiPolicyContractTests
             env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, label + ".outputs");
             env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, label + ".md");
             var output = fixture.CreateArtifactDir(label);
-            var result = await PalCliProcessRunner.RunCliAsync(["ci", command, "--from", download, "--out", output], fixture.RepoDir, env);
+            var result = await PalCliProcessRunner.RunInProcessAsync(["ci", command, "--from", download, "--out", output], fixture.RepoDir, env);
             Assert.True(result.ExitCode == exit, result.StdErr);
             var run = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
             Assert.Equal(command == "shadow" ? "preview" : "failed", run["status"]!.GetValue<string>());
@@ -321,14 +384,15 @@ public sealed class CiPolicyContractTests
         };
         if (problem == "wrong-execution") xml = xml.Replace($"<Execution id=\"{execution}\"", $"<Execution id=\"{second}\"");
         env["GITHUB_JOB"] = "dotnet";
-        env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, "dotnet.outputs");
-        env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, "dotnet.md");
-        var source = Path.Combine(fixture.RootDir, "original.trx");
+        var suffix = $"{problem}-{Guid.NewGuid():N}";
+        env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, $"dotnet-{suffix}.outputs");
+        env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, $"dotnet-{suffix}.md");
+        var source = Path.Combine(fixture.RootDir, $"original-{suffix}.trx");
         File.WriteAllText(source, xml);
         env["PAL_FAKE_TRX_SRC"] = source;
         env["PAL_FAKE_TEST_EXIT"] = "1";
-        var dir = fixture.CreateArtifactDir("dotnet");
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", dir], fixture.RepoDir, env);
+        var dir = fixture.CreateArtifactDir($"dotnet-{suffix}");
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", dir], fixture.RepoDir, env);
         Assert.True(result.ExitCode == 1, result.StdErr);
         Assert.False(File.Exists(env["GITHUB_OUTPUT"]));
         Assert.StartsWith("failed 2", File.ReadAllText(Path.Combine(dir, "ci-upload.sha256")));
@@ -358,9 +422,7 @@ public sealed class CiPolicyContractTests
     [InlineData("wrong-execution")]
     public async Task CiFailure_RefusesUnboundAdapterNotifications(string problem)
     {
-        using var fixture = new FakeRepoFixture();
-        var sha = await fixture.InitializeVerificationRepositoryAsync();
-        await FailedProjectAsync(fixture, fixture.CreateMainJobEnv("dotnet", sha), problem);
+        await FailedProjectAsync(sharedRepo.Repo, sharedRepo.Repo.CreateMainJobEnv("dotnet", sharedRepo.Commit), problem);
     }
 
     [Fact]
@@ -432,7 +494,7 @@ public sealed class CiPolicyContractTests
                 prepare = new { result = "skipped" }, game = new { result = "skipped" },
             });
             var output = fixture.CreateArtifactDir(variant);
-            var result = await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", output], fixture.RepoDir, env);
+            var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "shadow", "--from", download, "--out", output], fixture.RepoDir, env);
             Assert.True(result.ExitCode == 0, result.StdErr);
             var report = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "ci-shadow.json")))!;
             Assert.Equal("unverified", report["status"]!.GetValue<string>());
@@ -468,7 +530,7 @@ public sealed class CiPolicyContractTests
         env["PAL_CI_NEEDS"] = "private-needs-sentinel";
         var output = fixture.CreateArtifactDir();
         var source = fixture.CreateArtifactDir("private-source-sentinel");
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", command, "--from", source, "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", command, "--from", source, "--out", output], fixture.RepoDir, env);
         Assert.Equal(1, result.ExitCode);
         var json = File.ReadAllText(Path.Combine(output, "run-summary.json"));
         var summary = JsonNode.Parse(json)!;
@@ -512,7 +574,7 @@ public sealed class CiPolicyContractTests
             $"104:54:1:{new string('d', 40)}:Shadow:SharedMechanism",
         ];
         if (reverse) Array.Reverse(incidents);
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "recovery", "--out", output, "--affected", "Mobile", "Audio", "--incident", .. incidents], fixture.RepoDir);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "recovery", "--out", output, "--affected", "Mobile", "Audio", "--incident", .. incidents], fixture.RepoDir);
         Assert.Equal(1, result.ExitCode);
         var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
         var decision = Assert.Single(summary["steps"]!.AsArray())!["decision"]!;
@@ -540,7 +602,7 @@ public sealed class CiPolicyContractTests
         var output = Path.Combine(fixture.RepoDir, ".artifacts/ci-recovery/preview");
         var args = new List<string> { "ci", "recovery", "--out", output, "--affected", "Menu" };
         if (incident.Length > 0) args.AddRange(["--incident", $"744:42:1:{new string('a', 40)}:{incident}"]);
-        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir);
+        var result = await PalCliProcessRunner.RunInProcessAsync(args, fixture.RepoDir);
         Assert.Equal(merge == "Unknown" ? 0 : 1, result.ExitCode);
         var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
         Assert.Equal(merge == "Unknown" ? "preview" : "error", summary["status"]!.GetValue<string>());

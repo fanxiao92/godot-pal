@@ -11,7 +11,7 @@ public sealed class SyncSkillsCommandTests
         using var fixture = new FakeRepoFixture();
         var env = fixture.CreateIsolatedEnv(prependFakeBinToPath: false);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["sync-skills", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("missing-skills")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -28,7 +28,7 @@ public sealed class SyncSkillsCommandTests
         FakeRepoFixture.WriteFile(canonicalSkillFile, "# demo skill\n");
         var env = fixture.CreateIsolatedEnv(prependFakeBinToPath: false);
 
-        var first = await PalCliProcessRunner.RunCliAsync(
+        var first = await PalCliProcessRunner.RunInProcessAsync(
             ["sync-skills", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("sync-1")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -43,7 +43,7 @@ public sealed class SyncSkillsCommandTests
             $"Expected '{linkPath}' to be a reparse point / symlink.");
         Assert.True(File.Exists(Path.Combine(linkPath, "demo", "SKILL.md")));
 
-        var second = await PalCliProcessRunner.RunCliAsync(
+        var second = await PalCliProcessRunner.RunInProcessAsync(
             ["sync-skills", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("sync-2")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -64,7 +64,7 @@ public sealed class SyncSkillsCommandTests
         var sentinelFile = Path.Combine(regularDir, "keep.txt");
         FakeRepoFixture.WriteFile(sentinelFile, "do-not-delete");
 
-        var dirConflict = await PalCliProcessRunner.RunCliAsync(
+        var dirConflict = await PalCliProcessRunner.RunInProcessAsync(
             ["sync-skills", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("conflict-dir")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -77,7 +77,7 @@ public sealed class SyncSkillsCommandTests
         Directory.Delete(regularDir, recursive: true);
         FakeRepoFixture.WriteFile(regularDir, "regular-file-content");
 
-        var fileConflict = await PalCliProcessRunner.RunCliAsync(
+        var fileConflict = await PalCliProcessRunner.RunInProcessAsync(
             ["sync-skills", "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir("conflict-file")],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -102,7 +102,7 @@ public sealed class SyncSkillsCommandTests
         Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["commit", "-q", "-m", "init"], fixture.RepoDir)).ExitCode);
 
         var env = fixture.CreateIsolatedEnv(prependFakeBinToPath: false);
-        var sync = await PalCliProcessRunner.RunCliAsync(
+        var sync = await PalCliProcessRunner.RunInProcessAsync(
             ["sync-skills", "--repo-root", fixture.RepoDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

@@ -107,19 +107,19 @@ public static class AssetStagingPipeline
             throw new InvalidOperationException($"Failed to build Pal.Game (exit {buildGameExit}).");
         }
 
-        var tempRoot = Path.Combine(Path.GetTempPath(), $"pal-staging-work-{Guid.NewGuid():N}");
+        var tempRoot = Path.Combine(PalEnvironment.GetTempPath(), $"pal-staging-work-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
 
         // Transient Godot build path so single-domain prepare embeds canonical res://Assets/... URIs;
         // always removed in finally so zero loose files or junctions remain in the worktree.
         var transientAssetsDir = Path.GetFullPath(Path.Combine(repoRoot, "src", "Pal.Game", "Assets"));
-        var prevSkipBuild = Environment.GetEnvironmentVariable("PAL_PREPARE_SKIP_BUILD");
+        var prevSkipBuild = PalEnvironment.Get("PAL_PREPARE_SKIP_BUILD");
         var rebuilt = new List<string>();
         var videoStatus = "cached";
 
         try
         {
-            Environment.SetEnvironmentVariable("PAL_PREPARE_SKIP_BUILD", "1");
+            PalEnvironment.Set("PAL_PREPARE_SKIP_BUILD", "1");
 
             var gdignorePath = Path.Combine(stagingDir, ".gdignore");
             if (!File.Exists(gdignorePath))
@@ -353,7 +353,7 @@ public static class AssetStagingPipeline
         }
         finally
         {
-            Environment.SetEnvironmentVariable("PAL_PREPARE_SKIP_BUILD", prevSkipBuild);
+            PalEnvironment.Set("PAL_PREPARE_SKIP_BUILD", prevSkipBuild);
             try { if (Directory.Exists(transientAssetsDir)) Directory.Delete(transientAssetsDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
@@ -451,7 +451,7 @@ public static class AssetStagingPipeline
 
     private static DirectoryInfo CreateAuditOutput(string repoRoot, string rawDir, string cacheRoot)
     {
-        string temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()));
+        string temp = Path.TrimEndingDirectorySeparator(Path.GetFullPath(PalEnvironment.GetTempPath()));
         if (!ExternalAssetPackInspector.IsPlainCachePath(temp, directory: true) ||
             SingleDomainPrepareExecutor.IsInside(temp, rawDir) || SingleDomainPrepareExecutor.IsInside(temp, cacheRoot) ||
             (SingleDomainPrepareExecutor.IsInside(temp, repoRoot) &&
@@ -546,7 +546,7 @@ public static class AssetStagingPipeline
         var cleanupTemp = string.IsNullOrWhiteSpace(artifactsDir);
         var reportPath = !cleanupTemp
             ? Path.Combine(artifactsDir!, "closure-audit.json")
-            : Path.Combine(Path.GetTempPath(), $"pal-closure-audit-{Guid.NewGuid():N}.json");
+            : Path.Combine(PalEnvironment.GetTempPath(), $"pal-closure-audit-{Guid.NewGuid():N}.json");
 
         var cliArgs = new List<string>(extractCommand)
         {

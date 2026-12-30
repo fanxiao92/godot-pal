@@ -18,7 +18,7 @@ public sealed class ResourceLintTests
             ["RunAnalyzersDuringBuild"] = "false",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -59,7 +59,7 @@ public sealed class ResourceLintTests
         var outDir = fixture.CreateArtifactDir("lint-release");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["lint", "--configuration", "Release", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -78,7 +78,7 @@ public sealed class ResourceLintTests
         var outDir = fixture.CreateArtifactDir("lint-bad-config");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["lint", "--configuration", "Bogus", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -101,7 +101,7 @@ public sealed class ResourceLintTests
         var outDir = fixture.CreateArtifactDir("lint-fail");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["lint", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -125,7 +125,7 @@ public sealed class ResourceLintTests
         var outDir = fixture.CreateArtifactDir("lint-guard-fail");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "lint-guard", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

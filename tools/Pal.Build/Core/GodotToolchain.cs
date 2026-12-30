@@ -62,11 +62,11 @@ public static class GodotToolchain
     {
         var candidate = !string.IsNullOrWhiteSpace(explicitPath)
             ? explicitPath
-            : Environment.GetEnvironmentVariable("GODOT_BIN");
+            : PalEnvironment.Get("GODOT_BIN");
 
         if (string.IsNullOrWhiteSpace(candidate))
         {
-            candidate = Environment.GetEnvironmentVariable("PAL_TEST_GODOT");
+            candidate = PalEnvironment.Get("PAL_TEST_GODOT");
         }
 
         if (!string.IsNullOrWhiteSpace(candidate))
@@ -225,7 +225,7 @@ public static class GodotToolchain
         logger.LogInformation("Verified official Godot .NET archive: Platform={Platform}, Sha512={Sha512}", spec.Platform, spec.Sha512);
         effectiveIo.StdOut.WriteLine(executablePath);
 
-        var githubEnv = Environment.GetEnvironmentVariable("GITHUB_ENV");
+        var githubEnv = PalEnvironment.Get("GITHUB_ENV");
         if (!string.IsNullOrWhiteSpace(githubEnv))
         {
             File.AppendAllText(githubEnv, $"GODOT_BIN={executablePath}\n", Utf8NoBom);

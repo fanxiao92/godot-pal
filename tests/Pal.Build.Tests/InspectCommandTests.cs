@@ -13,7 +13,7 @@ public sealed class InspectCommandTests
         var env = fixture.CreateIsolatedEnv();
         var beforeFiles = SnapshotRepoFiles(fixture.RepoDir);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["inspect", "--help"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -33,7 +33,7 @@ public sealed class InspectCommandTests
         var env = fixture.CreateIsolatedEnv();
         var beforeFiles = SnapshotRepoFiles(fixture.RepoDir);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["inspect", "--repo-root", fixture.RepoDir, "--scene", "4"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -74,7 +74,7 @@ public sealed class InspectCommandTests
 
                 var beforeFiles = SnapshotRepoFiles(fixture.RepoDir);
 
-                var result = await PalCliProcessRunner.RunCliAsync(
+                var result = await PalCliProcessRunner.RunInProcessAsync(
                     ["inspect", "--repo-root", fixture.RepoDir, "--scene", "4", "--corpus-audit"],
                     workingDirectory: fixture.RepoDir,
                     environmentOverrides: env);
@@ -111,7 +111,7 @@ public sealed class InspectCommandTests
         var env = fixture.CreateIsolatedEnv();
 
         WriteFakeInspectDotnet(fixture, buildExit: 42, queryExit: 0, queryOutput: "SHOULD_NOT_RUN");
-        var buildFail = await PalCliProcessRunner.RunCliAsync(
+        var buildFail = await PalCliProcessRunner.RunInProcessAsync(
             ["inspect", "--repo-root", fixture.RepoDir, "--raw-dir", rawDir, "--team", "19"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -122,7 +122,7 @@ public sealed class InspectCommandTests
 
         File.Delete(fixture.CallsLogPath);
         WriteFakeInspectDotnet(fixture, buildExit: 0, queryExit: 7, queryOutput: "query-err-out");
-        var queryFail = await PalCliProcessRunner.RunCliAsync(
+        var queryFail = await PalCliProcessRunner.RunInProcessAsync(
             ["inspect", "--repo-root", fixture.RepoDir, "--raw-dir", rawDir, "--team", "19"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

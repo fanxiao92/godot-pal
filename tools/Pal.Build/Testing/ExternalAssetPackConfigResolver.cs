@@ -30,7 +30,7 @@ public static partial class ExternalAssetPackConfigResolver
         string? explicitPackDir = null,
         string? envPackDirOverride = null)
     {
-        var effectiveEnv = envPackDirOverride ?? Environment.GetEnvironmentVariable("PAL_ASSETS_PACK_DIR");
+        var effectiveEnv = envPackDirOverride ?? PalEnvironment.Get("PAL_ASSETS_PACK_DIR");
 
         string source;
         string sourceLabel;
@@ -105,13 +105,13 @@ public static partial class ExternalAssetPackConfigResolver
 
     private static string ResolveCacheRoot()
     {
-        var cacheEnv = Environment.GetEnvironmentVariable("PAL_CACHE_DIR");
+        var cacheEnv = PalEnvironment.Get("PAL_CACHE_DIR");
         if (!string.IsNullOrWhiteSpace(cacheEnv))
         {
             return Path.GetFullPath(cacheEnv);
         }
 
-        var localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        var localAppData = PalEnvironment.Get("LOCALAPPDATA");
         if (OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(localAppData))
         {
             return Path.GetFullPath(Path.Combine(localAppData, "godot-pal-cache"));

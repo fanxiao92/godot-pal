@@ -81,7 +81,7 @@ public static partial class ExternalAssetPackInspector
 
     public static string GetRawDataDirectory()
     {
-        var rawDir = Environment.GetEnvironmentVariable("PAL_RAW_DATA_DIR");
+        var rawDir = PalEnvironment.Get("PAL_RAW_DATA_DIR");
         if (string.IsNullOrWhiteSpace(rawDir))
         {
             throw new InvalidOperationException(
@@ -251,7 +251,7 @@ public static partial class ExternalAssetPackInspector
     public static T3StagingInfo GetStagingInfo(bool requireRawData)
     {
         var cacheRoot = SingleDomainPrepareExecutor.ResolveCacheRoot();
-        var rawEnv = Environment.GetEnvironmentVariable("PAL_RAW_DATA_DIR");
+        var rawEnv = PalEnvironment.Get("PAL_RAW_DATA_DIR");
         var rawPresent = !string.IsNullOrWhiteSpace(rawEnv) && Directory.Exists(rawEnv);
 
         string rawDir;
@@ -701,7 +701,7 @@ public static partial class ExternalAssetPackInspector
         string? envPackDirOverride = null,
         bool useEnvOverride = false)
     {
-        var effectiveEnv = useEnvOverride ? envPackDirOverride : Environment.GetEnvironmentVariable("PAL_ASSETS_PACK_DIR");
+        var effectiveEnv = useEnvOverride ? envPackDirOverride : PalEnvironment.Get("PAL_ASSETS_PACK_DIR");
 
         string source;
         string sourceLabel;

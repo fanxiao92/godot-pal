@@ -65,7 +65,7 @@ public sealed class UiQaReportTests
         Assert.Equal(1, UiQaReport.Render(dir)["passed"]);
         File.WriteAllText(Path.Combine(dir, "run-summary.json"), "original");
         File.WriteAllText(Path.Combine(dir, "screenshots", "ui-qa", "UI-STATUS-001.png"), "changed");
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "ui-qa-report", "--repo-root", fixture.RepoDir, "--from", dir],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "ui-qa-report", "--repo-root", fixture.RepoDir, "--from", dir],
             workingDirectory: fixture.RepoDir, environmentOverrides: fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         Assert.Equal("original", File.ReadAllText(Path.Combine(dir, "run-summary.json")));
@@ -81,7 +81,7 @@ public sealed class UiQaReportTests
         string dir = Context(fixture).ArtifactsDir;
         string summary = Path.Combine(dir, "run-summary.json");
         File.WriteAllText(summary, "original");
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "ui-qa", "--repo-root", fixture.RepoDir, "--out", dir, option],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "ui-qa", "--repo-root", fixture.RepoDir, "--out", dir, option],
             workingDirectory: fixture.RepoDir, environmentOverrides: fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         Assert.Equal("original", File.ReadAllText(summary));

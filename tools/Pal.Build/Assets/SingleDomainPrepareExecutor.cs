@@ -350,7 +350,7 @@ public static partial class SingleDomainPrepareExecutor
 
             var isolatedEnv = PalUserIsolation.GetIsolatedUserEnv(repoRoot, godotExe: godotExe);
 
-            var skipBuild = string.Equals(Environment.GetEnvironmentVariable("PAL_PREPARE_SKIP_BUILD"), "1", StringComparison.Ordinal);
+            var skipBuild = string.Equals(PalEnvironment.Get("PAL_PREPARE_SKIP_BUILD"), "1", StringComparison.Ordinal);
             if (!skipBuild)
             {
                 var gameProj = Path.Combine(projectDir, "Pal.Game.csproj");
@@ -481,7 +481,7 @@ public static partial class SingleDomainPrepareExecutor
         // Match explicit roots before a worktree/home ancestor can hide just their prefix.
         var paths = new LogPathRedactor(externalAssetsRoot: inputRoot, caseInsensitive: OperatingSystem.IsWindows(),
             additionalExternalAssetRoots: eventsRoot is null ? [outputRoot] : [outputRoot, eventsRoot]);
-        var environment = LogPathRedactor.CreateFromEnvironment(repoRoot);
+        var environment = PalEnvironment.CreatePathRedactor(repoRoot);
         return text => environment.RedactText(paths.RedactText(AnsiEscapeRegex().Replace(text, string.Empty)));
     }
 
@@ -587,13 +587,13 @@ public static partial class SingleDomainPrepareExecutor
 
     internal static string ResolveCacheRoot()
     {
-        var cacheEnv = Environment.GetEnvironmentVariable("PAL_CACHE_DIR");
+        var cacheEnv = PalEnvironment.Get("PAL_CACHE_DIR");
         if (!string.IsNullOrWhiteSpace(cacheEnv))
         {
             return Path.GetFullPath(cacheEnv);
         }
 
-        var localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        var localAppData = PalEnvironment.Get("LOCALAPPDATA");
         if (OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(localAppData))
         {
             return Path.GetFullPath(Path.Combine(localAppData, "godot-pal-cache"));

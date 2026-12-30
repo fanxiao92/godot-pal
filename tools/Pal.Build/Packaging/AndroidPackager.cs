@@ -105,9 +105,9 @@ public static partial class AndroidPackager
         }
 
         var missing = new List<string>();
-        var rawPath = Environment.GetEnvironmentVariable(EnvKeystorePath)?.Trim();
-        var user = Environment.GetEnvironmentVariable(EnvKeystoreUser)?.Trim();
-        var password = Environment.GetEnvironmentVariable(EnvKeystorePassword);
+        var rawPath = PalEnvironment.Get(EnvKeystorePath)?.Trim();
+        var user = PalEnvironment.Get(EnvKeystoreUser)?.Trim();
+        var password = PalEnvironment.Get(EnvKeystorePassword);
 
         if (string.IsNullOrWhiteSpace(rawPath))
         {
@@ -188,7 +188,7 @@ public static partial class AndroidPackager
 
         // Step 1: Pre-flight Android toolchain verification (JDK 17, Android SDK 36, Godot 4.7.2.stable.mono Android templates).
         logger.LogInformation("Android package step 1/6: verifying Android toolchain via android-doctor");
-        var pathRedactor = LogPathRedactor.CreateFromEnvironment(repoRoot);
+        var pathRedactor = PalEnvironment.CreatePathRedactor(repoRoot);
         Func<string, string> sanitize = text => SanitizeDiagnostics(text, pathRedactor, releaseSigning);
         var toolchainReport = await AndroidToolchain.EnsureReadyAsync(
             new AndroidToolchainProbeOptions(
@@ -703,7 +703,7 @@ public static partial class AndroidPackager
         }
 
         var jdkBinDir = Path.Combine(jdkHome, "bin");
-        var existingPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        var existingPath = PalEnvironment.Get("PATH") ?? string.Empty;
         env["PATH"] = string.IsNullOrWhiteSpace(existingPath)
             ? jdkBinDir
             : jdkBinDir + Path.PathSeparator + existingPath;

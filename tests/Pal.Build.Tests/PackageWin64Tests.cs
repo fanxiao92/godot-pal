@@ -232,7 +232,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         var outDir = fixture.CreateArtifactDir("pkg-invalid-ver");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["package", "win64", "--version", badVersion, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -268,7 +268,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_ASSETS_PACK_DIR"] = Path.Combine(fixture.RootDir, "should-be-stripped"),
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--version", "v1.2.3-rc.1",
@@ -377,7 +377,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_FAKE_SMOKE_MODE"] = smokeMode,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--version", "v1.0.0-smoke",
@@ -417,7 +417,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_FAKE_EXPORT_ERROR"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--version", "v1.0.0-err",
@@ -448,7 +448,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         var outDir = fixture.CreateArtifactDir("pkg-no-tpl");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--version", "v1.0.0-notpl",
@@ -505,7 +505,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["GIT_CEILING_DIRECTORIES"] = fixture.RootDir,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--godot-path", fakeGodot,
@@ -557,7 +557,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_ASSETS_PACK_DIR"] = Path.Combine(fixture.RootDir, "should-be-stripped"),
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--embed-assets",
@@ -643,7 +643,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_CACHE_DIR"] = cacheDir,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--embed-assets",
@@ -673,7 +673,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
         var outDir = fixture.CreateArtifactDir("pkg-embed-conflict");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--embed-assets",
@@ -713,7 +713,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_CACHE_DIR"] = cacheDir,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--embed-assets",
@@ -757,7 +757,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_FAKE_EXPORT_ERROR"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--embed-assets",
@@ -864,7 +864,7 @@ public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
             ["PAL_FAKE_SMOKE_MODE"] = smokeMode,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "win64",
                 "--embed-assets",

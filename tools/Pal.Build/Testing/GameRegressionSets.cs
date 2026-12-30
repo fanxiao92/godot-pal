@@ -120,6 +120,9 @@ internal static class GameRegressionSets
             set.GameClasses.All(type => publicSuites.TryGetValue(type, out var labels) && labels is { Length: > 0 }));
     }
 
+    internal static bool HasGameClasses(string id) =>
+        Catalog.Any(set => set.Id == id && set.GameClasses.Length > 0);
+
     internal static GameRegressionSelection Expand(IEnumerable<string> ids)
     {
         var requested = ids.ToHashSet(StringComparer.Ordinal);

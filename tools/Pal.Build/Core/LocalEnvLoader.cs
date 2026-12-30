@@ -22,7 +22,7 @@ public static partial class LocalEnvLoader
 
     public static void Load(string repoRoot)
     {
-        if (string.Equals(Environment.GetEnvironmentVariable("PAL_NO_ENV_LOCAL"), "1", StringComparison.Ordinal))
+        if (string.Equals(PalEnvironment.Get("PAL_NO_ENV_LOCAL"), "1", StringComparison.Ordinal))
         {
             return;
         }
@@ -69,7 +69,7 @@ public static partial class LocalEnvLoader
                     continue;
                 }
 
-                var existing = Environment.GetEnvironmentVariable(key);
+                var existing = PalEnvironment.Get(key);
                 if (!string.IsNullOrWhiteSpace(existing))
                 {
                     continue;
@@ -78,7 +78,7 @@ public static partial class LocalEnvLoader
                 var value = trimmed[(eq + 1)..].Trim().Trim('"').Trim('\'');
                 if (!string.IsNullOrWhiteSpace(value))
                 {
-                    Environment.SetEnvironmentVariable(key, value);
+                    PalEnvironment.Set(key, value);
                 }
             }
         }

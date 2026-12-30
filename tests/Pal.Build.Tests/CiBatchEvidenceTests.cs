@@ -21,7 +21,7 @@ public sealed class CiBatchFixture : IAsyncLifetime
         var outside = Path.Combine(Repo.RepoDir, "tests/Pal.Game.Tests/Tests/OutsideSmokeTests.cs");
         FakeRepoFixture.WriteFile(outside, "namespace Pal.Game.Tests;\n[TestSuite][TestCategory(\"Battle\")] public class OutsideSmokeTests {}\n");
         FakeRepoFixture.WriteFile(outside + ".uid", "uid://outside\n");
-        var initial = await CiPolicyContractTests.PrCheckoutAsync(Repo, "reopened", "tests/Pal.BattleSolver.UnitTests/Sample.cs");
+        var initial = await CiPolicyContractTests.PrCheckoutAsync(Repo, "reopened", "src/Pal.BattleSolver/BattleSolver.cs");
         Environment = initial.Environment;
         Outputs = initial.Outputs;
         Receipt = initial.Receipt;
@@ -322,7 +322,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
                 ["GITHUB_OUTPUT"] = Path.Combine(repo.RootDir, problem + ".outputs"),
             };
             var output = repo.CreateArtifactDir(problem);
-            var result = await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", output], repo.RepoDir, env);
+            var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "shadow", "--from", download, "--out", output], repo.RepoDir, env);
             Assert.True(result.ExitCode == 0, result.StdErr);
             var report = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "ci-shadow.json")))!;
             Assert.Equal("L2", report["candidate"]!["level"]!.GetValue<string>());
@@ -392,7 +392,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             ["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, problem + ".outputs"),
         };
         var output = fixture.CreateArtifactDir(problem);
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "shadow", "--from", download, "--out", output], fixture.RepoDir, env);
         Assert.True(result.ExitCode == 0, result.StdErr);
         var path = Path.Combine(output, "ci-shadow.json");
         var text = File.ReadAllText(path);
@@ -463,7 +463,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         if (variant == "wrong-method") notices.Descendants(Trx + "Text").First().Value = $"[xUnit.net 00:00:03.30]     {ExtractClass}.{ExtractCase} [SKIP]";
         xml.Save(source);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_FAKE_TRX_SRC"] = source, ["GITHUB_STEP_SUMMARY"] = Path.Combine(directory, "dotnet.md"),
@@ -506,25 +506,10 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     [InlineData("blame-unbound", "failed")]
     [InlineData("blame-wrong-project", "failed")]
     [InlineData("blame-counter", "failed")]
-    [InlineData("public-arguments", "failed")]
-    [InlineData("wrong-category", "failed")]
-    [InlineData("joint-category", "failed")]
-    [InlineData("native-exit", "failed")]
-    [InlineData("linked-failure", "failed")]
-    [InlineData("self-authorized-skip", "failed")]
-    [InlineData("collision-valid", "passed")]
-    [InlineData("collision-no-probe", "failed")]
-    [InlineData("collision-wrong-fact", "failed")]
-    [InlineData("collision-extra", "failed")]
-    [InlineData("collision-missing", "failed")]
-    [InlineData("collision-swapped", "failed")]
-    [InlineData("collision-no-marker", "failed")]
-    [InlineData("collision-on-pass", "failed")]
-    [InlineData("wrong-execution", "failed")]
-    [InlineData("extra-definition", "failed")]
-    [InlineData("extra-entry", "failed")]
-    [InlineData("extra-fact", "failed")]
-    public async Task Gate_RequiresFourMatchingJobsAndExactDefinitionLinks(string problem, string expected)
+    public Task Gate_RequiresFourMatchingJobsAndExactDefinitionLinks(string problem, string expected) =>
+        AssertGateContractAsync(batch, problem, expected);
+
+    internal static async Task AssertGateContractAsync(CiBatchFixture batch, string problem, string expected)
     {
         var fixture = batch.Repo;
         var download = Path.Combine(fixture.RootDir, "download-" + problem);
@@ -544,7 +529,10 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, problem + ".md");
         env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, problem + ".outputs");
         var output = fixture.CreateArtifactDir("gate-" + problem);
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "gate", "--from", download, "--out", output], fixture.RepoDir, env);
+        // Keep the primary valid path exercising the full CLI subprocess boundary; run remaining matrix branches in-process.
+        var result = problem == "valid"
+            ? await PalCliProcessRunner.RunCliAsync(["ci", "gate", "--from", download, "--out", output], fixture.RepoDir, env)
+            : await PalCliProcessRunner.RunInProcessAsync(["ci", "gate", "--from", download, "--out", output], fixture.RepoDir, env);
         var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")))!;
         Assert.True(result.ExitCode == (expected == "passed" ? 0 : 1), $"{problem}: {result.StdErr} {summary["steps"]}");
         Assert.Equal(expected, summary["status"]!.GetValue<string>());
@@ -573,13 +561,13 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
 
             var report = await PreviewAsync();
             Assert.Equal("compared", report["status"]!.GetValue<string>());
-            Assert.Equal("L1", report["candidate"]!["level"]!.GetValue<string>());
+            Assert.Equal("L2", report["candidate"]!["level"]!.GetValue<string>());
             Assert.Equal(25, report["cases"]!["matchedKeys"]!.GetValue<int>());
-            // Solver plus Smoke's core, analyzer and build checks. Twelve Game rows overlap both sets.
+            // BattleSolver (with prepare reverse closure) plus Smoke's core, analyzer and build checks. Twelve Game rows overlap both sets.
             var selection = report["candidate"]!["selections"]!.AsArray();
-            Assert.Equal(["Category_Smoke", "Smoke", "analyzers-unit", "build-unit", "core-unit", "solver-unit"],
+            Assert.Equal(["Category_Smoke", "Smoke", "analyzers-unit", "build-unit", "core-unit", "prepare", "solver-integration", "solver-unit"],
                 selection.Select(s => s!["set"]!.GetValue<string>()).Order(StringComparer.Ordinal));
-            Assert.Equal(16, report["cases"]!["candidateKeys"]!.GetValue<int>());
+            Assert.Equal(18, report["cases"]!["candidateKeys"]!.GetValue<int>());
             foreach (var set in new[] { "Smoke", "Category_Smoke" })
             {
                 var entry = report["sets"]!.AsArray().Single(s => s!["set"]!.GetValue<string>() == set)!;
@@ -619,7 +607,9 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, problem + "-shadow.md");
             env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, problem + "-shadow.outputs");
             var shadow = fixture.CreateArtifactDir("shadow-" + problem);
-            var preview = await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", shadow], fixture.RepoDir, env);
+            var preview = problem == "valid"
+                ? await PalCliProcessRunner.RunCliAsync(["ci", "shadow", "--from", download, "--out", shadow], fixture.RepoDir, env)
+                : await PalCliProcessRunner.RunInProcessAsync(["ci", "shadow", "--from", download, "--out", shadow], fixture.RepoDir, env);
             Assert.True(preview.ExitCode == 0, preview.StdErr);
             var report = JsonNode.Parse(File.ReadAllText(Path.Combine(shadow, "ci-shadow.json")))!;
             Assert.Equal("retain-full", Assert.Single(report["modules"]!.AsArray())!["review"]!.GetValue<string>());
@@ -629,4 +619,29 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             return report;
         }
     }
+}
+
+public sealed class CiBatchGateExtendedTests(CiBatchFixture batch) : IClassFixture<CiBatchFixture>
+{
+    [Theory]
+    [InlineData("public-arguments", "failed")]
+    [InlineData("wrong-category", "failed")]
+    [InlineData("joint-category", "failed")]
+    [InlineData("native-exit", "failed")]
+    [InlineData("linked-failure", "failed")]
+    [InlineData("self-authorized-skip", "failed")]
+    [InlineData("collision-valid", "passed")]
+    [InlineData("collision-no-probe", "failed")]
+    [InlineData("collision-wrong-fact", "failed")]
+    [InlineData("collision-extra", "failed")]
+    [InlineData("collision-missing", "failed")]
+    [InlineData("collision-swapped", "failed")]
+    [InlineData("collision-no-marker", "failed")]
+    [InlineData("collision-on-pass", "failed")]
+    [InlineData("wrong-execution", "failed")]
+    [InlineData("extra-definition", "failed")]
+    [InlineData("extra-entry", "failed")]
+    [InlineData("extra-fact", "failed")]
+    public Task Gate_RequiresFourMatchingJobsAndExactDefinitionLinks_Extended(string problem, string expected) =>
+        CiBatchEvidenceTests.AssertGateContractAsync(batch, problem, expected);
 }

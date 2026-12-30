@@ -46,7 +46,7 @@ public sealed class CliLoggingHost : IDisposable
         bool useStderrWriterSink = false)
     {
         var effectiveStderr = stderr ?? TextWriter.Null;
-        var effectiveRedactor = pathRedactor ?? LogPathRedactor.CreateFromEnvironment();
+        var effectiveRedactor = pathRedactor ?? PalEnvironment.CreatePathRedactor();
         var resolvedConfigPath = string.IsNullOrWhiteSpace(configPath)
             ? Path.Combine(AppContext.BaseDirectory, DefaultConfigFileName)
             : configPath;

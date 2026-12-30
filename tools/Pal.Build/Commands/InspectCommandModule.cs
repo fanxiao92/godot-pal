@@ -47,7 +47,7 @@ public sealed class InspectCommandModule : IPalCommandModule
         var rawDir = parseResult.GetValue(rawDirOption);
         if (string.IsNullOrWhiteSpace(rawDir))
         {
-            rawDir = Environment.GetEnvironmentVariable("PAL_RAW_DATA_DIR");
+            rawDir = PalEnvironment.Get("PAL_RAW_DATA_DIR");
         }
 
         if (string.IsNullOrWhiteSpace(rawDir) || !Directory.Exists(rawDir))

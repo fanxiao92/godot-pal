@@ -91,7 +91,7 @@ internal sealed class CiGate
                 required, allowedSkips = plan.Plan.AllowedSkips, independent,
             }, $"PR #{identity.PullRequest} · Actions `{identity.ActionsRunId}/{identity.Attempt}` · `{plan.Plan.Level}`（`{identity.FullReason}`）\n" +
                 $"- Base `{identity.BaseCommit}` · Head `{identity.HeadCommit}` · 受测 `{identity.TestedCommit}`\n" +
-                $"- 比较祖先 `{plan.Plan.BaseCommit ?? "不可用"}` · 本轮仍全量\n" +
+                $"- 比较祖先 `{plan.Plan.BaseCommit ?? "不可用"}` · {(plan.Plan.Level == "L0" ? "L0 纯文档快车道" : "本轮仍全量")}\n" +
                 $"- 计划 `{identity.PlanSha256}` · 必跑：`{string.Join(", ", required)}`\n" +
                 $"- 独立验收（本门禁不证明）：`{string.Join(", ", independent)}`");
             stage = "needs";

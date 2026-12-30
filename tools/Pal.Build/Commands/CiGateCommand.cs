@@ -94,7 +94,7 @@ internal static class CiGateCommand
                         var digest = VerificationStep.Digest(file);
                         if (digest != VerificationOptions.FilterDigest(report.Json))
                             throw new InvalidDataException("Trusted shadow report changed during publication.");
-                        var outputPath = Environment.GetEnvironmentVariable("GITHUB_OUTPUT");
+                        var outputPath = PalEnvironment.Get("GITHUB_OUTPUT");
                         if (!string.IsNullOrWhiteSpace(outputPath))
                             File.AppendAllText(outputPath, $"shadow_sha256={digest}\n");
                     }

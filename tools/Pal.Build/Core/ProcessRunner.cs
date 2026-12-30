@@ -40,7 +40,26 @@ public static class ProcessRunner
         IReadOnlyDictionary<string, string?>? environmentOverrides = null,
         ILogger? logger = null,
         Action<ProcessPhaseEvent>? onPhase = null)
-        => RunAsync(executable, arguments, workingDirectory, environmentOverrides, null, cancellationToken, logger, onPhase);
+    {
+        if (PalEnvironment.CurrentIo is { } scopedIo)
+        {
+            var outLock = new object();
+            var errLock = new object();
+            return RunAsync(
+                executable,
+                arguments,
+                workingDirectory,
+                environmentOverrides,
+                OutputPumps.Lines(
+                    line => { lock (outLock) scopedIo.StdOut.WriteLine(line); },
+                    line => { lock (errLock) scopedIo.StdErr.WriteLine(line); }),
+                cancellationToken,
+                logger,
+                onPhase);
+        }
+
+        return RunAsync(executable, arguments, workingDirectory, environmentOverrides, null, cancellationToken, logger, onPhase);
+    }
 
     public static Task<int> RunRedirectingOutputToStdErrAsync(
         string executable,
@@ -224,7 +243,7 @@ public static class ProcessRunner
             if (text.Length == 0) return text;
 
             // Redact before truncating: a cut through a credential could prevent the sanitizer matching it.
-            sanitize ??= LogPathRedactor.CreateFromEnvironment(
+            sanitize ??= PalEnvironment.CreatePathRedactor(
                 LogPathRedactor.TryDiscoverWorktreeRoot(workingDirectory) ?? workingDirectory).RedactText;
             var safe = sanitize(text);
             const int limit = 8192;
@@ -596,7 +615,7 @@ public static class ProcessRunner
 
         if (OperatingSystem.IsWindows() && IsWindowsBatchScript(resolvedExecutable))
         {
-            psi.FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
+            psi.FileName = PalEnvironment.Get("ComSpec") ?? "cmd.exe";
             var quotedParts = new List<string> { QuoteCmdArg(resolvedExecutable) };
             foreach (var arg in arguments)
             {
@@ -614,22 +633,32 @@ public static class ProcessRunner
             }
         }
 
-        if (environmentOverrides is not null)
-        {
-            foreach (var (key, value) in environmentOverrides)
-            {
-                if (value is null)
-                {
-                    psi.Environment.Remove(key);
-                }
-                else
-                {
-                    psi.Environment[key] = value;
-                }
-            }
-        }
+        ApplyEnvironmentOverrides(psi, PalEnvironment.CurrentOverrides);
+        ApplyEnvironmentOverrides(psi, environmentOverrides);
 
         return psi;
+    }
+
+    private static void ApplyEnvironmentOverrides(
+        ProcessStartInfo psi,
+        IEnumerable<KeyValuePair<string, string?>>? overrides)
+    {
+        if (overrides is null)
+        {
+            return;
+        }
+
+        foreach (var (key, value) in overrides)
+        {
+            if (value is null)
+            {
+                psi.Environment.Remove(key);
+            }
+            else
+            {
+                psi.Environment[key] = value;
+            }
+        }
     }
 
     private static bool IsWindowsBatchScript(string path)
@@ -666,7 +695,7 @@ public static class ProcessRunner
             return executable;
         }
 
-        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        var pathEnv = PalEnvironment.Get("PATH");
         if (string.IsNullOrWhiteSpace(pathEnv))
         {
             return executable;
@@ -704,7 +733,7 @@ public static class ProcessRunner
             return [string.Empty];
         }
 
-        var pathExt = Environment.GetEnvironmentVariable("PATHEXT");
+        var pathExt = PalEnvironment.Get("PATHEXT");
         if (string.IsNullOrWhiteSpace(pathExt))
         {
             return [".exe", ".cmd", ".bat"];

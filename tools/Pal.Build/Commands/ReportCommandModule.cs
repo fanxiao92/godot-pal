@@ -300,7 +300,8 @@ public sealed class ReportCommandModule : IPalCommandModule
 
     // Visit a project only after its path, digest, counters and cases match. The batch is not verified until return.
     internal static void ReadBoundResults(string directory, JsonElement summary, JsonElement verification,
-        TrxTimingReport? timings, Action<string, JsonElement, XmlDocument>? onCheckedTrx = null, bool expectTestFailure = false)
+        TrxTimingReport? timings, Action<string, JsonElement, XmlDocument>? onCheckedTrx = null, bool expectTestFailure = false,
+        bool allowSupersetScope = false)
     {
         var steps = verification.GetProperty("executed").EnumerateArray().ToArray();
         var status = summary.GetProperty("status").GetString();
@@ -322,13 +323,28 @@ public sealed class ReportCommandModule : IPalCommandModule
         if (!ValidDuration(summary) || steps.Any(step => !ValidDuration(step)))
             throw new InvalidOperationException("Missing or invalid verification durationSec.");
         var command = summary.GetProperty("command").GetString() ?? throw new InvalidOperationException("Missing verification command.");
-        var plan = VerificationPlan.ReadForReplay(command, verification.GetProperty("plan"));
+        var plan = allowSupersetScope
+            ? VerificationPlan.ReadForSupersetReplay(command, verification.GetProperty("plan"))
+            : VerificationPlan.ReadForReplay(command, verification.GetProperty("plan"));
+        var baselineChecks = allowSupersetScope && command.StartsWith("ci ", StringComparison.Ordinal)
+            ? VerificationPlan.ForScope(command, null).Required.ToHashSet(StringComparer.Ordinal)
+            : null;
         // Fixed scopes can run outside Git. A null commit keeps their report UNVERIFIED.
         var commit = verification.GetProperty("testedCommit").GetString();
         if (!verification.GetProperty("runId").TryGetGuid(out var runId) || runId == Guid.Empty ||
             (commit == null ? plan.Level != "partial" : !VerificationPlan.IsGitObjectId(commit)) ||
             plan.Changes?.Git is { } comparison && comparison.TestedCommit != commit)
             throw new InvalidOperationException("Invalid verification run ID or tested commit.");
+
+        static string? ExtraTrxProject(string? trx)
+        {
+            if (string.IsNullOrEmpty(trx) || !trx.StartsWith("trx/", StringComparison.Ordinal) || !trx.EndsWith(".trx", StringComparison.Ordinal))
+                return null;
+            var name = trx[4..^4];
+            if (name.Length == 0 || name.Contains('/') || name.Contains('\\') || name.Contains("..", StringComparison.Ordinal))
+                return null;
+            return name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-') ? name : null;
+        }
 
         // Only a verified, uninterrupted prefix ending at the failing test project is usable for attribution.
         // This mode never participates in successful replay or grants credit for the rest of the job.
@@ -341,38 +357,57 @@ public sealed class ReportCommandModule : IPalCommandModule
                 throw new InvalidOperationException("No completed failing CI project.");
             required = required[..steps.Length];
         }
-        var tests = required.Where(VerificationPlan.RequiresTrx).ToArray();
-        var filtered = plan.Options.Filtered ? tests : Array.Empty<string>();
-        var expectedStatus = plan.Level == "L0" ? "no-tests" : filtered.Length > 0 ? "filtered" : "passed";
+        var expectedStatus = plan.Level == "L0" ? "no-tests" : plan.Options.Filtered && required.Any(VerificationPlan.RequiresTrx) ? "filtered" : "passed";
         var files = summary.GetProperty("trxFiles").EnumerateArray().Select(file => file.GetString()).ToArray();
         var projects = ReadProjectSteps(summary, command.StartsWith("ci ", StringComparison.Ordinal) && plan.Required.Contains("resource-lint"));
+        if (!required.SequenceEqual(steps.Select(s => s.GetProperty("id").GetString())))
+            throw new InvalidOperationException("Verification plan, exit code or TRX list disagrees with executed checks.");
+        var stepProjects = new string?[steps.Length];
+        var testCount = 0;
+        for (var i = 0; i < steps.Length; i++)
+        {
+            var id = required[i];
+            var proj = VerificationPlan.TestProjectName(id);
+            if (proj == null && baselineChecks != null && !baselineChecks.Contains(id) &&
+                steps[i].GetProperty("trx").GetString() is { } extraTrx)
+            {
+                proj = ExtraTrxProject(extraTrx)
+                    ?? throw new InvalidOperationException("Invalid superset TRX project name.");
+            }
+            stepProjects[i] = proj;
+            if (proj != null) testCount++;
+        }
+        var filtered = plan.Options.Filtered ? required.Where((_, idx) => stepProjects[idx] != null).ToArray() : Array.Empty<string>();
         var unverified = expectTestFailure ? plan.Required[(steps.Length - 1)..] : filtered;
         var boundImport = command is ("ci prepare" or "ci game") &&
             summary.GetProperty("steps").EnumerateArray().Any(row => row.TryGetProperty("ciBinding", out _));
         if (summary.GetProperty("exitCode").GetInt32() != (expectTestFailure ? 1 : 0) ||
             !expectTestFailure && (status != expectedStatus || summary.GetProperty("errorMsg").ValueKind != JsonValueKind.Null) ||
-            projects.Count != tests.Length || files.Length != tests.Length || files.Distinct(StringComparer.Ordinal).Count() != files.Length ||
+            projects.Count != testCount || files.Length != testCount || files.Distinct(StringComparer.Ordinal).Count() != files.Length ||
             !verification.GetProperty("unverified").EnumerateArray().Select(id => id.GetString()).SequenceEqual(unverified) ||
-            !required.SequenceEqual(steps.Select(s => s.GetProperty("id").GetString())) ||
             !files.SequenceEqual(steps.Select(s => s.GetProperty("trx").GetString()).OfType<string>()))
             throw new InvalidOperationException("Verification plan, exit code or TRX list disagrees with executed checks.");
 
         long total = 0, passed = 0, failed = 0;
         var projectIndex = 0;
-        foreach (var step in steps)
+        for (var i = 0; i < steps.Length; i++)
         {
-            var id = step.GetProperty("id").GetString()!;
+            var step = steps[i];
+            var id = required[i];
             var exit = step.GetProperty("exitCode");
             var trx = step.GetProperty("trx").GetString();
-            var project = VerificationPlan.TestProjectName(id);
+            var project = stepProjects[i];
+            var isSupersetExtra = baselineChecks != null && !baselineChecks.Contains(id);
             var hasExit = project != null || id is "solution-build" or "resource-lint";
             var failing = expectTestFailure && id == required[^1];
             var expectedStep = failing ? "failed" : project != null && plan.Options.Filtered ? "filtered" : "passed";
+            var validExit = isSupersetExtra && project == null
+                ? exit.ValueKind == JsonValueKind.Null || (exit.ValueKind == JsonValueKind.Number && exit.GetInt32() == 0)
+                : hasExit ? exit.ValueKind == JsonValueKind.Number && exit.GetInt32() == (failing ? 1 : 0) : exit.ValueKind == JsonValueKind.Null;
             if ((failing ? step.GetProperty("error").GetString() != nameof(InvalidOperationException) :
                     step.GetProperty("error").ValueKind != JsonValueKind.Null) || step.GetProperty("failedPhase").ValueKind != JsonValueKind.Null ||
-                !ValidProcesses(id, step.GetProperty("processes"), commit != null, boundImport) || step.TryGetProperty("trxOmitted", out _) ||
-                step.GetProperty("status").GetString() != expectedStep ||
-                (hasExit ? exit.ValueKind != JsonValueKind.Number || exit.GetInt32() != (failing ? 1 : 0) : exit.ValueKind != JsonValueKind.Null))
+                !ValidProcesses(id, step.GetProperty("processes"), commit != null, boundImport, isSupersetExtra) || step.TryGetProperty("trxOmitted", out _) ||
+                step.GetProperty("status").GetString() != expectedStep || !validExit)
                 throw new InvalidOperationException("Verification check has incomplete or contradictory exit/TRX evidence.");
             if (project == null)
             {
@@ -444,9 +479,11 @@ public sealed class ReportCommandModule : IPalCommandModule
         return projects;
     }
 
-    private static bool ValidProcesses(string id, JsonElement processes, bool hasCommit, bool boundImport)
+    private static bool ValidProcesses(string id, JsonElement processes, bool hasCommit, bool boundImport, bool isSupersetExtra = false)
     {
         var exits = processes.EnumerateArray().Select(p => (p.GetProperty("phase").GetString(), p.GetProperty("exitCode").GetInt32())).ToArray();
+        if (isSupersetExtra)
+            return exits.All(p => !string.IsNullOrWhiteSpace(p.Item1) && p.Item2 == 0);
         return id switch
         {
             "repo-hygiene" when hasCommit => exits.Length is 4 or 5 &&
