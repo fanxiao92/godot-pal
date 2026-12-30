@@ -188,6 +188,25 @@ public static class AffectedSelector
         string repositoryRoot, IReadOnlyList<string> changedFiles, string mapPath = DefaultMapPath, bool forceAll = false) =>
         Select(repositoryRoot, changedFiles, (changedFiles as ComparedPaths)?.Git, mapPath, forceAll);
 
+    public static IReadOnlyList<AffectedSelectionResult> ResolveSelections(
+        string repositoryRoot,
+        IEnumerable<(IReadOnlyList<string> ChangedFiles, bool ForceAll)> queries,
+        GitComparison? git = null,
+        string mapPath = DefaultMapPath)
+    {
+        try
+        {
+            var (rules, _) = ReadRules(repositoryRoot, mapPath);
+            rules.CheckMissingSources(git);
+            if (rules.Errors.Count != 0) throw rules.Errors[0];
+            return queries.Select(q => rules.Select(q.ChangedFiles, git, q.ForceAll)).ToArray();
+        }
+        catch (Exception ex) when (ex is not AffectedAnalysisException and not OperationCanceledException)
+        {
+            throw new AffectedAnalysisException("affected.selection", "Cannot compute affected test selection.");
+        }
+    }
+
     private static AffectedSelectionResult Select(string repositoryRoot, IReadOnlyList<string> changedFiles,
         GitComparison? git, string mapPath, bool forceAll)
     {
@@ -237,14 +256,19 @@ public static class AffectedSelector
             if (rules.HasMissingSources && comparison == null && rules.Errors.Count == 0 && Path.Exists(Path.Combine(repositoryRoot, ".git")))
                 comparison = (await GetChangedFilesFromGitAsync(repositoryRoot, null, cancellationToken).ConfigureAwait(false)).Git;
             rules.CheckMissingSources(comparison);
-            if (rules.Errors.Count == 0)
+            if (rules.Errors.Count == 0 && graph.Projects.Count > 0)
             {
-                foreach (var project in graph.Projects)
+                async Task<(string Project, string FullPath, CapturedProcessResult Result)> EvaluateProjectAsync(string project, CancellationToken ct)
                 {
                     var full = ResolvePathUnderRoot(repositoryRoot, project);
                     var result = await ProcessRunner.RunCaptureAsync("dotnet",
                         ["msbuild", full, "-nologo", "-getItem:ProjectReference", "-getItem:Compile"],
-                        repositoryRoot, cancellationToken).ConfigureAwait(false);
+                        repositoryRoot, ct).ConfigureAwait(false);
+                    return (project, full, result);
+                }
+
+                void ValidateEvaluation(string project, string full, CapturedProcessResult result)
+                {
                     processExited?.Invoke("msbuild", result.ExitCode);
                     if (result.ExitCode != 0)
                         throw new CheckProcessException("msbuild", result.ExitCode, $"MSBuild evaluation failed (exit {result.ExitCode}).");
@@ -270,6 +294,32 @@ public static class AffectedSelector
                         if (file.StartsWith(project[..(project.LastIndexOf('/') + 1)], StringComparison.Ordinal))
                             rules.CheckInternalInput(file, project);
                         else rules.CheckLinkedInput(file, project);
+                    }
+                }
+
+                // Probe the first project serially so a broken dotnet/MSBuild toolchain fails fast after one invocation.
+                var first = await EvaluateProjectAsync(graph.Projects[0], cancellationToken).ConfigureAwait(false);
+                ValidateEvaluation(first.Project, first.FullPath, first.Result);
+
+                if (graph.Projects.Count > 1)
+                {
+                    using var gate = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount, 2, 4));
+                    var remaining = await Task.WhenAll(graph.Projects.Skip(1).Select(async project =>
+                    {
+                        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        try
+                        {
+                            return await EvaluateProjectAsync(project, cancellationToken).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            gate.Release();
+                        }
+                    })).ConfigureAwait(false);
+
+                    foreach (var (project, full, result) in remaining)
+                    {
+                        ValidateEvaluation(project, full, result);
                     }
                 }
             }

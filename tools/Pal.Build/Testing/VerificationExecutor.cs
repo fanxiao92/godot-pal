@@ -64,6 +64,7 @@ internal static class VerificationExecutor
     {
         var run = ctx.Verification ?? throw new InvalidOperationException("Missing verification plan.");
         var options = run.Plan.Options;
+        var solutionBuilt = false;
         foreach (var id in run.Plan.Required)
         {
             token.ThrowIfCancellationRequested();
@@ -72,7 +73,8 @@ internal static class VerificationExecutor
             var start = Stopwatch.GetTimestamp();
             try
             {
-                await RunCheckAsync(ctx, step, options, token).ConfigureAwait(false);
+                await RunCheckAsync(ctx, step, options, solutionBuilt, token).ConfigureAwait(false);
+                if (id == "solution-build") solutionBuilt = true;
                 if (run.TestedCommit != null && run.TestedCommit != await VerificationRun.ReadHeadAsync(ctx.RepoRoot, token).ConfigureAwait(false))
                     throw new InvalidOperationException($"Git HEAD changed during {id}; verification stopped.");
                 step.Status = options.Filtered && step.Trx != null ? "filtered" : "passed";
@@ -110,7 +112,7 @@ internal static class VerificationExecutor
         }
     }
 
-    private static async Task RunCheckAsync(PalCommandContext ctx, VerificationStep step, VerificationOptions options, CancellationToken token)
+    private static async Task RunCheckAsync(PalCommandContext ctx, VerificationStep step, VerificationOptions options, bool solutionBuilt, CancellationToken token)
     {
         var id = step.Id;
         var root = ctx.RepoRoot;
@@ -167,11 +169,11 @@ internal static class VerificationExecutor
             case "core-unit" or "gas-unit" or "inventory-unit" or "tabledata-unit" or "analyzers-unit" or "build-unit" or "solver-unit" or "extract-unit":
                 if (arch) output.WriteLine("==> [check-arch 5/5] Compile-time guardrails tests & build");
                 await TestOrchestrator.RunUnitTargetAsync(ctx, id[..^5], options.Filter, options.Coverage,
-                    emitJunit: ci, cancellationToken: token, includeCoreAnalyzers: false).ConfigureAwait(false);
+                    emitJunit: ci, cancellationToken: token, includeCoreAnalyzers: false, noBuild: solutionBuilt).ConfigureAwait(false);
                 break;
             case "prepare" or "extract-integration" or "solver-integration":
                 await TestOrchestrator.RunIntegrationTargetAsync(ctx, id.Split('-')[0], options.Filter, options.GodotPath,
-                    emitJunit: ci, cancellationToken: token).ConfigureAwait(false);
+                    emitJunit: ci, cancellationToken: token, noBuild: solutionBuilt && id != "prepare").ConfigureAwait(false);
                 break;
             case "gas-godot":
                 await TestOrchestrator.RunGasGodotTargetAsync(ctx, options.Filter, options.GodotPath,
