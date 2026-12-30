@@ -9,6 +9,7 @@ namespace Pal.Rpg.Tests.Battle.TurnScheduling;
 public sealed class TurnSchedulingBoundaryTests
 {
     private const string TurnSchedulingNamespace = "Pal.Rpg.Battle.TurnScheduling";
+    private const string CoverletTrackerNamespace = "Coverlet.Core.Instrumentation.Tracker";
 
     private static readonly HashSet<string> AllowedPalRpgAssemblyReferences = new(StringComparer.Ordinal)
     {
@@ -78,7 +79,7 @@ public sealed class TurnSchedulingBoundaryTests
             }
         }
 
-        Assert.Empty(violations);
+        Assert.True(violations.Count == 0, string.Join(Environment.NewLine, violations));
     }
 
     [Fact]
@@ -123,7 +124,9 @@ public sealed class TurnSchedulingBoundaryTests
             return true;
         }
 
-        if (string.Equals(asmName, "Pal.Rpg", StringComparison.OrdinalIgnoreCase) && !IsTurnSchedulingType(type))
+        if (string.Equals(asmName, "Pal.Rpg", StringComparison.OrdinalIgnoreCase) &&
+            !IsTurnSchedulingType(type) &&
+            !IsCoverletInstrumentationTracker(type, asmName))
         {
             reason = $"forbids non-TurnScheduling Pal.Rpg type in namespace '{type.Namespace}'";
             return true;
@@ -131,6 +134,23 @@ public sealed class TurnSchedulingBoundaryTests
 
         reason = string.Empty;
         return false;
+    }
+
+    private static bool IsCoverletInstrumentationTracker(Type type, string assemblyName)
+    {
+        if (!string.Equals(type.Namespace, CoverletTrackerNamespace, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!type.IsNotPublic || !type.IsAbstract || !type.IsSealed || type.IsNested)
+        {
+            return false;
+        }
+
+        var expectedPrefix = assemblyName + "_";
+        return type.Name.StartsWith(expectedPrefix, StringComparison.Ordinal) &&
+               Guid.TryParse(type.Name.AsSpan(expectedPrefix.Length), out _);
     }
 
     private static HashSet<Type> CollectReferencedTypes(Type rootType)
