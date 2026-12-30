@@ -175,41 +175,31 @@ public sealed class GodotCommandModule : IPalCommandModule
         var isolatedEnv = PalUserIsolation.GetIsolatedUserEnv(repoRoot, godotExe: godotExe);
         var envOverrides = isolatedEnv.ToDictionary(kv => kv.Key, kv => (string?)kv.Value, StringComparer.Ordinal);
 
-        foreach (var relProj in new[] { Path.Combine("src", "Pal.Game"), Path.Combine("tests", "Pal.Game.Tests") })
+        foreach (var (displayRel, projDir) in new[]
         {
-            await WarmGodotProjectImportAsync(context, godotExe, envOverrides, relProj, logger, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task WarmGodotProjectImportAsync(
-        PalCommandContext context,
-        string godotExe,
-        IReadOnlyDictionary<string, string?> envOverrides,
-        string relProj,
-        ILogger logger,
-        CancellationToken cancellationToken)
-    {
-        var repoRoot = context.RepoRoot;
-        var projDir = Path.Combine(repoRoot, relProj.Replace('/', Path.DirectorySeparatorChar));
-        if (!File.Exists(Path.Combine(projDir, "project.godot")))
+            ("src/Pal.Game", Path.Combine(repoRoot, "src", "Pal.Game")),
+            ("tests/Pal.Game.Tests", Path.Combine(repoRoot, "tests", "Pal.Game.Tests")),
+        })
         {
-            return;
-        }
+            if (!File.Exists(Path.Combine(projDir, "project.godot")))
+            {
+                continue;
+            }
 
-        var displayRel = relProj.Replace('\\', '/');
-        logger.LogInformation("Godot import warmup: Project={Project}", displayRel);
-        var exitCode = await ProcessRunner.RunStreamingAsync(
-            godotExe,
-            ["--headless", "--path", projDir, "--editor", "--import"],
-            repoRoot,
-            cancellationToken,
-            envOverrides).ConfigureAwait(false);
+            logger.LogInformation("Godot import warmup: Project={Project}", displayRel);
+            var exitCode = await ProcessRunner.RunStreamingAsync(
+                godotExe,
+                ["--headless", "--path", projDir, "--editor", "--import"],
+                repoRoot,
+                cancellationToken,
+                envOverrides).ConfigureAwait(false);
 
-        var phase = $"godot-import:{displayRel}";
-        context.Verification?.Executed.LastOrDefault()?.RecordProcess(phase, exitCode);
-        if (exitCode != 0)
-        {
-            throw new CheckProcessException(phase, exitCode, $"Godot import warmup failed for {displayRel} (exit {exitCode}).");
+            var phase = $"godot-import:{displayRel}";
+            context.Verification?.Executed.LastOrDefault()?.RecordProcess(phase, exitCode);
+            if (exitCode != 0)
+            {
+                throw new CheckProcessException(phase, exitCode, $"Godot import warmup failed for {displayRel} (exit {exitCode}).");
+            }
         }
     }
 }

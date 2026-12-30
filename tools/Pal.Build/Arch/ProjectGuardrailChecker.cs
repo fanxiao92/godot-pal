@@ -298,8 +298,7 @@ public static class ProjectGuardrailChecker
                 if (entry is DirectoryInfo)
                 {
                     if (PrunedDirectoryNames.Contains(entry.Name) ||
-                        string.Equals(entry.Name, "gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(entry.Name, "addons", StringComparison.OrdinalIgnoreCase))
+                        string.Equals(entry.Name, "gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase))
                         continue;
                     stack.Push(entry.FullName);
                     continue;

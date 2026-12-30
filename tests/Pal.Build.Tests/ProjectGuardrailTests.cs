@@ -1090,6 +1090,7 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("tests/Pal.Gameplay.GAS.UnitTests/DynamicTests.cs", "public class DynamicTests { [Theory, MemberData(nameof(Data))] public void Check(int x) {} }")]
     [InlineData("tests/Pal.Gameplay.Inventory.UnitTests/DynamicTests.cs", "public class DynamicTests { [Theory][Xunit.ClassData(typeof(object))] public void Check(int x) {} }")]
     [InlineData("tests/Pal.Game.Tests/Tests/DynamicTests.cs", "public class DynamicTests { [TestCase][DataPoint(nameof(Data))] public void Check(int x) {} }")]
+    [InlineData("tests/Pal.Game.Tests/addons/DynamicTests.cs", "public class DynamicTests { [TestCase][DataPoint(nameof(Data))] public void Check(int x) {} }")]
     public void CiTestDeclarationGuardrail_DynamicTestDataAttributes_FailPreflight(string relativePath, string content)
     {
         Write(relativePath, content);

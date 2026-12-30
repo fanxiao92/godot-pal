@@ -619,24 +619,7 @@ public sealed class GasTableSpecTests
             Assert.Null(nullSpec.Registry.GetAbility(abilityId).CustomExecution);
         }
 
-        Tables rawTables = BuildRawGasTables(
-            abilitiesJson: """
-            [
-              {
-                "id": "ability_plain",
-                "name_key": "t.ability",
-                "desc_key": "t.ability",
-                "icon_path": "icons/a.tres",
-                "flags": 1,
-                "activation_match_mode": 0,
-                "required_tags": [],
-                "blocked_tags": [],
-                "cost_amount": 0,
-                "self_effect_ids": [],
-                "target_effect_ids": []
-              }
-            ]
-            """);
+        Tables rawTables = BuildRawGasTablesWithAbilities("ability_plain");
 
         GasCatalogSpec mapperDefaultSpec = GasTableMapper.ToSpec(rawTables);
         GasCatalogSpec mapperNullSpec = GasTableMapper.ToSpec(rawTables, executorResolver: null);
@@ -716,37 +699,7 @@ public sealed class GasTableSpecTests
         Assert.Equal(1, fireboltHandler.InvocationCount);
 
         // Direct GasTableMapper.ToSpec entry also binds matched ability and leaves unmatched null
-        Tables rawTables = BuildRawGasTables(
-            abilitiesJson: """
-            [
-              {
-                "id": "ability_custom",
-                "name_key": "t.ability",
-                "desc_key": "t.ability",
-                "icon_path": "icons/a.tres",
-                "flags": 1,
-                "activation_match_mode": 0,
-                "required_tags": [],
-                "blocked_tags": [],
-                "cost_amount": 0,
-                "self_effect_ids": [],
-                "target_effect_ids": []
-              },
-              {
-                "id": "ability_declarative",
-                "name_key": "t.ability",
-                "desc_key": "t.ability",
-                "icon_path": "icons/a.tres",
-                "flags": 1,
-                "activation_match_mode": 0,
-                "required_tags": [],
-                "blocked_tags": [],
-                "cost_amount": 0,
-                "self_effect_ids": [],
-                "target_effect_ids": []
-              }
-            ]
-            """);
+        Tables rawTables = BuildRawGasTablesWithAbilities("ability_custom", "ability_declarative");
 
         AbilityExecutionCallback customCallback = _ => { };
         GasCatalogSpec mapperSpec = GasTableMapper.ToSpec(
@@ -779,24 +732,7 @@ public sealed class GasTableSpecTests
                     : null));
         Assert.Same(expectedLoadEx, passthroughFromDb);
 
-        Tables rawTables = BuildRawGasTables(
-            abilitiesJson: """
-            [
-              {
-                "id": "ability_broken",
-                "name_key": "t.ability",
-                "desc_key": "t.ability",
-                "icon_path": "icons/a.tres",
-                "flags": 1,
-                "activation_match_mode": 0,
-                "required_tags": [],
-                "blocked_tags": [],
-                "cost_amount": 0,
-                "self_effect_ids": [],
-                "target_effect_ids": []
-              }
-            ]
-            """);
+        Tables rawTables = BuildRawGasTablesWithAbilities("ability_broken");
 
         var mapperRootCause = new KeyNotFoundException("Missing handler key.");
         var wrappedFromMapper = Assert.Throws<TableDataLoadException>(() =>
@@ -912,4 +848,13 @@ public sealed class GasTableSpecTests
             attributeSetsJson: attributeSetsJson ?? DefaultGasAttributeSets,
             effectsJson: effectsJson ?? "[]",
             abilitiesJson: abilitiesJson ?? "[]");
+
+    private static Tables BuildRawGasTablesWithAbilities(params string[] abilityIds)
+    {
+        string entries = string.Join(
+            ",",
+            abilityIds.Select(id =>
+                $$"""{"id":"{{id}}","name_key":"t.ability","desc_key":"t.ability","icon_path":"icons/a.tres","flags":1,"activation_match_mode":0,"required_tags":[],"blocked_tags":[],"cost_amount":0,"self_effect_ids":[],"target_effect_ids":[]}"""));
+        return BuildRawGasTables(abilitiesJson: $"[{entries}]");
+    }
 }

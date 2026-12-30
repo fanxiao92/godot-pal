@@ -17,7 +17,7 @@ date: 2026-12-30
    - 不在仓库顶层维护独立子系统库 `addons/<addon_name>/` 插件或单库空白 Godot 冒烟测试工程（`tests/Pal.Gameplay.<Domain>.GodotTests/`）；项目侧高 ROI 编辑器工具（配装预览、战斗回放、Scene Indexer、Cue 舞台预览、DevTools）按需直接落在消费 Godot 工程内部。待未来切入第二个消费项目、产生真实跨项目插件分发需求时，再参考 [ADR-0027](0027-standalone-library-godot-addon-layout-and-mirror-sync.md) 历史方案评估独立 `addons/` 包装层。
 2. **配置加载、投影与跨表静态校验统一收口至 Luban 工具链（`Pal.Gameplay.TableData`）**：
    - GAS 属性/效果/能力、物品/装备目录及跨表外键（如失效 `ItemId` / `TagId` / 文本键 / `CueId` 引用）的离线静态校验统一由 Luban 表驱动配置管线（`Pal.Gameplay.TableData`）负责；
-   - 技能配置采用“Luban 表声明数据与参数 + 消费侧通过 `GasTableMapper.ToSpec` / `TableDatabase.ToGasSpec` 注入可选 `executorResolver` 绑定特异 C# `IAbilityExecutionHandler` + `CueId` 指向 Godot 原生 Cue 预设”三层分工，彻底消除手工 `.tres` 数值表单与独立库自造诊断面板；
+   - 技能配置采用“Luban 表声明数据与参数 + 消费侧通过 `GasTableMapper.ToSpec` / `TableDatabase.ToGasSpec` 注入可选 `executorResolver` 绑定特异 C# 执行回调（`AbilityExecutionCallback` 委托，可直接适配 `IAbilityExecutionHandler.Execute`） + `CueId` 指向 Godot 原生 Cue 预设”三层分工，彻底消除手工 `.tres` 数值表单与独立库自造诊断面板；
    - 独立库内部的纯 .NET 校验器继续作为 `ToSpec()` 投影双保险与单元测试契约保留。
 3. **多组件整合与 F5 交互验收统一收口至唯一综合示例工程 `samples/Pal.Rpg.Demo/`**：
    - 不再为每个独立库单独建立独立 Demo 工程（原单库 GAS Demo `#834` 关闭收口）；顶层 `samples/` 下以唯一综合示例工程 `samples/Pal.Rpg.Demo/`（`#866`）统一承载 `Pal.Gameplay.TableData`、`Pal.Gameplay.GAS`、`Pal.Gameplay.Inventory` 及后续子系统库的集成编排、按 F5 实机交互验收与纯 1.0 物理隔离。
