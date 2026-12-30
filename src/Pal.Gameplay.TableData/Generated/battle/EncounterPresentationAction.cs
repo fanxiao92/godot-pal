@@ -28,6 +28,8 @@ public abstract partial class EncounterPresentationAction : battle.EncounterActi
         {
             case "PlayCueAction": return new battle.PlayCueAction(_buf);
             case "ShowBannerTextAction": return new battle.ShowBannerTextAction(_buf);
+            case "ChangeBgmAction": return new battle.ChangeBgmAction(_buf);
+            case "PlayBattleScriptAction": return new battle.PlayBattleScriptAction(_buf);
             default: throw new SerializationException();
         }
     }

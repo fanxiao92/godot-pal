@@ -22,6 +22,12 @@
     <var name="BossUnit" alias="首领单位" value="4"/>
   </enum>
 
+  <enum name="EncounterForcedOutcome" comment="战斗导演强制战斗结局类型">
+    <var name="Victory" alias="胜利" value="0" comment="强制胜利"/>
+    <var name="Defeat" alias="失败" value="1" comment="强制失败"/>
+    <var name="Retreat" alias="撤退" value="2" comment="强制撤退脱离战斗"/>
+  </enum>
+
   <enum name="AiArchetype" comment="声明式敌人 AI 原型">
     <var name="BasicAttackOnly" alias="仅普攻" value="0" comment="仅使用基础攻击"/>
     <var name="WeightedAbility" alias="加权技能" value="1" comment="按权重选取可用技能"/>
@@ -116,6 +122,9 @@
     <bean name="ActionUsesAbilityCondition" comment="即将执行的行动使用指定技能/能力">
       <var name="ability_id" type="string#ref=gas.TbAbility" comment="技能/能力ID"/>
     </bean>
+    <bean name="WaveIndexIsCondition" comment="当前遭遇波次索引等于指定值">
+      <var name="wave_index" type="int#range=[0,9]" comment="目标波次索引（须小于当前遭遇总波次数）"/>
+    </bean>
   </bean>
 
   <bean name="EncounterAction" comment="EncounterDirector 规则动作（多态，显式二分逻辑动作与演出动作）">
@@ -124,7 +133,15 @@
         <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
         <var name="effect_id" type="string#ref=gas.TbEffect" comment="效果ID"/>
       </bean>
+      <bean name="RemoveEffectAction" comment="从目标移除 GAS 效果">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="effect_id" type="string#ref=gas.TbEffect" comment="效果ID"/>
+      </bean>
       <bean name="GrantTagAction" comment="向目标授予游戏标签">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="tag_id" type="string#ref=TbGameplayTag" comment="标签ID"/>
+      </bean>
+      <bean name="RemoveTagAction" comment="从目标移除游戏标签">
         <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
         <var name="tag_id" type="string#ref=TbGameplayTag" comment="标签ID"/>
       </bean>
@@ -144,6 +161,14 @@
       <bean name="SwapBonusLootPoolAction" comment="切换或追加额外战利品掉落池">
         <var name="loot_pool_id" type="string#ref=battle.TbLootPool" comment="掉落池ID"/>
       </bean>
+      <bean name="SwitchAiPolicyAction" comment="切换目标或指定敌人的 AI 策略">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="enemy_id" type="string?#ref=battle.TbEnemy" comment="限定敌人ID（可选，为空表示仅按目标范围筛选）"/>
+        <var name="ai_policy_id" type="string#ref=battle.TbAiPolicy" comment="目标 AI 策略ID"/>
+      </bean>
+      <bean name="ForceBattleOutcomeAction" comment="强制结束战斗并指定结局">
+        <var name="outcome" type="EncounterForcedOutcome" comment="强制战斗结局"/>
+      </bean>
     </bean>
     <bean name="EncounterPresentationAction" comment="演出动作基类（纯视听表现，不影响战斗数值状态）">
       <bean name="PlayCueAction" comment="播放视听提示">
@@ -152,6 +177,13 @@
       </bean>
       <bean name="ShowBannerTextAction" comment="显示战斗横幅提示文案">
         <var name="text_key" type="string#ref=l10n.TbText" comment="稳定文本键"/>
+      </bean>
+      <bean name="ChangeBgmAction" comment="切换战斗背景音乐提示">
+        <var name="bgm_cue_id" type="string#ref=TbCueRef" comment="BGM 视听提示ID"/>
+      </bean>
+      <bean name="PlayBattleScriptAction" comment="触发战中受限剧本演出">
+        <var name="script_id" type="string" comment="战中剧本ID（小写字母、数字、下划线或点号）"/>
+        <var name="entry_node" type="string?" comment="可选入口节点ID（非空时须符合规范标识符格式）"/>
       </bean>
     </bean>
   </bean>

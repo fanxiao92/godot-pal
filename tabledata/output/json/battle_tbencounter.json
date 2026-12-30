@@ -252,5 +252,245 @@
         ]
       }
     ]
+  },
+  {
+    "id": "encounter_stronghold_gauntlet",
+    "name_key": "encounter.stronghold_gauntlet.name",
+    "desc_key": "encounter.stronghold_gauntlet.desc",
+    "can_escape": false,
+    "recommended_level": 6,
+    "backdrop_path": "backdrops/placeholder_bandit_stronghold.tres",
+    "bgm_cue_id": "cue.combat.buff",
+    "bonus_loot_pool_id": "loot_bandit_chief",
+    "battlefield_rule_tags": [
+      "Battle.Rule.NoEscape",
+      "Battle.Rule.BossEncounter",
+      "Battle.Rule.NoItem"
+    ],
+    "waves": [
+      {
+        "wave_index": 0,
+        "enemies": [
+          {
+            "slot_index": 0,
+            "enemy_id": "enemy_forest_bandit",
+            "level_override": 4,
+            "ai_policy_override_id": "ai_priority_tactician"
+          },
+          {
+            "slot_index": 1,
+            "enemy_id": "enemy_venom_viper"
+          }
+        ],
+        "intro_banner_text_key": "encounter.banner.stronghold_wave0_intro",
+        "intro_cue_id": "cue.combat.buff"
+      },
+      {
+        "wave_index": 1,
+        "enemies": [
+          {
+            "slot_index": 0,
+            "enemy_id": "enemy_forest_bandit",
+            "level_override": 5,
+            "ai_policy_override_id": "ai_weighted_striker"
+          },
+          {
+            "slot_index": 1,
+            "enemy_id": "enemy_bandit_chief",
+            "level_override": 6
+          }
+        ],
+        "intro_banner_text_key": "encounter.banner.stronghold_wave1_intro",
+        "intro_cue_id": "cue.encounter.boss_roar"
+      }
+    ],
+    "director_rules": [
+      {
+        "rule_id": "gauntlet_wave0_opening",
+        "hook": 0,
+        "priority": 20,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "WaveIndexIsCondition",
+            "wave_index": 0
+          }
+        ],
+        "actions": [
+          {
+            "$type": "ApplyEffectAction",
+            "target_scope": 1,
+            "effect_id": "effect_battle_focus"
+          },
+          {
+            "$type": "GrantTagAction",
+            "target_scope": 1,
+            "tag_id": "State.Buff.Focus"
+          },
+          {
+            "$type": "PlayBattleScriptAction",
+            "script_id": "battle.stronghold_gauntlet.opening",
+            "entry_node": "wave0_entry"
+          }
+        ]
+      },
+      {
+        "rule_id": "gauntlet_wave1_boss_entry",
+        "hook": 1,
+        "priority": 25,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "WaveIndexIsCondition",
+            "wave_index": 1
+          },
+          {
+            "$type": "RoundAtLeastCondition",
+            "min_round": 1
+          }
+        ],
+        "actions": [
+          {
+            "$type": "ChangeBgmAction",
+            "bgm_cue_id": "cue.bgm.boss_theme"
+          },
+          {
+            "$type": "PlayBattleScriptAction",
+            "script_id": "battle.stronghold_gauntlet.wave1_boss"
+          },
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.stronghold_wave1_intro"
+          }
+        ]
+      },
+      {
+        "rule_id": "gauntlet_wave1_boss_phase2",
+        "hook": 3,
+        "priority": 30,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "WaveIndexIsCondition",
+            "wave_index": 1
+          },
+          {
+            "$type": "HpRatioBelowCondition",
+            "enemy_id": "enemy_bandit_chief",
+            "threshold_percent": 50
+          }
+        ],
+        "actions": [
+          {
+            "$type": "GrantTagAction",
+            "target_scope": 4,
+            "tag_id": "State.Boss.Enraged"
+          },
+          {
+            "$type": "ApplyEffectAction",
+            "target_scope": 4,
+            "effect_id": "effect_battle_focus"
+          },
+          {
+            "$type": "SwitchAiPolicyAction",
+            "target_scope": 4,
+            "enemy_id": "enemy_bandit_chief",
+            "ai_policy_id": "ai_priority_tactician"
+          },
+          {
+            "$type": "PlayCueAction",
+            "cue_id": "cue.encounter.boss_roar",
+            "target_scope": 4
+          }
+        ]
+      },
+      {
+        "rule_id": "gauntlet_before_firebolt_script",
+        "hook": 4,
+        "priority": 15,
+        "once": false,
+        "conditions": [
+          {
+            "$type": "WaveIndexIsCondition",
+            "wave_index": 1
+          },
+          {
+            "$type": "ActionUsesAbilityCondition",
+            "ability_id": "ability_firebolt"
+          }
+        ],
+        "actions": [
+          {
+            "$type": "ShowBannerTextAction",
+            "text_key": "encounter.banner.boss_firebolt_telegraph"
+          }
+        ]
+      },
+      {
+        "rule_id": "gauntlet_wave1_round_end_cleanse",
+        "hook": 2,
+        "priority": 10,
+        "once": false,
+        "conditions": [
+          {
+            "$type": "WaveIndexIsCondition",
+            "wave_index": 1
+          },
+          {
+            "$type": "UnitHasTagCondition",
+            "target_scope": 4,
+            "tag_id": "State.Boss.Enraged"
+          },
+          {
+            "$type": "RoundAtLeastCondition",
+            "min_round": 4
+          }
+        ],
+        "actions": [
+          {
+            "$type": "RemoveEffectAction",
+            "target_scope": 4,
+            "effect_id": "effect_battle_focus"
+          },
+          {
+            "$type": "RemoveTagAction",
+            "target_scope": 4,
+            "tag_id": "State.Boss.Enraged"
+          },
+          {
+            "$type": "SwitchAiPolicyAction",
+            "target_scope": 1,
+            "ai_policy_id": "ai_basic_raider"
+          }
+        ]
+      },
+      {
+        "rule_id": "gauntlet_wave1_chief_defeated_victory",
+        "hook": 5,
+        "priority": 35,
+        "once": true,
+        "conditions": [
+          {
+            "$type": "WaveIndexIsCondition",
+            "wave_index": 1
+          },
+          {
+            "$type": "TargetEnemyDefeatedCondition",
+            "enemy_id": "enemy_bandit_chief"
+          }
+        ],
+        "actions": [
+          {
+            "$type": "ForceBattleOutcomeAction",
+            "outcome": 0
+          },
+          {
+            "$type": "PlayBattleScriptAction",
+            "script_id": "battle.stronghold_gauntlet.outro",
+            "entry_node": "victory_cutscene"
+          }
+        ]
+      }
+    ]
   }
 ]
