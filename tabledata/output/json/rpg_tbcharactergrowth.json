@@ -1,0 +1,62 @@
+[
+  {
+    "character_id": "hero_xiaoyao",
+    "level": 1,
+    "exp_required": 0,
+    "max_hp": 100,
+    "max_mp": 50,
+    "atk": 18,
+    "def": 10,
+    "spd": 14
+  },
+  {
+    "character_id": "hero_xiaoyao",
+    "level": 2,
+    "exp_required": 100,
+    "max_hp": 125,
+    "max_mp": 62,
+    "atk": 22,
+    "def": 13,
+    "spd": 16
+  },
+  {
+    "character_id": "hero_xiaoyao",
+    "level": 3,
+    "exp_required": 300,
+    "max_hp": 150,
+    "max_mp": 74,
+    "atk": 26,
+    "def": 16,
+    "spd": 18
+  },
+  {
+    "character_id": "hero_linger",
+    "level": 1,
+    "exp_required": 0,
+    "max_hp": 85,
+    "max_mp": 80,
+    "atk": 15,
+    "def": 9,
+    "spd": 13
+  },
+  {
+    "character_id": "hero_linger",
+    "level": 2,
+    "exp_required": 100,
+    "max_hp": 103,
+    "max_mp": 100,
+    "atk": 18,
+    "def": 11,
+    "spd": 15
+  },
+  {
+    "character_id": "hero_linger",
+    "level": 3,
+    "exp_required": 300,
+    "max_hp": 121,
+    "max_mp": 120,
+    "atk": 21,
+    "def": 13,
+    "spd": 17
+  }
+]

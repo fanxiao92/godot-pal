@@ -1,0 +1,14 @@
+{
+  "name": "Luban",
+  "version": "v5.3.0",
+  "upstreamUrl": "https://github.com/focus-creative-games/luban",
+  "releaseUrl": "https://github.com/focus-creative-games/luban/releases/tag/v5.3.0",
+  "upstreamCommit": "e1d6785e6ea71e42be58f7dfca4bf54b7cbeb1d5",
+  "archiveFile": "Luban.7z",
+  "archiveSha256": "8daac7193f8b4e1676790eb37360dc154ead5a1fdef62d0d26a358fa44711006",
+  "license": "MIT",
+  "strippedArtifacts": [
+    "Luban.exe",
+    "*.pdb"
+  ]
+}

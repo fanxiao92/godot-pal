@@ -1,0 +1,52 @@
+[
+  {
+    "id": "item_healing_herb",
+    "name_key": "item.healing_herb.name",
+    "desc_key": "item.healing_herb.desc",
+    "category_id": "consumable_herb",
+    "rarity": 1,
+    "flags": 11,
+    "max_stack": 99,
+    "buy_price": 50,
+    "sell_price": 25,
+    "icon_path": "icons/placeholder_herb.tres",
+    "use_effect_id": "effect_heal_pulse"
+  },
+  {
+    "id": "item_focus_elixir",
+    "name_key": "item.focus_elixir.name",
+    "desc_key": "item.focus_elixir.desc",
+    "category_id": "consumable_tonic",
+    "rarity": 2,
+    "flags": 11,
+    "max_stack": 50,
+    "buy_price": 120,
+    "sell_price": 60,
+    "icon_path": "icons/placeholder_elixir.tres",
+    "use_effect_id": "effect_battle_focus"
+  },
+  {
+    "id": "item_venom_sac",
+    "name_key": "item.venom_sac.name",
+    "desc_key": "item.venom_sac.desc",
+    "category_id": "material_monster",
+    "rarity": 1,
+    "flags": 2,
+    "max_stack": 99,
+    "buy_price": 40,
+    "sell_price": 20,
+    "icon_path": "icons/placeholder_venom.tres"
+  },
+  {
+    "id": "item_bandit_emblem",
+    "name_key": "item.bandit_emblem.name",
+    "desc_key": "item.bandit_emblem.desc",
+    "category_id": "quest_token",
+    "rarity": 3,
+    "flags": 4,
+    "max_stack": 1,
+    "buy_price": 0,
+    "sell_price": 0,
+    "icon_path": "icons/placeholder_emblem.tres"
+  }
+]

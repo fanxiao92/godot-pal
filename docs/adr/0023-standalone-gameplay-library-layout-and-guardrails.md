@@ -32,3 +32,11 @@ date: 2026-12-25
 
 - **正面**：复用现有 `RepoHygieneChecker` 根目录白名单与 `ProjectGuardrailChecker` 治理范围，无需新增顶层目录；四个独立库在命名与项目引用上与游戏本体清晰分层，且后续均可独立打包或抽离。
 - **权衡**：维护者需通过 `Pal.Gameplay.*` 前缀与 `ProjectGuardrailChecker` 清单（而非单独的顶层 `libs/` 文件夹）识别独立库归属；每个独立库接入时须同步登记到 `ProjectGuardrailChecker` 的受管项目矩阵。
+
+## 演进说明（2026-12-30 · Spec #852 / #853 表驱动配置库层级）
+
+随 Release 2.0 表驱动配置管线（`#852` / `#853`）落地，在既有「独立纯核心库（`StandaloneLibraryCore`，运行期项目引用恒为空）」之外，于 `ProjectGuardrailChecker` 新增专属「表驱动配置库（`TableDataLibrary` / `TableDataUnitTest`）」护栏层级，专供 `src/Pal.Gameplay.TableData` 与 `tests/Pal.Gameplay.TableData.UnitTests` 使用：
+
+1. **纯 `.NET` 零引擎边界**：强校验仅使用 `Microsoft.NET.Sdk`、零 `GodotSharp`、零三方运行时 NuGet 包、零游戏业务工程引用（严禁引用 `Pal.Core`、`Pal.Game`、`Pal.BattleSolver`、`Pal.Extract`），并显式挂载 `tools/Pal.Analyzers` 与 `Microsoft.CodeAnalysis.BannedApiAnalyzers`。
+2. **只读磁盘边界（`BannedSymbols.TableData.txt`）**：在完整保留 `BannedSymbols.PureDotNet.txt`（零 Godot/GdUnit4/进程/墙钟/P/Invoke/全局日志/Console）全部禁令的基础上，为支撑纯 `.NET` 目录加载入口 `TableDataLoader.LoadFromDirectory`，显式禁止 `System.IO.File` / `Directory` 的全部写/删/建/移/改属性重载及 `FileInfo`/`DirectoryInfo`/`FileStream`/`StreamWriter`/`FileSystemWatcher`/`Path.GetTemp*`，仅放行只读表加载（`Directory.Exists`、`File.Exists`、`File.ReadAllBytes`、`File.ReadAllText`）；原有独立核心库仍严格保持 `BannedSymbols.PureDotNet.txt` 零磁盘 I/O 不变。
+3. **单向依赖防反转**：`TableDataLibrary` 仅允许单向引用已登记为 `StandaloneLibraryCore` 的独立 `Pal.Gameplay.*` 核心库（用于显式 `ToSpec()` 映射）；所有 `StandaloneLibraryCore` 工程继续强制零运行期项目引用，机械禁止任何独立核心库反向引用 `Pal.Gameplay.TableData`。

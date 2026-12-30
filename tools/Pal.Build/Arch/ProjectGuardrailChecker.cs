@@ -20,6 +20,7 @@ public static class ProjectGuardrailChecker
     private const string AnalyzerProjectRelPath = "tools/Pal.Analyzers/Pal.Analyzers.csproj";
     private const string BannedApiPackageId = "Microsoft.CodeAnalysis.BannedApiAnalyzers";
     private const string PureDotNetSymbolsFile = "BannedSymbols.PureDotNet.txt";
+    private const string TableDataSymbolsFile = "BannedSymbols.TableData.txt";
     private const string CliSymbolsFile = "BannedSymbols.Cli.txt";
     private const string GameSymbolsFile = "BannedSymbols.Game.txt";
 
@@ -168,6 +169,8 @@ public static class ProjectGuardrailChecker
         StandaloneLibraryCore,
         StandaloneLibraryUnitTest,
         StandaloneLibraryGodotSmokeTest,
+        TableDataLibrary,
+        TableDataUnitTest,
         CliProduction,
         GameProduction,
         NonPureTest,
@@ -182,7 +185,8 @@ public static class ProjectGuardrailChecker
         bool IsTestProject = false,
         bool AllowsCliStagingTarget = false,
         bool AllowsStandaloneAddonMirrorTarget = false,
-        bool AllowsConditionalRuntimeRefs = false);
+        bool AllowsConditionalRuntimeRefs = false,
+        bool AllowsOptionalStandaloneCoreRefs = false);
 
     private static readonly GovernedProjectSpec[] GovernedProjects =
     [
@@ -193,6 +197,11 @@ public static class ProjectGuardrailChecker
         // 2 standalone gameplay subsystem libraries (ADR-0023)
         new("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
         new("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
+
+        // 1 table-driven config library (ADR-0023 TableData tier):
+        // ExpectedRuntimeProjectRefs lists mandatory refs (none); optional one-way references to any registered
+        // StandaloneLibraryCore (currently Pal.Gameplay.GAS) are permitted via AllowsOptionalStandaloneCoreRefs.
+        new("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", ProjectTier.TableDataLibrary, TableDataSymbolsFile, [], AllowsOptionalStandaloneCoreRefs: true),
 
         // 3 pure .NET unit test projects
         new("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"], IsTestProject: true),
@@ -205,6 +214,9 @@ public static class ProjectGuardrailChecker
 
         // 1 standalone gameplay subsystem Godot smoke test project (ADR-0027)
         new("tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj", ProjectTier.StandaloneLibraryGodotSmokeTest, null, ["src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"], IsGodotSdk: true, IsTestProject: true, AllowsStandaloneAddonMirrorTarget: true),
+
+        // 1 table-driven config unit test project (ADR-0023 TableData tier)
+        new("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", ProjectTier.TableDataUnitTest, TableDataSymbolsFile, ["src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj"], IsTestProject: true),
 
         // 3 production CLI projects
         new("tools/Pal.Extract/Pal.Extract.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
@@ -1055,6 +1067,34 @@ public static class ProjectGuardrailChecker
             return;
         }
 
+        if (spec.Tier == ProjectTier.TableDataLibrary && spec.AllowsOptionalStandaloneCoreRefs)
+        {
+            var allowedStandaloneCoreFullPaths = GovernedProjects
+                .Where(p => p.Tier == ProjectTier.StandaloneLibraryCore)
+                .Select(p => Path.GetFullPath(Path.Combine(root, p.RelativePath.Replace('/', Path.DirectorySeparatorChar))))
+                .ToArray();
+
+            var seen = new HashSet<string>(pathComparer);
+            foreach (var resolved in runtimeRefs)
+            {
+                if (!allowedStandaloneCoreFullPaths.Any(e => pathComparer.Equals(e, resolved)))
+                {
+                    throw new ProjectGuardrailException(
+                        "project-reference",
+                        $"{spec.RelativePath} has unauthorized runtime ProjectReference: {Path.GetRelativePath(root, resolved)} (TableData libraries may only reference standalone Pal.Gameplay.* core libraries one-way)");
+                }
+
+                if (!seen.Add(resolved))
+                {
+                    throw new ProjectGuardrailException(
+                        "project-reference",
+                        $"{spec.RelativePath} has duplicate runtime ProjectReference: {Path.GetRelativePath(root, resolved)}");
+                }
+            }
+
+            return;
+        }
+
         var expectedFullPaths = spec.ExpectedRuntimeProjectRefs
             .Select(r => Path.GetFullPath(Path.Combine(root, r.Replace('/', Path.DirectorySeparatorChar))))
             .ToArray();
@@ -1119,6 +1159,7 @@ public static class ProjectGuardrailChecker
             {
                 case ProjectTier.PureLibrary:
                 case ProjectTier.StandaloneLibraryCore:
+                case ProjectTier.TableDataLibrary:
                     if (!AllowedPureLibraryPackages.Contains(include))
                     {
                         throw new ProjectGuardrailException(
@@ -1130,6 +1171,7 @@ public static class ProjectGuardrailChecker
 
                 case ProjectTier.PureUnitTest:
                 case ProjectTier.StandaloneLibraryUnitTest:
+                case ProjectTier.TableDataUnitTest:
                     if (!AllowedPureUnitTestPackages.Contains(include))
                     {
                         throw new ProjectGuardrailException(
@@ -1230,6 +1272,36 @@ public static class ProjectGuardrailChecker
                     $"{spec.RelativePath} violates ADR-0023 standalone unit test invariants (must target exactly one src/Pal.Gameplay.* library with PureDotNet banned symbols).");
             }
         }
+        else if (spec.Tier == ProjectTier.TableDataLibrary)
+        {
+            var standaloneCorePaths = GovernedProjects
+                .Where(p => p.Tier == ProjectTier.StandaloneLibraryCore)
+                .Select(p => p.RelativePath)
+                .ToHashSet(StringComparer.Ordinal);
+            if (spec.IsGodotSdk ||
+                spec.IsTestProject ||
+                !spec.AllowsOptionalStandaloneCoreRefs ||
+                spec.ExpectedRuntimeProjectRefs.Any(r => !standaloneCorePaths.Contains(r)) ||
+                !string.Equals(spec.ExpectedBannedSymbolsFile, TableDataSymbolsFile, StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} violates ADR-0023 TableData library invariants (must be non-Godot pure .NET with TableData banned symbols and only one-way standalone Pal.Gameplay.* core references).");
+            }
+        }
+        else if (spec.Tier == ProjectTier.TableDataUnitTest)
+        {
+            if (spec.IsGodotSdk ||
+                !spec.IsTestProject ||
+                spec.ExpectedRuntimeProjectRefs.Length != 1 ||
+                !string.Equals(spec.ExpectedRuntimeProjectRefs[0], "src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", StringComparison.Ordinal) ||
+                !string.Equals(spec.ExpectedBannedSymbolsFile, TableDataSymbolsFile, StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} violates ADR-0023 TableData unit test invariants (must target Pal.Gameplay.TableData with TableData banned symbols).");
+            }
+        }
         else if (spec.Tier == ProjectTier.StandaloneLibraryGodotSmokeTest)
         {
             if (!spec.IsGodotSdk ||
@@ -1261,7 +1333,9 @@ public static class ProjectGuardrailChecker
             return;
         }
 
-        if (spec.Tier != ProjectTier.PureUnitTest && spec.Tier != ProjectTier.StandaloneLibraryUnitTest)
+        if (spec.Tier != ProjectTier.PureUnitTest &&
+            spec.Tier != ProjectTier.StandaloneLibraryUnitTest &&
+            spec.Tier != ProjectTier.TableDataUnitTest)
         {
             return;
         }
@@ -1272,11 +1346,11 @@ public static class ProjectGuardrailChecker
             return;
         }
 
-        if (spec.Tier == ProjectTier.StandaloneLibraryUnitTest)
+        if (spec.Tier is ProjectTier.StandaloneLibraryUnitTest or ProjectTier.TableDataUnitTest)
         {
             throw new ProjectGuardrailException(
                 "compile-boundary",
-                $"{spec.RelativePath} is a standalone library unit test project and must not link external source files via <Compile Include>.");
+                $"{spec.RelativePath} is a standalone/TableData library unit test project and must not link external source files via <Compile Include>.");
         }
 
         var projectDir = Path.GetDirectoryName(projectPath)!;

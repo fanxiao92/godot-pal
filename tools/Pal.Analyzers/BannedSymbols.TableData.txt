@@ -1,0 +1,121 @@
+# TableData library read-only pure .NET boundary for Pal.Gameplay.TableData and Pal.Gameplay.TableData.UnitTests (ADR-0023).
+# Bans everything in BannedSymbols.PureDotNet.txt plus all filesystem mutation APIs on File/Directory,
+# permitting only read-only table loading (Directory.Exists, File.Exists, File.ReadAllBytes, File.ReadAllText).
+
+N:Godot;Pal.Gameplay.TableData 与其纯 Unit 测试严禁依赖 Godot 引擎类型；请通过 Func<string, JsonElement> 委托注入或 AssetPathHelper 保持纯 .NET 边界。
+N:GdUnit4;纯 .NET Unit 测试严禁依赖 GdUnit4；请使用 xUnit。
+
+T:System.IO.FileInfo;表驱动配置库边界禁止使用 FileInfo；请仅通过只读 File.Exists/File.ReadAllBytes/File.ReadAllText 或内存委托加载。
+T:System.IO.DirectoryInfo;表驱动配置库边界禁止使用 DirectoryInfo；请仅通过只读 Directory.Exists 或内存委托加载。
+T:System.IO.FileStream;表驱动配置库边界禁止打开磁盘 FileStream；请使用只读 File.ReadAllBytes 或 MemoryStream。
+T:System.IO.FileSystemWatcher;表驱动配置库边界禁止监视主机文件系统；请移除文件系统监听器。
+T:System.IO.StreamReader;表驱动配置库边界禁止直接经 StreamReader 读取外部流；请改用 File.ReadAllText 或 StringReader。
+T:System.IO.StreamWriter;表驱动配置库边界禁止写入外部流；请改用 StringBuilder 或 MemoryStream。
+M:System.IO.Path.GetTempPath;表驱动配置库边界禁止依赖本机临时目录；请使用仓内只读夹具或纯内存委托。
+M:System.IO.Path.GetTempFileName;表驱动配置库边界禁止在本机临时目录创建文件；请使用仓内只读夹具或纯内存委托。
+
+# Forbid all filesystem mutation and stream-opening APIs on System.IO.File
+M:System.IO.File.AppendAllBytes(System.String,System.Byte[]);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllBytes(System.String,System.ReadOnlySpan{System.Byte});表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllBytesAsync(System.String,System.Byte[],System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllBytesAsync(System.String,System.ReadOnlyMemory{System.Byte},System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllLines(System.String,System.Collections.Generic.IEnumerable{System.String});表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllLines(System.String,System.Collections.Generic.IEnumerable{System.String},System.Text.Encoding);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllLinesAsync(System.String,System.Collections.Generic.IEnumerable{System.String},System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllLinesAsync(System.String,System.Collections.Generic.IEnumerable{System.String},System.Text.Encoding,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllText(System.String,System.ReadOnlySpan{System.Char});表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllText(System.String,System.ReadOnlySpan{System.Char},System.Text.Encoding);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllText(System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllText(System.String,System.String,System.Text.Encoding);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllTextAsync(System.String,System.ReadOnlyMemory{System.Char},System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllTextAsync(System.String,System.ReadOnlyMemory{System.Char},System.Text.Encoding,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllTextAsync(System.String,System.String,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendAllTextAsync(System.String,System.String,System.Text.Encoding,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.AppendText(System.String);表驱动配置库边界仅允许只读表加载，严禁追加磁盘文件。
+M:System.IO.File.Copy(System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁复制磁盘文件。
+M:System.IO.File.Copy(System.String,System.String,System.Boolean);表驱动配置库边界仅允许只读表加载，严禁复制磁盘文件。
+M:System.IO.File.Create(System.String);表驱动配置库边界仅允许只读表加载，严禁创建磁盘文件。
+M:System.IO.File.Create(System.String,System.Int32);表驱动配置库边界仅允许只读表加载，严禁创建磁盘文件。
+M:System.IO.File.Create(System.String,System.Int32,System.IO.FileOptions);表驱动配置库边界仅允许只读表加载，严禁创建磁盘文件。
+M:System.IO.File.CreateSymbolicLink(System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁创建符号链接。
+M:System.IO.File.CreateText(System.String);表驱动配置库边界仅允许只读表加载，严禁创建磁盘文件。
+M:System.IO.File.Decrypt(System.String);表驱动配置库边界仅允许只读表加载，严禁修改磁盘文件。
+M:System.IO.File.Delete(System.String);表驱动配置库边界仅允许只读表加载，严禁删除磁盘文件。
+M:System.IO.File.Encrypt(System.String);表驱动配置库边界仅允许只读表加载，严禁修改磁盘文件。
+M:System.IO.File.Move(System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁移动磁盘文件。
+M:System.IO.File.Move(System.String,System.String,System.Boolean);表驱动配置库边界仅允许只读表加载，严禁移动磁盘文件。
+M:System.IO.File.Open(System.String,System.IO.FileMode);表驱动配置库边界禁止通用 File.Open；请使用只读 File.ReadAllBytes 或 File.ReadAllText。
+M:System.IO.File.Open(System.String,System.IO.FileMode,System.IO.FileAccess);表驱动配置库边界禁止通用 File.Open；请使用只读 File.ReadAllBytes 或 File.ReadAllText。
+M:System.IO.File.Open(System.String,System.IO.FileMode,System.IO.FileAccess,System.IO.FileShare);表驱动配置库边界禁止通用 File.Open；请使用只读 File.ReadAllBytes 或 File.ReadAllText。
+M:System.IO.File.Open(System.String,System.IO.FileStreamOptions);表驱动配置库边界禁止通用 File.Open；请使用只读 File.ReadAllBytes 或 File.ReadAllText。
+M:System.IO.File.OpenHandle(System.String,System.IO.FileMode,System.IO.FileAccess,System.IO.FileShare,System.IO.FileOptions,System.Int64);表驱动配置库边界禁止 File.OpenHandle；请使用只读 File.ReadAllBytes 或 File.ReadAllText。
+M:System.IO.File.OpenWrite(System.String);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.Replace(System.String,System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁替换磁盘文件。
+M:System.IO.File.Replace(System.String,System.String,System.String,System.Boolean);表驱动配置库边界仅允许只读表加载，严禁替换磁盘文件。
+M:System.IO.File.SetAttributes(Microsoft.Win32.SafeHandles.SafeFileHandle,System.IO.FileAttributes);表驱动配置库边界仅允许只读表加载，严禁修改文件属性。
+M:System.IO.File.SetAttributes(System.String,System.IO.FileAttributes);表驱动配置库边界仅允许只读表加载，严禁修改文件属性。
+M:System.IO.File.SetCreationTime(Microsoft.Win32.SafeHandles.SafeFileHandle,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetCreationTime(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetCreationTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetCreationTimeUtc(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastAccessTime(Microsoft.Win32.SafeHandles.SafeFileHandle,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastAccessTime(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastAccessTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastAccessTimeUtc(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastWriteTime(Microsoft.Win32.SafeHandles.SafeFileHandle,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastWriteTime(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastWriteTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetLastWriteTimeUtc(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改文件时间。
+M:System.IO.File.SetUnixFileMode(Microsoft.Win32.SafeHandles.SafeFileHandle,System.IO.UnixFileMode);表驱动配置库边界仅允许只读表加载，严禁修改文件权限。
+M:System.IO.File.SetUnixFileMode(System.String,System.IO.UnixFileMode);表驱动配置库边界仅允许只读表加载，严禁修改文件权限。
+M:System.IO.File.WriteAllBytes(System.String,System.Byte[]);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllBytes(System.String,System.ReadOnlySpan{System.Byte});表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllBytesAsync(System.String,System.Byte[],System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllBytesAsync(System.String,System.ReadOnlyMemory{System.Byte},System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllLines(System.String,System.Collections.Generic.IEnumerable{System.String});表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllLines(System.String,System.Collections.Generic.IEnumerable{System.String},System.Text.Encoding);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllLines(System.String,System.String[]);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllLines(System.String,System.String[],System.Text.Encoding);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllLinesAsync(System.String,System.Collections.Generic.IEnumerable{System.String},System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllLinesAsync(System.String,System.Collections.Generic.IEnumerable{System.String},System.Text.Encoding,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllText(System.String,System.ReadOnlySpan{System.Char});表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllText(System.String,System.ReadOnlySpan{System.Char},System.Text.Encoding);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllText(System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllText(System.String,System.String,System.Text.Encoding);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllTextAsync(System.String,System.ReadOnlyMemory{System.Char},System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllTextAsync(System.String,System.ReadOnlyMemory{System.Char},System.Text.Encoding,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllTextAsync(System.String,System.String,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+M:System.IO.File.WriteAllTextAsync(System.String,System.String,System.Text.Encoding,System.Threading.CancellationToken);表驱动配置库边界仅允许只读表加载，严禁写入磁盘文件。
+
+# Forbid all filesystem mutation APIs on System.IO.Directory
+M:System.IO.Directory.CreateDirectory(System.String);表驱动配置库边界仅允许只读表加载，严禁创建目录。
+M:System.IO.Directory.CreateDirectory(System.String,System.IO.UnixFileMode);表驱动配置库边界仅允许只读表加载，严禁创建目录。
+M:System.IO.Directory.CreateSymbolicLink(System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁创建符号链接。
+M:System.IO.Directory.CreateTempSubdirectory(System.String);表驱动配置库边界仅允许只读表加载，严禁创建临时目录。
+M:System.IO.Directory.Delete(System.String);表驱动配置库边界仅允许只读表加载，严禁删除目录。
+M:System.IO.Directory.Delete(System.String,System.Boolean);表驱动配置库边界仅允许只读表加载，严禁删除目录。
+M:System.IO.Directory.Move(System.String,System.String);表驱动配置库边界仅允许只读表加载，严禁移动目录。
+M:System.IO.Directory.SetCreationTime(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改目录时间。
+M:System.IO.Directory.SetCreationTimeUtc(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改目录时间。
+M:System.IO.Directory.SetCurrentDirectory(System.String);表驱动配置库边界严禁修改进程当前目录。
+M:System.IO.Directory.SetLastAccessTime(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改目录时间。
+M:System.IO.Directory.SetLastAccessTimeUtc(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改目录时间。
+M:System.IO.Directory.SetLastWriteTime(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改目录时间。
+M:System.IO.Directory.SetLastWriteTimeUtc(System.String,System.DateTime);表驱动配置库边界仅允许只读表加载，严禁修改目录时间。
+
+T:System.Diagnostics.Process;表驱动配置库边界禁止启动外部子进程。
+T:System.Diagnostics.ProcessStartInfo;表驱动配置库边界禁止构造子进程启动配置。
+T:System.Diagnostics.Stopwatch;表驱动配置库边界禁止依赖墙钟计时器。
+
+P:System.DateTime.Now;禁止依赖墙钟时间 DateTime.Now。
+P:System.DateTime.UtcNow;禁止依赖墙钟时间 DateTime.UtcNow。
+P:System.DateTimeOffset.Now;禁止依赖墙钟时间 DateTimeOffset.Now。
+P:System.DateTimeOffset.UtcNow;禁止依赖墙钟时间 DateTimeOffset.UtcNow。
+
+T:System.Runtime.InteropServices.DllImportAttribute;纯 .NET 边界禁止原生 P/Invoke；请使用纯托管实现。
+T:System.Runtime.InteropServices.LibraryImportAttribute;纯 .NET 边界禁止原生 P/Invoke；请使用纯托管实现。
+
+T:Serilog.Log;禁止直接调用全局静态日志器 Serilog.Log（ADR-0018）；请通过依赖注入的 ILogger<T> 记录结构化日志。
+T:System.Diagnostics.Debug;禁止使用 System.Diagnostics.Debug 输出诊断信息（ADR-0018）；请改用 ILogger<T> 结构化日志。
+T:System.Diagnostics.Trace;禁止使用 System.Diagnostics.Trace 输出诊断信息（ADR-0018）；请改用 ILogger<T> 结构化日志。
+T:System.Console;纯 .NET 边界禁止直接调用 System.Console（ADR-0018）；请使用显式 TextWriter 或注入的 ILogger<T>。

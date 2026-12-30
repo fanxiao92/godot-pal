@@ -1,0 +1,14 @@
+[
+  {
+    "id": "combat_default",
+    "name_key": "attr_set.combat_default.name",
+    "attribute_ids": [
+      "MaxHP",
+      "HP",
+      "MaxMP",
+      "MP",
+      "ATK",
+      "DEF"
+    ]
+  }
+]

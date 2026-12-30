@@ -1,0 +1,22 @@
+{
+  "id": "effect_cd_poison_strike",
+  "name_key": "effect.cd_poison_strike.name",
+  "duration_policy": "持续",
+  "duration_steps": 3,
+  "effect_tags": [
+    "Cooldown.Ability.PoisonStrike"
+  ],
+  "application_query": null,
+  "instant_changes": [],
+  "modifiers": [],
+  "granted_tags": [
+    "Cooldown.Ability.PoisonStrike"
+  ],
+  "immunity_query": null,
+  "periodic": null,
+  "remove_effects_query": null,
+  "stacking_policy": "刷新时长",
+  "max_stacks": 1,
+  "cue_id": null,
+  "icon_path": "icons/placeholder_cooldown.tres"
+}

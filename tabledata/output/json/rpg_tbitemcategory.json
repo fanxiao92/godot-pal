@@ -1,0 +1,22 @@
+[
+  {
+    "id": "consumable_herb",
+    "name_key": "item_cat.consumable_herb.name",
+    "default_max_stack": 99
+  },
+  {
+    "id": "consumable_tonic",
+    "name_key": "item_cat.consumable_tonic.name",
+    "default_max_stack": 50
+  },
+  {
+    "id": "material_monster",
+    "name_key": "item_cat.material_monster.name",
+    "default_max_stack": 99
+  },
+  {
+    "id": "quest_token",
+    "name_key": "item_cat.quest_token.name",
+    "default_max_stack": 1
+  }
+]

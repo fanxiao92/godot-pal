@@ -1,0 +1,7 @@
+##var,id,name_key,default_max_stack
+##type,string,string,int
+##,分类ID,分类名称文本键,默认堆叠上限
+,consumable_herb,item_cat.consumable_herb.name,99
+,consumable_tonic,item_cat.consumable_tonic.name,50
+,material_monster,item_cat.material_monster.name,99
+,quest_token,item_cat.quest_token.name,1

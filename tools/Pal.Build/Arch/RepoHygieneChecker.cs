@@ -129,6 +129,7 @@ public static class RepoHygieneChecker
         "docs",
         "reference",
         "src",
+        "tabledata",
         "tests",
         "tools",
     };
