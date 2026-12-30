@@ -286,5 +286,21 @@
   {
     "key": "ai.boss_chieftain.name",
     "zh_cn": "首领脚本策略"
+  },
+  {
+    "key": "encounter.stronghold_gauntlet.name",
+    "zh_cn": "黑风寨连战"
+  },
+  {
+    "key": "encounter.stronghold_gauntlet.desc",
+    "zh_cn": "突破山寨前哨并直面黑风寨主本阵的双波次连战"
+  },
+  {
+    "key": "encounter.banner.stronghold_wave0_intro",
+    "zh_cn": "第一波：黑风寨前哨伏兵拦路！"
+  },
+  {
+    "key": "encounter.banner.stronghold_wave1_intro",
+    "zh_cn": "第二波：黑风寨主率亲卫压阵而来！"
   }
 ]

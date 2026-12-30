@@ -182,6 +182,8 @@ public sealed record TargetEnemyDefeatedConditionSpec(string EnemyId) : Encounte
 
 public sealed record ActionUsesAbilityConditionSpec(string AbilityId) : EncounterConditionSpec;
 
+public sealed record WaveIndexIsConditionSpec(int WaveIndex) : EncounterConditionSpec;
+
 /// <summary>Immutable EncounterDirector rule action with explicit logic-vs-presentation discrimination.</summary>
 public abstract record EncounterActionSpec
 {
@@ -198,7 +200,15 @@ public sealed record ApplyEffectActionSpec(
     EncounterTargetScope TargetScope,
     string EffectId) : EncounterLogicActionSpec;
 
+public sealed record RemoveEffectActionSpec(
+    EncounterTargetScope TargetScope,
+    string EffectId) : EncounterLogicActionSpec;
+
 public sealed record GrantTagActionSpec(
+    EncounterTargetScope TargetScope,
+    string TagId) : EncounterLogicActionSpec;
+
+public sealed record RemoveTagActionSpec(
     EncounterTargetScope TargetScope,
     string TagId) : EncounterLogicActionSpec;
 
@@ -218,6 +228,14 @@ public sealed record GrantBonusItemActionSpec(
 public sealed record SwapBonusLootPoolActionSpec(
     string LootPoolId) : EncounterLogicActionSpec;
 
+public sealed record SwitchAiPolicyActionSpec(
+    EncounterTargetScope TargetScope,
+    string? EnemyId,
+    string AiPolicyId) : EncounterLogicActionSpec;
+
+public sealed record ForceBattleOutcomeActionSpec(
+    EncounterForcedOutcome Outcome) : EncounterLogicActionSpec;
+
 /// <summary>Base record for pure audiovisual presentation actions that do not alter battle state.</summary>
 public abstract record EncounterPresentationActionSpec : EncounterActionSpec
 {
@@ -230,6 +248,13 @@ public sealed record PlayCueActionSpec(
 
 public sealed record ShowBannerTextActionSpec(
     string TextKey) : EncounterPresentationActionSpec;
+
+public sealed record ChangeBgmActionSpec(
+    string BgmCueId) : EncounterPresentationActionSpec;
+
+public sealed record PlayBattleScriptActionSpec(
+    string ScriptId,
+    string? EntryNode) : EncounterPresentationActionSpec;
 
 /// <summary>Immutable EncounterDirector rule projected for one deterministic battle hook.</summary>
 public sealed class EncounterDirectorRuleSpec

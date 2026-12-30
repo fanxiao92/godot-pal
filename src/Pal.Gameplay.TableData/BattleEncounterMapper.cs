@@ -336,7 +336,7 @@ public static class BattleEncounterMapper
             ReadOnlyCollection<string> battlefieldRuleTags = BuildBattlefieldRuleTags(tables, row);
             ReadOnlyCollection<EncounterWaveSpec> waves = BuildWaves(tables, row, enemies, aiPolicies);
             (ReadOnlyCollection<EncounterDirectorRuleSpec> rules, Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>> rulesByHook) =
-                BuildDirectorRules(tables, row, enemies, lootPools);
+                BuildDirectorRules(tables, row, waves.Count, enemies, lootPools, aiPolicies);
 
             var spec = new BattleEncounterSpec(
                 row.Id,
@@ -550,8 +550,10 @@ public static class BattleEncounterMapper
         BuildDirectorRules(
             Tables tables,
             EncounterRow row,
+            int waveCount,
             Dictionary<string, BattleEnemySpec> enemies,
-            Dictionary<string, LootPoolSpec> lootPools)
+            Dictionary<string, LootPoolSpec> lootPools,
+            Dictionary<string, AiPolicySpec> aiPolicies)
     {
         var allRules = new List<EncounterDirectorRuleSpec>();
         var groupedRaw = new Dictionary<EncounterHook, List<(EncounterDirectorRuleSpec Rule, int Order)>>();
@@ -589,9 +591,9 @@ public static class BattleEncounterMapper
                     -100,
                     100);
 
-                ReadOnlyCollection<EncounterConditionSpec> conditions = MapConditions(tables, row.Id, rule, enemies);
+                ReadOnlyCollection<EncounterConditionSpec> conditions = MapConditions(tables, row.Id, waveCount, rule, enemies);
                 (ReadOnlyCollection<EncounterActionSpec> actions, ReadOnlyCollection<EncounterLogicActionSpec> logicActions, ReadOnlyCollection<EncounterPresentationActionSpec> presentationActions) =
-                    MapActions(tables, row.Id, rule, enemies, lootPools);
+                    MapActions(tables, row.Id, rule, enemies, lootPools, aiPolicies);
 
                 var projectedRule = new EncounterDirectorRuleSpec(
                     rule.RuleId,
@@ -639,6 +641,7 @@ public static class BattleEncounterMapper
     private static ReadOnlyCollection<EncounterConditionSpec> MapConditions(
         Tables tables,
         string encounterId,
+        int waveCount,
         EncounterDirectorRule rule,
         Dictionary<string, BattleEnemySpec> enemies)
     {
@@ -656,6 +659,8 @@ public static class BattleEncounterMapper
 
             string fieldPath = $"battle.TbEncounter['{encounterId}'].director_rules['{rule.RuleId}'].conditions[{i}]";
 
+            ValidateHookConditionCompatibility(fieldPath, rule.Hook, condition);
+
             EncounterConditionSpec mapped = condition switch
             {
                 RoundAtLeastCondition round => MapRoundCondition(fieldPath, round),
@@ -664,6 +669,7 @@ public static class BattleEncounterMapper
                 AliveEnemyCountAtMostCondition alive => MapAliveCondition(fieldPath, alive),
                 TargetEnemyDefeatedCondition defeated => MapDefeatedCondition(fieldPath, defeated, enemies),
                 ActionUsesAbilityCondition ability => MapAbilityCondition(tables, fieldPath, ability),
+                WaveIndexIsCondition waveIndex => MapWaveIndexCondition(fieldPath, waveIndex, waveCount),
                 _ => throw new TableDataLoadException(
                     $"{fieldPath} has unsupported EncounterCondition type '{condition.GetType().Name}'."),
             };
@@ -751,6 +757,32 @@ public static class BattleEncounterMapper
         return new ActionUsesAbilityConditionSpec(condition.AbilityId);
     }
 
+    internal static void ValidateHookConditionCompatibility(
+        string fieldPath,
+        EncounterHook hook,
+        EncounterCondition condition)
+    {
+        if (condition is ActionUsesAbilityCondition && hook != EncounterHook.OnBeforeAction)
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath} (ActionUsesAbilityCondition) is only valid on hook '{EncounterHook.OnBeforeAction}' (got '{hook}').");
+        }
+    }
+
+    internal static void ValidateWaveIndexCondition(string fieldPath, WaveIndexIsCondition condition, int waveCount)
+    {
+        TableDataValidation.ValidateIntRange(fieldPath, "wave_index", condition.WaveIndex, 0, waveCount - 1);
+    }
+
+    private static WaveIndexIsConditionSpec MapWaveIndexCondition(
+        string fieldPath,
+        WaveIndexIsCondition condition,
+        int waveCount)
+    {
+        ValidateWaveIndexCondition(fieldPath, condition, waveCount);
+        return new WaveIndexIsConditionSpec(condition.WaveIndex);
+    }
+
     private static (
         ReadOnlyCollection<EncounterActionSpec> Actions,
         ReadOnlyCollection<EncounterLogicActionSpec> LogicActions,
@@ -760,7 +792,8 @@ public static class BattleEncounterMapper
             string encounterId,
             EncounterDirectorRule rule,
             Dictionary<string, BattleEnemySpec> enemies,
-            Dictionary<string, LootPoolSpec> lootPools)
+            Dictionary<string, LootPoolSpec> lootPools,
+            Dictionary<string, AiPolicySpec> aiPolicies)
     {
         if (rule.Actions is null || rule.Actions.Count == 0)
         {
@@ -779,7 +812,7 @@ public static class BattleEncounterMapper
                     $"battle.TbEncounter['{encounterId}'].director_rules['{rule.RuleId}'].actions[{i}] must not be null.");
 
             string fieldPath = $"battle.TbEncounter['{encounterId}'].director_rules['{rule.RuleId}'].actions[{i}]";
-            EncounterActionSpec mapped = MapSingleAction(tables, fieldPath, action, enemies, lootPools);
+            EncounterActionSpec mapped = MapSingleAction(tables, fieldPath, action, enemies, lootPools, aiPolicies);
             actions.Add(mapped);
 
             switch (mapped)
@@ -807,7 +840,8 @@ public static class BattleEncounterMapper
         string fieldPath,
         EncounterAction action,
         Dictionary<string, BattleEnemySpec> enemies,
-        Dictionary<string, LootPoolSpec> lootPools)
+        Dictionary<string, LootPoolSpec> lootPools,
+        Dictionary<string, AiPolicySpec> aiPolicies)
     {
         switch (action)
         {
@@ -821,6 +855,10 @@ public static class BattleEncounterMapper
 
                 return new ApplyEffectActionSpec(applyEffect.TargetScope, applyEffect.EffectId);
 
+            case RemoveEffectAction removeEffect:
+                ValidateRemoveEffectAction(tables, fieldPath, removeEffect);
+                return new RemoveEffectActionSpec(removeEffect.TargetScope, removeEffect.EffectId);
+
             case GrantTagAction grantTag:
                 ValidateTargetScope(fieldPath, "target_scope", grantTag.TargetScope);
                 if (string.IsNullOrWhiteSpace(grantTag.TagId) || tables.TbGameplayTag.GetOrDefault(grantTag.TagId) is null)
@@ -830,6 +868,10 @@ public static class BattleEncounterMapper
                 }
 
                 return new GrantTagActionSpec(grantTag.TargetScope, grantTag.TagId);
+
+            case RemoveTagAction removeTag:
+                ValidateRemoveTagAction(tables, fieldPath, removeTag);
+                return new RemoveTagActionSpec(removeTag.TargetScope, removeTag.TagId);
 
             case QueueAbilityAction queueAbility:
                 ValidateTargetScope(fieldPath, "target_scope", queueAbility.TargetScope);
@@ -884,6 +926,14 @@ public static class BattleEncounterMapper
 
                 return new SwapBonusLootPoolActionSpec(swapLoot.LootPoolId);
 
+            case SwitchAiPolicyAction switchAi:
+                ValidateSwitchAiPolicyAction(tables, fieldPath, switchAi, enemies, aiPolicies);
+                return new SwitchAiPolicyActionSpec(switchAi.TargetScope, switchAi.EnemyId, switchAi.AiPolicyId);
+
+            case ForceBattleOutcomeAction forceOutcome:
+                ValidateForceBattleOutcomeAction(fieldPath, forceOutcome);
+                return new ForceBattleOutcomeActionSpec(forceOutcome.Outcome);
+
             case PlayCueAction playCue:
                 ValidateTargetScope(fieldPath, "target_scope", playCue.TargetScope);
                 if (string.IsNullOrWhiteSpace(playCue.CueId) || tables.TbCueRef.GetOrDefault(playCue.CueId) is null)
@@ -903,10 +953,138 @@ public static class BattleEncounterMapper
 
                 return new ShowBannerTextActionSpec(showBanner.TextKey);
 
+            case ChangeBgmAction changeBgm:
+                ValidateChangeBgmAction(tables, fieldPath, changeBgm);
+                return new ChangeBgmActionSpec(changeBgm.BgmCueId);
+
+            case PlayBattleScriptAction playScript:
+                ValidatePlayBattleScriptAction(fieldPath, playScript);
+                return new PlayBattleScriptActionSpec(playScript.ScriptId, playScript.EntryNode);
+
             default:
                 throw new TableDataLoadException(
                     $"{fieldPath} has unsupported EncounterAction type '{action.GetType().Name}'.");
         }
+    }
+
+    internal static void ValidateRemoveEffectAction(Tables tables, string fieldPath, RemoveEffectAction action)
+    {
+        ValidateTargetScope(fieldPath, "target_scope", action.TargetScope);
+        if (string.IsNullOrWhiteSpace(action.EffectId) || tables.TbEffect.GetOrDefault(action.EffectId) is null)
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath}.effect_id '{action.EffectId}' does not resolve in gas.TbEffect.");
+        }
+    }
+
+    internal static void ValidateRemoveTagAction(Tables tables, string fieldPath, RemoveTagAction action)
+    {
+        ValidateTargetScope(fieldPath, "target_scope", action.TargetScope);
+        if (string.IsNullOrWhiteSpace(action.TagId) || tables.TbGameplayTag.GetOrDefault(action.TagId) is null)
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath}.tag_id '{action.TagId}' does not resolve in TbGameplayTag.");
+        }
+    }
+
+    internal static void ValidateSwitchAiPolicyAction(
+        Tables tables,
+        string fieldPath,
+        SwitchAiPolicyAction action,
+        Dictionary<string, BattleEnemySpec>? enemies = null,
+        Dictionary<string, AiPolicySpec>? aiPolicies = null)
+    {
+        ValidateTargetScope(fieldPath, "target_scope", action.TargetScope);
+
+        if (action.EnemyId is not null)
+        {
+            bool enemyExists = !string.IsNullOrWhiteSpace(action.EnemyId) && (enemies is not null
+                ? enemies.ContainsKey(action.EnemyId)
+                : tables.TbEnemy.GetOrDefault(action.EnemyId) is not null);
+            if (!enemyExists)
+            {
+                throw new TableDataLoadException(
+                    $"{fieldPath}.enemy_id '{action.EnemyId}' does not resolve in battle.TbEnemy.");
+            }
+        }
+
+        bool policyExists = !string.IsNullOrWhiteSpace(action.AiPolicyId) && (aiPolicies is not null
+            ? aiPolicies.ContainsKey(action.AiPolicyId)
+            : tables.TbAiPolicy.GetOrDefault(action.AiPolicyId) is not null);
+        if (!policyExists)
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath}.ai_policy_id '{action.AiPolicyId}' does not resolve in battle.TbAiPolicy.");
+        }
+    }
+
+    internal static void ValidateForceBattleOutcomeAction(string fieldPath, ForceBattleOutcomeAction action)
+    {
+        if (!Enum.IsDefined(action.Outcome))
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath}.outcome has undefined EncounterForcedOutcome value '{(int)action.Outcome}'.");
+        }
+    }
+
+    internal static void ValidateChangeBgmAction(Tables tables, string fieldPath, ChangeBgmAction action)
+    {
+        if (string.IsNullOrWhiteSpace(action.BgmCueId) || tables.TbCueRef.GetOrDefault(action.BgmCueId) is null)
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath}.bgm_cue_id '{action.BgmCueId}' does not resolve in TbCueRef.");
+        }
+    }
+
+    internal static void ValidatePlayBattleScriptAction(string fieldPath, PlayBattleScriptAction action)
+    {
+        if (string.IsNullOrWhiteSpace(action.ScriptId) || !IsValidCanonicalScriptIdentifier(action.ScriptId))
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath}.script_id '{action.ScriptId}' must be a non-empty canonical identifier (lowercase ASCII letters, digits, '_', or dot-separated segments).");
+        }
+
+        if (action.EntryNode is not null && !IsValidCanonicalScriptIdentifier(action.EntryNode))
+        {
+            throw new TableDataLoadException(
+                $"{fieldPath}.entry_node '{action.EntryNode}' must be null or a valid canonical identifier (lowercase ASCII letters, digits, '_', or dot-separated segments).");
+        }
+    }
+
+    internal static bool IsValidCanonicalScriptIdentifier(string value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        bool previousWasDot = true;
+        for (int i = 0; i < value.Length; i++)
+        {
+            char ch = value[i];
+            if (ch == '.')
+            {
+                if (previousWasDot)
+                {
+                    return false;
+                }
+
+                previousWasDot = true;
+                continue;
+            }
+
+            bool isValidChar = (ch >= 'a' && ch <= 'z')
+                || (ch >= '0' && ch <= '9')
+                || ch == '_';
+            if (!isValidChar)
+            {
+                return false;
+            }
+
+            previousWasDot = false;
+        }
+
+        return !previousWasDot;
     }
 
     private static void ValidateTargetScope(string fieldPath, string fieldName, EncounterTargetScope scope)

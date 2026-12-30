@@ -17,7 +17,7 @@ public sealed class BattleEncounterSpecTests
         Assert.Equal(4, catalog.AiPolicies.Count);
         Assert.Equal(3, catalog.Enemies.Count);
         Assert.Equal(3, catalog.LootPools.Count);
-        Assert.Equal(2, catalog.Encounters.Count);
+        Assert.Equal(3, catalog.Encounters.Count);
 
         // Verify immutable read-only dictionary/list wrappers
         Assert.False(catalog.AiPolicies is Dictionary<string, AiPolicySpec>);
@@ -1083,6 +1083,801 @@ public sealed class BattleEncounterSpecTests
     }
 
     [Fact]
+    public void ToBattleEncounterCatalog_NewDirectorActionsAndWaveIndexCondition_ProjectWithExplicitLogicPresentationPartition()
+    {
+        TableDatabase db = LoadValidInMemoryBattleTables(
+            encountersJson: """
+            [
+              {
+                "id": "enc_director_full",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": false,
+                "recommended_level": 5,
+                "backdrop_path": "backdrops/b.tres",
+                "bgm_cue_id": "cue.bgm",
+                "bonus_loot_pool_id": "pool_a",
+                "battlefield_rule_tags": ["Battle.Rule.NoEscape"],
+                "waves": [
+                  {
+                    "wave_index": 0,
+                    "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                    "intro_banner_text_key": "t.banner",
+                    "intro_cue_id": "cue.bgm"
+                  },
+                  {
+                    "wave_index": 1,
+                    "enemies": [{"slot_index": 1, "enemy_id": "enemy_a", "ai_policy_override_id": "ai_b"}],
+                    "intro_banner_text_key": "t.banner",
+                    "intro_cue_id": "cue.bgm"
+                  }
+                ],
+                "director_rules": [
+                  {
+                    "rule_id": "r_wave0_logic_pres",
+                    "hook": 0,
+                    "priority": 20,
+                    "once": true,
+                    "conditions": [
+                      {"$type": "WaveIndexIsCondition", "wave_index": 0}
+                    ],
+                    "actions": [
+                      {"$type": "RemoveEffectAction", "target_scope": 4, "effect_id": "effect_a"},
+                      {"$type": "RemoveTagAction", "target_scope": 1, "tag_id": "State.Ready"},
+                      {"$type": "SwitchAiPolicyAction", "target_scope": 4, "enemy_id": "enemy_a", "ai_policy_id": "ai_b"},
+                      {"$type": "ChangeBgmAction", "bgm_cue_id": "cue.bgm"},
+                      {"$type": "PlayBattleScriptAction", "script_id": "battle.demo_01.intro", "entry_node": "start_node"}
+                    ]
+                  },
+                  {
+                    "rule_id": "r_wave1_outcome_script",
+                    "hook": 5,
+                    "priority": 10,
+                    "once": true,
+                    "conditions": [
+                      {"$type": "WaveIndexIsCondition", "wave_index": 1}
+                    ],
+                    "actions": [
+                      {"$type": "SwitchAiPolicyAction", "target_scope": 1, "enemy_id": null, "ai_policy_id": "ai_a"},
+                      {"$type": "ForceBattleOutcomeAction", "outcome": 0},
+                      {"$type": "ForceBattleOutcomeAction", "outcome": 1},
+                      {"$type": "ForceBattleOutcomeAction", "outcome": 2},
+                      {"$type": "PlayBattleScriptAction", "script_id": "battle.demo_01.outro", "entry_node": null}
+                    ]
+                  }
+                ]
+              }
+            ]
+            """);
+
+        BattleEncounterSpec encounter = db.ToBattleEncounterSpec("enc_director_full");
+        Assert.Equal(2, encounter.Waves.Count);
+
+        EncounterDirectorRuleSpec wave0Rule = Assert.Single(encounter.GetRulesForHook(EncounterHook.OnBattleStart));
+        Assert.Equal("r_wave0_logic_pres", wave0Rule.RuleId);
+        Assert.Equal(new WaveIndexIsConditionSpec(0), Assert.Single(wave0Rule.Conditions));
+        Assert.Equal(5, wave0Rule.Actions.Count);
+        Assert.Equal(3, wave0Rule.LogicActions.Count);
+        Assert.Equal(2, wave0Rule.PresentationActions.Count);
+
+        Assert.Equal(new RemoveEffectActionSpec(EncounterTargetScope.BossUnit, "effect_a"), wave0Rule.LogicActions[0]);
+        Assert.Equal(new RemoveTagActionSpec(EncounterTargetScope.AllEnemies, "State.Ready"), wave0Rule.LogicActions[1]);
+        Assert.Equal(new SwitchAiPolicyActionSpec(EncounterTargetScope.BossUnit, "enemy_a", "ai_b"), wave0Rule.LogicActions[2]);
+        Assert.Equal(new ChangeBgmActionSpec("cue.bgm"), wave0Rule.PresentationActions[0]);
+        Assert.Equal(new PlayBattleScriptActionSpec("battle.demo_01.intro", "start_node"), wave0Rule.PresentationActions[1]);
+
+        Assert.All(wave0Rule.LogicActions, a => Assert.Equal(EncounterActionKind.Logic, a.Kind));
+        Assert.All(wave0Rule.PresentationActions, a => Assert.Equal(EncounterActionKind.Presentation, a.Kind));
+
+        EncounterDirectorRuleSpec wave1Rule = Assert.Single(encounter.GetRulesForHook(EncounterHook.OnUnitDefeated));
+        Assert.Equal(new WaveIndexIsConditionSpec(1), Assert.Single(wave1Rule.Conditions));
+        Assert.Equal(4, wave1Rule.LogicActions.Count);
+        Assert.Equal(new SwitchAiPolicyActionSpec(EncounterTargetScope.AllEnemies, null, "ai_a"), wave1Rule.LogicActions[0]);
+        Assert.Equal(new ForceBattleOutcomeActionSpec(EncounterForcedOutcome.Victory), wave1Rule.LogicActions[1]);
+        Assert.Equal(new ForceBattleOutcomeActionSpec(EncounterForcedOutcome.Defeat), wave1Rule.LogicActions[2]);
+        Assert.Equal(new ForceBattleOutcomeActionSpec(EncounterForcedOutcome.Retreat), wave1Rule.LogicActions[3]);
+        Assert.Equal(new PlayBattleScriptActionSpec("battle.demo_01.outro", null), Assert.Single(wave1Rule.PresentationActions));
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_WaveIndexIsConditionOutOfBounds_FailsClosedWithPinpointDiagnostics()
+    {
+        // 1. Negative wave_index
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_wave_cond_neg",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_neg_wave",
+                    "hook": 0,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [{"$type": "WaveIndexIsCondition", "wave_index": -1}],
+                    "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_wave_cond_neg'].director_rules['r_neg_wave'].conditions[0].wave_index", "[0, 0]", "-1"]);
+
+        // 2. wave_index == waves.Count (1-wave encounter referencing wave 1)
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_wave_cond_oob_single",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_oob_single",
+                    "hook": 1,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [{"$type": "WaveIndexIsCondition", "wave_index": 1}],
+                    "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_wave_cond_oob_single'].director_rules['r_oob_single'].conditions[0].wave_index", "[0, 0]", "1"]);
+
+        // 3. wave_index == waves.Count (2-wave encounter referencing wave 2)
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_wave_cond_oob_dual",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [
+                  {"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]},
+                  {"wave_index": 1, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}
+                ],
+                "director_rules": [
+                  {
+                    "rule_id": "r_oob_dual",
+                    "hook": 2,
+                    "priority": 0,
+                    "once": false,
+                    "conditions": [
+                      {"$type": "RoundAtLeastCondition", "min_round": 1},
+                      {"$type": "WaveIndexIsCondition", "wave_index": 2}
+                    ],
+                    "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_wave_cond_oob_dual'].director_rules['r_oob_dual'].conditions[1].wave_index", "[0, 1]", "2"]);
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_ActionUsesAbilityConditionOnNonBeforeActionHook_FailsClosed()
+    {
+        EncounterHook[] disallowedHooks =
+        [
+            EncounterHook.OnBattleStart,
+            EncounterHook.OnRoundStart,
+            EncounterHook.OnRoundEnd,
+            EncounterHook.OnHpBelow,
+            EncounterHook.OnUnitDefeated,
+        ];
+
+        foreach (EncounterHook hook in disallowedHooks)
+        {
+            string encounterId = $"enc_bad_hook_{(int)hook}";
+            string ruleId = $"r_bad_hook_{hook}";
+            AssertLoadAndMapFail(
+                encountersJson: $$"""
+                [
+                  {
+                    "id": "{{encounterId}}",
+                    "name_key": "t.enc",
+                    "desc_key": "t.enc",
+                    "can_escape": true,
+                    "recommended_level": 1,
+                    "backdrop_path": "backdrops/b.tres",
+                    "battlefield_rule_tags": [],
+                    "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                    "director_rules": [
+                      {
+                        "rule_id": "{{ruleId}}",
+                        "hook": {{(int)hook}},
+                        "priority": 0,
+                        "once": false,
+                        "conditions": [{"$type": "ActionUsesAbilityCondition", "ability_id": "ability_a"}],
+                        "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]
+                      }
+                    ]
+                  }
+                ]
+                """,
+                expectedTokens:
+                [
+                    $"battle.TbEncounter['{encounterId}'].director_rules['{ruleId}'].conditions[0]",
+                    "ActionUsesAbilityCondition",
+                    "OnBeforeAction",
+                    hook.ToString(),
+                ]);
+        }
+
+        // Allowed hook (OnBeforeAction) succeeds
+        TableDatabase okDb = LoadValidInMemoryBattleTables(
+            encountersJson: """
+            [
+              {
+                "id": "enc_ok_before_action",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_ok_before_action",
+                    "hook": 4,
+                    "priority": 0,
+                    "once": false,
+                    "conditions": [{"$type": "ActionUsesAbilityCondition", "ability_id": "ability_a"}],
+                    "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]
+                  }
+                ]
+              }
+            ]
+            """);
+        BattleEncounterSpec okEnc = okDb.ToBattleEncounterSpec("enc_ok_before_action");
+        EncounterDirectorRuleSpec rule = Assert.Single(okEnc.GetRulesForHook(EncounterHook.OnBeforeAction));
+        Assert.Equal(new ActionUsesAbilityConditionSpec("ability_a"), Assert.Single(rule.Conditions));
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_InvalidPlayBattleScriptIdentifiers_FailClosedWithPinpointDiagnostics()
+    {
+        string[] invalidScriptIds =
+        [
+            "",
+            "   ",
+            "Battle.Intro",
+            "battle-intro",
+            "battle/intro",
+            "battle intro",
+            ".battle",
+            "battle.",
+            "battle..intro",
+            ".",
+        ];
+
+        for (int idx = 0; idx < invalidScriptIds.Length; idx++)
+        {
+            string badScriptId = invalidScriptIds[idx];
+            string encounterId = $"enc_bad_script_{idx}";
+            string ruleId = $"r_bad_script_{idx}";
+            AssertLoadAndMapFail(
+                encountersJson: $$"""
+                [
+                  {
+                    "id": "{{encounterId}}",
+                    "name_key": "t.enc",
+                    "desc_key": "t.enc",
+                    "can_escape": true,
+                    "recommended_level": 1,
+                    "backdrop_path": "backdrops/b.tres",
+                    "battlefield_rule_tags": [],
+                    "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                    "director_rules": [
+                      {
+                        "rule_id": "{{ruleId}}",
+                        "hook": 0,
+                        "priority": 0,
+                        "once": true,
+                        "conditions": [],
+                        "actions": [{"$type": "PlayBattleScriptAction", "script_id": "{{badScriptId}}", "entry_node": null}]
+                      }
+                    ]
+                  }
+                ]
+                """,
+                expectedTokens:
+                [
+                    $"battle.TbEncounter['{encounterId}'].director_rules['{ruleId}'].actions[0].script_id",
+                ]);
+        }
+
+        string[] invalidEntryNodes =
+        [
+            "",
+            "   ",
+            "StartNode",
+            "start-node",
+            "start/node",
+            ".start",
+            "start.",
+            "start..node",
+        ];
+
+        for (int idx = 0; idx < invalidEntryNodes.Length; idx++)
+        {
+            string badEntryNode = invalidEntryNodes[idx];
+            string encounterId = $"enc_bad_entry_{idx}";
+            string ruleId = $"r_bad_entry_{idx}";
+            AssertLoadAndMapFail(
+                encountersJson: $$"""
+                [
+                  {
+                    "id": "{{encounterId}}",
+                    "name_key": "t.enc",
+                    "desc_key": "t.enc",
+                    "can_escape": true,
+                    "recommended_level": 1,
+                    "backdrop_path": "backdrops/b.tres",
+                    "battlefield_rule_tags": [],
+                    "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                    "director_rules": [
+                      {
+                        "rule_id": "{{ruleId}}",
+                        "hook": 0,
+                        "priority": 0,
+                        "once": true,
+                        "conditions": [],
+                        "actions": [{"$type": "PlayBattleScriptAction", "script_id": "battle.valid_01", "entry_node": "{{badEntryNode}}"}]
+                      }
+                    ]
+                  }
+                ]
+                """,
+                expectedTokens:
+                [
+                    $"battle.TbEncounter['{encounterId}'].director_rules['{ruleId}'].actions[0].entry_node",
+                ]);
+        }
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_NewDirectorActionsInvalidRefsAndEnums_FailClosedWithPinpointDiagnostics()
+    {
+        // 1. RemoveEffectAction: unresolved effect_id & undefined target_scope
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_rem_eff_bad_fk",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_rem_eff_fk",
+                    "hook": 2,
+                    "priority": 0,
+                    "once": false,
+                    "conditions": [],
+                    "actions": [{"$type": "RemoveEffectAction", "target_scope": 4, "effect_id": "effect_missing"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_rem_eff_bad_fk'].director_rules['r_rem_eff_fk'].actions[0].effect_id", "effect_missing", "gas.TbEffect"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_rem_eff_bad_scope",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_rem_eff_scope",
+                    "hook": 2,
+                    "priority": 0,
+                    "once": false,
+                    "conditions": [],
+                    "actions": [{"$type": "RemoveEffectAction", "target_scope": 99, "effect_id": "effect_a"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_rem_eff_bad_scope'].director_rules['r_rem_eff_scope'].actions[0].target_scope", "EncounterTargetScope"]);
+
+        // 2. RemoveTagAction: unresolved tag_id & undefined target_scope
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_rem_tag_bad_fk",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_rem_tag_fk",
+                    "hook": 2,
+                    "priority": 0,
+                    "once": false,
+                    "conditions": [],
+                    "actions": [{"$type": "RemoveTagAction", "target_scope": 1, "tag_id": "State.Missing"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_rem_tag_bad_fk'].director_rules['r_rem_tag_fk'].actions[0].tag_id", "State.Missing", "TbGameplayTag"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_rem_tag_bad_scope",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_rem_tag_scope",
+                    "hook": 2,
+                    "priority": 0,
+                    "once": false,
+                    "conditions": [],
+                    "actions": [{"$type": "RemoveTagAction", "target_scope": 77, "tag_id": "State.Ready"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_rem_tag_bad_scope'].director_rules['r_rem_tag_scope'].actions[0].target_scope", "EncounterTargetScope"]);
+
+        // 3. SwitchAiPolicyAction: unresolved ai_policy_id, unresolved/blank enemy_id, undefined target_scope
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_switch_ai_bad_policy",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_switch_ai_policy",
+                    "hook": 3,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [],
+                    "actions": [{"$type": "SwitchAiPolicyAction", "target_scope": 4, "enemy_id": "enemy_a", "ai_policy_id": "ai_missing"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_switch_ai_bad_policy'].director_rules['r_switch_ai_policy'].actions[0].ai_policy_id", "ai_missing", "battle.TbAiPolicy"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_switch_ai_bad_enemy",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_switch_ai_enemy",
+                    "hook": 3,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [],
+                    "actions": [{"$type": "SwitchAiPolicyAction", "target_scope": 4, "enemy_id": "enemy_missing", "ai_policy_id": "ai_a"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_switch_ai_bad_enemy'].director_rules['r_switch_ai_enemy'].actions[0].enemy_id", "enemy_missing", "battle.TbEnemy"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_switch_ai_blank_enemy",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_switch_ai_blank",
+                    "hook": 3,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [],
+                    "actions": [{"$type": "SwitchAiPolicyAction", "target_scope": 4, "enemy_id": "   ", "ai_policy_id": "ai_a"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_switch_ai_blank_enemy'].director_rules['r_switch_ai_blank'].actions[0].enemy_id", "battle.TbEnemy"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_switch_ai_bad_scope",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_switch_ai_scope",
+                    "hook": 3,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [],
+                    "actions": [{"$type": "SwitchAiPolicyAction", "target_scope": 88, "enemy_id": null, "ai_policy_id": "ai_a"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_switch_ai_bad_scope'].director_rules['r_switch_ai_scope'].actions[0].target_scope", "EncounterTargetScope"]);
+
+        // 4. ForceBattleOutcomeAction: undefined EncounterForcedOutcome enum values
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_force_bad_outcome_hi",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_force_hi",
+                    "hook": 5,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [],
+                    "actions": [{"$type": "ForceBattleOutcomeAction", "outcome": 99}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_force_bad_outcome_hi'].director_rules['r_force_hi'].actions[0].outcome", "EncounterForcedOutcome", "99"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_force_bad_outcome_neg",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_force_neg",
+                    "hook": 5,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [],
+                    "actions": [{"$type": "ForceBattleOutcomeAction", "outcome": -1}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_force_bad_outcome_neg'].director_rules['r_force_neg'].actions[0].outcome", "EncounterForcedOutcome", "-1"]);
+
+        // 5. ChangeBgmAction: unresolved bgm_cue_id
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bgm_bad_cue",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": [
+                  {
+                    "rule_id": "r_bgm_bad",
+                    "hook": 1,
+                    "priority": 0,
+                    "once": true,
+                    "conditions": [],
+                    "actions": [{"$type": "ChangeBgmAction", "bgm_cue_id": "cue.missing_bgm"}]
+                  }
+                ]
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_bgm_bad_cue'].director_rules['r_bgm_bad'].actions[0].bgm_cue_id", "cue.missing_bgm", "TbCueRef"]);
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_CommittedDualWaveSampleEncounter_ProjectsWavesRulesAndNewDirectorActions()
+    {
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
+        BattleEncounterCatalogSpec catalog = db.ToBattleEncounterCatalog();
+
+        BattleEncounterSpec gauntlet = catalog.GetEncounter("encounter_stronghold_gauntlet");
+        Assert.Equal("encounter_stronghold_gauntlet", gauntlet.EncounterId);
+        Assert.Equal("黑风寨连战", db.ResolveText(gauntlet.NameKey, TableDatabase.DefaultLanguage));
+        Assert.False(gauntlet.CanEscape);
+        Assert.Equal(6, gauntlet.RecommendedLevel);
+        Assert.Equal("res://backdrops/placeholder_bandit_stronghold.tres", gauntlet.BackdropResPath);
+        Assert.Equal("cue.combat.buff", gauntlet.BgmCueId);
+        Assert.NotNull(gauntlet.BonusLootPool);
+        Assert.Equal("loot_bandit_chief", gauntlet.BonusLootPool.LootPoolId);
+        Assert.Equal(
+            ["Battle.Rule.NoEscape", "Battle.Rule.BossEncounter", "Battle.Rule.NoItem"],
+            gauntlet.BattlefieldRuleTags);
+
+        // Two waves with intro banner, intro cue, and AI policy overrides
+        Assert.Equal(2, gauntlet.Waves.Count);
+
+        EncounterWaveSpec wave0 = gauntlet.Waves[0];
+        Assert.Equal(0, wave0.WaveIndex);
+        Assert.Equal("encounter.banner.stronghold_wave0_intro", wave0.IntroBannerTextKey);
+        Assert.Equal("第一波：黑风寨前哨伏兵拦路！", db.ResolveText(wave0.IntroBannerTextKey!, TableDatabase.DefaultLanguage));
+        Assert.Equal("cue.combat.buff", wave0.IntroCueId);
+        Assert.Equal(2, wave0.Enemies.Count);
+        Assert.Equal(0, wave0.Enemies[0].SlotIndex);
+        Assert.Equal("enemy_forest_bandit", wave0.Enemies[0].Enemy.EnemyId);
+        Assert.Equal(4, wave0.Enemies[0].EffectiveLevel);
+        Assert.Equal(catalog.GetAiPolicy("ai_priority_tactician"), wave0.Enemies[0].EffectiveAiPolicy);
+        Assert.Equal(1, wave0.Enemies[1].SlotIndex);
+        Assert.Equal("enemy_venom_viper", wave0.Enemies[1].Enemy.EnemyId);
+        Assert.Equal(catalog.GetAiPolicy("ai_weighted_striker"), wave0.Enemies[1].EffectiveAiPolicy);
+
+        EncounterWaveSpec wave1 = gauntlet.Waves[1];
+        Assert.Equal(1, wave1.WaveIndex);
+        Assert.Equal("encounter.banner.stronghold_wave1_intro", wave1.IntroBannerTextKey);
+        Assert.Equal("第二波：黑风寨主率亲卫压阵而来！", db.ResolveText(wave1.IntroBannerTextKey!, TableDatabase.DefaultLanguage));
+        Assert.Equal("cue.encounter.boss_roar", wave1.IntroCueId);
+        Assert.Equal(2, wave1.Enemies.Count);
+        Assert.Equal(0, wave1.Enemies[0].SlotIndex);
+        Assert.Equal("enemy_forest_bandit", wave1.Enemies[0].Enemy.EnemyId);
+        Assert.Equal(5, wave1.Enemies[0].EffectiveLevel);
+        Assert.Equal(catalog.GetAiPolicy("ai_weighted_striker"), wave1.Enemies[0].EffectiveAiPolicy);
+        Assert.Equal(1, wave1.Enemies[1].SlotIndex);
+        Assert.Equal("enemy_bandit_chief", wave1.Enemies[1].Enemy.EnemyId);
+        Assert.Equal(6, wave1.Enemies[1].EffectiveLevel);
+        Assert.Equal(catalog.GetAiPolicy("ai_boss_chieftain"), wave1.Enemies[1].EffectiveAiPolicy);
+
+        // All 6 hooks covered with WaveIndexIsCondition + all new logic/presentation actions
+        Assert.Equal(6, gauntlet.DirectorRules.Count);
+
+        EncounterDirectorRuleSpec onStart = Assert.Single(gauntlet.GetRulesForHook(EncounterHook.OnBattleStart));
+        Assert.Equal("gauntlet_wave0_opening", onStart.RuleId);
+        Assert.Equal(new WaveIndexIsConditionSpec(0), Assert.Single(onStart.Conditions));
+        Assert.Equal(2, onStart.LogicActions.Count);
+        Assert.Equal(new ApplyEffectActionSpec(EncounterTargetScope.AllEnemies, "effect_battle_focus"), onStart.LogicActions[0]);
+        Assert.Equal(new GrantTagActionSpec(EncounterTargetScope.AllEnemies, "State.Buff.Focus"), onStart.LogicActions[1]);
+        Assert.Equal(
+            new PlayBattleScriptActionSpec("battle.stronghold_gauntlet.opening", "wave0_entry"),
+            Assert.Single(onStart.PresentationActions));
+
+        EncounterDirectorRuleSpec onRoundStart = Assert.Single(gauntlet.GetRulesForHook(EncounterHook.OnRoundStart));
+        Assert.Equal("gauntlet_wave1_boss_entry", onRoundStart.RuleId);
+        Assert.Equal(
+            [new WaveIndexIsConditionSpec(1), new RoundAtLeastConditionSpec(1)],
+            onRoundStart.Conditions);
+        Assert.Empty(onRoundStart.LogicActions);
+        Assert.Equal(3, onRoundStart.PresentationActions.Count);
+        Assert.Equal(new ChangeBgmActionSpec("cue.bgm.boss_theme"), onRoundStart.PresentationActions[0]);
+        Assert.Equal(new PlayBattleScriptActionSpec("battle.stronghold_gauntlet.wave1_boss", null), onRoundStart.PresentationActions[1]);
+        Assert.Equal(new ShowBannerTextActionSpec("encounter.banner.stronghold_wave1_intro"), onRoundStart.PresentationActions[2]);
+
+        EncounterDirectorRuleSpec onHpBelow = Assert.Single(gauntlet.GetRulesForHook(EncounterHook.OnHpBelow));
+        Assert.Equal("gauntlet_wave1_boss_phase2", onHpBelow.RuleId);
+        Assert.Equal(
+            [new WaveIndexIsConditionSpec(1), new HpRatioBelowConditionSpec("enemy_bandit_chief", 50)],
+            onHpBelow.Conditions);
+        Assert.Equal(3, onHpBelow.LogicActions.Count);
+        Assert.Equal(new GrantTagActionSpec(EncounterTargetScope.BossUnit, "State.Boss.Enraged"), onHpBelow.LogicActions[0]);
+        Assert.Equal(new ApplyEffectActionSpec(EncounterTargetScope.BossUnit, "effect_battle_focus"), onHpBelow.LogicActions[1]);
+        Assert.Equal(new SwitchAiPolicyActionSpec(EncounterTargetScope.BossUnit, "enemy_bandit_chief", "ai_priority_tactician"), onHpBelow.LogicActions[2]);
+        Assert.Equal(new PlayCueActionSpec("cue.encounter.boss_roar", EncounterTargetScope.BossUnit), Assert.Single(onHpBelow.PresentationActions));
+
+        EncounterDirectorRuleSpec onBeforeAction = Assert.Single(gauntlet.GetRulesForHook(EncounterHook.OnBeforeAction));
+        Assert.Equal("gauntlet_before_firebolt_script", onBeforeAction.RuleId);
+        Assert.Equal(
+            [new WaveIndexIsConditionSpec(1), new ActionUsesAbilityConditionSpec("ability_firebolt")],
+            onBeforeAction.Conditions);
+        Assert.Empty(onBeforeAction.LogicActions);
+        Assert.Equal(new ShowBannerTextActionSpec("encounter.banner.boss_firebolt_telegraph"), Assert.Single(onBeforeAction.PresentationActions));
+
+        EncounterDirectorRuleSpec onRoundEnd = Assert.Single(gauntlet.GetRulesForHook(EncounterHook.OnRoundEnd));
+        Assert.Equal("gauntlet_wave1_round_end_cleanse", onRoundEnd.RuleId);
+        Assert.Equal(3, onRoundEnd.Conditions.Count);
+        Assert.Equal(new WaveIndexIsConditionSpec(1), onRoundEnd.Conditions[0]);
+        Assert.Equal(3, onRoundEnd.LogicActions.Count);
+        Assert.Equal(new RemoveEffectActionSpec(EncounterTargetScope.BossUnit, "effect_battle_focus"), onRoundEnd.LogicActions[0]);
+        Assert.Equal(new RemoveTagActionSpec(EncounterTargetScope.BossUnit, "State.Boss.Enraged"), onRoundEnd.LogicActions[1]);
+        Assert.Equal(new SwitchAiPolicyActionSpec(EncounterTargetScope.AllEnemies, null, "ai_basic_raider"), onRoundEnd.LogicActions[2]);
+        Assert.Empty(onRoundEnd.PresentationActions);
+
+        EncounterDirectorRuleSpec onDefeated = Assert.Single(gauntlet.GetRulesForHook(EncounterHook.OnUnitDefeated));
+        Assert.Equal("gauntlet_wave1_chief_defeated_victory", onDefeated.RuleId);
+        Assert.Equal(
+            [new WaveIndexIsConditionSpec(1), new TargetEnemyDefeatedConditionSpec("enemy_bandit_chief")],
+            onDefeated.Conditions);
+        Assert.Equal(new ForceBattleOutcomeActionSpec(EncounterForcedOutcome.Victory), Assert.Single(onDefeated.LogicActions));
+        Assert.Equal(
+            new PlayBattleScriptActionSpec("battle.stronghold_gauntlet.outro", "victory_cutscene"),
+            Assert.Single(onDefeated.PresentationActions));
+    }
+
+    [Fact]
     public void BattleEncounterSpecs_PublicSurfaceIsTrulyImmutable_DoesNotExposeMutableCollectionsOrGeneratedTypes()
     {
         Type[] publicSpecTypes =
@@ -1096,6 +1891,17 @@ public sealed class BattleEncounterSpecTests
             typeof(LootPoolSpec),
             typeof(LootDropEntrySpec),
             typeof(EncounterDirectorRuleSpec),
+            typeof(EncounterConditionSpec),
+            typeof(WaveIndexIsConditionSpec),
+            typeof(EncounterActionSpec),
+            typeof(EncounterLogicActionSpec),
+            typeof(EncounterPresentationActionSpec),
+            typeof(RemoveEffectActionSpec),
+            typeof(RemoveTagActionSpec),
+            typeof(SwitchAiPolicyActionSpec),
+            typeof(ForceBattleOutcomeActionSpec),
+            typeof(ChangeBgmActionSpec),
+            typeof(PlayBattleScriptActionSpec),
         ];
 
         foreach (Type specType in publicSpecTypes)
