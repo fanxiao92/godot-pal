@@ -49,6 +49,19 @@ internal sealed class InventoryMutationOverlay
 
     internal Dictionary<ItemId, long> TotalDeltaByItemId => _totalDeltaByItemId;
 
+    internal bool HasNetSlotChanges()
+    {
+        foreach (var pair in _writes)
+        {
+            if (!_container.GetSlotCellRaw(pair.Key).SameAs(pair.Value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal SlotCell GetSlot(int slotIndex)
     {
         if (_writes.TryGetValue(slotIndex, out var written))

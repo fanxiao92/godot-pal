@@ -122,39 +122,24 @@ public sealed partial class ItemContainer
             return false;
         }
 
+        int remainingToAutoAdd = incomingCount;
         if (vacatesSource)
         {
             int directCount = Math.Min(incomingCount, incomingItem.MaxStack);
             overlay.SetSlot(sourceSlotIndex, new SlotCell(incomingItem, directCount));
-
-            int remaining = incomingCount - directCount;
-            if (remaining > 0)
-            {
-                int spilled = overlay.SimulateAutoAdd(incomingItem, remaining);
-                if (spilled < remaining)
-                {
-                    result = InventoryOperationResult.Failure(
-                        InventoryFailureReason.InsufficientCapacity,
-                        "Container does not have enough capacity to hold the incoming items.",
-                        executionMode);
-                    return false;
-                }
-            }
+            remainingToAutoAdd -= directCount;
         }
-        else
+
+        if (remainingToAutoAdd > 0 && overlay.SimulateAutoAdd(incomingItem, remainingToAutoAdd) < remainingToAutoAdd)
         {
-            int applied = overlay.SimulateAutoAdd(incomingItem, incomingCount);
-            if (applied < incomingCount)
-            {
-                result = InventoryOperationResult.Failure(
-                    InventoryFailureReason.InsufficientCapacity,
-                    "Container does not have enough capacity to hold the incoming items.",
-                    executionMode);
-                return false;
-            }
+            result = InventoryOperationResult.Failure(
+                InventoryFailureReason.InsufficientCapacity,
+                "Container does not have enough capacity to hold the incoming items.",
+                executionMode);
+            return false;
         }
 
-        if (!HasNetSlotChange(overlay))
+        if (!overlay.HasNetSlotChanges())
         {
             result = InventoryOperationResult.Failure(
                 InventoryFailureReason.NoChange,
@@ -170,18 +155,5 @@ public sealed partial class ItemContainer
         }
 
         return true;
-    }
-
-    private bool HasNetSlotChange(InventoryMutationOverlay overlay)
-    {
-        foreach (var pair in overlay.Writes)
-        {
-            if (!GetSlotCellRaw(pair.Key).SameAs(pair.Value))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

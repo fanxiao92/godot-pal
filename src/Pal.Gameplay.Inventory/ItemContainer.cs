@@ -10,11 +10,11 @@ namespace Pal.Gameplay.Inventory;
 /// </summary>
 public sealed partial class ItemContainer
 {
-    private readonly List<SlotCell> _slots;
-    private readonly SortedSet<int> _emptySlots = new();
-    private readonly Dictionary<ItemId, SortedSet<int>> _slotsByItemId = new();
-    private readonly Dictionary<ItemId, int> _totalCountByItemId = new();
-    private readonly Dictionary<IInventoryItem, int> _nonStackableSlotByRef = new(ReferenceEqualityComparer.Instance);
+    private List<SlotCell> _slots;
+    private SortedSet<int> _emptySlots = new();
+    private Dictionary<ItemId, SortedSet<int>> _slotsByItemId = new();
+    private Dictionary<ItemId, int> _totalCountByItemId = new();
+    private Dictionary<IInventoryItem, int> _nonStackableSlotByRef = new(ReferenceEqualityComparer.Instance);
     private readonly InventoryEventHub _eventHub = new();
     private int _occupiedSlotCount;
 

@@ -22,7 +22,7 @@ public sealed class InventoryContainerSnapshot
         Slots = FreezeSlots(slots);
     }
 
-    internal InventoryContainerSnapshot(
+    private InventoryContainerSnapshot(
         ContainerId containerId,
         InventoryCapacityMode capacityMode,
         int? capacity,
@@ -40,7 +40,19 @@ public sealed class InventoryContainerSnapshot
 
     public int? Capacity { get; }
 
+    /// <summary>
+    /// Frozen list of occupied slot snapshots ordered by ascending <see cref="InventorySlotSnapshot.SlotIndex"/>
+    /// (preserving relative order for any duplicate indices so validation in
+    /// <see cref="ItemContainer.TryRestoreState"/> can detect and reject them).
+    /// </summary>
     public IReadOnlyList<InventorySlotSnapshot> Slots { get; }
+
+    internal static InventoryContainerSnapshot CreateTrusted(
+        ContainerId containerId,
+        InventoryCapacityMode capacityMode,
+        int? capacity,
+        IReadOnlyList<InventorySlotSnapshot> trustedSlots)
+        => new(containerId, capacityMode, capacity, trustedSlots);
 
     private static IReadOnlyList<InventorySlotSnapshot> FreezeSlots(IEnumerable<InventorySlotSnapshot>? slots)
     {
@@ -49,6 +61,7 @@ public sealed class InventoryContainerSnapshot
             return ReadOnlyCollection<InventorySlotSnapshot>.Empty;
         }
 
+        InventorySlotSnapshot[] copy;
         if (slots is ICollection<InventorySlotSnapshot> collection)
         {
             if (collection.Count == 0)
@@ -56,19 +69,43 @@ public sealed class InventoryContainerSnapshot
                 return ReadOnlyCollection<InventorySlotSnapshot>.Empty;
             }
 
-            var copy = new InventorySlotSnapshot[collection.Count];
+            copy = new InventorySlotSnapshot[collection.Count];
             collection.CopyTo(copy, 0);
-            return Array.AsReadOnly(copy);
         }
-
-        var list = new List<InventorySlotSnapshot>();
-        foreach (var slot in slots)
+        else
         {
-            list.Add(slot);
+            var list = new List<InventorySlotSnapshot>();
+            foreach (var slot in slots)
+            {
+                list.Add(slot);
+            }
+
+            if (list.Count == 0)
+            {
+                return ReadOnlyCollection<InventorySlotSnapshot>.Empty;
+            }
+
+            copy = list.ToArray();
         }
 
-        return list.Count == 0
-            ? ReadOnlyCollection<InventorySlotSnapshot>.Empty
-            : Array.AsReadOnly(list.ToArray());
+        if (!IsNonDecreasingBySlotIndex(copy))
+        {
+            copy = [.. copy.OrderBy(static slot => slot.SlotIndex)];
+        }
+
+        return Array.AsReadOnly(copy);
+    }
+
+    private static bool IsNonDecreasingBySlotIndex(InventorySlotSnapshot[] slots)
+    {
+        for (int i = 1; i < slots.Length; i++)
+        {
+            if (slots[i].SlotIndex < slots[i - 1].SlotIndex)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

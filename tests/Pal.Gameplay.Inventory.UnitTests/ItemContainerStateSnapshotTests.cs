@@ -200,6 +200,14 @@ public sealed class ItemContainerStateSnapshotTests
         sourceSlots.Clear();
         sourceSlots.Add(new InventorySlotSnapshot(0, potion, 1));
 
+        // Externally constructed snapshot itself exposes Slots in ascending SlotIndex order.
+        Assert.Equal([1, 3, 5], snapshot.Slots.Select(s => s.SlotIndex).ToArray());
+        Assert.Same(sword, snapshot.Slots[0].Item);
+        Assert.Same(potion, snapshot.Slots[1].Item);
+        Assert.Equal(12, snapshot.Slots[1].Count);
+        Assert.Same(elixir, snapshot.Slots[2].Item);
+        Assert.Equal(4, snapshot.Slots[2].Count);
+
         Assert.True(container.TryRestoreState(snapshot, out var result));
         Assert.True(result.IsSuccess);
 
@@ -659,6 +667,207 @@ public sealed class ItemContainerStateSnapshotTests
         var failure = InventoryOperationResult.Failure(InventoryFailureReason.InvalidSnapshot, "bad snapshot");
         Assert.True(failure.IsFailure);
         Assert.Equal(InventoryFailureReason.InvalidSnapshot, failure.FailureReason);
+    }
+
+    [Fact]
+    public void InventoryContainerSnapshot_UnorderedSlotsWithDuplicatesAndInvalidEntries_ExposesStableAscendingOrderAndPreservesDuplicates()
+    {
+        var bounded = CreatePopulatedBounded(out var originalSword, out var originalPotion, out var events);
+        var potion = new SimpleInventoryItem(PotionId, maxStack: 10);
+        var elixir = new SimpleInventoryItem(ElixirId, maxStack: 10);
+        var sword = new TestUniqueEquipmentItem(SwordId, serialNumber: 77);
+
+        // Unordered snapshot with duplicate SlotIndex=2 must stably sort ascending without dropping duplicates.
+        var duplicateSnapshot = new InventoryContainerSnapshot(
+            BagId,
+            InventoryCapacityMode.Bounded,
+            capacity: 4,
+            slots:
+            [
+                new InventorySlotSnapshot(2, potion, 2),
+                new InventorySlotSnapshot(0, sword, 1),
+                new InventorySlotSnapshot(2, elixir, 3),
+            ]);
+
+        Assert.Equal([0, 2, 2], duplicateSnapshot.Slots.Select(s => s.SlotIndex).ToArray());
+        Assert.Same(sword, duplicateSnapshot.Slots[0].Item);
+        Assert.Same(potion, duplicateSnapshot.Slots[1].Item);
+        Assert.Equal(2, duplicateSnapshot.Slots[1].Count);
+        Assert.Same(elixir, duplicateSnapshot.Slots[2].Item);
+        Assert.Equal(3, duplicateSnapshot.Slots[2].Count);
+
+        Assert.False(bounded.TryRestoreState(duplicateSnapshot, out var duplicateResult));
+        Assert.Equal(InventoryFailureReason.InvalidSnapshot, duplicateResult.FailureReason);
+        AssertPopulatedBoundedUnchanged(bounded, originalSword, originalPotion, events);
+
+        // Negative SlotIndex and null Item entries must not throw during construction and must sort ascending.
+        var invalidEntriesSnapshot = new InventoryContainerSnapshot(
+            BagId,
+            InventoryCapacityMode.Bounded,
+            capacity: 4,
+            slots:
+            [
+                new InventorySlotSnapshot(3, null!, 1),
+                new InventorySlotSnapshot(-5, potion, 1),
+                new InventorySlotSnapshot(0, null!, 0),
+            ]);
+
+        Assert.Equal([-5, 0, 3], invalidEntriesSnapshot.Slots.Select(s => s.SlotIndex).ToArray());
+        Assert.Same(potion, invalidEntriesSnapshot.Slots[0].Item);
+        Assert.Null(invalidEntriesSnapshot.Slots[1].Item);
+        Assert.Null(invalidEntriesSnapshot.Slots[2].Item);
+    }
+
+    [Fact]
+    public void TryRestoreState_UnboundedSlotIndexAtOrAboveArrayMaxLength_RejectedAtomicallyWithoutThrowing()
+    {
+        var unbounded = ItemContainer.CreateUnbounded(BagId);
+        var originalPotion = new SimpleInventoryItem(PotionId, maxStack: 10);
+        var originalSword = new TestUniqueEquipmentItem(SwordId, attackBonus: 12, serialNumber: 13, name: "KeepSword");
+        var incomingPotion = new SimpleInventoryItem(PotionId, maxStack: 10);
+
+        Assert.True(unbounded.TryAdd(originalPotion, 4, out _, targetSlotIndex: 0));
+        Assert.True(unbounded.TryAdd(originalSword, 1, out _, targetSlotIndex: 1));
+
+        var events = new List<InventoryChangedEvent>();
+        using var sub = unbounded.Subscribe(events.Add);
+
+        int[] outOfRangeIndices = [Array.MaxLength, Array.MaxLength + 1, int.MaxValue - 1, int.MaxValue];
+        foreach (int badSlotIndex in outOfRangeIndices)
+        {
+            var snapshot = new InventoryContainerSnapshot(
+                BagId,
+                InventoryCapacityMode.Unbounded,
+                capacity: null,
+                slots: [new InventorySlotSnapshot(badSlotIndex, incomingPotion, 1)]);
+
+            Assert.False(unbounded.TryRestoreState(snapshot, out var result));
+            Assert.True(result.IsFailure);
+            Assert.Equal(InventoryFailureReason.SlotOutOfRange, result.FailureReason);
+            Assert.False(string.IsNullOrWhiteSpace(result.Message));
+
+            Assert.Equal(2, unbounded.SlotCount);
+            Assert.Equal(2, unbounded.OccupiedSlotCount);
+            Assert.Same(originalPotion, unbounded.GetSlot(0)?.Item);
+            Assert.Equal(4, unbounded.GetSlot(0)?.Count);
+            Assert.Same(originalSword, unbounded.GetSlot(1)?.Item);
+            Assert.Equal(1, unbounded.GetSlot(1)?.Count);
+            Assert.Equal(4, unbounded.GetTotalCount(PotionId));
+            Assert.Equal(1, unbounded.GetTotalCount(SwordId));
+            Assert.True(unbounded.TryFindSlot(originalSword, out int foundSlot));
+            Assert.Equal(1, foundSlot);
+            Assert.Empty(events);
+        }
+    }
+
+    [Fact]
+    public void TryRestoreState_ImmediateTryExchangeAfterRestore_FullBagInPlaceAndPartialStackExchangeSucceedAndEmitSingleEvent()
+    {
+        // Case 1: Full-bag in-place exchange immediately after TryRestoreState.
+        var fullBag = ItemContainer.CreateBounded(BagId, capacity: 2);
+        var fullBagEvents = new List<InventoryChangedEvent>();
+        using var fullBagSub = fullBag.Subscribe(fullBagEvents.Add);
+
+        var swordA = new TestUniqueEquipmentItem(SwordId, attackBonus: 10, serialNumber: 1, name: "SwordA");
+        var swordB = new TestUniqueEquipmentItem(SwordId, attackBonus: 25, serialNumber: 2, name: "SwordB");
+        var potion = new SimpleInventoryItem(PotionId, maxStack: 10);
+
+        var fullBagSnapshot = new InventoryContainerSnapshot(
+            BagId,
+            InventoryCapacityMode.Bounded,
+            capacity: 2,
+            slots:
+            [
+                new InventorySlotSnapshot(0, swordA, 1),
+                new InventorySlotSnapshot(1, potion, 10),
+            ]);
+
+        Assert.True(fullBag.TryRestoreState(fullBagSnapshot, out var restoreRes1));
+        Assert.True(restoreRes1.IsSuccess);
+        Assert.Empty(fullBagEvents);
+
+        Assert.True(fullBag.TryExchange(
+            sourceSlotIndex: 0,
+            removeCount: 1,
+            incomingItem: swordB,
+            incomingCount: 1,
+            out var exchangeRes1));
+        Assert.True(exchangeRes1.IsSuccess);
+        Assert.Equal(InventoryFailureReason.None, exchangeRes1.FailureReason);
+        Assert.Equal(InventoryExecutionMode.Commit, exchangeRes1.ExecutionMode);
+
+        Assert.Equal(2, fullBag.OccupiedSlotCount);
+        Assert.Same(swordB, fullBag.GetSlot(0)?.Item);
+        Assert.Equal(1, fullBag.GetSlot(0)?.Count);
+        Assert.Same(potion, fullBag.GetSlot(1)?.Item);
+        Assert.Equal(10, fullBag.GetSlot(1)?.Count);
+        Assert.Equal(1, fullBag.GetTotalCount(SwordId));
+        Assert.Equal(10, fullBag.GetTotalCount(PotionId));
+        Assert.Equal([0], fullBag.GetSlotsByItemId(SwordId).Select(s => s.SlotIndex).ToArray());
+        Assert.False(fullBag.TryFindSlot(swordA, out _));
+        Assert.True(fullBag.TryFindSlot(swordB, out int swordBSlot));
+        Assert.Equal(0, swordBSlot);
+
+        var fullBagEvent = Assert.Single(fullBagEvents);
+        Assert.Equal(BagId, fullBagEvent.ContainerId);
+        Assert.Equal(InventoryOperationKind.Exchange, fullBagEvent.OperationKind);
+        var fullBagDelta = Assert.Single(fullBagEvent.SlotDeltas);
+        Assert.Equal(0, fullBagDelta.SlotIndex);
+        Assert.Same(swordA, fullBagDelta.Before?.Item);
+        Assert.Equal(1, fullBagDelta.Before?.Count);
+        Assert.Same(swordB, fullBagDelta.After?.Item);
+        Assert.Equal(1, fullBagDelta.After?.Count);
+
+        // Case 2: Partial-stack exchange immediately after TryRestoreState (merges existing stack + spills to empty slot).
+        var partialBag = ItemContainer.CreateBounded(BagId, capacity: 3);
+        var partialBagEvents = new List<InventoryChangedEvent>();
+        using var partialBagSub = partialBag.Subscribe(partialBagEvents.Add);
+
+        var elixir = new SimpleInventoryItem(ElixirId, maxStack: 5);
+        var partialSnapshot = new InventoryContainerSnapshot(
+            BagId,
+            InventoryCapacityMode.Bounded,
+            capacity: 3,
+            slots:
+            [
+                new InventorySlotSnapshot(0, potion, 6),
+                new InventorySlotSnapshot(2, elixir, 2),
+            ]);
+
+        Assert.True(partialBag.TryRestoreState(partialSnapshot, out var restoreRes2));
+        Assert.True(restoreRes2.IsSuccess);
+        Assert.Empty(partialBagEvents);
+
+        Assert.True(partialBag.TryExchange(
+            sourceSlotIndex: 0,
+            removeCount: 2,
+            incomingItem: elixir,
+            incomingCount: 4,
+            out var exchangeRes2));
+        Assert.True(exchangeRes2.IsSuccess);
+
+        Assert.Equal(3, partialBag.OccupiedSlotCount);
+        Assert.Same(potion, partialBag.GetSlot(0)?.Item);
+        Assert.Equal(4, partialBag.GetSlot(0)?.Count);
+        Assert.Same(elixir, partialBag.GetSlot(1)?.Item);
+        Assert.Equal(1, partialBag.GetSlot(1)?.Count);
+        Assert.Same(elixir, partialBag.GetSlot(2)?.Item);
+        Assert.Equal(5, partialBag.GetSlot(2)?.Count);
+        Assert.Equal(4, partialBag.GetTotalCount(PotionId));
+        Assert.Equal(6, partialBag.GetTotalCount(ElixirId));
+        Assert.Equal([0], partialBag.GetSlotsByItemId(PotionId).Select(s => s.SlotIndex).ToArray());
+        Assert.Equal([1, 2], partialBag.GetSlotsByItemId(ElixirId).Select(s => s.SlotIndex).ToArray());
+
+        var partialEvent = Assert.Single(partialBagEvents);
+        Assert.Equal(BagId, partialEvent.ContainerId);
+        Assert.Equal(InventoryOperationKind.Exchange, partialEvent.OperationKind);
+        Assert.Equal([0, 1, 2], partialEvent.SlotDeltas.Select(d => d.SlotIndex).ToArray());
+        Assert.Equal(6, partialEvent.SlotDeltas[0].Before?.Count);
+        Assert.Equal(4, partialEvent.SlotDeltas[0].After?.Count);
+        Assert.Null(partialEvent.SlotDeltas[1].Before);
+        Assert.Equal(1, partialEvent.SlotDeltas[1].After?.Count);
+        Assert.Equal(2, partialEvent.SlotDeltas[2].Before?.Count);
+        Assert.Equal(5, partialEvent.SlotDeltas[2].After?.Count);
     }
 
     private static ItemContainer CreatePopulatedBounded(
