@@ -1,0 +1,27 @@
+[
+  {
+    "id": "cue.combat.hit",
+    "name_key": "cue.combat.hit.name",
+    "asset_path": "cues/placeholder_hit.tres"
+  },
+  {
+    "id": "cue.combat.heal",
+    "name_key": "cue.combat.heal.name",
+    "asset_path": "cues/placeholder_heal.tres"
+  },
+  {
+    "id": "cue.combat.buff",
+    "name_key": "cue.combat.buff.name",
+    "asset_path": "cues/placeholder_buff.tres"
+  },
+  {
+    "id": "cue.encounter.boss_roar",
+    "name_key": "cue.encounter.boss_roar.name",
+    "asset_path": "cues/placeholder_boss_roar.tres"
+  },
+  {
+    "id": "cue.bgm.boss_theme",
+    "name_key": "cue.bgm.boss_theme.name",
+    "asset_path": "cues/placeholder_bgm_boss.tres"
+  }
+]

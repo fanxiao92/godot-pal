@@ -20,6 +20,7 @@
 ## 3. 开发与验证指南
 
 - [开发、验证分层与本地并发指南](testing.md) — 验证分层心智模型、改动选测参考、外部双 `.pck` 运行方式与多 worktree 并发护栏锁
+- [配表实操约定（TableData Authoring Guide）](tabledata-authoring.md) — `.xlsx`/CSV 与 JSON 混用分工、本地 `.xlsx` 差异审阅、枚举别名与开集分类、联合主键、稳定文本键、资源路径校验与 `ToSpec()` 映射
 - [PR 影子对照](ci-shadow.md)、[严格门禁判据](ci-gate.md)、[主干停合与恢复](ci-recovery.md) — 区分报告生成、验证范围和合入授权。
 - **实时代码派生账本**：能力账本与资产消费账本由代码真源实时导出（不提交静态漂移副本），运行 `make check-ledger` 校验零漂移与双向对齐。
 

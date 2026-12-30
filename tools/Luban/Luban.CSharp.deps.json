@@ -1,0 +1,71 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v10.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v10.0": {
+      "Luban.CSharp/1.0.0": {
+        "dependencies": {
+          "Luban.DataValidator.Builtin": "1.0.0"
+        },
+        "runtime": {
+          "Luban.CSharp.dll": {}
+        }
+      },
+      "NLog/6.2.2": {
+        "runtime": {
+          "lib/netstandard2.1/NLog.dll": {
+            "assemblyVersion": "6.0.0.0",
+            "fileVersion": "6.2.2.5975",
+            "localPath": "NLog.dll"
+          }
+        }
+      },
+      "Scriban/7.6.1": {
+        "runtime": {
+          "lib/net8.0/Scriban.dll": {
+            "assemblyVersion": "7.0.0.0",
+            "fileVersion": "7.6.1.0",
+            "localPath": "Scriban.dll"
+          }
+        }
+      },
+      "Luban.DataValidator.Builtin/1.0.0": {
+        "runtime": {
+          "Luban.DataValidator.Builtin.dll": {
+            "assemblyVersion": "1.0.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Luban.CSharp/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "NLog/6.2.2": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-Hoxigm/d7wY/+y4y2ILF2ERSojhxgLd8ASBZQbrnm52jB5NHkF4AWW5tZzMxJ/HTOp0bLwClGOokrA31iSXuMA==",
+      "path": "nlog/6.2.2",
+      "hashPath": "nlog.6.2.2.nupkg.sha512"
+    },
+    "Scriban/7.6.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-EHEiHXenLu4qbPE+pplWzPKX937juMGW5BPVCHF8pyllWvQP0H57BAtWxiyMTk4G+aKH8iHLKgcoYSHemP6DJg==",
+      "path": "scriban/7.6.1",
+      "hashPath": "scriban.7.6.1.nupkg.sha512"
+    },
+    "Luban.DataValidator.Builtin/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

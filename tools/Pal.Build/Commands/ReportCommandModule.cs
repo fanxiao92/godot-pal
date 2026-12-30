@@ -287,9 +287,9 @@ public sealed class ReportCommandModule : IPalCommandModule
         // TestOrchestrator runs Solver before Extract for integration all; Build uses the unit project.
         return (command, scope.Project) switch
         {
-            ("test unit", "all") => ["core-unit", "gas-unit", "inventory-unit", "analyzers-unit", "extract-unit", "solver-unit", "build-unit"],
+            ("test unit", "all") => ["core-unit", "gas-unit", "inventory-unit", "tabledata-unit", "analyzers-unit", "extract-unit", "solver-unit", "build-unit"],
             ("test unit", "core") when !scope.Filtered => ["core-unit", "analyzers-unit"],
-            ("test unit", "core" or "gas" or "inventory" or "analyzers" or "extract" or "solver" or "build") => [$"{scope.Project}-unit"],
+            ("test unit", "core" or "gas" or "inventory" or "tabledata" or "analyzers" or "extract" or "solver" or "build") => [$"{scope.Project}-unit"],
             ("test integration", "all") => ["solver-integration", "extract-integration", "prepare"],
             ("test integration", "extract" or "solver") => [$"{scope.Project}-integration"],
             ("test integration", "prepare") => ["prepare"],
@@ -455,6 +455,7 @@ public sealed class ReportCommandModule : IPalCommandModule
                 (exits.Length == 4 || exits[4] == ("git-status-reference", 0)),
             "check-map" => exits.Length > 0 && exits.All(p => p == ("msbuild", 0)),
             "check-ledger" => exits is [("export-capability-ledger", 0), ("export-asset-consumption-ledger", 0)],
+            "check-tabledata" => exits is [("luban-check-run1", 0), ("luban-check-run2", 0)],
             "prepare" or "game:*" when boundImport => exits is
                 [("godot-import:src/Pal.Game", 0), ("godot-import:tests/Pal.Game.Tests", 0)],
             "gas-godot" when boundImport => exits is [("godot-import:tests/Pal.Gameplay.GAS.GodotTests", 0)],

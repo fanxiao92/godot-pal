@@ -1,0 +1,44 @@
+{
+  "id": "effect_battle_focus",
+  "name_key": "effect.battle_focus.name",
+  "duration_policy": "永久",
+  "duration_steps": null,
+  "effect_tags": [
+    "State.Buff.Focus"
+  ],
+  "application_query": {
+    "$type": "NoTagsQuery",
+    "match_mode": "层级匹配",
+    "tags": [
+      "State.Status.Stun"
+    ]
+  },
+  "instant_changes": [],
+  "modifiers": [
+    {
+      "attribute_id": "ATK",
+      "operation": "乘算",
+      "magnitude": {
+        "$type": "ConstantMagnitude",
+        "value": 0.2
+      },
+      "priority": 0
+    }
+  ],
+  "granted_tags": [
+    "State.Buff.Focus"
+  ],
+  "immunity_query": {
+    "$type": "AnyTagsQuery",
+    "match_mode": "精确匹配",
+    "tags": [
+      "State.Status.Stun"
+    ]
+  },
+  "periodic": null,
+  "remove_effects_query": null,
+  "stacking_policy": "上限堆叠",
+  "max_stacks": 1,
+  "cue_id": "cue.combat.buff",
+  "icon_path": "icons/placeholder_buff.tres"
+}

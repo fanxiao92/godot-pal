@@ -1,0 +1,20 @@
+{
+  "id": "loot_bandit_chief",
+  "name_key": "loot.bandit_chief.name",
+  "roll_count": 2,
+  "guaranteed_gold": 180,
+  "entries": [
+    {
+      "item_id": "item_focus_elixir",
+      "weight": 60,
+      "min_quantity": 1,
+      "max_quantity": 2
+    },
+    {
+      "item_id": "item_bandit_emblem",
+      "weight": 40,
+      "min_quantity": 1,
+      "max_quantity": 1
+    }
+  ]
+}

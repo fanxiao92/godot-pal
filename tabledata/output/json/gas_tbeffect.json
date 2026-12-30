@@ -1,0 +1,191 @@
+[
+  {
+    "id": "effect_battle_focus",
+    "name_key": "effect.battle_focus.name",
+    "duration_policy": 2,
+    "effect_tags": [
+      "State.Buff.Focus"
+    ],
+    "application_query": {
+      "$type": "NoTagsQuery",
+      "match_mode": 0,
+      "tags": [
+        "State.Status.Stun"
+      ]
+    },
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "ATK",
+        "operation": 1,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 0.2
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [
+      "State.Buff.Focus"
+    ],
+    "immunity_query": {
+      "$type": "AnyTagsQuery",
+      "match_mode": 1,
+      "tags": [
+        "State.Status.Stun"
+      ]
+    },
+    "stacking_policy": 1,
+    "max_stacks": 1,
+    "cue_id": "cue.combat.buff",
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_cd_firebolt",
+    "name_key": "effect.cd_firebolt.name",
+    "duration_policy": 1,
+    "duration_steps": 2,
+    "effect_tags": [
+      "Cooldown.Ability.Firebolt"
+    ],
+    "instant_changes": [],
+    "modifiers": [],
+    "granted_tags": [
+      "Cooldown.Ability.Firebolt"
+    ],
+    "stacking_policy": 2,
+    "max_stacks": 1,
+    "icon_path": "icons/placeholder_cooldown.tres"
+  },
+  {
+    "id": "effect_cd_poison_strike",
+    "name_key": "effect.cd_poison_strike.name",
+    "duration_policy": 1,
+    "duration_steps": 3,
+    "effect_tags": [
+      "Cooldown.Ability.PoisonStrike"
+    ],
+    "instant_changes": [],
+    "modifiers": [],
+    "granted_tags": [
+      "Cooldown.Ability.PoisonStrike"
+    ],
+    "stacking_policy": 2,
+    "max_stacks": 1,
+    "icon_path": "icons/placeholder_cooldown.tres"
+  },
+  {
+    "id": "effect_firebolt_damage",
+    "name_key": "effect.firebolt_damage.name",
+    "duration_policy": 0,
+    "effect_tags": [
+      "Ability.Element.Fire"
+    ],
+    "instant_changes": [
+      {
+        "attribute_id": "HP",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": -35
+        }
+      }
+    ],
+    "modifiers": [],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "cue_id": "cue.combat.hit",
+    "icon_path": "icons/placeholder_firebolt.tres"
+  },
+  {
+    "id": "effect_heal_pulse",
+    "name_key": "effect.heal_pulse.name",
+    "duration_policy": 0,
+    "effect_tags": [
+      "Ability.Element.Heal"
+    ],
+    "instant_changes": [
+      {
+        "attribute_id": "HP",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ParameterMagnitude",
+          "parameter_key": "heal_amount",
+          "default_value": 40
+        }
+      }
+    ],
+    "modifiers": [],
+    "granted_tags": [],
+    "remove_effects_query": {
+      "$type": "AnyTagsQuery",
+      "match_mode": 0,
+      "tags": [
+        "State.Status.Poison"
+      ]
+    },
+    "stacking_policy": 0,
+    "cue_id": "cue.combat.heal",
+    "icon_path": "icons/placeholder_heal.tres"
+  },
+  {
+    "id": "effect_poison_dot",
+    "name_key": "effect.poison_dot.name",
+    "duration_policy": 1,
+    "duration_steps": 3,
+    "effect_tags": [
+      "State.Status.Poison"
+    ],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "DEF",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": -5
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [
+      "State.Status.Poison"
+    ],
+    "periodic": {
+      "period_steps": 1,
+      "execute_on_application": false,
+      "changes": [
+        {
+          "attribute_id": "HP",
+          "operation": 0,
+          "magnitude": {
+            "$type": "ConstantMagnitude",
+            "value": -10
+          }
+        }
+      ]
+    },
+    "stacking_policy": 2,
+    "max_stacks": 3,
+    "cue_id": "cue.combat.hit",
+    "icon_path": "icons/placeholder_poison.tres"
+  },
+  {
+    "id": "effect_stun_debuff",
+    "name_key": "effect.stun_debuff.name",
+    "duration_policy": 1,
+    "duration_steps": 1,
+    "effect_tags": [
+      "State.Status.Stun"
+    ],
+    "instant_changes": [],
+    "modifiers": [],
+    "granted_tags": [
+      "State.Status.Stun"
+    ],
+    "stacking_policy": 2,
+    "max_stacks": 1,
+    "cue_id": "cue.combat.hit",
+    "icon_path": "icons/placeholder_cooldown.tres"
+  }
+]

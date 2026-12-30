@@ -528,7 +528,7 @@ public sealed class CiTrustedVerificationTests
         const string suite = "Pal.Game.Tests.WorldMenuAndConfirmTests";
         (string Check, string Assembly)[] projects =
         [
-            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
+            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
             ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
             ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
             ("prepare", "Pal.Prepare.Tests"), ("gas-godot", "Pal.Gameplay.GAS.GodotTests"), ("game:*", "Pal.Game.Tests"),
@@ -582,6 +582,12 @@ public sealed class CiTrustedVerificationTests
                 {
                     id = "check-ledger", durationSec = 1, status = "passed", exitCode = (int?)null,
                     processes = new[] { "export-capability-ledger", "export-asset-consumption-ledger" }.Select(phase => new { phase, exitCode = 0 }),
+                    trx = (string?)null, trxSha256 = (string?)null, cases = Array.Empty<object>(), error = (string?)null, failedPhase = (string?)null,
+                }));
+                executed.Add(JsonSerializer.SerializeToNode(new
+                {
+                    id = "check-tabledata", durationSec = 1, status = "passed", exitCode = (int?)null,
+                    processes = new[] { "luban-check-run1", "luban-check-run2" }.Select(phase => new { phase, exitCode = 0 }),
                     trx = (string?)null, trxSha256 = (string?)null, cases = Array.Empty<object>(), error = (string?)null, failedPhase = (string?)null,
                 }));
             }
