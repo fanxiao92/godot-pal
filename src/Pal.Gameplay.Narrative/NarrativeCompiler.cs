@@ -1,14 +1,30 @@
-using Antlr4.Runtime.Tree;
+using Yarn;
 using Yarn.Compiler;
 
 namespace Pal.Gameplay.Narrative;
 
 /// <summary>
-/// Pure in-memory multi-document Yarn Spinner 3 batch compiler and metadata exporter (zero disk I/O).
+/// Pure in-memory multi-document Yarn Spinner 3 batch compiler, metadata exporter,
+/// and two-layer offline static validator (zero disk I/O).
 /// </summary>
 public static class NarrativeCompiler
 {
-    public static NarrativeCompilationResult Compile(IEnumerable<NarrativeSourceDocument> documents)
+    public static NarrativeCompilationResult Compile(IEnumerable<NarrativeSourceDocument> documents) =>
+        CompileCore(documents, schema: null, referenceCatalog: null);
+
+    public static NarrativeCompilationResult Compile(
+        IEnumerable<NarrativeSourceDocument> documents,
+        NarrativeSchemaRegistry schema,
+        IReferenceCatalog? referenceCatalog = null)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        return CompileCore(documents, schema, referenceCatalog);
+    }
+
+    private static NarrativeCompilationResult CompileCore(
+        IEnumerable<NarrativeSourceDocument> documents,
+        NarrativeSchemaRegistry? schema,
+        IReferenceCatalog? referenceCatalog)
     {
         ArgumentNullException.ThrowIfNull(documents);
 
@@ -38,27 +54,107 @@ public static class NarrativeCompiler
             })
             .ToArray();
 
-        var job = CompilationJob.CreateFromInputs(inputs);
+        var externalDeclarations = schema is null ? null : BuildYarnDeclarations(schema);
+        var job = CompilationJob.CreateFromInputs(inputs, externalDeclarations);
         var yarnResult = Compiler.Compile(job);
 
-        var diagnostics = MapDiagnostics(yarnResult.Diagnostics);
-        if (yarnResult.ContainsErrors || yarnResult.Program is null || diagnostics.Any(static d => d.Severity == NarrativeDiagnosticSeverity.Error))
+        var diagnostics = MapDiagnostics(yarnResult.Diagnostics, schema);
+        var (nodes, validationDiagnostics) = NarrativeStaticValidator.ValidateAndExtract(
+            yarnResult,
+            schema,
+            referenceCatalog);
+
+        diagnostics.AddRange(validationDiagnostics);
+
+        if (yarnResult.ContainsErrors
+            || yarnResult.Program is null
+            || diagnostics.Any(static d => d.Severity == NarrativeDiagnosticSeverity.Error))
         {
             return new NarrativeCompilationResult(bundle: null, diagnostics);
         }
 
-        var nodes = ExtractNodeMetadata(yarnResult);
         var stringTable = MapStringTable(yarnResult.StringTable);
         var bundle = new CompiledNarrativeBundle(
             yarnResult.Program,
             docList.Select(static d => d.DocumentName),
             nodes,
-            stringTable);
+            stringTable,
+            schema);
 
         return new NarrativeCompilationResult(bundle, diagnostics);
     }
 
-    private static List<NarrativeDiagnostic> MapDiagnostics(IEnumerable<Diagnostic>? yarnDiagnostics)
+    private static List<Declaration> BuildYarnDeclarations(NarrativeSchemaRegistry schema)
+    {
+        var declarations = new List<Declaration>(schema.Queries.Count + schema.DynamicBindings.Count);
+
+        foreach (var query in schema.Queries.Values)
+        {
+            var fnBuilder = new FunctionTypeBuilder()
+                .WithReturnType(ToYarnType(query.ReturnType));
+
+            foreach (var param in query.Parameters)
+            {
+                fnBuilder = fnBuilder.WithParameter(ToYarnType(param.Type));
+            }
+
+            var decl = new DeclarationBuilder()
+                .WithName(query.Name)
+                .WithType(fnBuilder.FunctionType)
+                .Declaration;
+
+            declarations.Add(decl);
+        }
+
+        foreach (var binding in schema.DynamicBindings.Values)
+        {
+            var yarnType = ToYarnType(binding.ValueType);
+            var defaultValue = GetDefaultYarnValue(binding.ValueType);
+            var decl = Declaration.CreateVariable(
+                binding.VariableName,
+                yarnType,
+                defaultValue,
+                $"Runtime-resolved dynamic binding ({binding.ValueType})");
+
+            declarations.Add(decl);
+        }
+
+        return declarations;
+    }
+
+    private static IType ToYarnType(NarrativeScalarType scalarType) => scalarType switch
+    {
+        NarrativeScalarType.Bool => Types.Boolean,
+        NarrativeScalarType.Int => Types.Number,
+        NarrativeScalarType.Float => Types.Number,
+        NarrativeScalarType.String => Types.String,
+        _ => Types.Any,
+    };
+
+    private static IType ToYarnType(NarrativeValueType valueType) =>
+        valueType.IsReferenceDomain
+            ? Types.String
+            : ToYarnType(valueType.ScalarType ?? NarrativeScalarType.String);
+
+    private static IConvertible GetDefaultYarnValue(NarrativeValueType valueType)
+    {
+        if (valueType.IsReferenceDomain)
+        {
+            return string.Empty;
+        }
+
+        return valueType.ScalarType switch
+        {
+            NarrativeScalarType.Bool => false,
+            NarrativeScalarType.Int => 0f,
+            NarrativeScalarType.Float => 0f,
+            _ => string.Empty,
+        };
+    }
+
+    private static List<NarrativeDiagnostic> MapDiagnostics(
+        IEnumerable<Diagnostic>? yarnDiagnostics,
+        NarrativeSchemaRegistry? schema)
     {
         var mapped = new List<NarrativeDiagnostic>();
         if (yarnDiagnostics is null)
@@ -88,8 +184,19 @@ public static class NarrativeCompiler
                 severity = NarrativeDiagnosticSeverity.Error;
             }
 
-            var message = string.IsNullOrWhiteSpace(diag.Message) ? "Yarn compilation diagnostic." : diag.Message.Trim();
             var documentName = diag.FileName ?? string.Empty;
+
+            // Yarn Spinner 3 emits Info YS0010 ("Variable '$x' is declared but never used") for external
+            // schema-registered dynamic bindings that are unused in Yarn expressions within a given batch.
+            if (schema is not null
+                && severity == NarrativeDiagnosticSeverity.Info
+                && string.Equals(code, "YS0010", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(documentName, "(External)", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var message = string.IsNullOrWhiteSpace(diag.Message) ? "Yarn compilation diagnostic." : diag.Message.Trim();
 
             // Yarn.Compiler.Range uses 0-based LSP-style Position (Line, Character); normalize to 1-based when non-negative.
             var line = diag.Range is not null && diag.Range.Start.Line >= 0
@@ -132,242 +239,5 @@ public static class NarrativeCompiler
         }
 
         return mapped;
-    }
-
-    private static List<NarrativeNodeMetadata> ExtractNodeMetadata(CompilationResult yarnResult)
-    {
-        var nodes = new List<NarrativeNodeMetadata>();
-        if (yarnResult.ParseResults is null)
-        {
-            return nodes;
-        }
-
-        var metadataByTitle = new Dictionary<string, NodeMetadata>(StringComparer.Ordinal);
-        if (yarnResult.NodeMetadata is not null)
-        {
-            foreach (var meta in yarnResult.NodeMetadata)
-            {
-                if (!string.IsNullOrWhiteSpace(meta.Title))
-                {
-                    metadataByTitle[meta.Title] = meta;
-                }
-            }
-        }
-
-        foreach (var parseResult in yarnResult.ParseResults)
-        {
-            if (parseResult.Tree is not YarnSpinnerParser.DialogueContext dialogueContext)
-            {
-                continue;
-            }
-
-            var documentName = parseResult.Name ?? string.Empty;
-            var nodeContexts = dialogueContext.node();
-            if (nodeContexts is null)
-            {
-                continue;
-            }
-
-            foreach (var nodeCtx in nodeContexts)
-            {
-                var headerEntries = new List<KeyValuePair<string, string>>();
-                var tags = new List<string>();
-                var seenTags = new HashSet<string>(StringComparer.Ordinal);
-
-                var titleHeader = nodeCtx.title_header()?.FirstOrDefault();
-                var titleFromHeader = titleHeader?.title?.Text?.Trim();
-                var title = !string.IsNullOrWhiteSpace(nodeCtx.NodeTitle)
-                    ? nodeCtx.NodeTitle.Trim()
-                    : titleFromHeader ?? string.Empty;
-
-                if (titleHeader is not null && !string.IsNullOrWhiteSpace(title))
-                {
-                    headerEntries.Add(new KeyValuePair<string, string>("title", title));
-                }
-
-                var headers = nodeCtx.header();
-                if (headers is not null)
-                {
-                    foreach (var header in headers)
-                    {
-                        var key = header.header_key?.Text?.Trim();
-                        if (string.IsNullOrEmpty(key))
-                        {
-                            continue;
-                        }
-
-                        var value = header.header_value?.Text?.Trim() ?? string.Empty;
-                        headerEntries.Add(new KeyValuePair<string, string>(key, value));
-
-                        if (string.Equals(key, "tags", StringComparison.Ordinal))
-                        {
-                            foreach (var tag in value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                            {
-                                if (seenTags.Add(tag))
-                                {
-                                    tags.Add(tag);
-                                }
-                            }
-                        }
-                    }
-                }
-
-                var whenHeaders = nodeCtx.when_header();
-                if (whenHeaders is not null)
-                {
-                    foreach (var whenHeader in whenHeaders)
-                    {
-                        var rawWhen = whenHeader.GetText().Trim();
-                        var colonIndex = rawWhen.IndexOf(':');
-                        var whenValue = colonIndex >= 0 ? rawWhen[(colonIndex + 1)..].Trim() : rawWhen;
-                        headerEntries.Add(new KeyValuePair<string, string>("when", whenValue));
-                    }
-                }
-
-                var commands = new List<NarrativeCommandInvocation>();
-                var jumpTargets = new List<string>();
-                var seenJumps = new HashSet<string>(StringComparer.Ordinal);
-
-                var body = nodeCtx.body();
-                if (body is not null)
-                {
-                    foreach (var treeNode in EnumerateParseTree(body))
-                    {
-                        switch (treeNode)
-                        {
-                            case YarnSpinnerParser.Command_statementContext cmdCtx:
-                            {
-                                var rawText = cmdCtx.command_formatted_text()?.GetText()?.Trim() ?? string.Empty;
-                                var commandName = ExtractCommandName(rawText);
-                                var cmdLine = cmdCtx.Start?.Line ?? 0;
-                                var cmdColumn = cmdCtx.Start is not null ? cmdCtx.Start.Column + 1 : 0;
-                                var cmdTags = cmdCtx.hashtag()?
-                                    .Select(static h => h.text?.Text?.Trim())
-                                    .Where(static t => !string.IsNullOrWhiteSpace(t))
-                                    .Select(static t => t!.TrimStart('#'))
-                                    .ToArray();
-
-                                if (cmdLine >= 1 && cmdColumn >= 1)
-                                {
-                                    commands.Add(new NarrativeCommandInvocation(
-                                        commandName,
-                                        rawText,
-                                        documentName,
-                                        cmdLine,
-                                        cmdColumn,
-                                        cmdTags));
-                                }
-
-                                break;
-                            }
-
-                            case YarnSpinnerParser.JumpToNodeNameContext jumpCtx:
-                            {
-                                var dest = jumpCtx.destination?.Text?.Trim();
-                                if (!string.IsNullOrEmpty(dest) && seenJumps.Add(dest))
-                                {
-                                    jumpTargets.Add(dest);
-                                }
-
-                                break;
-                            }
-
-                            case YarnSpinnerParser.DetourToNodeNameContext detourCtx:
-                            {
-                                var dest = detourCtx.destination?.Text?.Trim();
-                                if (!string.IsNullOrEmpty(dest) && seenJumps.Add(dest))
-                                {
-                                    jumpTargets.Add(dest);
-                                }
-
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                var titleLine = titleHeader?.Start?.Line ?? nodeCtx.Start?.Line ?? 0;
-                var headerStartLine = nodeCtx.Start?.Line ?? 0;
-                var bodyStartLine = body?.Start?.Line ?? 0;
-                var bodyEndLine = body?.Stop?.Line ?? nodeCtx.Stop?.Line ?? 0;
-
-                if (!string.IsNullOrEmpty(title) && metadataByTitle.TryGetValue(title, out var yarnMeta))
-                {
-                    if (yarnMeta.Tags is not null)
-                    {
-                        foreach (var tag in yarnMeta.Tags)
-                        {
-                            var trimmed = tag?.Trim();
-                            if (!string.IsNullOrEmpty(trimmed) && seenTags.Add(trimmed))
-                            {
-                                tags.Add(trimmed);
-                            }
-                        }
-                    }
-
-                    if (yarnMeta.Jumps is not null)
-                    {
-                        foreach (var jump in yarnMeta.Jumps)
-                        {
-                            var dest = jump.DestinationTitle?.Trim();
-                            if (!string.IsNullOrEmpty(dest) && seenJumps.Add(dest))
-                            {
-                                jumpTargets.Add(dest);
-                            }
-                        }
-                    }
-                }
-
-                if (!string.IsNullOrEmpty(title))
-                {
-                    nodes.Add(new NarrativeNodeMetadata(
-                        title: title,
-                        documentName: documentName,
-                        titleLine: titleLine,
-                        headerStartLine: headerStartLine,
-                        bodyStartLine: bodyStartLine,
-                        bodyEndLine: bodyEndLine,
-                        headerEntries: headerEntries,
-                        tags: tags,
-                        commands: commands,
-                        jumpTargets: jumpTargets));
-                }
-            }
-        }
-
-        return nodes;
-    }
-
-    private static IEnumerable<IParseTree> EnumerateParseTree(IParseTree root)
-    {
-        var stack = new Stack<IParseTree>();
-        stack.Push(root);
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            yield return current;
-
-            for (var i = current.ChildCount - 1; i >= 0; i--)
-            {
-                stack.Push(current.GetChild(i));
-            }
-        }
-    }
-
-    private static string ExtractCommandName(string rawText)
-    {
-        if (string.IsNullOrWhiteSpace(rawText))
-        {
-            return string.Empty;
-        }
-
-        var trimmed = rawText.Trim();
-        var end = 0;
-        while (end < trimmed.Length && !char.IsWhiteSpace(trimmed[end]) && trimmed[end] != '{')
-        {
-            end++;
-        }
-
-        return trimmed[..end];
     }
 }

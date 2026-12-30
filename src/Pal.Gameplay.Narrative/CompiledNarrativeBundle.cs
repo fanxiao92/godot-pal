@@ -18,7 +18,8 @@ public sealed class CompiledNarrativeBundle
         Program program,
         IEnumerable<string> documentNames,
         IEnumerable<NarrativeNodeMetadata> nodes,
-        IDictionary<string, NarrativeStringEntry> stringTable)
+        IDictionary<string, NarrativeStringEntry> stringTable,
+        NarrativeSchemaRegistry? schema = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(documentNames);
@@ -42,6 +43,7 @@ public sealed class CompiledNarrativeBundle
         NodesByTitle = new ReadOnlyDictionary<string, NarrativeNodeMetadata>(nodesByTitle);
         StringTable = new ReadOnlyDictionary<string, NarrativeStringEntry>(
             new Dictionary<string, NarrativeStringEntry>(stringTable, StringComparer.Ordinal));
+        Schema = schema;
     }
 
     /// <summary>
@@ -53,6 +55,11 @@ public sealed class CompiledNarrativeBundle
     /// Read-only protobuf byte representation of the compiled <see cref="Yarn.Program"/>.
     /// </summary>
     public ReadOnlyMemory<byte> ProgramBytes => _programBytes;
+
+    /// <summary>
+    /// Schema registry used to validate this bundle, or <see langword="null"/> for schema-less compilation.
+    /// </summary>
+    public NarrativeSchemaRegistry? Schema { get; }
 
     public IReadOnlyList<string> DocumentNames { get; }
 

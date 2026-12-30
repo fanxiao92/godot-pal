@@ -35,4 +35,31 @@ public sealed class StandaloneLibraryBoundaryTests
         Assert.Equal(1, diagnostic.Line);
         Assert.Equal(1, diagnostic.Column);
     }
+
+    [Fact]
+    public void NarrativeAssembly_DefinesZeroRpgOrTacticsDomainEnumsOrCommandPresets()
+    {
+        var assembly = Assembly.Load("Pal.Gameplay.Narrative");
+        var exportedTypes = assembly.GetExportedTypes();
+
+        var forbiddenTerms = new[] { "Exploration", "Battle", "WalkTo", "GiveItem", "StartBattle", "Tactics", "Waypoint", "PartyLeader" };
+        foreach (var type in exportedTypes)
+        {
+            foreach (var term in forbiddenTerms)
+            {
+                Assert.DoesNotContain(term, type.Name, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (type.IsEnum)
+            {
+                foreach (var enumName in Enum.GetNames(type))
+                {
+                    foreach (var term in forbiddenTerms)
+                    {
+                        Assert.DoesNotContain(term, enumName, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+            }
+        }
+    }
 }

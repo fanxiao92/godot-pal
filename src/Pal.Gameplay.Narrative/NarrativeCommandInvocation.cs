@@ -13,7 +13,8 @@ public sealed record NarrativeCommandInvocation
         string documentName,
         int line,
         int column,
-        IEnumerable<string>? tags = null)
+        IEnumerable<string>? tags = null,
+        IEnumerable<NarrativeInvocationArgument>? arguments = null)
     {
         ArgumentNullException.ThrowIfNull(commandName);
         ArgumentNullException.ThrowIfNull(rawText);
@@ -41,6 +42,8 @@ public sealed record NarrativeCommandInvocation
             tags is null
                 ? []
                 : tags.Where(static t => !string.IsNullOrWhiteSpace(t)).Select(static t => t.Trim()).ToArray());
+        Arguments = new ReadOnlyCollection<NarrativeInvocationArgument>(
+            arguments is null ? [] : arguments.ToArray());
     }
 
     public string CommandName { get; }
@@ -56,4 +59,7 @@ public sealed record NarrativeCommandInvocation
     public int Column { get; }
 
     public IReadOnlyList<string> Tags { get; }
+
+    /// <summary>Parsed command arguments with exact 1-based source locations.</summary>
+    public IReadOnlyList<NarrativeInvocationArgument> Arguments { get; }
 }
