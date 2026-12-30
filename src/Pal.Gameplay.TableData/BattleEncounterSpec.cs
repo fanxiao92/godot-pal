@@ -425,6 +425,13 @@ public sealed class EncounterDirectorRuleSpec
 /// </summary>
 public sealed class BattleEncounterSpec
 {
+    public const int MinWaveCount = 1;
+    public const int MaxWaveCount = 10;
+    public const int MinEnemySlotIndex = 0;
+    public const int MaxEnemySlotIndex = 5;
+    public const string BattlefieldRuleTagPrefix = "Battle.Rule.";
+    public const string NoEscapeRuleTag = "Battle.Rule.NoEscape";
+
     private static readonly IReadOnlyList<EncounterDirectorRuleSpec> EmptyRules =
         new ReadOnlyCollection<EncounterDirectorRuleSpec>(Array.Empty<EncounterDirectorRuleSpec>());
 
@@ -442,52 +449,21 @@ public sealed class BattleEncounterSpec
         IEnumerable<string>? battlefieldRuleTags,
         IEnumerable<EncounterWaveSpec>? waves,
         IEnumerable<EncounterDirectorRuleSpec>? directorRules = null)
-        : this(
-            encounterId ?? string.Empty,
-            nameKey ?? string.Empty,
-            descKey ?? string.Empty,
-            canEscape,
-            recommendedLevel,
-            backdropResPath ?? string.Empty,
-            bgmCueId,
-            bonusLootPool,
-            BattleEncounterSpecHelpers.FreezeList(battlefieldRuleTags),
-            BattleEncounterSpecHelpers.FreezeList(waves),
-            BattleEncounterSpecHelpers.FreezeList(directorRules),
-            out IReadOnlyList<EncounterDirectorRuleSpec> frozenRules)
     {
-        _rulesByHook = new ReadOnlyDictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>>(
-            BattleEncounterSpecHelpers.GroupRulesByHook(frozenRules));
-    }
-
-    private BattleEncounterSpec(
-        string encounterId,
-        string nameKey,
-        string descKey,
-        bool canEscape,
-        int recommendedLevel,
-        string backdropResPath,
-        string? bgmCueId,
-        LootPoolSpec? bonusLootPool,
-        IReadOnlyList<string> battlefieldRuleTags,
-        IReadOnlyList<EncounterWaveSpec> waves,
-        IReadOnlyList<EncounterDirectorRuleSpec> directorRules,
-        out IReadOnlyList<EncounterDirectorRuleSpec> frozenRules)
-    {
-        EncounterId = encounterId;
-        NameKey = nameKey;
-        DescKey = descKey;
+        EncounterId = encounterId ?? string.Empty;
+        NameKey = nameKey ?? string.Empty;
+        DescKey = descKey ?? string.Empty;
         CanEscape = canEscape;
         RecommendedLevel = recommendedLevel;
-        BackdropResPath = backdropResPath;
+        BackdropResPath = backdropResPath ?? string.Empty;
         BgmCueId = bgmCueId;
         BonusLootPool = bonusLootPool;
-        BattlefieldRuleTags = battlefieldRuleTags;
-        Waves = waves;
-        DirectorRules = directorRules;
-        frozenRules = directorRules;
+        BattlefieldRuleTags = BattleEncounterSpecHelpers.FreezeList(battlefieldRuleTags);
+        Waves = BattleEncounterSpecHelpers.FreezeList(waves);
+        IReadOnlyList<EncounterDirectorRuleSpec> frozenRules = BattleEncounterSpecHelpers.FreezeList(directorRules);
+        DirectorRules = frozenRules;
         _rulesByHook = new ReadOnlyDictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>>(
-            new Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>>());
+            BattleEncounterSpecHelpers.GroupRulesByHook(frozenRules));
     }
 
     internal BattleEncounterSpec(

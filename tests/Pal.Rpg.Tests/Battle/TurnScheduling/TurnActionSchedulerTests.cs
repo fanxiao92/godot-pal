@@ -625,7 +625,94 @@ public sealed class TurnActionSchedulerTests
         Assert.Equal(TurnScheduleError.None, scheduler.TerminateEarly());
         Assert.Equal(TurnSchedulerState.Terminated, scheduler.State);
         Assert.Null(scheduler.ActiveSlot);
+        Assert.DoesNotContain(scheduler.GetSlots(), s => s.Status == TurnActionSlotStatus.Active);
+        if (sourceState == TurnSchedulerState.Waiting)
+        {
+            Assert.True(scheduler.TryGetSlot(1, out var cancelledActiveSlot));
+            Assert.Equal(TurnActionSlotStatus.Cancelled, cancelledActiveSlot.Status);
+            Assert.True(scheduler.TryGetSlot(2, out var untouchedPendingSlot));
+            Assert.Equal(TurnActionSlotStatus.Pending, untouchedPendingSlot.Status);
+        }
+
         Assert.Equal(TurnScheduleError.InvalidState, scheduler.AcknowledgeRoundEnd());
+    }
+
+    [Fact]
+    public void TerminateEarly_WhileSlotIsActiveInRunning_CancelsActiveSlotPreservesCompletedAndSkippedAndLeavesPendingStopped()
+    {
+        var scheduler = new TurnActionScheduler<string>();
+        Assert.Equal(TurnScheduleError.None, scheduler.BeginRound(1, [
+            new TurnActionRequest<string>("hero_1", "a1_complete"),
+            new TurnActionRequest<string>("hero_2", "a2_skip"),
+            new TurnActionRequest<string>("enemy_1", "a3_in_flight"),
+            new TurnActionRequest<string>("enemy_2", "a4_remaining_pending"),
+        ]));
+
+        // Slot 1 -> Completed
+        Assert.True(scheduler.TryTakeNextAction(out var slot1, out _));
+        Assert.Equal(1, slot1.SlotId);
+        Assert.Equal(TurnScheduleError.None, scheduler.CompleteCurrent());
+
+        // Slot 2 -> Skipped
+        Assert.True(scheduler.TryTakeNextAction(out var slot2, out _));
+        Assert.Equal(2, slot2.SlotId);
+        Assert.Equal(TurnScheduleError.None, scheduler.SkipCurrent());
+
+        // Slot 3 -> Active (in Running state)
+        Assert.True(scheduler.TryTakeNextAction(out var slot3, out _));
+        Assert.Equal(3, slot3.SlotId);
+        Assert.Equal(TurnActionSlotStatus.Active, slot3.Status);
+        Assert.Equal(slot3, scheduler.ActiveSlot);
+        Assert.Equal(1, scheduler.PendingCount);
+
+        // TerminateEarly while slot 3 is Active
+        Assert.Equal(TurnScheduleError.None, scheduler.TerminateEarly());
+        Assert.Equal(TurnSchedulerState.Terminated, scheduler.State);
+        Assert.Null(scheduler.ActiveSlot);
+        Assert.Equal(1, scheduler.PendingCount);
+
+        var slots = scheduler.GetSlots();
+        Assert.DoesNotContain(slots, s => s.Status == TurnActionSlotStatus.Active);
+        Assert.Equal(TurnActionSlotStatus.Completed, slots[0].Status);
+        Assert.Equal(TurnActionSlotStatus.Skipped, slots[1].Status);
+        Assert.Equal(TurnActionSlotStatus.Cancelled, slots[2].Status);
+        Assert.Equal(TurnActionSlotStatus.Pending, slots[3].Status);
+        Assert.False(scheduler.TryTakeNextAction(out _, out var err));
+        Assert.Equal(TurnScheduleError.InvalidState, err);
+    }
+
+    [Fact]
+    public void TerminateEarly_WhileSlotIsActiveInWaiting_CancelsActiveSlotPreservesCompletedAndSkippedAndLeavesPendingStopped()
+    {
+        var scheduler = new TurnActionScheduler<string>();
+        Assert.Equal(TurnScheduleError.None, scheduler.BeginRound(1, [
+            new TurnActionRequest<string>("hero_1", "a1_complete"),
+            new TurnActionRequest<string>("hero_2", "a2_skip"),
+            new TurnActionRequest<string>("enemy_1", "a3_waiting_active"),
+            new TurnActionRequest<string>("enemy_2", "a4_remaining_pending"),
+        ]));
+
+        Assert.True(scheduler.TryTakeNextAction(out _, out _));
+        Assert.Equal(TurnScheduleError.None, scheduler.CompleteCurrent());
+        Assert.True(scheduler.TryTakeNextAction(out _, out _));
+        Assert.Equal(TurnScheduleError.None, scheduler.SkipCurrent());
+        Assert.True(scheduler.TryTakeNextAction(out var slot3, out _));
+        Assert.Equal(3, slot3.SlotId);
+        Assert.Equal(TurnScheduleError.None, scheduler.Wait());
+        Assert.Equal(TurnSchedulerState.Waiting, scheduler.State);
+        Assert.Equal(slot3, scheduler.ActiveSlot);
+
+        Assert.Equal(TurnScheduleError.None, scheduler.TerminateEarly());
+        Assert.Equal(TurnSchedulerState.Terminated, scheduler.State);
+        Assert.Null(scheduler.ActiveSlot);
+        Assert.Equal(1, scheduler.PendingCount);
+
+        var slots = scheduler.GetSlots();
+        Assert.DoesNotContain(slots, s => s.Status == TurnActionSlotStatus.Active);
+        Assert.Equal(TurnActionSlotStatus.Completed, slots[0].Status);
+        Assert.Equal(TurnActionSlotStatus.Skipped, slots[1].Status);
+        Assert.Equal(TurnActionSlotStatus.Cancelled, slots[2].Status);
+        Assert.Equal(TurnActionSlotStatus.Pending, slots[3].Status);
     }
 
     [Fact]

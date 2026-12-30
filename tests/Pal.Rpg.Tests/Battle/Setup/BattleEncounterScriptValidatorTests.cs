@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.battle;
 using Pal.Rpg.Battle.Setup;
@@ -185,7 +184,7 @@ public sealed class BattleEncounterScriptValidatorTests
     [Fact]
     public void ValidateCatalog_CommittedTableData_ValidatesStrongholdGauntletScriptsAcrossWholeCatalog()
     {
-        TableDatabase db = LoadCommittedTableDatabase();
+        TableDatabase db = BattleSetupTestFixtures.LoadCommittedTableDatabase();
         BattleEncounterCatalogSpec encounterCatalog = db.ToBattleEncounterCatalog();
 
         // Null script catalog must fail closed for all 3 PlayBattleScriptActionSpec entries on encounter_stronghold_gauntlet
@@ -264,76 +263,5 @@ public sealed class BattleEncounterScriptValidatorTests
     private static BattleEncounterSpec CreateEncounterWithRules(
         string encounterId,
         params EncounterDirectorRuleSpec[] rules)
-    {
-        var aiPolicy = new AiPolicySpec("ai_basic", "ai.basic.name", AiArchetype.BasicAttackOnly, AiTargetPreference.LowestHp);
-        var enemy = new BattleEnemySpec(
-            "enemy_slime",
-            "enemy.slime.name",
-            EnemyRank.Normal,
-            level: 1,
-            attributeSetId: "default",
-            maxHp: 50,
-            maxMp: 0,
-            atk: 10,
-            def: 5,
-            spd: 8,
-            expReward: 10,
-            goldReward: 5,
-            abilityIds: [],
-            lootPool: null,
-            hitCueId: null,
-            spriteResPath: "res://enemies/slime.tres",
-            portraitResPath: "res://portraits/slime.tres",
-            defaultAiPolicy: aiPolicy);
-        var wave = new EncounterWaveSpec(0, [new EncounterEnemyPlacementSpec(0, enemy, 1, aiPolicy)]);
-
-        return new BattleEncounterSpec(
-            encounterId,
-            "enc.name",
-            "enc.desc",
-            canEscape: true,
-            recommendedLevel: 1,
-            backdropResPath: "res://backdrops/forest.tres",
-            bgmCueId: null,
-            bonusLootPool: null,
-            battlefieldRuleTags: [],
-            waves: [wave],
-            directorRules: rules);
-    }
-
-    private static TableDatabase LoadCommittedTableDatabase()
-    {
-        string? dir = AppContext.BaseDirectory;
-        for (int i = 0; i < 12 && !string.IsNullOrEmpty(dir); i++)
-        {
-            string candidate = Path.Combine(dir, "tabledata", "output", "json");
-            try
-            {
-                return TableDataLoader.LoadFromDirectory(candidate);
-            }
-            catch (TableDataLoadException)
-            {
-                dir = Path.GetDirectoryName(dir);
-            }
-        }
-
-        throw new InvalidOperationException("Unable to locate committed tabledata/output/json directory.");
-    }
-
-    private sealed class InMemoryBattleScriptCatalog : IBattleScriptCatalog
-    {
-        private readonly Dictionary<string, BattleScriptDescriptor> _scripts;
-
-        public InMemoryBattleScriptCatalog(params BattleScriptDescriptor[] descriptors)
-        {
-            _scripts = new Dictionary<string, BattleScriptDescriptor>(StringComparer.Ordinal);
-            foreach (BattleScriptDescriptor descriptor in descriptors)
-            {
-                _scripts[descriptor.ScriptId] = descriptor;
-            }
-        }
-
-        public bool TryGetScript(string scriptId, [NotNullWhen(true)] out BattleScriptDescriptor? descriptor)
-            => _scripts.TryGetValue(scriptId, out descriptor);
-    }
+        => BattleSetupTestFixtures.CreatePureMemoryEncounter(encounterId: encounterId, rules: rules);
 }

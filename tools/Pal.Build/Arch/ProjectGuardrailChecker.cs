@@ -1202,57 +1202,25 @@ public static class ProjectGuardrailChecker
 
         if (spec.Tier == ProjectTier.TableDataLibrary && spec.AllowsOptionalStandaloneCoreRefs)
         {
-            var allowedStandaloneCoreFullPaths = GovernedProjects
-                .Where(p => p.Tier == ProjectTier.StandaloneLibraryCore)
-                .Select(p => Path.GetFullPath(Path.Combine(root, p.RelativePath.Replace('/', Path.DirectorySeparatorChar))))
-                .ToArray();
-
-            var seen = new HashSet<string>(pathComparer);
-            foreach (var resolved in runtimeRefs)
-            {
-                if (!allowedStandaloneCoreFullPaths.Any(e => pathComparer.Equals(e, resolved)))
-                {
-                    throw new ProjectGuardrailException(
-                        "project-reference",
-                        $"{spec.RelativePath} has unauthorized runtime ProjectReference: {Path.GetRelativePath(root, resolved)} (TableData libraries may only reference standalone Pal.Gameplay.* core libraries one-way)");
-                }
-
-                if (!seen.Add(resolved))
-                {
-                    throw new ProjectGuardrailException(
-                        "project-reference",
-                        $"{spec.RelativePath} has duplicate runtime ProjectReference: {Path.GetRelativePath(root, resolved)}");
-                }
-            }
-
+            ValidateOneWayOptionalRefs(
+                root,
+                spec,
+                runtimeRefs,
+                static tier => tier == ProjectTier.StandaloneLibraryCore,
+                "TableData libraries may only reference standalone Pal.Gameplay.* core libraries one-way",
+                pathComparer);
             return;
         }
 
         if (spec.Tier == ProjectTier.ConsumerCoreLibrary)
         {
-            var allowedConsumerCoreDepFullPaths = GovernedProjects
-                .Where(p => p.Tier is ProjectTier.StandaloneLibraryCore or ProjectTier.TableDataLibrary)
-                .Select(p => Path.GetFullPath(Path.Combine(root, p.RelativePath.Replace('/', Path.DirectorySeparatorChar))))
-                .ToArray();
-
-            var seen = new HashSet<string>(pathComparer);
-            foreach (var resolved in runtimeRefs)
-            {
-                if (!allowedConsumerCoreDepFullPaths.Any(e => pathComparer.Equals(e, resolved)))
-                {
-                    throw new ProjectGuardrailException(
-                        "project-reference",
-                        $"{spec.RelativePath} has unauthorized runtime ProjectReference: {Path.GetRelativePath(root, resolved)} (Release 2.0 consumer core libraries may only reference standalone Pal.Gameplay.* core and TableData libraries one-way)");
-                }
-
-                if (!seen.Add(resolved))
-                {
-                    throw new ProjectGuardrailException(
-                        "project-reference",
-                        $"{spec.RelativePath} has duplicate runtime ProjectReference: {Path.GetRelativePath(root, resolved)}");
-                }
-            }
-
+            ValidateOneWayOptionalRefs(
+                root,
+                spec,
+                runtimeRefs,
+                static tier => tier is ProjectTier.StandaloneLibraryCore or ProjectTier.TableDataLibrary,
+                "Release 2.0 consumer core libraries may only reference standalone Pal.Gameplay.* core and TableData libraries one-way",
+                pathComparer);
             return;
         }
 
@@ -1291,6 +1259,38 @@ public static class ProjectGuardrailChecker
             throw new ProjectGuardrailException(
                 "project-reference",
                 $"{spec.RelativePath} must reference exactly [{expectedDesc}] once each (found {runtimeRefs.Count})");
+        }
+    }
+
+    private static void ValidateOneWayOptionalRefs(
+        string root,
+        GovernedProjectSpec spec,
+        List<string> runtimeRefs,
+        Func<ProjectTier, bool> allowedTierPredicate,
+        string policyDescription,
+        StringComparer pathComparer)
+    {
+        var allowedFullPaths = GovernedProjects
+            .Where(p => allowedTierPredicate(p.Tier))
+            .Select(p => Path.GetFullPath(Path.Combine(root, p.RelativePath.Replace('/', Path.DirectorySeparatorChar))))
+            .ToArray();
+
+        var seen = new HashSet<string>(pathComparer);
+        foreach (var resolved in runtimeRefs)
+        {
+            if (!allowedFullPaths.Any(e => pathComparer.Equals(e, resolved)))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} has unauthorized runtime ProjectReference: {Path.GetRelativePath(root, resolved)} ({policyDescription})");
+            }
+
+            if (!seen.Add(resolved))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} has duplicate runtime ProjectReference: {Path.GetRelativePath(root, resolved)}");
+            }
         }
     }
 

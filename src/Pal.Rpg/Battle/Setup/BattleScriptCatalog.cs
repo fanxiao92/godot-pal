@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 
 namespace Pal.Rpg.Battle.Setup;
@@ -35,7 +34,7 @@ public sealed class BattleScriptDescriptor
 
         ScriptId = scriptId;
         EntryNodes = FreezeEntryNodes(entryNodes);
-        Commands = FreezeCommands(commands);
+        Commands = BattleSetupCollectionHelper.FreezeList(commands);
     }
 
     public string ScriptId { get; }
@@ -55,20 +54,6 @@ public sealed class BattleScriptDescriptor
             .Where(static node => !string.IsNullOrWhiteSpace(node))
             .ToFrozenSet(StringComparer.Ordinal);
         return set.Count == 0 ? FrozenSet<string>.Empty : set;
-    }
-
-    private static IReadOnlyList<BattleScriptCommandUsage> FreezeCommands(
-        IEnumerable<BattleScriptCommandUsage>? commands)
-    {
-        if (commands is null)
-        {
-            return ReadOnlyCollection<BattleScriptCommandUsage>.Empty;
-        }
-
-        BattleScriptCommandUsage[] copy = commands.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<BattleScriptCommandUsage>.Empty
-            : Array.AsReadOnly(copy);
     }
 }
 

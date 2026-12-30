@@ -308,8 +308,9 @@ public sealed class BattleEncounterSpecTests
         var emptyEnemiesMapEx = Assert.Throws<TableDataLoadException>(() => BattleEncounterMapper.ToSpec(BuildRawBattleTables(encountersJson: emptyEnemiesEncountersJson)));
         Assert.Contains("enc_no_enemies", emptyEnemiesMapEx.Message, StringComparison.Ordinal);
 
-        // 3. Duplicate rule_id within an encounter
-        TableDatabase dupRuleDb = LoadValidInMemoryBattleTables(
+        // 3. Duplicate rule_id within an encounter (fails symmetrically at both load and mapper)
+        AssertLoadAndMapFail(
+            expectedTokens: ["r1"],
             encountersJson: """
             [
               {
@@ -328,11 +329,10 @@ public sealed class BattleEncounterSpecTests
               }
             ]
             """);
-        var dupRuleEx = Assert.Throws<TableDataLoadException>(() => dupRuleDb.ToBattleEncounterCatalog());
-        Assert.Contains("r1", dupRuleEx.Message, StringComparison.Ordinal);
 
-        // 4. Rule with empty actions list
-        TableDatabase emptyActionsDb = LoadValidInMemoryBattleTables(
+        // 4. Rule with empty actions list (fails symmetrically at both load and mapper)
+        AssertLoadAndMapFail(
+            expectedTokens: ["r_empty", "actions"],
             encountersJson: """
             [
               {
@@ -350,12 +350,10 @@ public sealed class BattleEncounterSpecTests
               }
             ]
             """);
-        var emptyActionsEx = Assert.Throws<TableDataLoadException>(() => emptyActionsDb.ToBattleEncounterCatalog());
-        Assert.Contains("r_empty", emptyActionsEx.Message, StringComparison.Ordinal);
-        Assert.Contains("actions", emptyActionsEx.Message, StringComparison.Ordinal);
 
-        // 5. Broken EffectId inside EncounterDirector polymorphic ApplyEffectAction
-        TableDatabase badEffectActionDb = LoadValidInMemoryBattleTables(
+        // 5. Broken EffectId inside EncounterDirector polymorphic ApplyEffectAction (fails symmetrically at both load and mapper)
+        AssertLoadAndMapFail(
+            expectedTokens: ["effect_missing"],
             encountersJson: """
             [
               {
@@ -380,11 +378,10 @@ public sealed class BattleEncounterSpecTests
               }
             ]
             """);
-        var badEffectEx = Assert.Throws<TableDataLoadException>(() => badEffectActionDb.ToBattleEncounterCatalog());
-        Assert.Contains("effect_missing", badEffectEx.Message, StringComparison.Ordinal);
 
-        // 6. Broken TagId inside EncounterDirector polymorphic UnitHasTagCondition
-        TableDatabase badCondTagDb = LoadValidInMemoryBattleTables(
+        // 6. Broken TagId inside EncounterDirector polymorphic UnitHasTagCondition (fails symmetrically at both load and mapper)
+        AssertLoadAndMapFail(
+            expectedTokens: ["State.Missing"],
             encountersJson: """
             [
               {
@@ -409,8 +406,6 @@ public sealed class BattleEncounterSpecTests
               }
             ]
             """);
-        var badCondTagEx = Assert.Throws<TableDataLoadException>(() => badCondTagDb.ToBattleEncounterCatalog());
-        Assert.Contains("State.Missing", badCondTagEx.Message, StringComparison.Ordinal);
 
         // 7. Invalid LootPool min_quantity > max_quantity fails closed during load
         Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(

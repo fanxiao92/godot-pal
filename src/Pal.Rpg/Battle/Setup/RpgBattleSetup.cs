@@ -10,13 +10,6 @@ namespace Pal.Rpg.Battle.Setup;
 /// </summary>
 public sealed class RpgBattleSetup
 {
-    private const int MinWaveCount = 1;
-    private const int MaxWaveCount = 10;
-    private const int MinEnemySlotIndex = 0;
-    private const int MaxEnemySlotIndex = 5;
-    private const string BattlefieldRuleTagPrefix = "Battle.Rule.";
-    private const string NoEscapeRuleTag = "Battle.Rule.NoEscape";
-
     public RpgBattleSetup(
         IEnumerable<BattlePartyMemberSetup>? partyMembers,
         IEnumerable<BattleItemStockEntry>? itemStock,
@@ -24,11 +17,11 @@ public sealed class RpgBattleSetup
         ulong battleSeed,
         IEnumerable<string>? additionalBattlefieldRuleTags = null)
     {
-        PartyMembers = FreezeList(partyMembers);
-        ItemStock = FreezeList(itemStock);
+        PartyMembers = BattleSetupCollectionHelper.FreezeList(partyMembers);
+        ItemStock = BattleSetupCollectionHelper.FreezeList(itemStock);
         Encounter = encounter;
         BattleSeed = battleSeed;
-        AdditionalBattlefieldRuleTags = FreezeList(additionalBattlefieldRuleTags);
+        AdditionalBattlefieldRuleTags = BattleSetupCollectionHelper.FreezeList(additionalBattlefieldRuleTags);
     }
 
     public IReadOnlyList<BattlePartyMemberSetup> PartyMembers { get; }
@@ -193,7 +186,7 @@ public sealed class RpgBattleSetup
         }
 
         IReadOnlyList<EncounterWaveSpec>? waves = Encounter.Waves;
-        if (waves is null || waves.Count < MinWaveCount || waves.Count > MaxWaveCount)
+        if (waves is null || waves.Count < BattleEncounterSpec.MinWaveCount || waves.Count > BattleEncounterSpec.MaxWaveCount)
         {
             errors.Add(new BattleSetupError(BattleSetupErrorCode.InvalidEncounterWaveCount, "Encounter.Waves"));
         }
@@ -227,28 +220,50 @@ public sealed class RpgBattleSetup
                 }
 
                 var usedSlots = new HashSet<int>();
-                for (int s = 0; s < wave.Enemies.Count; s++)
+                for (int e = 0; e < wave.Enemies.Count; e++)
                 {
-                    EncounterEnemyPlacementSpec? placement = wave.Enemies[s];
+                    EncounterEnemyPlacementSpec? placement = wave.Enemies[e];
                     if (placement is null)
                     {
                         errors.Add(new BattleSetupError(
                             BattleSetupErrorCode.NullEncounterEnemyEntry,
-                            $"Encounter.Waves[{w}].Enemies[{s}]"));
+                            $"Encounter.Waves[{w}].Enemies[{e}]"));
                         continue;
                     }
 
-                    if (placement.SlotIndex < MinEnemySlotIndex || placement.SlotIndex > MaxEnemySlotIndex)
+                    if (placement.SlotIndex < BattleEncounterSpec.MinEnemySlotIndex ||
+                        placement.SlotIndex > BattleEncounterSpec.MaxEnemySlotIndex)
                     {
                         errors.Add(new BattleSetupError(
                             BattleSetupErrorCode.InvalidEncounterEnemySlot,
-                            $"Encounter.Waves[{w}].Enemies[{s}].SlotIndex"));
+                            $"Encounter.Waves[{w}].Enemies[{e}].SlotIndex"));
                     }
                     else if (!usedSlots.Add(placement.SlotIndex))
                     {
                         errors.Add(new BattleSetupError(
                             BattleSetupErrorCode.DuplicateEncounterEnemySlot,
-                            $"Encounter.Waves[{w}].Enemies[{s}].SlotIndex"));
+                            $"Encounter.Waves[{w}].Enemies[{e}].SlotIndex"));
+                    }
+
+                    if (placement.Enemy is null)
+                    {
+                        errors.Add(new BattleSetupError(
+                            BattleSetupErrorCode.InvalidEncounter,
+                            $"Encounter.Waves[{w}].Enemies[{e}].Enemy"));
+                    }
+
+                    if (placement.EffectiveAiPolicy is null)
+                    {
+                        errors.Add(new BattleSetupError(
+                            BattleSetupErrorCode.InvalidEncounter,
+                            $"Encounter.Waves[{w}].Enemies[{e}].EffectiveAiPolicy"));
+                    }
+
+                    if (placement.EffectiveLevel <= 0)
+                    {
+                        errors.Add(new BattleSetupError(
+                            BattleSetupErrorCode.InvalidEncounter,
+                            $"Encounter.Waves[{w}].Enemies[{e}].EffectiveLevel"));
                     }
                 }
             }
@@ -299,7 +314,7 @@ public sealed class RpgBattleSetup
             return;
         }
 
-        if (canEscape && string.Equals(tag, NoEscapeRuleTag, StringComparison.Ordinal))
+        if (canEscape && string.Equals(tag, BattleEncounterSpec.NoEscapeRuleTag, StringComparison.Ordinal))
         {
             errors.Add(new BattleSetupError(BattleSetupErrorCode.ContradictoryEscapeRuleTag, fieldPath));
         }
@@ -307,20 +322,7 @@ public sealed class RpgBattleSetup
 
     private static bool IsValidBattlefieldRuleTag(string? tag)
         => !string.IsNullOrWhiteSpace(tag)
-            && tag.StartsWith(BattlefieldRuleTagPrefix, StringComparison.Ordinal)
-            && tag.Length > BattlefieldRuleTagPrefix.Length
+            && tag.StartsWith(BattleEncounterSpec.BattlefieldRuleTagPrefix, StringComparison.Ordinal)
+            && tag.Length > BattleEncounterSpec.BattlefieldRuleTagPrefix.Length
             && GameplayTag.IsValidTagString(tag);
-
-    private static IReadOnlyList<T> FreezeList<T>(IEnumerable<T>? source)
-    {
-        if (source is null)
-        {
-            return ReadOnlyCollection<T>.Empty;
-        }
-
-        T[] copy = source.ToArray();
-        return copy.Length == 0
-            ? ReadOnlyCollection<T>.Empty
-            : Array.AsReadOnly(copy);
-    }
 }

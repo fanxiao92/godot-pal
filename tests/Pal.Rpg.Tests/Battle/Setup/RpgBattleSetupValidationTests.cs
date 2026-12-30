@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.battle;
@@ -176,6 +175,51 @@ public sealed class RpgBattleSetupValidationTests
     }
 
     [Fact]
+    public void Validate_PureMemoryEncounterPlacementNullEnemyNullAiPolicyOrNonPositiveLevel_ReportsInvalidEncounter()
+    {
+        BattleEnemySpec enemy = CreateDummyEnemy();
+        AiPolicySpec ai = enemy.DefaultAiPolicy;
+
+        var malformedEncounter = new BattleEncounterSpec(
+            "enc_bad_placements",
+            "n",
+            "d",
+            canEscape: true,
+            recommendedLevel: 1,
+            backdropResPath: "res://b.tres",
+            bgmCueId: null,
+            bonusLootPool: null,
+            battlefieldRuleTags: [],
+            waves:
+            [
+                new EncounterWaveSpec(
+                    waveIndex: 0,
+                    enemies:
+                    [
+                        new EncounterEnemyPlacementSpec(0, Enemy: null!, EffectiveLevel: 1, EffectiveAiPolicy: ai),
+                        new EncounterEnemyPlacementSpec(1, Enemy: enemy, EffectiveLevel: 1, EffectiveAiPolicy: null!),
+                        new EncounterEnemyPlacementSpec(2, Enemy: enemy, EffectiveLevel: 0, EffectiveAiPolicy: ai),
+                        new EncounterEnemyPlacementSpec(3, Enemy: enemy, EffectiveLevel: -4, EffectiveAiPolicy: ai),
+                        new EncounterEnemyPlacementSpec(4, Enemy: null!, EffectiveLevel: 0, EffectiveAiPolicy: null!),
+                    ]),
+            ]);
+
+        IReadOnlyList<BattleSetupError> errors = new RpgBattleSetup([CreateValidMember()], [], malformedEncounter, 12UL).Validate();
+
+        Assert.Equal(
+            [
+                new BattleSetupError(BattleSetupErrorCode.InvalidEncounter, "Encounter.Waves[0].Enemies[0].Enemy"),
+                new BattleSetupError(BattleSetupErrorCode.InvalidEncounter, "Encounter.Waves[0].Enemies[1].EffectiveAiPolicy"),
+                new BattleSetupError(BattleSetupErrorCode.InvalidEncounter, "Encounter.Waves[0].Enemies[2].EffectiveLevel"),
+                new BattleSetupError(BattleSetupErrorCode.InvalidEncounter, "Encounter.Waves[0].Enemies[3].EffectiveLevel"),
+                new BattleSetupError(BattleSetupErrorCode.InvalidEncounter, "Encounter.Waves[0].Enemies[4].Enemy"),
+                new BattleSetupError(BattleSetupErrorCode.InvalidEncounter, "Encounter.Waves[0].Enemies[4].EffectiveAiPolicy"),
+                new BattleSetupError(BattleSetupErrorCode.InvalidEncounter, "Encounter.Waves[0].Enemies[4].EffectiveLevel"),
+            ],
+            errors);
+    }
+
+    [Fact]
     public void Validate_BattlefieldRuleTagPrefixDuplicatesAndEscapeContradictions_ReportsExactLocations()
     {
         BattleEncounterSpec canEscapeEncounter = CreateValidEncounter(
@@ -274,7 +318,7 @@ public sealed class RpgBattleSetupValidationTests
     [Fact]
     public void Validate_CommittedStrongholdGauntlet_RequiresAndPassesValidBattleScriptCatalog()
     {
-        TableDatabase db = LoadCommittedTableDatabase();
+        TableDatabase db = BattleSetupTestFixtures.LoadCommittedTableDatabase();
         BattleEncounterSpec gauntlet = db.ToBattleEncounterSpec("encounter_stronghold_gauntlet");
 
         var setup = new RpgBattleSetup(
@@ -305,96 +349,21 @@ public sealed class RpgBattleSetupValidationTests
     }
 
     private static AbilitySystemDefinition CreateGasDefinition()
-    {
-        var attrs = new AttributeSetDefinition(
-            [
-                new AttributeDefinition("HP", defaultBaseValue: 100),
-                new AttributeDefinition("MP", defaultBaseValue: 50),
-            ]);
-        return new AbilitySystemDefinition(attrs);
-    }
+        => BattleSetupTestFixtures.CreateBasicGasDefinition();
 
     private static BattlePartyMemberSetup CreateValidMember(string unitId = "hero_1", int slot = 0)
-        => new(unitId, $"{unitId}.name", slot, CreateGasDefinition(), GasRuntimeStateSnapshot.Empty);
+        => BattleSetupTestFixtures.CreateValidMember(unitId, slot);
 
     private static BattleEnemySpec CreateDummyEnemy()
-    {
-        var ai = new AiPolicySpec("ai_basic", "ai.basic", AiArchetype.BasicAttackOnly, AiTargetPreference.LowestHp);
-        return new BattleEnemySpec(
-            "enemy_slime",
-            "enemy.slime",
-            EnemyRank.Normal,
-            level: 1,
-            attributeSetId: "default",
-            maxHp: 50,
-            maxMp: 0,
-            atk: 10,
-            def: 5,
-            spd: 8,
-            expReward: 10,
-            goldReward: 5,
-            abilityIds: [],
-            lootPool: null,
-            hitCueId: null,
-            spriteResPath: "res://enemies/slime.tres",
-            portraitResPath: "res://portraits/slime.tres",
-            defaultAiPolicy: ai);
-    }
+        => BattleSetupTestFixtures.CreateDummyEnemy();
 
     private static BattleEncounterSpec CreateValidEncounter(
         bool canEscape = true,
         IEnumerable<string>? battlefieldRuleTags = null,
         IEnumerable<EncounterDirectorRuleSpec>? rules = null)
-    {
-        BattleEnemySpec enemy = CreateDummyEnemy();
-        var wave = new EncounterWaveSpec(0, [new EncounterEnemyPlacementSpec(0, enemy, 1, enemy.DefaultAiPolicy)]);
-        return new BattleEncounterSpec(
-            "enc_valid",
-            "enc.name",
-            "enc.desc",
+        => BattleSetupTestFixtures.CreatePureMemoryEncounter(
+            encounterId: "enc_valid",
             canEscape: canEscape,
-            recommendedLevel: 1,
-            backdropResPath: "res://backdrops/forest.tres",
-            bgmCueId: null,
-            bonusLootPool: null,
             battlefieldRuleTags: battlefieldRuleTags,
-            waves: [wave],
-            directorRules: rules);
-    }
-
-    private static TableDatabase LoadCommittedTableDatabase()
-    {
-        string? dir = AppContext.BaseDirectory;
-        for (int i = 0; i < 12 && !string.IsNullOrEmpty(dir); i++)
-        {
-            string candidate = Path.Combine(dir, "tabledata", "output", "json");
-            try
-            {
-                return TableDataLoader.LoadFromDirectory(candidate);
-            }
-            catch (TableDataLoadException)
-            {
-                dir = Path.GetDirectoryName(dir);
-            }
-        }
-
-        throw new InvalidOperationException("Unable to locate committed tabledata/output/json directory.");
-    }
-
-    private sealed class InMemoryBattleScriptCatalog : IBattleScriptCatalog
-    {
-        private readonly Dictionary<string, BattleScriptDescriptor> _scripts;
-
-        public InMemoryBattleScriptCatalog(params BattleScriptDescriptor[] descriptors)
-        {
-            _scripts = new Dictionary<string, BattleScriptDescriptor>(StringComparer.Ordinal);
-            foreach (BattleScriptDescriptor descriptor in descriptors)
-            {
-                _scripts[descriptor.ScriptId] = descriptor;
-            }
-        }
-
-        public bool TryGetScript(string scriptId, [NotNullWhen(true)] out BattleScriptDescriptor? descriptor)
-            => _scripts.TryGetValue(scriptId, out descriptor);
-    }
+            rules: rules);
 }

@@ -34,6 +34,7 @@ public enum BattleSetupErrorCode
     InvalidBattleScriptId = 27,
     InvalidBattleScriptEntryNode = 28,
     UnauthorizedBattleScriptCommand = 29,
+    InvalidEncounter = 30,
 }
 
 /// <summary>

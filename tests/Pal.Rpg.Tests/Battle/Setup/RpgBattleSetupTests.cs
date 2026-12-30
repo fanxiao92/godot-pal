@@ -2,7 +2,6 @@ using System.Reflection;
 using Pal.Gameplay.GAS;
 using Pal.Gameplay.Inventory;
 using Pal.Gameplay.TableData;
-using Pal.Gameplay.TableData.Generated.battle;
 using Pal.Gameplay.TableData.Generated.rpg;
 using Pal.Rpg.Battle.Setup;
 using Xunit;
@@ -14,7 +13,7 @@ public sealed class RpgBattleSetupTests
     [Fact]
     public void PureMemoryConstruction_ValidSetup_FreezesInputsPreservesEffectiveLevelAndValidatesClean()
     {
-        AbilitySystemDefinition gasDef = CreateBasicGasDefinition();
+        AbilitySystemDefinition gasDef = BattleSetupTestFixtures.CreateBasicGasDefinition();
         var liveGas = new AbilitySystem("hero_xiaoyao", gasDef);
         liveGas.Attributes.SetBaseValue("HP", 180);
         GasRuntimeStateSnapshot frozenSnapshot = liveGas.ExportState();
@@ -31,7 +30,22 @@ public sealed class RpgBattleSetupTests
             new("item_healing_herb", Quantity: 4, IsBattleUsable: true, UseEffectId: "effect_heal_pulse"),
         };
         var ruleTagList = new List<string> { "Battle.Rule.BossEncounter" };
-        BattleEncounterSpec encounter = CreatePureMemoryEncounter(effectiveLevelOverride: 17, canEscape: true);
+        BattleEncounterSpec encounter = BattleSetupTestFixtures.CreatePureMemoryEncounter(
+            encounterId: "enc_wolf_pack",
+            canEscape: true,
+            effectiveLevelOverride: 17,
+            enemy: BattleSetupTestFixtures.CreateDummyEnemy(
+                enemyId: "enemy_wolf",
+                nameKey: "enemy.wolf.name",
+                level: 3,
+                maxHp: 90,
+                atk: 14,
+                def: 6,
+                spd: 11,
+                expReward: 25,
+                goldReward: 10,
+                spriteResPath: "res://enemies/wolf.tres",
+                portraitResPath: "res://portraits/wolf.tres"));
 
         var setup = new RpgBattleSetup(
             partyList,
@@ -71,7 +85,7 @@ public sealed class RpgBattleSetupTests
     [Fact]
     public void FreezeFromContainer_WithTableDatabase_FiltersNonBattleItemsAggregatesStacksAndIsolatesPostFreezeMutations()
     {
-        TableDatabase db = LoadCommittedTableDatabase();
+        TableDatabase db = BattleSetupTestFixtures.LoadCommittedTableDatabase();
         var container = ItemContainer.CreateBounded(new ContainerId("bag_party"), capacity: 8);
 
         var herbId = new ItemId(101);
@@ -101,7 +115,7 @@ public sealed class RpgBattleSetupTests
 
         IReadOnlyList<BattleItemStockEntry> frozenItems = BattleItemStockEntry.FreezeFromContainer(container, idMap, db);
 
-        AbilitySystemDefinition gasDef = CreateBasicGasDefinition();
+        AbilitySystemDefinition gasDef = BattleSetupTestFixtures.CreateBasicGasDefinition();
         var setup = new RpgBattleSetup(
             [new BattlePartyMemberSetup("hero_1", "hero.1.name", 0, gasDef, GasRuntimeStateSnapshot.Empty)],
             frozenItems,
@@ -123,7 +137,41 @@ public sealed class RpgBattleSetupTests
     }
 
     [Fact]
-    public void FreezeFromInventoryStacks_WithInMemorySpecDictionary_WorksWithoutTableDatabase()
+    public void FreezeFromInventoryStacks_WithTableDatabase_FiltersNonBattleItemsAndAggregatesStacks()
+    {
+        TableDatabase db = BattleSetupTestFixtures.LoadCommittedTableDatabase();
+
+        var herbId = new ItemId(201);
+        var elixirId = new ItemId(202);
+        var venomSacId = new ItemId(203);
+
+        var idMap = new Dictionary<ItemId, string>
+        {
+            [herbId] = "item_healing_herb",
+            [elixirId] = "item_focus_elixir",
+            [venomSacId] = "item_venom_sac",
+        };
+
+        IReadOnlyList<InventoryItemStack> stacks =
+        [
+            new InventoryItemStack(new SimpleInventoryItem(herbId, 5), 2),
+            new InventoryItemStack(new SimpleInventoryItem(venomSacId, 99), 6),
+            new InventoryItemStack(new SimpleInventoryItem(herbId, 5), 4),
+            new InventoryItemStack(new SimpleInventoryItem(elixirId, 50), 1),
+        ];
+
+        IReadOnlyList<BattleItemStockEntry> frozen = BattleItemStockEntry.FreezeFromInventoryStacks(stacks, idMap, db);
+
+        Assert.Equal(
+            [
+                new BattleItemStockEntry("item_healing_herb", 6, IsBattleUsable: true, UseEffectId: "effect_heal_pulse"),
+                new BattleItemStockEntry("item_focus_elixir", 1, IsBattleUsable: true, UseEffectId: "effect_battle_focus"),
+            ],
+            frozen);
+    }
+
+    [Fact]
+    public void FreezeFromInventoryStacks_WithItemSpecResolver_WorksWithoutTableDatabase()
     {
         var category = new ItemCategorySpec("consumable", "cat.consumable", DefaultMaxStack: 99);
         var potionSpec = new ItemSpec(
@@ -155,12 +203,6 @@ public sealed class RpgBattleSetupTests
             IconResPath: "res://icons/key.tres",
             UseEffectId: null);
 
-        var specs = new Dictionary<string, ItemSpec>(StringComparer.Ordinal)
-        {
-            [potionSpec.Id] = potionSpec,
-            [keySpec.Id] = keySpec,
-        };
-
         var potionId = new ItemId(1);
         var keyId = new ItemId(2);
         IReadOnlyList<InventoryItemStack> stacks =
@@ -172,8 +214,7 @@ public sealed class RpgBattleSetupTests
 
         IReadOnlyList<BattleItemStockEntry> frozen = BattleItemStockEntry.FreezeFromInventoryStacks(
             stacks,
-            id => id == potionId ? "item_potion" : id == keyId ? "item_key" : null,
-            specs);
+            id => id == potionId ? potionSpec : id == keyId ? keySpec : null);
 
         Assert.Equal(
             [new BattleItemStockEntry("item_potion", 7, IsBattleUsable: true, UseEffectId: "effect_heal")],
@@ -183,17 +224,15 @@ public sealed class RpgBattleSetupTests
     [Fact]
     public void FreezeFromInventoryStacks_UnknownItemOrInvalidStack_FailsClosed()
     {
-        var emptySpecs = new Dictionary<string, ItemSpec>(StringComparer.Ordinal);
         var knownId = new ItemId(7);
 
         Assert.Throws<ArgumentException>(() =>
-            BattleItemStockEntry.FreezeFromInventoryStacks([default], _ => "item_x", emptySpecs));
+            BattleItemStockEntry.FreezeFromInventoryStacks([default], _ => null));
 
         Assert.Throws<KeyNotFoundException>(() =>
             BattleItemStockEntry.FreezeFromInventoryStacks(
                 [new InventoryItemStack(new SimpleInventoryItem(knownId, 10), 2)],
-                _ => "item_missing",
-                emptySpecs));
+                _ => null));
     }
 
     [Fact]
@@ -247,71 +286,5 @@ public sealed class RpgBattleSetupTests
             Assert.False(genericDef == typeof(Dictionary<,>), $"{memberPath} must not expose mutable Dictionary<K,V>.");
             Assert.False(genericDef == typeof(HashSet<>), $"{memberPath} must not expose mutable HashSet<T>.");
         }
-    }
-
-    private static AbilitySystemDefinition CreateBasicGasDefinition()
-    {
-        var attributes = new AttributeSetDefinition(
-            [
-                new AttributeDefinition("HP", defaultBaseValue: 100),
-                new AttributeDefinition("MP", defaultBaseValue: 50),
-            ]);
-        return new AbilitySystemDefinition(attributes);
-    }
-
-    private static BattleEncounterSpec CreatePureMemoryEncounter(int effectiveLevelOverride, bool canEscape)
-    {
-        var aiPolicy = new AiPolicySpec("ai_basic", "ai.basic.name", AiArchetype.BasicAttackOnly, AiTargetPreference.LowestHp);
-        var enemy = new BattleEnemySpec(
-            "enemy_wolf",
-            "enemy.wolf.name",
-            EnemyRank.Normal,
-            level: 3,
-            attributeSetId: "default",
-            maxHp: 90,
-            maxMp: 0,
-            atk: 14,
-            def: 6,
-            spd: 11,
-            expReward: 25,
-            goldReward: 10,
-            abilityIds: [],
-            lootPool: null,
-            hitCueId: null,
-            spriteResPath: "res://enemies/wolf.tres",
-            portraitResPath: "res://portraits/wolf.tres",
-            defaultAiPolicy: aiPolicy);
-
-        var wave = new EncounterWaveSpec(0, [new EncounterEnemyPlacementSpec(0, enemy, effectiveLevelOverride, aiPolicy)]);
-        return new BattleEncounterSpec(
-            "enc_wolf_pack",
-            "enc.wolf.name",
-            "enc.wolf.desc",
-            canEscape: canEscape,
-            recommendedLevel: 3,
-            backdropResPath: "res://backdrops/forest.tres",
-            bgmCueId: null,
-            bonusLootPool: null,
-            battlefieldRuleTags: [],
-            waves: [wave]);
-    }
-
-    private static TableDatabase LoadCommittedTableDatabase()
-    {
-        string? dir = AppContext.BaseDirectory;
-        for (int i = 0; i < 12 && !string.IsNullOrEmpty(dir); i++)
-        {
-            string candidate = Path.Combine(dir, "tabledata", "output", "json");
-            try
-            {
-                return TableDataLoader.LoadFromDirectory(candidate);
-            }
-            catch (TableDataLoadException)
-            {
-                dir = Path.GetDirectoryName(dir);
-            }
-        }
-
-        throw new InvalidOperationException("Unable to locate committed tabledata/output/json directory.");
     }
 }

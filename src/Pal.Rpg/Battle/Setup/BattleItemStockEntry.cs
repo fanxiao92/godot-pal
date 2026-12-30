@@ -25,45 +25,6 @@ public sealed record BattleItemStockEntry(
         ArgumentNullException.ThrowIfNull(itemIdMap);
         ArgumentNullException.ThrowIfNull(tableDatabase);
 
-        return FreezeFromContainer(container, itemIdMap, tableDatabase.Items);
-    }
-
-    public static IReadOnlyList<BattleItemStockEntry> FreezeFromContainer(
-        ItemContainer container,
-        Func<ItemId, string?> itemIdResolver,
-        TableDatabase tableDatabase)
-    {
-        ArgumentNullException.ThrowIfNull(container);
-        ArgumentNullException.ThrowIfNull(itemIdResolver);
-        ArgumentNullException.ThrowIfNull(tableDatabase);
-
-        return FreezeFromContainer(container, itemIdResolver, tableDatabase.Items);
-    }
-
-    public static IReadOnlyList<BattleItemStockEntry> FreezeFromContainer(
-        ItemContainer container,
-        IReadOnlyDictionary<ItemId, string> itemIdMap,
-        IReadOnlyDictionary<string, ItemSpec> itemSpecs)
-    {
-        ArgumentNullException.ThrowIfNull(container);
-        ArgumentNullException.ThrowIfNull(itemIdMap);
-        ArgumentNullException.ThrowIfNull(itemSpecs);
-
-        return FreezeFromContainer(
-            container,
-            id => itemIdMap.TryGetValue(id, out string? tableItemId) ? tableItemId : null,
-            itemSpecs);
-    }
-
-    public static IReadOnlyList<BattleItemStockEntry> FreezeFromContainer(
-        ItemContainer container,
-        Func<ItemId, string?> itemIdResolver,
-        IReadOnlyDictionary<string, ItemSpec> itemSpecs)
-    {
-        ArgumentNullException.ThrowIfNull(container);
-        ArgumentNullException.ThrowIfNull(itemIdResolver);
-        ArgumentNullException.ThrowIfNull(itemSpecs);
-
         IReadOnlyList<InventorySlotEntry> occupied = container.GetOccupiedSlots();
         if (occupied.Count == 0)
         {
@@ -76,7 +37,7 @@ public sealed record BattleItemStockEntry(
             stacks[i] = occupied[i].Stack;
         }
 
-        return FreezeFromInventoryStacks(stacks, itemIdResolver, itemSpecs);
+        return FreezeFromInventoryStacks(stacks, itemIdMap, tableDatabase);
     }
 
     public static IReadOnlyList<BattleItemStockEntry> FreezeFromInventoryStacks(
@@ -88,51 +49,12 @@ public sealed record BattleItemStockEntry(
         ArgumentNullException.ThrowIfNull(itemIdMap);
         ArgumentNullException.ThrowIfNull(tableDatabase);
 
-        return FreezeFromInventoryStacks(stacks, itemIdMap, tableDatabase.Items);
-    }
-
-    public static IReadOnlyList<BattleItemStockEntry> FreezeFromInventoryStacks(
-        IReadOnlyList<InventoryItemStack> stacks,
-        Func<ItemId, string?> itemIdResolver,
-        TableDatabase tableDatabase)
-    {
-        ArgumentNullException.ThrowIfNull(stacks);
-        ArgumentNullException.ThrowIfNull(itemIdResolver);
-        ArgumentNullException.ThrowIfNull(tableDatabase);
-
-        return FreezeFromInventoryStacks(stacks, itemIdResolver, tableDatabase.Items);
-    }
-
-    public static IReadOnlyList<BattleItemStockEntry> FreezeFromInventoryStacks(
-        IReadOnlyList<InventoryItemStack> stacks,
-        IReadOnlyDictionary<ItemId, string> itemIdMap,
-        IReadOnlyDictionary<string, ItemSpec> itemSpecs)
-    {
-        ArgumentNullException.ThrowIfNull(stacks);
-        ArgumentNullException.ThrowIfNull(itemIdMap);
-        ArgumentNullException.ThrowIfNull(itemSpecs);
-
-        return FreezeFromInventoryStacks(
-            stacks,
-            id => itemIdMap.TryGetValue(id, out string? tableItemId) ? tableItemId : null,
-            itemSpecs);
-    }
-
-    public static IReadOnlyList<BattleItemStockEntry> FreezeFromInventoryStacks(
-        IReadOnlyList<InventoryItemStack> stacks,
-        Func<ItemId, string?> itemIdResolver,
-        IReadOnlyDictionary<string, ItemSpec> itemSpecs)
-    {
-        ArgumentNullException.ThrowIfNull(stacks);
-        ArgumentNullException.ThrowIfNull(itemIdResolver);
-        ArgumentNullException.ThrowIfNull(itemSpecs);
-
+        IReadOnlyDictionary<string, ItemSpec> itemSpecs = tableDatabase.Items;
         return FreezeFromInventoryStacks(
             stacks,
             id =>
             {
-                string? tableItemId = itemIdResolver(id);
-                if (string.IsNullOrWhiteSpace(tableItemId))
+                if (!itemIdMap.TryGetValue(id, out string? tableItemId) || string.IsNullOrWhiteSpace(tableItemId))
                 {
                     return null;
                 }

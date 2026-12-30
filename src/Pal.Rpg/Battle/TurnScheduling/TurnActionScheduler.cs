@@ -300,7 +300,12 @@ public sealed class TurnActionScheduler<TActionPayload>
             return TurnScheduleError.InvalidState;
         }
 
-        _activeIndex = -1;
+        if (_activeIndex >= 0)
+        {
+            _slots[_activeIndex] = _slots[_activeIndex] with { Status = TurnActionSlotStatus.Cancelled };
+            _activeIndex = -1;
+        }
+
         State = TurnSchedulerState.Terminated;
         return TurnScheduleError.None;
     }
