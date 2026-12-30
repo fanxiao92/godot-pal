@@ -402,6 +402,8 @@ public static class TableDataLoader
 
     private static void ValidateBattleTables(Tables tables)
     {
+        _ = BattleEncounterMapper.BuildAiPolicies(tables);
+
         foreach (var row in tables.TbLootPool.DataList)
         {
             if (string.IsNullOrWhiteSpace(row.Id))
@@ -494,6 +496,12 @@ public static class TableDataLoader
 
             _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
             _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
+
+            if (string.IsNullOrWhiteSpace(row.DefaultAiPolicyId) || row.DefaultAiPolicyId_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbEnemy['{row.Id}'].default_ai_policy_id '{row.DefaultAiPolicyId}' does not resolve in battle.TbAiPolicy.");
+            }
         }
 
         foreach (var row in tables.TbEncounter.DataList)
@@ -530,18 +538,8 @@ public static class TableDataLoader
                     $"battle.TbEncounter['{row.Id}'].bonus_loot_pool_id '{row.BonusLootPoolId}' does not resolve in battle.TbLootPool.");
             }
 
-            if (row.Enemies is not null)
-            {
-                for (int i = 0; i < row.Enemies.Count; i++)
-                {
-                    EncounterEnemySlot? slot = row.Enemies[i];
-                    if (slot is not null)
-                    {
-                        TableDataValidation.ValidateIntRange($"{scope}.enemies[{i}]", "slot_index", slot.SlotIndex, 0, 5);
-                        TableDataValidation.ValidateNullableIntRange($"{scope}.enemies[{i}]", "level_override", slot.LevelOverride, 1, 99);
-                    }
-                }
-            }
+            _ = BattleEncounterMapper.BuildBattlefieldRuleTags(tables, row);
+            BattleEncounterMapper.ValidateEncounterWaves(tables, row);
 
             if (row.DirectorRules is not null)
             {
@@ -553,15 +551,24 @@ public static class TableDataLoader
                         continue;
                     }
 
-                    string ruleScope = $"{scope}.director_rules[{i}]";
+                    string ruleScope = string.IsNullOrWhiteSpace(rule.RuleId)
+                        ? $"{scope}.director_rules[{i}]"
+                        : $"{scope}.director_rules['{rule.RuleId}']";
                     TableDataValidation.ValidateIntRange(ruleScope, "priority", rule.Priority, -100, 100);
 
                     if (rule.Conditions is not null)
                     {
                         for (int c = 0; c < rule.Conditions.Count; c++)
                         {
+                            EncounterCondition? cond = rule.Conditions[c];
+                            if (cond is null)
+                            {
+                                continue;
+                            }
+
                             string condScope = $"{ruleScope}.conditions[{c}]";
-                            switch (rule.Conditions[c])
+                            BattleEncounterMapper.ValidateHookConditionCompatibility(condScope, rule.Hook, cond);
+                            switch (cond)
                             {
                                 case RoundAtLeastCondition round:
                                     TableDataValidation.ValidateIntRange(condScope, "min_round", round.MinRound, 1, 999);
@@ -571,6 +578,9 @@ public static class TableDataLoader
                                     break;
                                 case AliveEnemyCountAtMostCondition alive:
                                     TableDataValidation.ValidateIntRange(condScope, "max_alive_enemies", alive.MaxAliveEnemies, 0, 16);
+                                    break;
+                                case WaveIndexIsCondition waveIndex:
+                                    BattleEncounterMapper.ValidateWaveIndexCondition(condScope, waveIndex, row.Waves.Count);
                                     break;
                             }
                         }
@@ -588,6 +598,24 @@ public static class TableDataLoader
                                     break;
                                 case GrantBonusItemAction grant:
                                     TableDataValidation.ValidateIntRange(actScope, "quantity", grant.Quantity, 1, 99);
+                                    break;
+                                case RemoveEffectAction removeEffect:
+                                    BattleEncounterMapper.ValidateRemoveEffectAction(tables, actScope, removeEffect);
+                                    break;
+                                case RemoveTagAction removeTag:
+                                    BattleEncounterMapper.ValidateRemoveTagAction(tables, actScope, removeTag);
+                                    break;
+                                case SwitchAiPolicyAction switchAi:
+                                    BattleEncounterMapper.ValidateSwitchAiPolicyAction(tables, actScope, switchAi);
+                                    break;
+                                case ForceBattleOutcomeAction forceOutcome:
+                                    BattleEncounterMapper.ValidateForceBattleOutcomeAction(actScope, forceOutcome);
+                                    break;
+                                case ChangeBgmAction changeBgm:
+                                    BattleEncounterMapper.ValidateChangeBgmAction(tables, actScope, changeBgm);
+                                    break;
+                                case PlayBattleScriptAction playScript:
+                                    BattleEncounterMapper.ValidatePlayBattleScriptAction(actScope, playScript);
                                     break;
                             }
                         }

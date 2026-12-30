@@ -32,7 +32,8 @@ public sealed partial class EncounterRow : Luban.BeanBase
         BgmCueId_Ref = null;
         {if (_buf.TryGetProperty("bonus_loot_pool_id", out var _j) && _j.ValueKind != JsonValueKind.Null) { BonusLootPoolId = _j.GetString(); } else { BonusLootPoolId = null; } }
         BonusLootPoolId_Ref = null;
-        { var __json0 = _buf.GetProperty("enemies"); Enemies = new System.Collections.Generic.List<battle.EncounterEnemySlot>(__json0.GetArrayLength()); foreach(JsonElement __e0 in __json0.EnumerateArray()) { battle.EncounterEnemySlot __v0;  __v0 = global::Pal.Gameplay.TableData.Generated.battle.EncounterEnemySlot.DeserializeEncounterEnemySlot(__e0);  Enemies.Add(__v0); }   }
+        { var __json0 = _buf.GetProperty("battlefield_rule_tags"); BattlefieldRuleTags = new System.Collections.Generic.List<string>(__json0.GetArrayLength()); foreach(JsonElement __e0 in __json0.EnumerateArray()) { string __v0;  __v0 = __e0.GetString();  BattlefieldRuleTags.Add(__v0); }   }
+        { var __json0 = _buf.GetProperty("waves"); Waves = new System.Collections.Generic.List<battle.EncounterWave>(__json0.GetArrayLength()); foreach(JsonElement __e0 in __json0.EnumerateArray()) { battle.EncounterWave __v0;  __v0 = global::Pal.Gameplay.TableData.Generated.battle.EncounterWave.DeserializeEncounterWave(__e0);  Waves.Add(__v0); }   }
         { var __json0 = _buf.GetProperty("director_rules"); DirectorRules = new System.Collections.Generic.List<battle.EncounterDirectorRule>(__json0.GetArrayLength()); foreach(JsonElement __e0 in __json0.EnumerateArray()) { battle.EncounterDirectorRule __v0;  __v0 = global::Pal.Gameplay.TableData.Generated.battle.EncounterDirectorRule.DeserializeEncounterDirectorRule(__e0);  DirectorRules.Add(__v0); }   }
     }
 
@@ -78,9 +79,14 @@ public sealed partial class EncounterRow : Luban.BeanBase
     public readonly string BonusLootPoolId;
     public battle.LootPoolRow BonusLootPoolId_Ref;
     /// <summary>
-    /// 敌方初始编组
+    /// 战场规则游戏标签列表（须具备 Battle.Rule. 前缀且不重复）
     /// </summary>
-    public readonly System.Collections.Generic.List<battle.EncounterEnemySlot> Enemies;
+    public readonly System.Collections.Generic.List<string> BattlefieldRuleTags;
+    public System.Collections.Generic.List<GameplayTagRow> BattlefieldRuleTags_Ref;
+    /// <summary>
+    /// 有序遭遇波次列表（1 至 10 波）
+    /// </summary>
+    public readonly System.Collections.Generic.List<battle.EncounterWave> Waves;
     /// <summary>
     /// EncounterDirector 规则列表
     /// </summary>
@@ -95,7 +101,10 @@ public sealed partial class EncounterRow : Luban.BeanBase
         DescKey_Ref = tables.TbText.GetOrDefault(DescKey);
         BgmCueId_Ref = BgmCueId!= null ? tables.TbCueRef.GetOrDefault(BgmCueId) : null;
         BonusLootPoolId_Ref = BonusLootPoolId!= null ? tables.TbLootPool.GetOrDefault(BonusLootPoolId) : null;
-        foreach (var _e in Enemies) { _e?.ResolveRef(tables); }
+        BattlefieldRuleTags_Ref = new System.Collections.Generic.List<GameplayTagRow>();
+        foreach (var _v in BattlefieldRuleTags) { BattlefieldRuleTags_Ref.Add(tables.TbGameplayTag.GetOrDefault(_v)); }
+
+        foreach (var _e in Waves) { _e?.ResolveRef(tables); }
         foreach (var _e in DirectorRules) { _e?.ResolveRef(tables); }
     }
 
@@ -110,7 +119,8 @@ public sealed partial class EncounterRow : Luban.BeanBase
         + "backdropPath:" + BackdropPath + ","
         + "bgmCueId:" + BgmCueId + ","
         + "bonusLootPoolId:" + BonusLootPoolId + ","
-        + "enemies:" + Luban.StringUtil.CollectionToString(Enemies) + ","
+        + "battlefieldRuleTags:" + Luban.StringUtil.CollectionToString(BattlefieldRuleTags) + ","
+        + "waves:" + Luban.StringUtil.CollectionToString(Waves) + ","
         + "directorRules:" + Luban.StringUtil.CollectionToString(DirectorRules) + ","
         + "}";
     }

@@ -49,6 +49,13 @@ public sealed class LootPoolSpec
     public int TotalWeight { get; }
 }
 
+/// <summary>Immutable declarative enemy AI policy projection.</summary>
+public sealed record AiPolicySpec(
+    string PolicyId,
+    string NameKey,
+    AiArchetype Archetype,
+    AiTargetPreference TargetPreference);
+
 /// <summary>Immutable, read-only enemy specification projected for Battle Setup.</summary>
 public sealed class BattleEnemySpec
 {
@@ -69,7 +76,8 @@ public sealed class BattleEnemySpec
         LootPoolSpec? lootPool,
         string? hitCueId,
         string spriteResPath,
-        string portraitResPath)
+        string portraitResPath,
+        AiPolicySpec defaultAiPolicy)
     {
         EnemyId = enemyId;
         NameKey = nameKey;
@@ -88,6 +96,7 @@ public sealed class BattleEnemySpec
         HitCueId = hitCueId;
         SpriteResPath = spriteResPath;
         PortraitResPath = portraitResPath;
+        DefaultAiPolicy = defaultAiPolicy;
     }
 
     public string EnemyId { get; }
@@ -123,13 +132,40 @@ public sealed class BattleEnemySpec
     public string SpriteResPath { get; }
 
     public string PortraitResPath { get; }
+
+    public AiPolicySpec DefaultAiPolicy { get; }
 }
 
-/// <summary>Immutable enemy slot placement inside a <see cref="BattleEncounterSpec"/>.</summary>
+/// <summary>Immutable enemy slot placement inside an <see cref="EncounterWaveSpec"/>.</summary>
 public sealed record EncounterEnemyPlacementSpec(
     int SlotIndex,
     BattleEnemySpec Enemy,
-    int EffectiveLevel);
+    int EffectiveLevel,
+    AiPolicySpec EffectiveAiPolicy);
+
+/// <summary>Immutable ordered encounter wave projection inside a <see cref="BattleEncounterSpec"/>.</summary>
+public sealed class EncounterWaveSpec
+{
+    internal EncounterWaveSpec(
+        int waveIndex,
+        IReadOnlyList<EncounterEnemyPlacementSpec> enemies,
+        string? introBannerTextKey,
+        string? introCueId)
+    {
+        WaveIndex = waveIndex;
+        Enemies = enemies;
+        IntroBannerTextKey = introBannerTextKey;
+        IntroCueId = introCueId;
+    }
+
+    public int WaveIndex { get; }
+
+    public IReadOnlyList<EncounterEnemyPlacementSpec> Enemies { get; }
+
+    public string? IntroBannerTextKey { get; }
+
+    public string? IntroCueId { get; }
+}
 
 /// <summary>Immutable pure-state condition evaluated by an EncounterDirector hook rule.</summary>
 public abstract record EncounterConditionSpec;
@@ -145,6 +181,8 @@ public sealed record AliveEnemyCountAtMostConditionSpec(int MaxAliveEnemies) : E
 public sealed record TargetEnemyDefeatedConditionSpec(string EnemyId) : EncounterConditionSpec;
 
 public sealed record ActionUsesAbilityConditionSpec(string AbilityId) : EncounterConditionSpec;
+
+public sealed record WaveIndexIsConditionSpec(int WaveIndex) : EncounterConditionSpec;
 
 /// <summary>Immutable EncounterDirector rule action with explicit logic-vs-presentation discrimination.</summary>
 public abstract record EncounterActionSpec
@@ -162,7 +200,15 @@ public sealed record ApplyEffectActionSpec(
     EncounterTargetScope TargetScope,
     string EffectId) : EncounterLogicActionSpec;
 
+public sealed record RemoveEffectActionSpec(
+    EncounterTargetScope TargetScope,
+    string EffectId) : EncounterLogicActionSpec;
+
 public sealed record GrantTagActionSpec(
+    EncounterTargetScope TargetScope,
+    string TagId) : EncounterLogicActionSpec;
+
+public sealed record RemoveTagActionSpec(
     EncounterTargetScope TargetScope,
     string TagId) : EncounterLogicActionSpec;
 
@@ -182,6 +228,14 @@ public sealed record GrantBonusItemActionSpec(
 public sealed record SwapBonusLootPoolActionSpec(
     string LootPoolId) : EncounterLogicActionSpec;
 
+public sealed record SwitchAiPolicyActionSpec(
+    EncounterTargetScope TargetScope,
+    string? EnemyId,
+    string AiPolicyId) : EncounterLogicActionSpec;
+
+public sealed record ForceBattleOutcomeActionSpec(
+    EncounterForcedOutcome Outcome) : EncounterLogicActionSpec;
+
 /// <summary>Base record for pure audiovisual presentation actions that do not alter battle state.</summary>
 public abstract record EncounterPresentationActionSpec : EncounterActionSpec
 {
@@ -194,6 +248,13 @@ public sealed record PlayCueActionSpec(
 
 public sealed record ShowBannerTextActionSpec(
     string TextKey) : EncounterPresentationActionSpec;
+
+public sealed record ChangeBgmActionSpec(
+    string BgmCueId) : EncounterPresentationActionSpec;
+
+public sealed record PlayBattleScriptActionSpec(
+    string ScriptId,
+    string? EntryNode) : EncounterPresentationActionSpec;
 
 /// <summary>Immutable EncounterDirector rule projected for one deterministic battle hook.</summary>
 public sealed class EncounterDirectorRuleSpec
@@ -255,7 +316,8 @@ public sealed class BattleEncounterSpec
         string backdropResPath,
         string? bgmCueId,
         LootPoolSpec? bonusLootPool,
-        IReadOnlyList<EncounterEnemyPlacementSpec> enemies,
+        IReadOnlyList<string> battlefieldRuleTags,
+        IReadOnlyList<EncounterWaveSpec> waves,
         IReadOnlyList<EncounterDirectorRuleSpec> directorRules,
         Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>> rulesByHook)
     {
@@ -267,7 +329,8 @@ public sealed class BattleEncounterSpec
         BackdropResPath = backdropResPath;
         BgmCueId = bgmCueId;
         BonusLootPool = bonusLootPool;
-        Enemies = enemies;
+        BattlefieldRuleTags = battlefieldRuleTags;
+        Waves = waves;
         DirectorRules = directorRules;
         _rulesByHook = new ReadOnlyDictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>>(rulesByHook);
     }
@@ -288,7 +351,9 @@ public sealed class BattleEncounterSpec
 
     public LootPoolSpec? BonusLootPool { get; }
 
-    public IReadOnlyList<EncounterEnemyPlacementSpec> Enemies { get; }
+    public IReadOnlyList<string> BattlefieldRuleTags { get; }
+
+    public IReadOnlyList<EncounterWaveSpec> Waves { get; }
 
     public IReadOnlyList<EncounterDirectorRuleSpec> DirectorRules { get; }
 
@@ -305,32 +370,50 @@ public sealed class BattleEncounterSpec
     }
 }
 
-/// <summary>Immutable, offline-validated catalog of projected enemies, loot pools, and battle encounters.</summary>
+/// <summary>Immutable, offline-validated catalog of projected AI policies, enemies, loot pools, and battle encounters.</summary>
 public sealed class BattleEncounterCatalogSpec
 {
+    private readonly IReadOnlyDictionary<string, AiPolicySpec> _aiPolicies;
     private readonly IReadOnlyDictionary<string, LootPoolSpec> _lootPools;
     private readonly IReadOnlyDictionary<string, BattleEnemySpec> _enemies;
     private readonly IReadOnlyDictionary<string, BattleEncounterSpec> _encounters;
 
     internal BattleEncounterCatalogSpec(
+        Dictionary<string, AiPolicySpec> aiPolicies,
         Dictionary<string, LootPoolSpec> lootPools,
         Dictionary<string, BattleEnemySpec> enemies,
         Dictionary<string, BattleEncounterSpec> encounters)
     {
+        _aiPolicies = new ReadOnlyDictionary<string, AiPolicySpec>(aiPolicies);
         _lootPools = new ReadOnlyDictionary<string, LootPoolSpec>(lootPools);
         _enemies = new ReadOnlyDictionary<string, BattleEnemySpec>(enemies);
         _encounters = new ReadOnlyDictionary<string, BattleEncounterSpec>(encounters);
 
+        AiPolicies = _aiPolicies;
         LootPools = _lootPools;
         Enemies = _enemies;
         Encounters = _encounters;
     }
+
+    public IReadOnlyDictionary<string, AiPolicySpec> AiPolicies { get; }
 
     public IReadOnlyDictionary<string, LootPoolSpec> LootPools { get; }
 
     public IReadOnlyDictionary<string, BattleEnemySpec> Enemies { get; }
 
     public IReadOnlyDictionary<string, BattleEncounterSpec> Encounters { get; }
+
+    public AiPolicySpec GetAiPolicy(string policyId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(policyId);
+
+        if (_aiPolicies.TryGetValue(policyId, out AiPolicySpec? policy))
+        {
+            return policy;
+        }
+
+        throw new KeyNotFoundException($"AI policy '{policyId}' does not exist in battle.TbAiPolicy.");
+    }
 
     public LootPoolSpec GetLootPool(string lootPoolId)
     {

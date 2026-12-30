@@ -258,5 +258,49 @@
   {
     "key": "encounter.banner.boss_defeated",
     "zh_cn": "黑风寨主轰然倒地，掉落了一枚黑风寨令牌！"
+  },
+  {
+    "key": "tag.battle.rule.no_escape.name",
+    "zh_cn": "禁止逃跑"
+  },
+  {
+    "key": "tag.battle.rule.boss_encounter.name",
+    "zh_cn": "首领遭遇"
+  },
+  {
+    "key": "tag.battle.rule.no_item.name",
+    "zh_cn": "禁用道具"
+  },
+  {
+    "key": "ai.basic_raider.name",
+    "zh_cn": "基础袭扰策略"
+  },
+  {
+    "key": "ai.weighted_striker.name",
+    "zh_cn": "加权技能策略"
+  },
+  {
+    "key": "ai.priority_tactician.name",
+    "zh_cn": "优先规则策略"
+  },
+  {
+    "key": "ai.boss_chieftain.name",
+    "zh_cn": "首领脚本策略"
+  },
+  {
+    "key": "encounter.stronghold_gauntlet.name",
+    "zh_cn": "黑风寨连战"
+  },
+  {
+    "key": "encounter.stronghold_gauntlet.desc",
+    "zh_cn": "突破山寨前哨并直面黑风寨主本阵的双波次连战"
+  },
+  {
+    "key": "encounter.banner.stronghold_wave0_intro",
+    "zh_cn": "第一波：黑风寨前哨伏兵拦路！"
+  },
+  {
+    "key": "encounter.banner.stronghold_wave1_intro",
+    "zh_cn": "第二波：黑风寨主率亲卫压阵而来！"
   }
 ]

@@ -22,6 +22,33 @@
     <var name="BossUnit" alias="首领单位" value="4"/>
   </enum>
 
+  <enum name="EncounterForcedOutcome" comment="战斗导演强制战斗结局类型">
+    <var name="Victory" alias="胜利" value="0" comment="强制胜利"/>
+    <var name="Defeat" alias="失败" value="1" comment="强制失败"/>
+    <var name="Retreat" alias="撤退" value="2" comment="强制撤退脱离战斗"/>
+  </enum>
+
+  <enum name="AiArchetype" comment="声明式敌人 AI 原型">
+    <var name="BasicAttackOnly" alias="仅普攻" value="0" comment="仅使用基础攻击"/>
+    <var name="WeightedAbility" alias="加权技能" value="1" comment="按权重选取可用技能"/>
+    <var name="PriorityRule" alias="优先规则" value="2" comment="按优先级规则决策"/>
+    <var name="BossScripted" alias="首领脚本" value="3" comment="首领多阶段导演协同策略"/>
+  </enum>
+
+  <enum name="AiTargetPreference" comment="声明式敌人 AI 默认目标偏好">
+    <var name="LowestHp" alias="最低生命" value="0" comment="优先攻击当前生命最低的目标"/>
+    <var name="HighestThreat" alias="最高威胁" value="1" comment="优先攻击最高威胁目标"/>
+    <var name="RandomAlive" alias="随机存活" value="2" comment="从存活目标中确定性随机选取"/>
+  </enum>
+
+  <bean name="AiPolicyRow" comment="声明式敌人 AI 策略表条目">
+    <var name="id" type="string" comment="AI 策略ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="AI 策略名称稳定文本键"/>
+    <var name="archetype" type="AiArchetype" comment="AI 原型"/>
+    <var name="target_preference" type="AiTargetPreference" comment="默认目标偏好"/>
+  </bean>
+  <table name="TbAiPolicy" value="AiPolicyRow" input="battle/ai_policies.csv" comment="声明式敌人 AI 策略表"/>
+
   <bean name="LootDropEntry" comment="掉落池加权条目">
     <var name="item_id" type="string#ref=rpg.TbItem" comment="掉落物品ID"/>
     <var name="weight" type="int#range=[1,10000]" comment="权重"/>
@@ -56,6 +83,7 @@
     <var name="hit_cue_id" type="string?#ref=TbCueRef" comment="受击表现提示ID（可选）"/>
     <var name="sprite_path" type="string#path=normal;*" comment="战斗精灵占位资源相对路径"/>
     <var name="portrait_path" type="string#path=normal;*" comment="头像占位资源相对路径"/>
+    <var name="default_ai_policy_id" type="string#ref=battle.TbAiPolicy" comment="敌人默认 AI 策略ID"/>
   </bean>
   <table name="TbEnemy" value="EnemyRow" input="battle/enemies.xlsx" comment="敌人数值定义表"/>
 
@@ -63,6 +91,14 @@
     <var name="slot_index" type="int#range=[0,5]" comment="敌方站位槽索引"/>
     <var name="enemy_id" type="string#ref=battle.TbEnemy" comment="敌人ID"/>
     <var name="level_override" type="int?#range=[1,99]" comment="可选等级覆写"/>
+    <var name="ai_policy_override_id" type="string?#ref=battle.TbAiPolicy" comment="可选 AI 策略覆写ID"/>
+  </bean>
+
+  <bean name="EncounterWave" comment="遭遇战单波次敌方编组与开场演出配置">
+    <var name="wave_index" type="int#range=[0,9]" comment="波次索引（从 0 起严格连续，最多 10 波）"/>
+    <var name="enemies" type="list,EncounterEnemySlot" comment="本波次敌方站位编组"/>
+    <var name="intro_banner_text_key" type="string?#ref=l10n.TbText" comment="波次开场横幅稳定文本键（可选）"/>
+    <var name="intro_cue_id" type="string?#ref=TbCueRef" comment="波次开场视听提示ID（可选）"/>
   </bean>
 
   <bean name="EncounterCondition" comment="EncounterDirector 纯状态触发条件（多态）">
@@ -86,6 +122,9 @@
     <bean name="ActionUsesAbilityCondition" comment="即将执行的行动使用指定技能/能力">
       <var name="ability_id" type="string#ref=gas.TbAbility" comment="技能/能力ID"/>
     </bean>
+    <bean name="WaveIndexIsCondition" comment="当前遭遇波次索引等于指定值">
+      <var name="wave_index" type="int#range=[0,9]" comment="目标波次索引（须小于当前遭遇总波次数）"/>
+    </bean>
   </bean>
 
   <bean name="EncounterAction" comment="EncounterDirector 规则动作（多态，显式二分逻辑动作与演出动作）">
@@ -94,7 +133,15 @@
         <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
         <var name="effect_id" type="string#ref=gas.TbEffect" comment="效果ID"/>
       </bean>
+      <bean name="RemoveEffectAction" comment="从目标移除 GAS 效果">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="effect_id" type="string#ref=gas.TbEffect" comment="效果ID"/>
+      </bean>
       <bean name="GrantTagAction" comment="向目标授予游戏标签">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="tag_id" type="string#ref=TbGameplayTag" comment="标签ID"/>
+      </bean>
+      <bean name="RemoveTagAction" comment="从目标移除游戏标签">
         <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
         <var name="tag_id" type="string#ref=TbGameplayTag" comment="标签ID"/>
       </bean>
@@ -114,6 +161,14 @@
       <bean name="SwapBonusLootPoolAction" comment="切换或追加额外战利品掉落池">
         <var name="loot_pool_id" type="string#ref=battle.TbLootPool" comment="掉落池ID"/>
       </bean>
+      <bean name="SwitchAiPolicyAction" comment="切换目标或指定敌人的 AI 策略">
+        <var name="target_scope" type="EncounterTargetScope" comment="目标范围"/>
+        <var name="enemy_id" type="string?#ref=battle.TbEnemy" comment="限定敌人ID（可选，为空表示仅按目标范围筛选）"/>
+        <var name="ai_policy_id" type="string#ref=battle.TbAiPolicy" comment="目标 AI 策略ID"/>
+      </bean>
+      <bean name="ForceBattleOutcomeAction" comment="强制结束战斗并指定结局">
+        <var name="outcome" type="EncounterForcedOutcome" comment="强制战斗结局"/>
+      </bean>
     </bean>
     <bean name="EncounterPresentationAction" comment="演出动作基类（纯视听表现，不影响战斗数值状态）">
       <bean name="PlayCueAction" comment="播放视听提示">
@@ -122,6 +177,13 @@
       </bean>
       <bean name="ShowBannerTextAction" comment="显示战斗横幅提示文案">
         <var name="text_key" type="string#ref=l10n.TbText" comment="稳定文本键"/>
+      </bean>
+      <bean name="ChangeBgmAction" comment="切换战斗背景音乐提示">
+        <var name="bgm_cue_id" type="string#ref=TbCueRef" comment="BGM 视听提示ID"/>
+      </bean>
+      <bean name="PlayBattleScriptAction" comment="触发战中受限剧本演出">
+        <var name="script_id" type="string" comment="战中剧本ID（小写字母、数字、下划线或点号）"/>
+        <var name="entry_node" type="string?" comment="可选入口节点ID（非空时须符合规范标识符格式）"/>
       </bean>
     </bean>
   </bean>
@@ -144,7 +206,8 @@
     <var name="backdrop_path" type="string#path=normal;*" comment="战场背景占位资源相对路径"/>
     <var name="bgm_cue_id" type="string?#ref=TbCueRef" comment="战斗背景音乐提示ID（可选）"/>
     <var name="bonus_loot_pool_id" type="string?#ref=battle.TbLootPool" comment="通关额外掉落池ID（可选）"/>
-    <var name="enemies" type="list,EncounterEnemySlot" comment="敌方初始编组"/>
+    <var name="battlefield_rule_tags" type="list,string#ref=TbGameplayTag" comment="战场规则游戏标签列表（须具备 Battle.Rule. 前缀且不重复）"/>
+    <var name="waves" type="list,EncounterWave" comment="有序遭遇波次列表（1 至 10 波）"/>
     <var name="director_rules" type="list,EncounterDirectorRule" comment="EncounterDirector 规则列表"/>
   </bean>
   <table name="TbEncounter" value="EncounterRow" input="battle/encounters" comment="战斗遭遇表"/>
