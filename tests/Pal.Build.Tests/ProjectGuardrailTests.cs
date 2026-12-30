@@ -197,6 +197,49 @@ public sealed class ProjectGuardrailTests : IDisposable
             </Project>
             """);
 
+        Write("src/Pal.Rpg/Pal.Rpg.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        Write("tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <IsPackable>false</IsPackable>
+                <IsTestProject>true</IsTestProject>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+                <PackageReference Include="xunit" Version="2.9.3" />
+                <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+                <PackageReference Include="coverlet.collector" Version="6.0.4" />
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
+                <ProjectReference Include="../../src/Pal.Rpg/Pal.Rpg.csproj" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
         Write("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
@@ -1267,6 +1310,98 @@ public sealed class ProjectGuardrailTests : IDisposable
             "  <Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" />\n  </ItemGroup>");
 
         AssertFailsWithCode("compile-boundary");
+    }
+
+    [Fact]
+    public void ConsumerCoreLibrary_AllowsOneWayReferencesToStandaloneCoreAndTableData()
+    {
+        ReplaceInFile(
+            "src/Pal.Rpg/Pal.Rpg.csproj",
+            "</ItemGroup>",
+            """
+              <ProjectReference Include="../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
+                <ProjectReference Include="../Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj" />
+                <ProjectReference Include="../Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj" />
+              </ItemGroup>
+            """);
+
+        ProjectGuardrailChecker.Verify(_root);
+    }
+
+    [Theory]
+    [InlineData("../Pal.Core/Pal.Core.csproj")]
+    [InlineData("../Pal.Game/Pal.Game.csproj")]
+    [InlineData("../Pal.BattleSolver/Pal.BattleSolver.csproj")]
+    [InlineData("../../tools/Pal.Extract/Pal.Extract.csproj")]
+    public void ConsumerCoreLibrary_ReferencingRelease1OrEngineProject_Fails(string refPath)
+    {
+        ReplaceInFile(
+            "src/Pal.Rpg/Pal.Rpg.csproj",
+            "</ItemGroup>",
+            $"  <ProjectReference Include=\"{refPath}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
+    [InlineData("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    [InlineData("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj")]
+    public void StandaloneCoreAndTableData_ReverseReferencingConsumerCore_Fails(string libraryPath)
+    {
+        ReplaceInFile(
+            libraryPath,
+            "</ItemGroup>",
+            "  <ProjectReference Include=\"../Pal.Rpg/Pal.Rpg.csproj\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Rpg/Pal.Rpg.csproj", "GodotSharp", "4.7.2")]
+    [InlineData("src/Pal.Rpg/Pal.Rpg.csproj", "Newtonsoft.Json", "13.0.3")]
+    [InlineData("tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj", "GodotSharp", "4.7.2")]
+    public void ConsumerCoreTier_NonWhitelistedPackage_Fails(string projectPath, string packageId, string version)
+    {
+        ReplaceInFile(
+            projectPath,
+            "</ItemGroup>",
+            $"  <PackageReference Include=\"{packageId}\" Version=\"{version}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("package-policy");
+    }
+
+    [Fact]
+    public void ConsumerCoreLibrary_UsingWrongBannedSymbols_Fails()
+    {
+        ReplaceInFile(
+            "src/Pal.Rpg/Pal.Rpg.csproj",
+            "BannedSymbols.PureDotNet.txt",
+            "BannedSymbols.TableData.txt");
+
+        AssertFailsWithCode("analyzer-wiring");
+    }
+
+    [Fact]
+    public void ConsumerCoreUnitTest_ExplicitCompileLinkToSharedFixtures_Fails()
+    {
+        ReplaceInFile(
+            "tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj",
+            "</ItemGroup>",
+            "  <Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("compile-boundary");
+    }
+
+    [Fact]
+    public void ConsumerCoreLibrary_InternalsVisibleTo_Fails()
+    {
+        ReplaceInFile(
+            "src/Pal.Rpg/Pal.Rpg.csproj",
+            "</ItemGroup>",
+            "  <AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Rpg.Tests</_Parameter1></AssemblyAttribute>\n  </ItemGroup>");
+
+        AssertFailsWithCode("assembly-attribute");
     }
 
     [Fact]

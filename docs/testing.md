@@ -53,10 +53,10 @@ make report FROM=.artifacts/selected FORMAT=summary
 | 入口 | 实际职责 |
 | --- | --- |
 | `make affected` | L0 检查单元边界、全仓卫生（含 LFS、断链）及映射。仅可信空差异或明确免测的文档变更可止于 L0。L1 基础回归、L2 业务集合是候选范围；当前没有模块获准减测。未准入、风险未知、强制全量或历史不可信时执行 L3。 |
-| `make full` / `make affected ARGS=--all` | L3：L0、能力及资产账本零漂移、`check-tabledata`、独立 `GodotPal.sln` 构建、资源 Lint、八个纯 .NET 单元项目（含 GAS、Inventory、TableData、分析器和 Pal.Build）、Extract / Solver 集成、Prepare、`gas-godot`（`Pal.Gameplay.GAS.GodotTests`）和全量无版权 Game。`test all` 仍是 `test full` 别名。 |
+| `make full` / `make affected ARGS=--all` | L3：L0、能力及资产账本零漂移、`check-tabledata`、独立 `GodotPal.sln` 构建、资源 Lint、九个纯 .NET 单元项目（含 GAS、Inventory、TableData、Rpg、分析器和 Pal.Build）、Extract / Solver 集成、Prepare、`gas-godot`（`Pal.Gameplay.GAS.GodotTests`）和全量无版权 Game。`test all` 仍是 `test full` 别名。 |
 | `make check-arch` | L0、账本、分析器测试（核对 TRX）、解决方案构建；不代替带 `Lint.targets` 和 PAL0007 的专用重建。 |
 | `make ci-preflight` | 独立执行 L0 三项预检并记录计划和实跑证据，不运行账本或测试；不向后续 Job 传递本地通过声明。 |
-| `make ci-dotnet` | 在自己的检出中独立做 L0、账本、`check-tabledata`、`GodotPal.sln` 构建、八个纯 .NET 单元项目带覆盖率、两个纯 .NET 集成项目；其中包括资源 Lint 契约测试，不代替实际 Lint 重建。 |
+| `make ci-dotnet` | 在自己的检出中独立做 L0、账本、`check-tabledata`、`GodotPal.sln` 构建、九个纯 .NET 单元项目带覆盖率、两个纯 .NET 集成项目；其中包括资源 Lint 契约测试，不代替实际 Lint 重建。 |
 | `make ci-prepare` / `make ci-game` | 各自做专用资源 Lint，再分别执行受锁 Prepare / `gas-godot` + Game；三项 CI 均生成 JUnit 与 Markdown。独立 Job 各自取证，不共享本地结果。 |
 | `make unit` / `make integration` / `make gas-godot` / `make game` | `PROJECT`（前两项）、`CATEGORY`（Game）、`FILTER` 用于最小复现（`make gas-godot` 运行独立 `Pal.Gameplay.GAS.GodotTests` 套件），不能代表全量。`make e2e`、`make ui-qa` 仍是本机独立验收。 |
 

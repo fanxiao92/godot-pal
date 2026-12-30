@@ -305,20 +305,22 @@ public sealed class AffectedSelectionTests
             ("tests/Fixtures/SolverBattleFixture.cs", "L3", FullTargets),
             ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", "L1", ["solver-unit"]),
             ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration"]),
-            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-godot", "gas-unit", "tabledata-unit", "game:Smoke"]),
-            ("src/Pal.Gameplay.GAS/Effects/NewEffectSpec.cs", "L2", ["gas-godot", "gas-unit", "tabledata-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-godot", "gas-unit", "rpg-unit", "tabledata-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.GAS/Effects/NewEffectSpec.cs", "L2", ["gas-godot", "gas-unit", "rpg-unit", "tabledata-unit", "game:Smoke"]),
             ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit"]),
             ("addons/pal_gameplay_gas/GasEditorPlugin.cs", "L2", ["gas-godot", "game:Smoke"]),
             ("addons/pal_gameplay_gas/plugin.cfg", "L2", ["gas-godot", "game:Smoke"]),
             ("tests/Pal.Gameplay.GAS.GodotTests/Tests/GasEditorPluginLifecycleTests.cs", "L2", ["gas-godot", "game:Smoke"]),
-            ("src/Pal.Gameplay.Inventory/ItemId.cs", "L1", ["inventory-unit"]),
-            ("src/Pal.Gameplay.Inventory/NewExchangeSnapshot.cs", "L1", ["inventory-unit"]),
+            ("src/Pal.Gameplay.Inventory/ItemId.cs", "L1", ["inventory-unit", "rpg-unit"]),
+            ("src/Pal.Gameplay.Inventory/NewExchangeSnapshot.cs", "L1", ["inventory-unit", "rpg-unit"]),
             ("tests/Pal.Gameplay.Inventory.UnitTests/ItemIdTests.cs", "L1", ["inventory-unit"]),
-            ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L1", ["tabledata-unit"]),
-            ("src/Pal.Gameplay.TableData/GasTableMapper.cs", "L1", ["tabledata-unit"]),
-            ("src/Pal.Gameplay.TableData/BattleEncounterMapper.cs", "L1", ["tabledata-unit"]),
-            ("src/Pal.Gameplay.TableData/NewGeneratedMapper.cs", "L1", ["tabledata-unit"]),
+            ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L1", ["rpg-unit", "tabledata-unit"]),
+            ("src/Pal.Gameplay.TableData/GasTableMapper.cs", "L1", ["rpg-unit", "tabledata-unit"]),
+            ("src/Pal.Gameplay.TableData/BattleEncounterMapper.cs", "L1", ["rpg-unit", "tabledata-unit"]),
+            ("src/Pal.Gameplay.TableData/NewGeneratedMapper.cs", "L1", ["rpg-unit", "tabledata-unit"]),
             ("tests/Pal.Gameplay.TableData.UnitTests/TableDataLoaderTests.cs", "L1", ["tabledata-unit"]),
+            ("src/Pal.Rpg/Battle/TurnScheduling/TurnActionScheduler.cs", "L1", ["rpg-unit"]),
+            ("tests/Pal.Rpg.Tests/Battle/TurnScheduling/TurnActionSchedulerTests.cs", "L1", ["rpg-unit"]),
             ("tabledata/data/cue_refs.csv", "L3", FullTargets),
             ("tools/Luban/VERSION.json", "L3", FullTargets),
             ("tools/Pal.Extract/Program.cs", "L2", ["build-unit", "extract-unit", "extract-integration", "prepare", "solver-integration", "game:Smoke"]),
@@ -354,11 +356,11 @@ public sealed class AffectedSelectionTests
         Assert.Equal(fullTargets, ParseSelectedTargets(cliRes.StdOut));
         var candidate = Assert.Single(cliRes.StdOut.Split('\n'), s => s.StartsWith("Candidate ", StringComparison.Ordinal));
         Assert.StartsWith("Candidate L1: ", candidate, StringComparison.Ordinal);
-        Assert.Equal(["inventory-unit"], candidate["Candidate L1: ".Length..].Trim().Split(", "));
+        Assert.Equal(["inventory-unit", "rpg-unit"], candidate["Candidate L1: ".Length..].Trim().Split(", "));
         Assert.Contains("admitted", cliRes.StdOut, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "gas-godot", "inventory-unit", "tabledata-unit", "extract-unit", "extract-integration", "solver-unit",
+    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "gas-godot", "inventory-unit", "tabledata-unit", "rpg-unit", "extract-unit", "extract-integration", "solver-unit",
         "solver-integration", "prepare", "game:*", "build-unit", "analyzers-unit"];
 
     [Fact]

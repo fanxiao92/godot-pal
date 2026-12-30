@@ -171,6 +171,8 @@ public static class ProjectGuardrailChecker
         StandaloneLibraryGodotSmokeTest,
         TableDataLibrary,
         TableDataUnitTest,
+        ConsumerCoreLibrary,
+        ConsumerCoreUnitTest,
         CliProduction,
         GameProduction,
         NonPureTest,
@@ -203,6 +205,11 @@ public static class ProjectGuardrailChecker
         // StandaloneLibraryCore (currently Pal.Gameplay.GAS) are permitted via AllowsOptionalStandaloneCoreRefs.
         new("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", ProjectTier.TableDataLibrary, TableDataSymbolsFile, [], AllowsOptionalStandaloneCoreRefs: true),
 
+        // 1 Release 2.0 consumer-project pure .NET core library:
+        // Only one-way references to registered StandaloneLibraryCore & TableDataLibrary (GAS, Inventory, TableData) are permitted;
+        // Release 1.0 business projects (Pal.Core, Pal.Game, Pal.BattleSolver, Pal.Extract) and GodotSharp are forbidden.
+        new("src/Pal.Rpg/Pal.Rpg.csproj", ProjectTier.ConsumerCoreLibrary, PureDotNetSymbolsFile, []),
+
         // 3 pure .NET unit test projects
         new("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"], IsTestProject: true),
         new("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"], IsTestProject: true),
@@ -217,6 +224,9 @@ public static class ProjectGuardrailChecker
 
         // 1 table-driven config unit test project (ADR-0023 TableData tier)
         new("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", ProjectTier.TableDataUnitTest, TableDataSymbolsFile, ["src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj"], IsTestProject: true),
+
+        // 1 Release 2.0 consumer-project pure .NET unit test project
+        new("tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj", ProjectTier.ConsumerCoreUnitTest, PureDotNetSymbolsFile, ["src/Pal.Rpg/Pal.Rpg.csproj"], IsTestProject: true),
 
         // 3 production CLI projects
         new("tools/Pal.Extract/Pal.Extract.csproj", ProjectTier.CliProduction, CliSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
@@ -1218,6 +1228,34 @@ public static class ProjectGuardrailChecker
             return;
         }
 
+        if (spec.Tier == ProjectTier.ConsumerCoreLibrary)
+        {
+            var allowedConsumerCoreDepFullPaths = GovernedProjects
+                .Where(p => p.Tier is ProjectTier.StandaloneLibraryCore or ProjectTier.TableDataLibrary)
+                .Select(p => Path.GetFullPath(Path.Combine(root, p.RelativePath.Replace('/', Path.DirectorySeparatorChar))))
+                .ToArray();
+
+            var seen = new HashSet<string>(pathComparer);
+            foreach (var resolved in runtimeRefs)
+            {
+                if (!allowedConsumerCoreDepFullPaths.Any(e => pathComparer.Equals(e, resolved)))
+                {
+                    throw new ProjectGuardrailException(
+                        "project-reference",
+                        $"{spec.RelativePath} has unauthorized runtime ProjectReference: {Path.GetRelativePath(root, resolved)} (Release 2.0 consumer core libraries may only reference standalone Pal.Gameplay.* core and TableData libraries one-way)");
+                }
+
+                if (!seen.Add(resolved))
+                {
+                    throw new ProjectGuardrailException(
+                        "project-reference",
+                        $"{spec.RelativePath} has duplicate runtime ProjectReference: {Path.GetRelativePath(root, resolved)}");
+                }
+            }
+
+            return;
+        }
+
         var expectedFullPaths = spec.ExpectedRuntimeProjectRefs
             .Select(r => Path.GetFullPath(Path.Combine(root, r.Replace('/', Path.DirectorySeparatorChar))))
             .ToArray();
@@ -1283,6 +1321,7 @@ public static class ProjectGuardrailChecker
                 case ProjectTier.PureLibrary:
                 case ProjectTier.StandaloneLibraryCore:
                 case ProjectTier.TableDataLibrary:
+                case ProjectTier.ConsumerCoreLibrary:
                     if (!AllowedPureLibraryPackages.Contains(include))
                     {
                         throw new ProjectGuardrailException(
@@ -1295,6 +1334,7 @@ public static class ProjectGuardrailChecker
                 case ProjectTier.PureUnitTest:
                 case ProjectTier.StandaloneLibraryUnitTest:
                 case ProjectTier.TableDataUnitTest:
+                case ProjectTier.ConsumerCoreUnitTest:
                     if (!AllowedPureUnitTestPackages.Contains(include))
                     {
                         throw new ProjectGuardrailException(
@@ -1439,6 +1479,39 @@ public static class ProjectGuardrailChecker
                     $"{spec.RelativePath} violates ADR-0027 standalone Godot smoke test invariants (must use Godot.NET.Sdk, IsTestProject, mirror sync target, and reference exactly one src/Pal.Gameplay.* library).");
             }
         }
+        else if (spec.Tier == ProjectTier.ConsumerCoreLibrary)
+        {
+            var allowedConsumerDeps = GovernedProjects
+                .Where(p => p.Tier is ProjectTier.StandaloneLibraryCore or ProjectTier.TableDataLibrary)
+                .Select(p => p.RelativePath)
+                .ToHashSet(StringComparer.Ordinal);
+            if (spec.IsGodotSdk ||
+                spec.IsTestProject ||
+                spec.ExpectedRuntimeProjectRefs.Any(r => !allowedConsumerDeps.Contains(r)) ||
+                !string.Equals(spec.ExpectedBannedSymbolsFile, PureDotNetSymbolsFile, StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} violates Release 2.0 consumer core library invariants (must be non-Godot pure .NET with PureDotNet banned symbols and only one-way references to standalone Pal.Gameplay.* core/TableData libraries).");
+            }
+        }
+        else if (spec.Tier == ProjectTier.ConsumerCoreUnitTest)
+        {
+            var consumerCorePaths = GovernedProjects
+                .Where(p => p.Tier == ProjectTier.ConsumerCoreLibrary)
+                .Select(p => p.RelativePath)
+                .ToHashSet(StringComparer.Ordinal);
+            if (spec.IsGodotSdk ||
+                !spec.IsTestProject ||
+                spec.ExpectedRuntimeProjectRefs.Length != 1 ||
+                !consumerCorePaths.Contains(spec.ExpectedRuntimeProjectRefs[0]) ||
+                !string.Equals(spec.ExpectedBannedSymbolsFile, PureDotNetSymbolsFile, StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} violates Release 2.0 consumer core unit test invariants (must target a registered consumer core library with PureDotNet banned symbols).");
+            }
+        }
     }
 
     private static void ValidatePureUnitCompileLinks(string root, GovernedProjectSpec spec, string projectPath, XmlDocument xml)
@@ -1458,7 +1531,8 @@ public static class ProjectGuardrailChecker
 
         if (spec.Tier != ProjectTier.PureUnitTest &&
             spec.Tier != ProjectTier.StandaloneLibraryUnitTest &&
-            spec.Tier != ProjectTier.TableDataUnitTest)
+            spec.Tier != ProjectTier.TableDataUnitTest &&
+            spec.Tier != ProjectTier.ConsumerCoreUnitTest)
         {
             return;
         }
@@ -1469,11 +1543,11 @@ public static class ProjectGuardrailChecker
             return;
         }
 
-        if (spec.Tier is ProjectTier.StandaloneLibraryUnitTest or ProjectTier.TableDataUnitTest)
+        if (spec.Tier is ProjectTier.StandaloneLibraryUnitTest or ProjectTier.TableDataUnitTest or ProjectTier.ConsumerCoreUnitTest)
         {
             throw new ProjectGuardrailException(
                 "compile-boundary",
-                $"{spec.RelativePath} is a standalone/TableData library unit test project and must not link external source files via <Compile Include>.");
+                $"{spec.RelativePath} is a standalone/TableData/consumer-core library unit test project and must not link external source files via <Compile Include>.");
         }
 
         var projectDir = Path.GetDirectoryName(projectPath)!;
