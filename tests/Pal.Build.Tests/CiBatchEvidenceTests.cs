@@ -427,18 +427,9 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         Assert.Contains(key, report["modules"]![0]!["misses"]!["counterexamples"]!.ToString());
     }
 
-    [Theory]
-    [InlineData("exact", true)]
-    [InlineData("wrong-reason", false)]
-    [InlineData("mixed", false)]
-    [InlineData("wrong-method", false)]
-    [InlineData("prelinked", false)]
-    public async Task ExtractSkip_ProjectOnlyLinkedFactWarnings(string variant, bool expected)
+    internal static async Task RunExtractSkipScenarioAsync(FakeRepoFixture fixture, string variant, bool expected)
     {
-        using var fixture = new FakeRepoFixture();
-        await fixture.InitializeVerificationRepositoryAsync();
-        TestOrchestrationTests.WriteFakeSmartDotnet(fixture);
-        var directory = fixture.RootDir;
+        var directory = Path.Combine(fixture.RootDir, "extract-skip-" + variant);
         Directory.CreateDirectory(Path.Combine(directory, "trx"));
         var project = Project(directory, "extract-integration", "Pal.Extract.IntegrationTests", Guid.NewGuid(), new string('a', 40), "collision-valid");
         var source = Path.GetFullPath(Path.Combine(directory, project["trx"]!.GetValue<string>()));
@@ -462,7 +453,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         if (variant == "mixed") notices.Add(new XElement(Trx + "RunInfo", new XAttribute("outcome", "Warning")));
         if (variant == "wrong-method") notices.Descendants(Trx + "Text").First().Value = $"[xUnit.net 00:00:03.30]     {ExtractClass}.{ExtractCase} [SKIP]";
         xml.Save(source);
-        var output = fixture.CreateArtifactDir();
+        var output = fixture.CreateArtifactDir("extract-skip-" + variant);
         var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
@@ -505,11 +496,10 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     [InlineData("blame-missing", "failed")]
     [InlineData("blame-unbound", "failed")]
     [InlineData("blame-wrong-project", "failed")]
-    [InlineData("blame-counter", "failed")]
     public Task Gate_RequiresFourMatchingJobsAndExactDefinitionLinks(string problem, string expected) =>
-        AssertGateContractAsync(batch, problem, expected);
+        RunGateScenarioAsync(batch, problem, expected);
 
-    internal static async Task AssertGateContractAsync(CiBatchFixture batch, string problem, string expected)
+    internal static async Task RunGateScenarioAsync(CiBatchFixture batch, string problem, string expected)
     {
         var fixture = batch.Repo;
         var download = Path.Combine(fixture.RootDir, "download-" + problem);
@@ -621,9 +611,10 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     }
 }
 
-public sealed class CiBatchGateExtendedTests(CiBatchFixture batch) : IClassFixture<CiBatchFixture>
+public sealed class CiBatchEvidenceGateTailTests(CiBatchFixture batch) : IClassFixture<CiBatchFixture>
 {
     [Theory]
+    [InlineData("blame-counter", "failed")]
     [InlineData("public-arguments", "failed")]
     [InlineData("wrong-category", "failed")]
     [InlineData("joint-category", "failed")]
@@ -642,6 +633,35 @@ public sealed class CiBatchGateExtendedTests(CiBatchFixture batch) : IClassFixtu
     [InlineData("extra-definition", "failed")]
     [InlineData("extra-entry", "failed")]
     [InlineData("extra-fact", "failed")]
-    public Task Gate_RequiresFourMatchingJobsAndExactDefinitionLinks_Extended(string problem, string expected) =>
-        CiBatchEvidenceTests.AssertGateContractAsync(batch, problem, expected);
+    public Task Gate_RequiresFourMatchingJobsAndExactDefinitionLinks_Tail(string problem, string expected) =>
+        CiBatchEvidenceTests.RunGateScenarioAsync(batch, problem, expected);
+}
+
+public sealed class CiExtractSkipRepoFixture : IAsyncLifetime
+{
+    internal FakeRepoFixture Repo { get; } = new();
+
+    public async Task InitializeAsync()
+    {
+        await Repo.InitializeVerificationRepositoryAsync();
+        TestOrchestrationTests.WriteFakeSmartDotnet(Repo);
+    }
+
+    public Task DisposeAsync()
+    {
+        Repo.Dispose();
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class CiExtractSkipTests(CiExtractSkipRepoFixture shared) : IClassFixture<CiExtractSkipRepoFixture>
+{
+    [Theory]
+    [InlineData("exact", true)]
+    [InlineData("wrong-reason", false)]
+    [InlineData("mixed", false)]
+    [InlineData("wrong-method", false)]
+    [InlineData("prelinked", false)]
+    public Task ExtractSkip_ProjectOnlyLinkedFactWarnings(string variant, bool expected) =>
+        CiBatchEvidenceTests.RunExtractSkipScenarioAsync(shared.Repo, variant, expected);
 }

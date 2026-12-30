@@ -10,11 +10,11 @@ using Xunit;
 
 namespace Pal.Build.Tests;
 
-public sealed class TestOrchestrationTests
+public abstract partial class TestOrchestrationTestBase
 {
-    private const string PinnedGodotVersion = "4.7.2.stable.mono.official.ed1daf0bf";
+    protected const string PinnedGodotVersion = "4.7.2.stable.mono.official.ed1daf0bf";
 
-    private const string PassingTrxXml = """
+    protected const string PassingTrxXml = """
         <?xml version="1.0" encoding="utf-8"?>
         <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
           <Results>
@@ -26,7 +26,7 @@ public sealed class TestOrchestrationTests
         </TestRun>
         """;
 
-    private const string FailingTrxXml = """
+    protected const string FailingTrxXml = """
         <?xml version="1.0" encoding="utf-8"?>
         <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
           <Results>
@@ -44,7 +44,7 @@ public sealed class TestOrchestrationTests
         </TestRun>
         """;
 
-    private const string SampleCoberturaXml = """
+    protected const string SampleCoberturaXml = """
         <?xml version="1.0" encoding="utf-8"?>
         <coverage>
           <packages>
@@ -53,7 +53,7 @@ public sealed class TestOrchestrationTests
         </coverage>
         """;
 
-    private const string E2ERunSettingsXml = """
+    protected const string E2ERunSettingsXml = """
         <?xml version="1.0" encoding="utf-8"?>
         <RunSettings>
           <RunConfiguration>
@@ -68,7 +68,7 @@ public sealed class TestOrchestrationTests
         </RunSettings>
         """;
 
-    private const string ValidConsumedAssetsJson = """
+    protected const string ValidConsumedAssetsJson = """
         {
           "formatVersion": 1,
           "categories": {
@@ -82,6 +82,10 @@ public sealed class TestOrchestrationTests
           }
         }
         """;
+}
+
+public sealed class TestOrchestrationTests : TestOrchestrationTestBase
+{
 
     [Theory]
     [InlineData("full")]
@@ -192,6 +196,13 @@ public sealed class TestOrchestrationTests
         Assert.Equal(command == "dotnet" ? 7 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
         Assert.DoesNotContain(calls, c => c.Contains("Pal.Build.Tests") && c.Contains("--collect:XPlat Code Coverage"));
         Assert.Equal(command is "check-arch" or "dotnet" ? 1 : 0, calls.Count(c => c.StartsWith("dotnet build") && c.Contains("GodotPal.sln")));
+        if (command == "dotnet")
+        {
+            var dotnetTests = calls.Where(c => c.StartsWith("dotnet test")).ToArray();
+            Assert.Equal(10, dotnetTests.Length);
+            Assert.All(dotnetTests, c => Assert.Contains("--no-build", c, StringComparison.Ordinal));
+            Assert.Equal(7, dotnetTests.Count(c => c.Contains("DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Include=[", StringComparison.Ordinal)));
+        }
         Assert.Equal(command is "game" or "prepare", calls.Any(c => c.Contains("Lint.targets")));
         if (command is "game" or "prepare")
         {
@@ -1272,6 +1283,7 @@ public sealed class TestOrchestrationTests
         Assert.Single(calls);
         Assert.Contains("tests/unit.runsettings", calls[0].Replace('\\', '/'), StringComparison.Ordinal);
         Assert.Contains("--collect:XPlat Code Coverage", calls[0], StringComparison.Ordinal);
+        Assert.Contains("DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Include=[Pal.Core]*", calls[0], StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1344,7 +1356,10 @@ public sealed class TestOrchestrationTests
         Assert.True(scope["filtered"]!.GetValue<bool>());
         Assert.Equal(64, scope["filterSha256"]!.GetValue<string>().Length);
     }
+}
 
+public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestBase
+{
     [Fact]
     public async Task DirectFilter_NeverPublishesPrivateParametersFromFailedTrx()
     {
@@ -1791,8 +1806,11 @@ public sealed class TestOrchestrationTests
             Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
         });
     }
+}
 
-    private static string WriteFakeGodot(FakeRepoFixture fixture, int exitCode = 0)
+public abstract partial class TestOrchestrationTestBase
+{
+    protected static string WriteFakeGodot(FakeRepoFixture fixture, int exitCode = 0)
     {
         fixture.WriteFakeExecutable(
             "godot-mono",
@@ -1989,7 +2007,7 @@ public sealed class TestOrchestrationTests
         fixture.WriteFakeExecutable("dotnet", winScript.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixScript + "\n");
     }
 
-    private static void SeedWarmGodotImportCache(string repoDir)
+    protected static void SeedWarmGodotImportCache(string repoDir)
     {
         foreach (var project in new[] { Path.Combine("src", "Pal.Game"), Path.Combine("tests", "Pal.Game.Tests"), Path.Combine("tests", "Pal.Gameplay.GAS.GodotTests") })
         {
@@ -2009,7 +2027,10 @@ public sealed class TestOrchestrationTests
             }
         }
     }
+}
 
+public sealed class TestOrchestrationColdImportTests : TestOrchestrationTestBase
+{
     [Fact]
     public async Task TestGame_MonoOnlyDotGodotDirFromDotnetBuild_StillTriggersGodotImportWarmup()
     {

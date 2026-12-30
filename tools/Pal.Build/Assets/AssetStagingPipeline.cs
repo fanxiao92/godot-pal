@@ -458,7 +458,7 @@ public static class AssetStagingPipeline
              !SingleDomainPrepareExecutor.IsInside(temp, Path.Combine(repoRoot, ".artifacts"))))
             throw new InvalidOperationException("Unsafe temporary directory for closure audit.");
 
-        try { return Directory.CreateTempSubdirectory("pal-staging-audit-"); }
+        try { return PalEnvironment.CreateTempSubdirectory("pal-staging-audit-"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException("Could not create temporary closure audit output.");

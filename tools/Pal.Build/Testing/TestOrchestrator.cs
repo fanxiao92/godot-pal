@@ -196,18 +196,27 @@ public static class TestOrchestrator
             args.Add("--collect:XPlat Code Coverage");
         }
 
-        if (string.IsNullOrWhiteSpace(options.RunSettingsRelPath) || options.SessionTimeoutMs > 0)
+        var runSettingsOverrides = new List<string>();
+        if (string.IsNullOrWhiteSpace(options.RunSettingsRelPath))
+        {
+            runSettingsOverrides.Add("RunConfiguration.TreatNoTestsAsError=true");
+        }
+
+        if (options.SessionTimeoutMs > 0)
+        {
+            runSettingsOverrides.Add($"RunConfiguration.TestSessionTimeout={options.SessionTimeoutMs.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        if (options.CollectCoverage && !string.IsNullOrWhiteSpace(options.CoveragePackage))
+        {
+            // Scope coverlet instrumentation to the single target package read by TestReportEngine.
+            runSettingsOverrides.Add($"DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Include=[{options.CoveragePackage}]*");
+        }
+
+        if (runSettingsOverrides.Count > 0)
         {
             args.Add("--");
-            if (string.IsNullOrWhiteSpace(options.RunSettingsRelPath))
-            {
-                args.Add("RunConfiguration.TreatNoTestsAsError=true");
-            }
-
-            if (options.SessionTimeoutMs > 0)
-            {
-                args.Add($"RunConfiguration.TestSessionTimeout={options.SessionTimeoutMs.ToString(CultureInfo.InvariantCulture)}");
-            }
+            args.AddRange(runSettingsOverrides);
         }
 
         var envOverrides = new Dictionary<string, string?>(StringComparer.Ordinal)
@@ -420,7 +429,8 @@ public static class TestOrchestrator
         bool coverage,
         bool emitJunit = false,
         CancellationToken cancellationToken = default,
-        bool includeCoreAnalyzers = true)
+        bool includeCoreAnalyzers = true,
+        bool noBuild = false)
     {
         var scope = projectScope?.Trim().ToLowerInvariant() ?? string.Empty;
         var selected = new List<(string Name, string RelPath, string? Package)>();
@@ -485,7 +495,8 @@ public static class TestOrchestrator
                     Filter: filter,
                     CollectCoverage: coverage && item.Package != null,
                     CoveragePackage: item.Package,
-                    EmitJunit: emitJunit),
+                    EmitJunit: emitJunit,
+                    NoBuild: noBuild),
                 cancellationToken).ConfigureAwait(false);
         }
     }
@@ -496,7 +507,8 @@ public static class TestOrchestrator
         string? filter,
         string? godotPath,
         bool emitJunit = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool noBuild = false)
     {
         var scope = projectScope?.Trim().ToLowerInvariant() ?? string.Empty;
         string[] selected = scope switch
@@ -520,7 +532,8 @@ public static class TestOrchestrator
                     Name: "Pal.BattleSolver.IntegrationTests",
                     ProjectRelPath: "tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj",
                     Filter: filter,
-                    EmitJunit: emitJunit),
+                    EmitJunit: emitJunit,
+                    NoBuild: noBuild),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -532,7 +545,8 @@ public static class TestOrchestrator
                     Name: "Pal.Extract.IntegrationTests",
                     ProjectRelPath: "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj",
                     Filter: filter,
-                    EmitJunit: emitJunit),
+                    EmitJunit: emitJunit,
+                    NoBuild: noBuild),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -544,7 +558,8 @@ public static class TestOrchestrator
                     Name: "Pal.Build.Tests",
                     ProjectRelPath: "tests/Pal.Build.Tests/Pal.Build.Tests.csproj",
                     Filter: filter,
-                    EmitJunit: emitJunit),
+                    EmitJunit: emitJunit,
+                    NoBuild: noBuild),
                 cancellationToken).ConfigureAwait(false);
         }
 

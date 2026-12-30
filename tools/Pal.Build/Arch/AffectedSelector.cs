@@ -190,24 +190,16 @@ public static class AffectedSelector
 
     public static IReadOnlyList<AffectedSelectionResult> ResolveSelections(
         string repositoryRoot,
-        IReadOnlyList<IReadOnlyList<string>> changedFileSets,
-        string mapPath = DefaultMapPath,
-        bool forceAll = false,
-        GitComparison? git = null)
+        IEnumerable<(IReadOnlyList<string> ChangedFiles, bool ForceAll)> queries,
+        GitComparison? git = null,
+        string mapPath = DefaultMapPath)
     {
         try
         {
             var (rules, _) = ReadRules(repositoryRoot, mapPath);
-            var results = new AffectedSelectionResult[changedFileSets.Count];
-            for (var i = 0; i < changedFileSets.Count; i++)
-            {
-                var files = changedFileSets[i];
-                var effectiveGit = (files as ComparedPaths)?.Git ?? git;
-                rules.CheckMissingSources(effectiveGit);
-                if (rules.Errors.Count != 0) throw rules.Errors[0];
-                results[i] = rules.Select(files, effectiveGit, forceAll);
-            }
-            return results;
+            rules.CheckMissingSources(git);
+            if (rules.Errors.Count != 0) throw rules.Errors[0];
+            return queries.Select(q => rules.Select(q.ChangedFiles, git, q.ForceAll)).ToArray();
         }
         catch (Exception ex) when (ex is not AffectedAnalysisException and not OperationCanceledException)
         {
@@ -266,12 +258,17 @@ public static class AffectedSelector
             rules.CheckMissingSources(comparison);
             if (rules.Errors.Count == 0 && graph.Projects.Count > 0)
             {
-                async Task<(string Project, HashSet<string> References, List<string> Compiles)> EvaluateProjectAsync(string project, CancellationToken ct)
+                async Task<(string Project, string FullPath, CapturedProcessResult Result)> EvaluateProjectAsync(string project, CancellationToken ct)
                 {
                     var full = ResolvePathUnderRoot(repositoryRoot, project);
                     var result = await ProcessRunner.RunCaptureAsync("dotnet",
                         ["msbuild", full, "-nologo", "-getItem:ProjectReference", "-getItem:Compile"],
                         repositoryRoot, ct).ConfigureAwait(false);
+                    return (project, full, result);
+                }
+
+                void ValidateEvaluation(string project, string full, CapturedProcessResult result)
+                {
                     processExited?.Invoke("msbuild", result.ExitCode);
                     if (result.ExitCode != 0)
                         throw new CheckProcessException("msbuild", result.ExitCode, $"MSBuild evaluation failed (exit {result.ExitCode}).");
@@ -287,44 +284,9 @@ public static class AffectedSelector
                         return RepoRootResolver.ConvertToRepoRelativePath(repositoryRoot, Path.GetFullPath(path, dir));
                     }
                     var references = items.GetProperty("ProjectReference").EnumerateArray().Select(ItemPath).ToHashSet(StringComparer.Ordinal);
-                    var compiles = items.GetProperty("Compile").EnumerateArray().Select(ItemPath).ToList();
-                    return (project, references, compiles);
-                }
-
-                // Evaluate the first project serially as a fail-fast probe before bounded parallel fan-out.
-                var evaluated = new (string Project, HashSet<string> References, List<string> Compiles)[graph.Projects.Count];
-                evaluated[0] = await EvaluateProjectAsync(graph.Projects[0], cancellationToken).ConfigureAwait(false);
-
-                if (graph.Projects.Count > 1)
-                {
-                    var maxParallel = Math.Clamp(Environment.ProcessorCount, 2, 8);
-                    using var gate = new SemaphoreSlim(maxParallel, maxParallel);
-                    var tasks = new Task[graph.Projects.Count - 1];
-                    for (var i = 1; i < graph.Projects.Count; i++)
-                    {
-                        var idx = i;
-                        var proj = graph.Projects[idx];
-                        tasks[idx - 1] = Task.Run(async () =>
-                        {
-                            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-                            try
-                            {
-                                evaluated[idx] = await EvaluateProjectAsync(proj, cancellationToken).ConfigureAwait(false);
-                            }
-                            finally
-                            {
-                                gate.Release();
-                            }
-                        }, cancellationToken);
-                    }
-                    await Task.WhenAll(tasks).ConfigureAwait(false);
-                }
-
-                foreach (var (project, references, compiles) in evaluated)
-                {
                     if (!references.SetEquals(graph.Forward[project])) rules.Errors.Add(new("affected.graph", "ProjectReference graph drift."));
 
-                    foreach (var file in compiles)
+                    foreach (var file in items.GetProperty("Compile").EnumerateArray().Select(ItemPath))
                     {
                         if (file.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(file))
                             throw new AffectedAnalysisException("affected.linked-input", "External compile input.");
@@ -332,6 +294,32 @@ public static class AffectedSelector
                         if (file.StartsWith(project[..(project.LastIndexOf('/') + 1)], StringComparison.Ordinal))
                             rules.CheckInternalInput(file, project);
                         else rules.CheckLinkedInput(file, project);
+                    }
+                }
+
+                // Probe the first project serially so a broken dotnet/MSBuild toolchain fails fast after one invocation.
+                var first = await EvaluateProjectAsync(graph.Projects[0], cancellationToken).ConfigureAwait(false);
+                ValidateEvaluation(first.Project, first.FullPath, first.Result);
+
+                if (graph.Projects.Count > 1)
+                {
+                    using var gate = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount, 2, 4));
+                    var remaining = await Task.WhenAll(graph.Projects.Skip(1).Select(async project =>
+                    {
+                        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        try
+                        {
+                            return await EvaluateProjectAsync(project, cancellationToken).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            gate.Release();
+                        }
+                    })).ConfigureAwait(false);
+
+                    foreach (var (project, full, result) in remaining)
+                    {
+                        ValidateEvaluation(project, full, result);
                     }
                 }
             }

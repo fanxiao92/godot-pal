@@ -268,8 +268,12 @@ public sealed class AffectedSelectionTests
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
         var batch = AffectedSelector.ResolveSelections(
             realRepo,
-            [[], ["docs/README.md", "README.md", "AGENTS.md"], [".agents/skills/change-verify/SKILL.md"]],
-            git: SyntheticTrustedGit);
+            [
+                ([], false),
+                (["docs/README.md", "README.md", "AGENTS.md"], false),
+                ([".agents/skills/change-verify/SKILL.md"], false),
+            ],
+            SyntheticTrustedGit);
 
         foreach (var selection in batch)
         {
@@ -290,6 +294,7 @@ public sealed class AffectedSelectionTests
     public async Task AffectedSelection_CoreSolverExtractFixturesAndGameCategories_SelectExactTargets()
     {
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
+        var fullTargets = FullTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var cases = new (string Path, string Level, string[] Targets)[]
         {
@@ -325,17 +330,17 @@ public sealed class AffectedSelectionTests
             (".agents/skills/change-verify/script.py", "L3", FullTargets),
         };
 
-        var selections = AffectedSelector.ResolveSelections(
+        var results = AffectedSelector.ResolveSelections(
             realRepo,
-            cases.Select(static c => (IReadOnlyList<string>)[c.Path]).ToArray(),
-            git: SyntheticTrustedGit);
+            cases.Select(c => ((IReadOnlyList<string>)[c.Path], false)),
+            SyntheticTrustedGit);
 
         for (var i = 0; i < cases.Length; i++)
         {
-            var (path, level, targets) = cases[i];
-            var sel = selections[i];
+            var (_, level, targets) = cases[i];
+            var sel = results[i];
             Assert.Equal("full", sel.Mode);
-            Assert.Equal(FullTargets.ToHashSet(StringComparer.OrdinalIgnoreCase), sel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
+            Assert.Equal(fullTargets, sel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
             Assert.Equal(level, sel.CandidateLevel);
             Assert.Equal(targets.Order(StringComparer.Ordinal), sel.CandidateTargets.Order(StringComparer.Ordinal));
             if (level != "L3") Assert.Contains("admitted", sel.Reason, StringComparison.OrdinalIgnoreCase);
@@ -346,9 +351,9 @@ public sealed class AffectedSelectionTests
         var cliRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["src/Pal.Gameplay.Inventory/ItemId.cs"]);
         Assert.True(cliRes.ExitCode == 0, cliRes.StdErr);
         Assert.Equal("full", ParseMode(cliRes.StdOut));
-        Assert.Equal(FullTargets.ToHashSet(), ParseSelectedTargets(cliRes.StdOut));
-        var candidate = Assert.Single(cliRes.StdOut.Split('\n'), s => s.StartsWith("Candidate "));
-        Assert.StartsWith("Candidate L1: ", candidate);
+        Assert.Equal(fullTargets, ParseSelectedTargets(cliRes.StdOut));
+        var candidate = Assert.Single(cliRes.StdOut.Split('\n'), s => s.StartsWith("Candidate ", StringComparison.Ordinal));
+        Assert.StartsWith("Candidate L1: ", candidate, StringComparison.Ordinal);
         Assert.Equal(["inventory-unit"], candidate["Candidate L1: ".Length..].Trim().Split(", "));
         Assert.Contains("admitted", cliRes.StdOut, StringComparison.OrdinalIgnoreCase);
     }
@@ -376,29 +381,30 @@ public sealed class AffectedSelectionTests
             ".gitignore",
         ];
 
-        var infraResults = AffectedSelector.ResolveSelections(
-            realRepo,
-            infraPaths.Select(static p => (IReadOnlyList<string>)[p]).ToArray(),
-            git: SyntheticTrustedGit);
+        var allQueries = infraPaths.Select(p => ((IReadOnlyList<string>)[p], false))
+            .Append(((IReadOnlyList<string>)["unmapped/random.txt"], false))
+            .Append(((IReadOnlyList<string>)["docs/README.md"], true))
+            .ToArray();
+        var results = AffectedSelector.ResolveSelections(realRepo, allQueries, SyntheticTrustedGit);
 
         for (var i = 0; i < infraPaths.Length; i++)
         {
             var path = infraPaths[i];
-            var sel = infraResults[i];
+            var sel = results[i];
             Assert.Equal("full", sel.Mode);
             Assert.Equal("L3", sel.CandidateLevel);
             Assert.Equal(fullTargets, sel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
             Assert.Contains(sel.FileDecisions, d => d.File == path);
         }
 
-        var unknown = AffectedSelector.ResolveSelections(realRepo, [["unmapped/random.txt"]], git: SyntheticTrustedGit)[0];
-        Assert.Equal("full", unknown.Mode);
-        Assert.Equal(fullTargets, unknown.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
-        Assert.Contains("unmapped/random.txt", unknown.UnmatchedFiles, StringComparer.Ordinal);
+        var unknownSel = results[^2];
+        Assert.Equal("full", unknownSel.Mode);
+        Assert.Equal(fullTargets, unknownSel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        Assert.Contains("unmapped/random.txt", unknownSel.UnmatchedFiles, StringComparer.Ordinal);
 
-        var forceAll = AffectedSelector.ResolveSelections(realRepo, [["docs/README.md"]], forceAll: true, git: SyntheticTrustedGit)[0];
-        Assert.Equal("full", forceAll.Mode);
-        Assert.Equal(fullTargets, forceAll.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        var forceAllSel = results[^1];
+        Assert.Equal("full", forceAllSel.Mode);
+        Assert.Equal(fullTargets, forceAllSel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
 
         // End-to-end CLI --explain --all smoke test.
         using var fixture = new FakeRepoFixture();
@@ -813,12 +819,12 @@ public sealed class AffectedSelectionTests
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "pal-fixture-0123456789abcdef0123456789abcdef", "Transient.cs"), "class Transient {}\n");
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "repo-hygiene-fedcba9876543210fedcba9876543210", "Transient.cs"), "class Transient {}\n");
 
-        var ok = AffectedSelector.ResolveSelections(fixture.RepoDir, [["docs/README.md"]], git: SyntheticTrustedGit)[0];
+        var ok = AffectedSelector.ResolveSelections(fixture.RepoDir, [(["docs/README.md"], false)], SyntheticTrustedGit)[0];
         Assert.Equal("no-op", ok.Mode);
 
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Unowned", "Leak.cs"), "class Leak {}\n");
         var ex = Assert.Throws<AffectedAnalysisException>(() =>
-            AffectedSelector.ResolveSelections(fixture.RepoDir, [["docs/README.md"]], git: SyntheticTrustedGit));
+            AffectedSelector.ResolveSelections(fixture.RepoDir, [(["docs/README.md"], false)], SyntheticTrustedGit));
         Assert.Contains("No registered owner for test source", ex.SafeMessage, StringComparison.Ordinal);
     }
 }

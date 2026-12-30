@@ -63,6 +63,17 @@ internal static class PalEnvironment
         return Path.GetTempPath();
     }
 
+    internal static DirectoryInfo CreateTempSubdirectory(string prefix)
+    {
+        if (CurrentScope.Value is null)
+        {
+            return Directory.CreateTempSubdirectory(prefix);
+        }
+
+        var path = Path.Combine(GetTempPath(), prefix + Guid.NewGuid().ToString("N")[..12]);
+        return Directory.CreateDirectory(path);
+    }
+
     internal static void Set(string name, string? value)
     {
         var state = CurrentScope.Value;

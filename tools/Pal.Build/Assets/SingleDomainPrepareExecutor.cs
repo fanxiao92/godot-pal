@@ -92,7 +92,7 @@ public static partial class SingleDomainPrepareExecutor
         var projectDir = Path.GetFullPath(Path.Combine(request.RepoRoot, "src", "Pal.Game"));
         var assetsDir = Path.GetFullPath(Path.Combine(projectDir, "Assets"));
         var cacheRoot = ResolveCacheRoot();
-        var tempRoot = Path.GetFullPath(Path.GetTempPath());
+        var tempRoot = Path.GetFullPath(PalEnvironment.GetTempPath());
 
         var outputRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.OutputPath));
         if (!IsInside(outputRoot, assetsDir) && !IsInside(outputRoot, cacheRoot) && !IsInside(outputRoot, tempRoot))

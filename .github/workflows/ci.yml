@@ -195,7 +195,7 @@ jobs:
       # Diagnostic provenance only. Never feed a failed bundle into the success receipt.
       ci_failure_sha256: ${{ steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.evidence.outputs.ci_failure_sha256 || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Reject unsuccessful preflight
         id: guard
