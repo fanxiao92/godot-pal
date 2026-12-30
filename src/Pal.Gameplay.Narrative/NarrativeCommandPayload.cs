@@ -107,4 +107,19 @@ public sealed record NarrativeCommandPayload
 
         return NamedArguments.TryGetValue(parameterName, out value);
     }
+
+    internal NarrativeCommandPayload WithSkipSnap(NarrativeCommandToken newToken) =>
+        new(
+            token: newToken,
+            commandName: CommandName,
+            rawText: RawText,
+            arguments: Arguments,
+            namedArguments: NamedArguments,
+            skipBehavior: SkipBehavior,
+            stopsSkip: StopsSkip,
+            isSkipMode: true,
+            nodeTitle: NodeTitle,
+            documentName: DocumentName,
+            sourceLine: SourceLine,
+            sourceColumn: SourceColumn);
 }

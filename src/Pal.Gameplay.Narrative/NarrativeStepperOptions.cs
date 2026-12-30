@@ -30,4 +30,17 @@ public sealed class NarrativeStepperOptions
     /// BCP-47 locale code passed to Yarn's <c>LineParser</c> for markup formatting (defaults to <c>"en"</c>).
     /// </summary>
     public string LocaleCode { get; init; } = "en";
+
+    /// <summary>
+    /// Explicitly injected policy controlling how missing or invalid runtime-resolved dynamic bindings are handled
+    /// (defaults to <see cref="NarrativeDynamicBindingFailurePolicy.FailLoud"/>).
+    /// </summary>
+    public NarrativeDynamicBindingFailurePolicy DynamicBindingFailurePolicy { get; init; } =
+        NarrativeDynamicBindingFailurePolicy.FailLoud;
+
+    /// <summary>
+    /// Optional read-only runtime reference catalog used to validate resolved <see cref="NarrativeReferenceDomainId"/>
+    /// dynamic binding values against live global or header-scoped reference IDs.
+    /// </summary>
+    public IReferenceCatalog? ReferenceCatalog { get; init; }
 }

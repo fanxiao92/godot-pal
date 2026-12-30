@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Yarn;
 using Yarn.Markup;
 using Yarn.Saliency;
@@ -8,7 +9,7 @@ namespace Pal.Gameplay.Narrative;
 /// Pure in-memory, single-threaded, pull-based deterministic narrative stepper built on Yarn Spinner 3's
 /// <see cref="Dialogue"/>. Never invokes host write callbacks during <see cref="Step"/>; all transitions are
 /// explicitly driven by the host via <see cref="Step"/>, <see cref="AdvanceLine"/>, <see cref="SelectOption"/>,
-/// <see cref="SelectOptionById"/>, <see cref="CompleteCommand"/>, and <see cref="Abort"/>.
+/// <see cref="SelectOptionById"/>, <see cref="CompleteCommand"/>, <see cref="RequestSkip"/>, and <see cref="Abort"/>.
 /// </summary>
 public sealed class NarrativeStepper : IDisposable
 {
@@ -27,18 +28,25 @@ public sealed class NarrativeStepper : IDisposable
         public string NodeTitle { get; } = nodeTitle;
 
         public int CommandCursor;
+
+        public int QueryCursor;
     }
 
     private readonly CompiledNarrativeBundle _bundle;
     private readonly NarrativeSchemaRegistry? _schema;
+    private readonly IReferenceCatalog? _referenceCatalog;
+    private readonly NarrativeDynamicBindingFailurePolicy _dynamicBindingFailurePolicy;
     private readonly string _startNodeTitle;
     private readonly string _localeCode;
     private readonly Dictionary<string, NarrativeQueryHandler> _queryHandlers;
-    private readonly MemoryVariableStore _variableStore;
+    private readonly NarrativeTrackingVariableStore _variableStore;
     private readonly Dialogue _dialogue;
     private readonly LineParser _lineParser;
     private readonly CancellationTokenSource _stopCts = new();
     private readonly Stack<NodeExecutionFrame> _nodeStack = new();
+    private readonly HashSet<long> _invalidatedCommandTokens = [];
+    private readonly List<NarrativeDiagnostic> _diagnostics = [];
+    private readonly ReadOnlyCollection<NarrativeDiagnostic> _diagnosticsView;
 
     private Task? _dialogueTask;
     private TaskCompletionSource? _pendingLineTcs;
@@ -57,6 +65,7 @@ public sealed class NarrativeStepper : IDisposable
     private string? _abortReason;
     private string? _lastMissingQueryName;
     private NarrativeDiagnostic? _pendingFault;
+    private NarrativeDiagnostic? _pendingSafeFallbackAbort;
     private NarrativeStep _currentStep;
 
     public NarrativeStepper(
@@ -70,6 +79,14 @@ public sealed class NarrativeStepper : IDisposable
             throw new ArgumentException("Start node title cannot be null or whitespace.", nameof(startNodeTitle));
         }
 
+        var failurePolicy = options?.DynamicBindingFailurePolicy ?? NarrativeDynamicBindingFailurePolicy.FailLoud;
+        if (!Enum.IsDefined(failurePolicy))
+        {
+            throw new ArgumentException(
+                "DynamicBindingFailurePolicy must be a defined NarrativeDynamicBindingFailurePolicy.",
+                nameof(options));
+        }
+
         var trimmedStartNode = startNodeTitle.Trim();
         var program = bundle.Program;
         if (!program.Nodes.ContainsKey(trimmedStartNode))
@@ -81,11 +98,14 @@ public sealed class NarrativeStepper : IDisposable
 
         _bundle = bundle;
         _schema = options?.Schema ?? bundle.Schema;
+        _referenceCatalog = options?.ReferenceCatalog;
+        _dynamicBindingFailurePolicy = failurePolicy;
         _startNodeTitle = trimmedStartNode;
         _localeCode = string.IsNullOrWhiteSpace(options?.LocaleCode) ? "en" : options!.LocaleCode.Trim();
         _queryHandlers = BuildQueryHandlers(options?.QueryHandlers);
-        _variableStore = new MemoryVariableStore();
+        _variableStore = new NarrativeTrackingVariableStore();
         _lineParser = new LineParser();
+        _diagnosticsView = new ReadOnlyCollection<NarrativeDiagnostic>(_diagnostics);
 
         var responder = new StepperResponder(this);
         _dialogue = new Dialogue(_variableStore)
@@ -101,6 +121,16 @@ public sealed class NarrativeStepper : IDisposable
     }
 
     public NarrativeStep CurrentStep => _currentStep;
+
+    public bool IsSkipMode => _isSkipMode;
+
+    public NarrativeDynamicBindingFailurePolicy DynamicBindingFailurePolicy => _dynamicBindingFailurePolicy;
+
+    /// <summary>
+    /// Structured runtime diagnostics collected during stepping, including non-fatal <see cref="NarrativeDynamicBindingFailurePolicy.SafeFallback"/>
+    /// warnings and fatal fault diagnostics.
+    /// </summary>
+    public IReadOnlyList<NarrativeDiagnostic> Diagnostics => _diagnosticsView;
 
     public bool TryGetVariable(string variableName, out NarrativeValue value)
     {
@@ -294,6 +324,14 @@ public sealed class NarrativeStepper : IDisposable
 
         if (_currentStep.Kind != NarrativeStepKind.Command)
         {
+            if (token.IsValid && _invalidatedCommandTokens.Contains(token.Value))
+            {
+                return new NarrativeCommandReceiptResult(
+                    NarrativeCommandReceiptStatus.StaleToken,
+                    token,
+                    NarrativeCommandToken.Invalid);
+            }
+
             return new NarrativeCommandReceiptResult(
                 NarrativeCommandReceiptStatus.NotAwaitingCommand,
                 token,
@@ -356,6 +394,118 @@ public sealed class NarrativeStepper : IDisposable
             NarrativeCommandReceiptStatus.InvalidToken,
             token,
             activeToken);
+    }
+
+    /// <summary>
+    /// Requests fast-forward skip mode and immediately advances from the current awaiting line or skippable command.
+    /// In skip mode, lines and <see cref="NarrativeSkipBehavior.Skip"/> commands are skipped internally,
+    /// <see cref="NarrativeSkipBehavior.Execute"/> commands are dispatched normally, and
+    /// <see cref="NarrativeSkipBehavior.SnapToFinal"/> commands are dispatched with <c>IsSkipMode = true</c>.
+    /// Automatically exits skip mode upon encountering player options, a <c>StopsSkip</c> command, or an
+    /// <c>unskippable</c> node. Refuses to bypass options, <c>StopsSkip</c> commands, or <c>unskippable</c> nodes.
+    /// </summary>
+    public NarrativeStep RequestSkip()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ThrowIfReentrant();
+
+        if (_currentStep.IsTerminal)
+        {
+            return _currentStep;
+        }
+
+        if (_currentStep.Kind == NarrativeStepKind.NotStarted)
+        {
+            if (IsNodeUnskippable(_startNodeTitle))
+            {
+                return _currentStep;
+            }
+
+            _isSkipMode = true;
+            return Step();
+        }
+
+        if (_currentStep.Kind == NarrativeStepKind.Options || IsCurrentNodeUnskippable())
+        {
+            _isSkipMode = false;
+            return _currentStep;
+        }
+
+        if (_currentStep.Kind == NarrativeStepKind.Line)
+        {
+            _isSkipMode = true;
+            _pendingResume = PendingResumeKind.None;
+            var tcs = TakePendingTcs(ref _pendingLineTcs);
+            if (tcs is not null)
+            {
+                RunInVm(() => tcs.TrySetResult());
+            }
+
+            FinalizeStepAfterVmYield();
+            return _currentStep;
+        }
+
+        if (_currentStep.Kind == NarrativeStepKind.Command)
+        {
+            var cmd = _currentStep.Command!;
+            if (cmd.StopsSkip)
+            {
+                _isSkipMode = false;
+                return _currentStep;
+            }
+
+            if (_pendingResume == PendingResumeKind.Command)
+            {
+                _isSkipMode = true;
+                return Step();
+            }
+
+            switch (cmd.SkipBehavior)
+            {
+                case NarrativeSkipBehavior.Skip:
+                {
+                    _invalidatedCommandTokens.Add(cmd.Token.Value);
+                    _isSkipMode = true;
+                    _pendingResume = PendingResumeKind.None;
+                    var tcs = TakePendingTcs(ref _pendingCommandTcs);
+                    if (tcs is not null)
+                    {
+                        RunInVm(() => tcs.TrySetResult());
+                    }
+
+                    FinalizeStepAfterVmYield();
+                    return _currentStep;
+                }
+
+                case NarrativeSkipBehavior.SnapToFinal:
+                {
+                    _isSkipMode = true;
+                    if (cmd.IsSkipMode)
+                    {
+                        return _currentStep;
+                    }
+
+                    _invalidatedCommandTokens.Add(cmd.Token.Value);
+                    var nextToken = new NarrativeCommandToken(++_nextCommandToken);
+                    var snappedPayload = cmd.WithSkipSnap(nextToken);
+                    _currentStep = NarrativeStep.ForCommand(GetCurrentNodeTitle(), snappedPayload, isSkipMode: true);
+                    return _currentStep;
+                }
+
+                default:
+                {
+                    _isSkipMode = true;
+                    if (!_currentStep.IsSkipMode)
+                    {
+                        _currentStep = NarrativeStep.ForCommand(GetCurrentNodeTitle(), cmd, isSkipMode: true);
+                    }
+
+                    return _currentStep;
+                }
+            }
+        }
+
+        return _currentStep;
     }
 
     /// <summary>
@@ -447,27 +597,9 @@ public sealed class NarrativeStepper : IDisposable
                     nameof(initialVariables));
             }
 
-            if (val.ValueType.IsReferenceDomain)
-            {
-                _variableStore.SetValue(name, val.AsString());
-                continue;
-            }
-
-            switch (val.ValueType.ScalarType)
-            {
-                case NarrativeScalarType.Bool:
-                    _variableStore.SetValue(name, val.AsBool());
-                    break;
-                case NarrativeScalarType.Int:
-                    _variableStore.SetValue(name, (float)val.AsInt());
-                    break;
-                case NarrativeScalarType.Float:
-                    _variableStore.SetValue(name, val.AsFloat());
-                    break;
-                case NarrativeScalarType.String:
-                    _variableStore.SetValue(name, val.AsString());
-                    break;
-            }
+            NarrativeDynamicBindingSchema? registeredBinding = null;
+            _schema?.TryGetDynamicBinding(name, out registeredBinding);
+            _variableStore.SetInitialVariable(name, val, registeredBinding);
         }
     }
 
@@ -545,17 +677,33 @@ public sealed class NarrativeStepper : IDisposable
         {
             var fault = _pendingFault;
             _pendingFault = null;
+            _isSkipMode = false;
+            _diagnostics.Add(fault);
             CancelAndUnwindDialogue();
             _currentStep = NarrativeStep.Faulted(GetCurrentNodeTitle(), fault);
             return;
         }
 
+        if (_pendingSafeFallbackAbort is not null)
+        {
+            var diag = _pendingSafeFallbackAbort;
+            _pendingSafeFallbackAbort = null;
+            _isSkipMode = false;
+            CancelAndUnwindDialogue();
+            var reason = $"SafeFallback({diag.Code}): {diag.Message}";
+            _abortReason = reason;
+            _currentStep = NarrativeStep.Aborted(GetCurrentNodeTitle(), reason);
+            return;
+        }
+
         if (_dialogueTask is { IsCompleted: true })
         {
+            _isSkipMode = false;
             if (_dialogueTask.IsFaulted)
             {
                 var inner = _dialogueTask.Exception?.Flatten().InnerException ?? _dialogueTask.Exception;
                 var diag = BuildTaskFaultDiagnostic(inner);
+                _diagnostics.Add(diag);
                 _currentStep = NarrativeStep.Faulted(GetCurrentNodeTitle(), diag);
                 return;
             }
@@ -629,6 +777,12 @@ public sealed class NarrativeStepper : IDisposable
 
     private NarrativeNodeMetadata? GetNodeMetadata(string? nodeTitle) =>
         nodeTitle is not null && _bundle.TryGetNode(nodeTitle, out var meta) ? meta : null;
+
+    private bool IsNodeUnskippable(string? nodeTitle) =>
+        GetNodeMetadata(nodeTitle)?.IsUnskippable == true;
+
+    private bool IsCurrentNodeUnskippable() =>
+        IsNodeUnskippable(GetCurrentNodeTitle());
 
     private (string Text, string RawText, string? Speaker, List<NarrativeMarkupAttribute> Attributes, IReadOnlyList<string> Metadata, string NodeTitle, string DocumentName, int SourceLine)
         ParseLineContent(Line line)
@@ -707,6 +861,11 @@ public sealed class NarrativeStepper : IDisposable
         }
 
         _nodeStack.Push(new NodeExecutionFrame(node));
+        if (IsNodeUnskippable(node))
+        {
+            _isSkipMode = false;
+        }
+
         return ValueTask.CompletedTask;
     }
 
@@ -717,13 +876,24 @@ public sealed class NarrativeStepper : IDisposable
             _nodeStack.Pop();
         }
 
+        if (_nodeStack.Count > 0 && IsNodeUnskippable(_nodeStack.Peek().NodeTitle))
+        {
+            _isSkipMode = false;
+        }
+
         return ValueTask.CompletedTask;
     }
 
     private ValueTask HandleLineInternal(Line line, CancellationToken token)
     {
-        _consecutiveZeroWaitNodeTransitions = 0;
         _lastMissingQueryName = null;
+
+        if (_isSkipMode && !IsCurrentNodeUnskippable())
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        _consecutiveZeroWaitNodeTransitions = 0;
 
         var parsed = ParseLineContent(line);
         var payload = new NarrativeLinePayload(
@@ -777,9 +947,10 @@ public sealed class NarrativeStepper : IDisposable
             return new ValueTask<int>(Dialogue.NoOptionSelected);
         }
 
+        _isSkipMode = false;
         _consecutiveZeroWaitNodeTransitions = 0;
         _lastMissingQueryName = null;
-        _currentStep = NarrativeStep.ForOptions(GetCurrentNodeTitle(), availableOptions, allOptions, _isSkipMode);
+        _currentStep = NarrativeStep.ForOptions(GetCurrentNodeTitle(), availableOptions, allOptions, isSkipMode: false);
 
         var tcs = new TaskCompletionSource<int>(TaskCreationOptions.None);
         _pendingOptionTcs = tcs;
@@ -789,7 +960,6 @@ public sealed class NarrativeStepper : IDisposable
 
     private ValueTask HandleCommandInternal(Command command, CancellationToken token)
     {
-        _consecutiveZeroWaitNodeTransitions = 0;
         _lastMissingQueryName = null;
 
         var nodeTitle = GetCurrentNodeTitle() ?? string.Empty;
@@ -805,7 +975,8 @@ public sealed class NarrativeStepper : IDisposable
             nodeMetadata: nodeMeta,
             nodeCommandCursor: ref cursor,
             schema: _schema,
-            variableStorage: _variableStore);
+            variableStorage: _variableStore,
+            referenceCatalog: _referenceCatalog);
 
         if (_nodeStack.Count > 0)
         {
@@ -814,7 +985,7 @@ public sealed class NarrativeStepper : IDisposable
 
         if (resolution.ErrorDiagnostic is not null || resolution.Payload is null)
         {
-            _pendingFault = resolution.ErrorDiagnostic
+            var errorDiag = resolution.ErrorDiagnostic
                 ?? new NarrativeDiagnostic(
                     NarrativeDiagnosticSeverity.Error,
                     NarrativeDiagnosticCodes.RuntimeCommandInvalid,
@@ -824,6 +995,35 @@ public sealed class NarrativeStepper : IDisposable
                     nodeMeta is not null && nodeMeta.BodyStartLine > 0 ? 1 : 0,
                     nodeTitle);
 
+            if (resolution.IsDynamicBindingFailure
+                && _dynamicBindingFailurePolicy == NarrativeDynamicBindingFailurePolicy.SafeFallback)
+            {
+                var fallbackDiag = new NarrativeDiagnostic(
+                    NarrativeDiagnosticSeverity.Warning,
+                    errorDiag.Code,
+                    errorDiag.Message,
+                    errorDiag.DocumentName,
+                    errorDiag.Line,
+                    errorDiag.Column,
+                    errorDiag.NodeTitle);
+                _diagnostics.Add(fallbackDiag);
+
+                if (resolution.ResolvedSchema is { SkipBehavior: NarrativeSkipBehavior.Skip, StopsSkip: false })
+                {
+                    return ValueTask.CompletedTask;
+                }
+
+                _pendingSafeFallbackAbort = fallbackDiag;
+                if (!_stopCts.IsCancellationRequested)
+                {
+                    _stopCts.Cancel();
+                }
+
+                return ValueTask.FromCanceled(_stopCts.Token);
+            }
+
+            _pendingFault = errorDiag;
+
             if (!_stopCts.IsCancellationRequested)
             {
                 _stopCts.Cancel();
@@ -832,8 +1032,19 @@ public sealed class NarrativeStepper : IDisposable
             return ValueTask.FromCanceled(_stopCts.Token);
         }
 
+        var payload = resolution.Payload;
+        if (payload.StopsSkip)
+        {
+            _isSkipMode = false;
+        }
+        else if (_isSkipMode && !IsCurrentNodeUnskippable() && payload.SkipBehavior == NarrativeSkipBehavior.Skip)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        _consecutiveZeroWaitNodeTransitions = 0;
         _nextCommandToken = nextToken.Value;
-        _currentStep = NarrativeStep.ForCommand(nodeTitle, resolution.Payload, _isSkipMode);
+        _currentStep = NarrativeStep.ForCommand(nodeTitle, payload, _isSkipMode);
 
         var tcs = new TaskCompletionSource(TaskCreationOptions.None);
         _pendingCommandTcs = tcs;
@@ -861,15 +1072,102 @@ public sealed class NarrativeStepper : IDisposable
         return false;
     }
 
+    private static NarrativeQueryInvocation? MatchQueryInvocation(
+        NarrativeNodeMetadata? nodeMetadata,
+        string functionName,
+        int argCount,
+        ref int cursor)
+    {
+        if (nodeMetadata is null || nodeMetadata.Queries.Count == 0)
+        {
+            return null;
+        }
+
+        var queries = nodeMetadata.Queries;
+        var count = queries.Count;
+        var start = cursor >= 0 && cursor < count ? cursor : 0;
+
+        for (var offset = 0; offset < count; offset++)
+        {
+            var idx = (start + offset) % count;
+            var candidate = queries[idx];
+            if (string.Equals(candidate.QueryName, functionName, StringComparison.Ordinal)
+                && candidate.Arguments.Count == argCount)
+            {
+                cursor = (idx + 1) % count;
+                return candidate;
+            }
+        }
+
+        for (var offset = 0; offset < count; offset++)
+        {
+            var idx = (start + offset) % count;
+            var candidate = queries[idx];
+            if (string.Equals(candidate.QueryName, functionName, StringComparison.Ordinal))
+            {
+                cursor = (idx + 1) % count;
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private ValueTask<IConvertible> HandleQueryDynamicBindingFailure(
+        string message,
+        string docName,
+        int line,
+        int col,
+        string? nodeTitle)
+    {
+        if (_dynamicBindingFailurePolicy == NarrativeDynamicBindingFailurePolicy.SafeFallback)
+        {
+            var fallbackDiag = new NarrativeDiagnostic(
+                NarrativeDiagnosticSeverity.Warning,
+                NarrativeDiagnosticCodes.RuntimeDynamicBindingUnresolved,
+                message,
+                docName,
+                line,
+                col,
+                nodeTitle);
+            _diagnostics.Add(fallbackDiag);
+            _pendingSafeFallbackAbort = fallbackDiag;
+        }
+        else
+        {
+            _pendingFault = new NarrativeDiagnostic(
+                NarrativeDiagnosticSeverity.Error,
+                NarrativeDiagnosticCodes.RuntimeDynamicBindingUnresolved,
+                message,
+                docName,
+                line,
+                col,
+                nodeTitle);
+        }
+
+        if (!_stopCts.IsCancellationRequested)
+        {
+            _stopCts.Cancel();
+        }
+
+        return ValueTask.FromCanceled<IConvertible>(_stopCts.Token);
+    }
+
     private ValueTask<IConvertible> InvokeFunctionInternal(
         string functionName,
         IConvertible[] parameters,
         CancellationToken token)
     {
+        var rawParams = parameters ?? [];
         var nodeTitle = GetCurrentNodeTitle();
         var nodeMeta = GetNodeMetadata(nodeTitle);
-        var queryLoc = nodeMeta?.Queries.FirstOrDefault(
-            q => string.Equals(q.QueryName, functionName, StringComparison.Ordinal));
+        var queryCursor = _nodeStack.Count > 0 ? _nodeStack.Peek().QueryCursor : 0;
+        var queryLoc = MatchQueryInvocation(nodeMeta, functionName, rawParams.Length, ref queryCursor);
+        if (_nodeStack.Count > 0)
+        {
+            _nodeStack.Peek().QueryCursor = queryCursor;
+        }
+
         var docName = queryLoc?.DocumentName ?? nodeMeta?.DocumentName ?? string.Empty;
         var line = queryLoc?.Line ?? nodeMeta?.TitleLine ?? 0;
         var col = queryLoc?.Column ?? (line > 0 ? 1 : 0);
@@ -893,7 +1191,6 @@ public sealed class NarrativeStepper : IDisposable
             return ValueTask.FromCanceled<IConvertible>(_stopCts.Token);
         }
 
-        var rawParams = parameters ?? [];
         var typedArgs = new NarrativeValue[rawParams.Length];
 
         if (_schema is not null && _schema.TryGetQuery(functionName, out var querySchema))
@@ -920,18 +1217,56 @@ public sealed class NarrativeStepper : IDisposable
             for (var i = 0; i < querySchema.Parameters.Count; i++)
             {
                 var paramSpec = querySchema.Parameters[i];
+                var sourceArg = queryLoc is not null && i < queryLoc.Arguments.Count
+                    ? queryLoc.Arguments[i]
+                    : null;
+                var argLine = sourceArg?.Line ?? line;
+                var argCol = sourceArg?.Column ?? col;
+
+                if (sourceArg is not null && sourceArg.Kind == NarrativeInvocationArgumentKind.DynamicBinding)
+                {
+                    var bindingName = sourceArg.StringValue ?? sourceArg.RawText;
+                    if (!NarrativeRuntimeCommandParser.TryResolveDynamicBinding(
+                        bindingName,
+                        paramSpec.Type,
+                        _schema,
+                        _variableStore,
+                        nodeMeta,
+                        _referenceCatalog,
+                        out var resolvedBinding,
+                        out var bindingError))
+                    {
+                        return HandleQueryDynamicBindingFailure(
+                            $"Query '{functionName}' parameter '{paramSpec.Name}': {bindingError}",
+                            docName,
+                            argLine,
+                            argCol,
+                            nodeTitle);
+                    }
+
+                    typedArgs[i] = resolvedBinding;
+                    continue;
+                }
+
                 if (!NarrativeValue.TryFromYarnValue(rawParams[i], paramSpec.Type, out var converted))
                 {
-                    var code = paramSpec.Type.IsReferenceDomain
-                        ? NarrativeDiagnosticCodes.RuntimeDynamicBindingUnresolved
-                        : NarrativeDiagnosticCodes.RuntimeQueryFailed;
+                    if (paramSpec.Type.IsReferenceDomain)
+                    {
+                        return HandleQueryDynamicBindingFailure(
+                            $"Query '{functionName}' parameter '{paramSpec.Name}' received invalid runtime value for expected type '{paramSpec.Type}'.",
+                            docName,
+                            argLine,
+                            argCol,
+                            nodeTitle);
+                    }
+
                     _pendingFault = new NarrativeDiagnostic(
                         NarrativeDiagnosticSeverity.Error,
-                        code,
+                        NarrativeDiagnosticCodes.RuntimeQueryFailed,
                         $"Query '{functionName}' parameter '{paramSpec.Name}' received invalid runtime value for expected type '{paramSpec.Type}'.",
                         docName,
-                        line,
-                        col,
+                        argLine,
+                        argCol,
                         nodeTitle);
 
                     if (!_stopCts.IsCancellationRequested)
