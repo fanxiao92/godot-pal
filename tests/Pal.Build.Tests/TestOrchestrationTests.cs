@@ -14,7 +14,7 @@ public abstract partial class TestOrchestrationTestBase
 {
     protected const string PinnedGodotVersion = "4.7.2.stable.mono.official.ed1daf0bf";
 
-    protected const string PassingTrxXml = """
+    protected internal const string PassingTrxXml = """
         <?xml version="1.0" encoding="utf-8"?>
         <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
           <Results>
@@ -1756,7 +1756,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
 
 public abstract partial class TestOrchestrationTestBase
 {
-    protected static string WriteFakeGodot(FakeRepoFixture fixture, int exitCode = 0)
+    protected internal static string WriteFakeGodot(FakeRepoFixture fixture, int exitCode = 0)
     {
         fixture.WriteFakeExecutable(
             "godot-mono",
@@ -1953,7 +1953,7 @@ public abstract partial class TestOrchestrationTestBase
         fixture.WriteFakeExecutable("dotnet", winScript.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixScript + "\n");
     }
 
-    protected static void SeedWarmGodotImportCache(string repoDir)
+    protected internal static void SeedWarmGodotImportCache(string repoDir)
     {
         foreach (var project in new[] { Path.Combine("src", "Pal.Game"), Path.Combine("tests", "Pal.Game.Tests") })
         {
