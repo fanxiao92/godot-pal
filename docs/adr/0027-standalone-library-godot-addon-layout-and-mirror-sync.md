@@ -7,7 +7,7 @@ superseded_by: ADR-0028
 # ADR-0027：独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制
 
 - **现状文档**：架构护栏与验证入口见 [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md) 与 [docs/testing.md](../testing.md)
-- **演进关系**：承接 [ADR-0023](0023-standalone-gameplay-library-layout-and-guardrails.md) 确立的 `Pal.Gameplay.*` 纯 .NET 独立库边界，以及 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md) 的 Worktree 级本地 Godot 并发隔离锁；原以 `Pal.Gameplay.GAS` 为首例建立独立子系统库 Godot Addon 与无头冒烟测试工程样板。自 2026-12-30 起，本决策向后续独立库推广的条款已被 [ADR-0028](0028-standalone-library-delivery-and-unified-sample-demo.md) 取代（已合入主干的 `addons/pal_gameplay_gas/` 与 `tests/Pal.Gameplay.GAS.GodotTests/` 原地保留不动，不再为 `Inventory`、`Interaction`、`Narrative` 新建 `addons/` 或独立单库空白 Godot 冒烟工程）。
+- **演进关系**：承接 [ADR-0023](0023-standalone-gameplay-library-layout-and-guardrails.md) 确立的 `Pal.Gameplay.*` 纯 .NET 独立库边界，以及 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md) 的 Worktree 级本地 Godot 并发隔离锁；原以 `Pal.Gameplay.GAS` 为首例建立独立子系统库 Godot Addon 与无头冒烟测试工程样板。自 2026-12-30 起，本决策已被 [ADR-0028](0028-standalone-library-delivery-and-unified-sample-demo.md) 全面取代：全部独立子系统库（含 `GAS`、`Inventory`、`Interaction`、`Narrative`）统一以纯 `.NET` Library 交付并由 Luban 与 `samples/Pal.Rpg.Demo/` 承担配表校验与交互验收，既有 `addons/pal_gameplay_gas/`、`tests/Pal.Gameplay.GAS.GodotTests/` 及相关 `gas-godot` / 镜像同步脚手架一并下线清理，不留历史特例。
 
 ## 决策
 
