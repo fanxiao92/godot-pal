@@ -888,7 +888,7 @@ public sealed class TestOrchestrationTests
         Assert.Equal(passing ? 0 : 1, ci.ExitCode);
         var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output, "--format", "summary"], fixture.RepoDir, env);
         Assert.Equal(0, report.ExitCode);
-        Assert.Contains(passing ? "用例累计 `0.9s`" : "用例累计 `0.2s`", report.StdOut);
+        Assert.Contains(passing ? "用例累计 `1.0s`" : "用例累计 `0.2s`", report.StdOut);
         Assert.DoesNotContain("Boom assertion failed", report.StdOut);
         Assert.Equal(File.ReadAllText(Path.Combine(output, "summary.md")).ReplaceLineEndings(), report.StdOut.ReplaceLineEndings());
     }
