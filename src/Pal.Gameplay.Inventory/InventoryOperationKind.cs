@@ -28,4 +28,7 @@ public enum InventoryOperationKind
 
     /// <summary>Target-container side of a cross-container <see cref="ItemContainer.TryTransfer(ItemContainer, int, int, out InventoryTransferResult, int?, InventoryPartialMode, InventoryExecutionMode)"/> commit.</summary>
     TransferIn = 7,
+
+    /// <summary><see cref="ItemContainer.TryExchange"/> commit.</summary>
+    Exchange = 8,
 }
