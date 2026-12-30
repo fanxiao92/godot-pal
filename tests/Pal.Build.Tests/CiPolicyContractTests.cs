@@ -277,9 +277,11 @@ public sealed class CiPolicyContractTests
         return new Guid(SHA1.HashData(System.Text.Encoding.Unicode.GetBytes("executor://xunit/VsTestRunner3/netcore/" + unique)).AsSpan(0, 16));
     }
 
-    private static async Task<string> FailedProjectAsync(FakeRepoFixture fixture, Dictionary<string, string?> env, string problem)
+    internal static async Task<string> FailedProjectAsync(FakeRepoFixture fixture, Dictionary<string, string?> env, string problem, string? tag = null)
     {
-        TestOrchestrationTests.WriteFakeSmartDotnet(fixture);
+        var suffix = string.IsNullOrEmpty(tag) ? string.Empty : "-" + tag;
+        if (string.IsNullOrEmpty(tag))
+            TestOrchestrationTests.WriteFakeSmartDotnet(fixture);
         var id = SampleId("Check");
         var other = SampleId("Theory", 7);
         var execution = Guid.NewGuid();
@@ -321,13 +323,13 @@ public sealed class CiPolicyContractTests
         };
         if (problem == "wrong-execution") xml = xml.Replace($"<Execution id=\"{execution}\"", $"<Execution id=\"{second}\"");
         env["GITHUB_JOB"] = "dotnet";
-        env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, "dotnet.outputs");
-        env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, "dotnet.md");
-        var source = Path.Combine(fixture.RootDir, "original.trx");
+        env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, $"dotnet{suffix}.outputs");
+        env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, $"dotnet{suffix}.md");
+        var source = Path.Combine(fixture.RootDir, $"original{suffix}.trx");
         File.WriteAllText(source, xml);
         env["PAL_FAKE_TRX_SRC"] = source;
         env["PAL_FAKE_TEST_EXIT"] = "1";
-        var dir = fixture.CreateArtifactDir("dotnet");
+        var dir = fixture.CreateArtifactDir("dotnet" + suffix);
         var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", dir], fixture.RepoDir, env);
         Assert.True(result.ExitCode == 1, result.StdErr);
         Assert.False(File.Exists(env["GITHUB_OUTPUT"]));
@@ -345,26 +347,9 @@ public sealed class CiPolicyContractTests
         return published;
     }
 
-    [Theory]
-    [InlineData("invalid-counter")]
-    [InlineData("missing-counter")]
-    [InlineData("duplicate-summary")]
-    [InlineData("unrelated")]
-    [InlineData("duplicate")]
-    [InlineData("session")]
-    [InlineData("parameter")]
-    [InlineData("forged-link")]
-    [InlineData("wrong-guid")]
-    [InlineData("wrong-execution")]
-    public async Task CiFailure_RefusesUnboundAdapterNotifications(string problem)
-    {
-        using var fixture = new FakeRepoFixture();
-        var sha = await fixture.InitializeVerificationRepositoryAsync();
-        await FailedProjectAsync(fixture, fixture.CreateMainJobEnv("dotnet", sha), problem);
-    }
+    internal static Task RunPrFailureShadowScenarioAsync() => RunPrFailureShadowScenarioCoreAsync();
 
-    [Fact]
-    public async Task PrFailure_RequiresIndependentRowsAndBothNotificationLinksEvenWithFreshReceipts()
+    private static async Task RunPrFailureShadowScenarioCoreAsync()
     {
         using var fixture = new FakeRepoFixture();
         var (_, _, _, download, env, outputs, _) = await PrCheckoutAsync(fixture, "unlabeled", "src/Pal.Core/Menu/MenuFrameInputLatch.cs");
@@ -555,4 +540,49 @@ public sealed class CiPolicyContractTests
         Assert.Equal(incident.Length == 0 || incident.StartsWith("Shadow:") ? 0 : 1, decision["openIncidents"]!.AsArray().Count);
         Assert.False(File.Exists(Path.Combine(output, "ci-upload.sha256")));
     }
+}
+
+public sealed class CiFailureRepoFixture : IAsyncLifetime
+{
+    internal FakeRepoFixture Repo { get; } = new();
+    internal string CommitSha { get; private set; } = string.Empty;
+
+    public async Task InitializeAsync()
+    {
+        CommitSha = await Repo.InitializeVerificationRepositoryAsync();
+        TestOrchestrationTests.WriteFakeSmartDotnet(Repo);
+    }
+
+    public Task DisposeAsync()
+    {
+        Repo.Dispose();
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class CiFailureContractTests(CiFailureRepoFixture shared) : IClassFixture<CiFailureRepoFixture>
+{
+    [Theory]
+    [InlineData("invalid-counter")]
+    [InlineData("missing-counter")]
+    [InlineData("duplicate-summary")]
+    [InlineData("unrelated")]
+    [InlineData("duplicate")]
+    [InlineData("session")]
+    [InlineData("parameter")]
+    [InlineData("forged-link")]
+    [InlineData("wrong-guid")]
+    [InlineData("wrong-execution")]
+    public async Task CiFailure_RefusesUnboundAdapterNotifications(string problem)
+    {
+        var env = shared.Repo.CreateMainJobEnv("dotnet", shared.CommitSha);
+        await CiPolicyContractTests.FailedProjectAsync(shared.Repo, env, problem, tag: problem);
+    }
+}
+
+public sealed class CiPrFailureShadowContractTests
+{
+    [Fact]
+    public Task PrFailure_RequiresIndependentRowsAndBothNotificationLinksEvenWithFreshReceipts() =>
+        CiPolicyContractTests.RunPrFailureShadowScenarioAsync();
 }

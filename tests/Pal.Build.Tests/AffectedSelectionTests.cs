@@ -274,8 +274,8 @@ public sealed class AffectedSelectionTests
     [Fact]
     public async Task AffectedSelection_CoreSolverExtractFixturesAndGameCategories_SelectExactTargets()
     {
-        using var fixture = new FakeRepoFixture();
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
+        var fullTargets = FullTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var cases = new (string Path, string Level, string[] Targets)[]
         {
@@ -307,18 +307,32 @@ public sealed class AffectedSelectionTests
             ("tests/Pal.Game.Tests/Tests/PalMapSceneTests.cs", "L3", FullTargets),
         };
 
-        foreach (var (path, level, targets) in cases)
+        var trustedGit = new GitComparison("local", "deadbeef00000000000000000000000000000000", "deadbeef00000000000000000000000000000000", null, "deadbeef00000000000000000000000000000000", []);
+        var results = AffectedSelector.ResolveSelections(
+            realRepo,
+            cases.Select(c => ((IReadOnlyList<string>)[c.Path], false)),
+            trustedGit);
+
+        for (var i = 0; i < cases.Length; i++)
         {
-            var res = await RunExplainWithFakeGitAsync(fixture, realRepo, [path]);
-            Assert.True(res.ExitCode == 0, path + ": " + res.StdErr);
-            Assert.Equal("full", ParseMode(res.StdOut));
-            Assert.Equal(FullTargets.ToHashSet(), ParseSelectedTargets(res.StdOut));
-            var candidate = Assert.Single(res.StdOut.Split('\n'), s => s.StartsWith("Candidate "));
-            var prefix = $"Candidate {level}: ";
-            Assert.StartsWith(prefix, candidate);
-            Assert.Equal(targets.Order(StringComparer.Ordinal), candidate[prefix.Length..].Trim().Split(", ").Order(StringComparer.Ordinal));
-            if (level != "L3") Assert.Contains("admitted", res.StdOut, StringComparison.OrdinalIgnoreCase);
+            var (_, level, targets) = cases[i];
+            var sel = results[i];
+            Assert.Equal("full", sel.Mode);
+            Assert.Equal(fullTargets, sel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
+            Assert.Equal(level, sel.CandidateLevel);
+            Assert.Equal(targets.Order(StringComparer.Ordinal), sel.CandidateTargets.Order(StringComparer.Ordinal));
+            if (level != "L3") Assert.Contains("admitted", sel.Reason, StringComparison.OrdinalIgnoreCase);
         }
+
+        // Keep one real CLI subprocess roundtrip to verify stdout rendering of candidate vs actual L3.
+        using var fixture = new FakeRepoFixture();
+        var cliRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["src/Pal.Core/Battle/BattleCommand.cs"]);
+        Assert.True(cliRes.ExitCode == 0, cliRes.StdErr);
+        Assert.Equal("full", ParseMode(cliRes.StdOut));
+        Assert.Equal(fullTargets, ParseSelectedTargets(cliRes.StdOut));
+        var candidate = Assert.Single(cliRes.StdOut.Split('\n'), s => s.StartsWith("Candidate ", StringComparison.Ordinal));
+        Assert.StartsWith("Candidate L2: ", candidate, StringComparison.Ordinal);
+        Assert.Contains("admitted", cliRes.StdOut, StringComparison.OrdinalIgnoreCase);
     }
 
     private static readonly string[] FullTargets = ["core-unit", "gas-unit", "gas-godot", "inventory-unit", "tabledata-unit", "extract-unit", "extract-integration", "solver-unit",
@@ -327,7 +341,6 @@ public sealed class AffectedSelectionTests
     [Fact]
     public async Task AffectedSelection_InfraUnknownAndForceAll_TriggerFullFallback()
     {
-        using var fixture = new FakeRepoFixture();
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
         var fullTargets = FullTargets.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -345,22 +358,28 @@ public sealed class AffectedSelectionTests
             ".gitignore",
         ];
 
-        foreach (var path in infraPaths)
+        var trustedGit = new GitComparison("local", "deadbeef00000000000000000000000000000000", "deadbeef00000000000000000000000000000000", null, "deadbeef00000000000000000000000000000000", []);
+        var allQueries = infraPaths.Select(p => ((IReadOnlyList<string>)[p], false))
+            .Append(((IReadOnlyList<string>)["unmapped/random.txt"], false))
+            .ToArray();
+        var results = AffectedSelector.ResolveSelections(realRepo, allQueries, trustedGit);
+
+        for (var i = 0; i < infraPaths.Length; i++)
         {
-            var res = await RunExplainWithFakeGitAsync(fixture, realRepo, [path]);
-            Assert.True(res.ExitCode == 0, path + ": " + res.StdErr);
-            Assert.Equal("full", ParseMode(res.StdOut));
-            Assert.Contains("Candidate L3:", res.StdOut);
-            Assert.Equal(fullTargets, ParseSelectedTargets(res.StdOut));
-            Assert.Contains($"  {path} ->", res.StdOut, StringComparison.Ordinal);
+            var path = infraPaths[i];
+            var sel = results[i];
+            Assert.Equal("full", sel.Mode);
+            Assert.Equal("L3", sel.CandidateLevel);
+            Assert.Equal(fullTargets, sel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
+            Assert.Contains(sel.FileDecisions, d => d.File == path);
         }
 
-        var unknownRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["unmapped/random.txt"]);
-        Assert.Equal(0, unknownRes.ExitCode);
-        Assert.Equal("full", ParseMode(unknownRes.StdOut));
-        Assert.Equal(fullTargets, ParseSelectedTargets(unknownRes.StdOut));
-        Assert.Contains("unmapped/random.txt", unknownRes.StdOut, StringComparison.Ordinal);
+        var unknownSel = results[^1];
+        Assert.Equal("full", unknownSel.Mode);
+        Assert.Equal(fullTargets, unknownSel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        Assert.Contains(unknownSel.FileDecisions, d => d.File == "unmapped/random.txt");
 
+        using var fixture = new FakeRepoFixture();
         var forceAllRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["docs/README.md"], "--all");
         Assert.Equal(0, forceAllRes.ExitCode);
         Assert.Equal("full", ParseMode(forceAllRes.StdOut));
