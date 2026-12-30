@@ -176,6 +176,12 @@ public static class ProjectGuardrailChecker
         NonPureTest,
     }
 
+    private static readonly Dictionary<string, string> NarrativePinnedPackages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["YarnSpinner"] = "3.3.2",
+        ["YarnSpinner.Compiler"] = "3.3.2",
+    };
+
     private sealed record GovernedProjectSpec(
         string RelativePath,
         ProjectTier Tier,
@@ -186,7 +192,8 @@ public static class ProjectGuardrailChecker
         bool AllowsCliStagingTarget = false,
         bool AllowsStandaloneAddonMirrorTarget = false,
         bool AllowsConditionalRuntimeRefs = false,
-        bool AllowsOptionalStandaloneCoreRefs = false);
+        bool AllowsOptionalStandaloneCoreRefs = false,
+        IReadOnlyDictionary<string, string>? PinnedAllowedPackages = null);
 
     private static readonly GovernedProjectSpec[] GovernedProjects =
     [
@@ -194,9 +201,10 @@ public static class ProjectGuardrailChecker
         new("src/Pal.Core/Pal.Core.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, []),
         new("src/Pal.BattleSolver/Pal.BattleSolver.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
 
-        // 2 standalone gameplay subsystem libraries (ADR-0023)
+        // 3 standalone gameplay subsystem libraries (ADR-0023 / ADR-0029)
         new("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
         new("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
+        new("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, [], PinnedAllowedPackages: NarrativePinnedPackages),
 
         // 1 table-driven config library (ADR-0023 TableData tier):
         // ExpectedRuntimeProjectRefs lists mandatory refs (none); optional one-way references to any registered
@@ -208,9 +216,10 @@ public static class ProjectGuardrailChecker
         new("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"], IsTestProject: true),
         new("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"], IsTestProject: true),
 
-        // 2 standalone gameplay subsystem unit test projects (ADR-0023)
+        // 3 standalone gameplay subsystem unit test projects (ADR-0023 / ADR-0029)
         new("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"], IsTestProject: true),
         new("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj"], IsTestProject: true),
+        new("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj"], IsTestProject: true),
 
         // 1 standalone gameplay subsystem Godot smoke test project (ADR-0027)
         new("tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj", ProjectTier.StandaloneLibraryGodotSmokeTest, null, ["src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"], IsGodotSdk: true, IsTestProject: true, AllowsStandaloneAddonMirrorTarget: true),
@@ -1285,6 +1294,19 @@ public static class ProjectGuardrailChecker
                 case ProjectTier.TableDataLibrary:
                     if (!AllowedPureLibraryPackages.Contains(include))
                     {
+                        if (spec.PinnedAllowedPackages is not null &&
+                            spec.PinnedAllowedPackages.TryGetValue(include, out var pinnedVersion))
+                        {
+                            if (!string.Equals(version, pinnedVersion, StringComparison.Ordinal))
+                            {
+                                throw new ProjectGuardrailException(
+                                    "package-policy",
+                                    $"{spec.RelativePath} pinned package dependency '{include}' must use exact version '{pinnedVersion}' (found '{version}')");
+                            }
+
+                            break;
+                        }
+
                         throw new ProjectGuardrailException(
                             "package-policy",
                             $"{spec.RelativePath} unapproved pure library package dependency: {include}");

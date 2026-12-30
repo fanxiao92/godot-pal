@@ -9,12 +9,14 @@ public sealed class PureBoundarySuppressionAnalyzerTests
     [InlineData("Pal.BattleSolver")]
     [InlineData("Pal.Gameplay.GAS")]
     [InlineData("Pal.Gameplay.Inventory")]
+    [InlineData("Pal.Gameplay.Narrative")]
     [InlineData("Pal.Gameplay.TableData")]
     [InlineData("Pal.Core.UnitTests")]
     [InlineData("Pal.BattleSolver.UnitTests")]
     [InlineData("Pal.Extract.UnitTests")]
     [InlineData("Pal.Gameplay.GAS.UnitTests")]
     [InlineData("Pal.Gameplay.Inventory.UnitTests")]
+    [InlineData("Pal.Gameplay.Narrative.UnitTests")]
     [InlineData("Pal.Gameplay.TableData.UnitTests")]
     public async Task Pragma_warning_disable_RS0030_triggers_PAL0017_in_all_pure_assemblies(string assemblyName)
     {

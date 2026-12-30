@@ -9,7 +9,7 @@ internal sealed class AffectedRules
 {
     private static readonly string[] BusinessIds =
     [
-        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver", "GAS", "GameplayInventory", "TableData",
+        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver", "GAS", "GameplayInventory", "Narrative", "TableData",
     ];
     // These are the executable bindings in TestOrchestrator, not interchangeable target labels.
     private static readonly Dictionary<string, string> ProjectBindings = new(StringComparer.Ordinal)
@@ -18,6 +18,7 @@ internal sealed class AffectedRules
         ["tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj"] = "gas-unit",
         ["tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj"] = "gas-godot",
         ["tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj"] = "inventory-unit",
+        ["tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj"] = "narrative-unit",
         ["tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj"] = "tabledata-unit",
         ["tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj"] = "analyzers-unit",
         ["tests/Pal.Build.Tests/Pal.Build.Tests.csproj"] = "build-unit",

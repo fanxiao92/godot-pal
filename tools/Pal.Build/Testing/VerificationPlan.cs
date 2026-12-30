@@ -46,7 +46,7 @@ internal sealed record VerificationPlan(
     public string[] Independent => ["gpu-e2e", "device-input", "visual-review"];
 
     private static readonly string[] Preflight = ["unit-boundary", "repo-hygiene", "check-map"];
-    private static readonly string[] Dotnet = ["core-unit", "gas-unit", "inventory-unit", "tabledata-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration"];
+    private static readonly string[] Dotnet = ["core-unit", "gas-unit", "inventory-unit", "narrative-unit", "tabledata-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration"];
     private static readonly string[] Full = [.. Preflight, "check-ledger", "check-tabledata", "solution-build", "resource-lint", .. Dotnet, "prepare", "gas-godot", "game:*"];
 
     internal static IEnumerable<string> FullTestChecks => Full.Where(RequiresTrx);
@@ -59,6 +59,7 @@ internal sealed record VerificationPlan(
         "gas-unit" => "Pal.Gameplay.GAS.UnitTests",
         "gas-godot" => "Pal.Gameplay.GAS.GodotTests",
         "inventory-unit" => "Pal.Gameplay.Inventory.UnitTests",
+        "narrative-unit" => "Pal.Gameplay.Narrative.UnitTests",
         "tabledata-unit" => "Pal.Gameplay.TableData.UnitTests",
         "analyzers-unit" => "Pal.Analyzers.Tests",
         "build-unit" => "Pal.Build.Tests",

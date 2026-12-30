@@ -39,7 +39,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
 {
     private static readonly (string Check, string Assembly)[] Projects =
     [
-        ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
+        ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("narrative-unit", "Pal.Gameplay.Narrative.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
         ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
         ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
         ("prepare", "Pal.Prepare.Tests"), ("gas-godot", "Pal.Gameplay.GAS.GodotTests"), ("game:*", "Pal.Game.Tests"),
@@ -535,7 +535,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         {
             if (problem == "collision-valid")
             {
-                Assert.Equal(24, summary["counts"]!["passed"]!.GetValue<int>());
+                Assert.Equal(25, summary["counts"]!["passed"]!.GetValue<int>());
                 Assert.Equal(2, summary["counts"]!["skipped"]!.GetValue<int>());
                 Assert.Contains("平台例外 2", markdown);
                 var partial = await PreviewAsync();
@@ -544,7 +544,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
                 Assert.Null(partial["cases"]!["proposedOmissions"]);
                 return;
             }
-            Assert.Equal(25, summary["counts"]!["passed"]!.GetValue<int>());
+            Assert.Equal(26, summary["counts"]!["passed"]!.GetValue<int>());
             Assert.Contains("上游证据核验通过", markdown);
             Assert.Null(summary["verification"]);
             Assert.Empty(summary["trxFiles"]!.AsArray());
@@ -552,7 +552,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             var report = await PreviewAsync();
             Assert.Equal("compared", report["status"]!.GetValue<string>());
             Assert.Equal("L2", report["candidate"]!["level"]!.GetValue<string>());
-            Assert.Equal(25, report["cases"]!["matchedKeys"]!.GetValue<int>());
+            Assert.Equal(26, report["cases"]!["matchedKeys"]!.GetValue<int>());
             // BattleSolver (with prepare reverse closure) plus Smoke's core, analyzer and build checks. Twelve Game rows overlap both sets.
             var selection = report["candidate"]!["selections"]!.AsArray();
             Assert.Equal(["Category_Smoke", "Smoke", "analyzers-unit", "build-unit", "core-unit", "prepare", "solver-integration", "solver-unit"],
