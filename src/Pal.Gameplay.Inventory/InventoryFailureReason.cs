@@ -20,4 +20,5 @@ public enum InventoryFailureReason
     NotStackable = 12,
     InvalidSplitCount = 13,
     NoChange = 14,
+    InvalidSnapshot = 15,
 }
