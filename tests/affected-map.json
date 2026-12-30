@@ -8,6 +8,7 @@
   "testProjects": {
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
     "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
+    "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj": "inventory-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
     "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj": "extract-integration",
     "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj": "prepare",
@@ -231,6 +232,40 @@
       "modules": ["GAS"],
       "targets": [
         "gas-unit"
+      ]
+    },
+    {
+      "name": "project-pal-gameplay-inventory",
+      "paths": [
+        "src/Pal.Gameplay.Inventory/ContainerId.cs", "src/Pal.Gameplay.Inventory/IInventoryItem.cs",
+        "src/Pal.Gameplay.Inventory/IItemCatalog.cs", "src/Pal.Gameplay.Inventory/InMemoryItemCatalog.cs",
+        "src/Pal.Gameplay.Inventory/InventoryBatchAddResult.cs", "src/Pal.Gameplay.Inventory/InventoryCapacityMode.cs",
+        "src/Pal.Gameplay.Inventory/InventoryCatalogValidationCodes.cs", "src/Pal.Gameplay.Inventory/InventoryCatalogValidator.cs",
+        "src/Pal.Gameplay.Inventory/InventoryChangedEvent.cs", "src/Pal.Gameplay.Inventory/InventoryDispatchCoordinator.cs",
+        "src/Pal.Gameplay.Inventory/InventoryEnumGuards.cs", "src/Pal.Gameplay.Inventory/InventoryEventHub.cs",
+        "src/Pal.Gameplay.Inventory/InventoryExecutionMode.cs", "src/Pal.Gameplay.Inventory/InventoryFailureReason.cs",
+        "src/Pal.Gameplay.Inventory/InventoryItemStack.cs", "src/Pal.Gameplay.Inventory/InventoryMutationOverlay.cs",
+        "src/Pal.Gameplay.Inventory/InventoryOperationKind.cs", "src/Pal.Gameplay.Inventory/InventoryOperationResult.cs",
+        "src/Pal.Gameplay.Inventory/InventoryPartialMode.cs", "src/Pal.Gameplay.Inventory/InventoryQuantityResult.cs",
+        "src/Pal.Gameplay.Inventory/InventoryReentrancyLimitExceededException.cs", "src/Pal.Gameplay.Inventory/InventorySlotDelta.cs",
+        "src/Pal.Gameplay.Inventory/InventorySlotEntry.cs", "src/Pal.Gameplay.Inventory/InventoryTransferResult.cs",
+        "src/Pal.Gameplay.Inventory/InventoryValidationDiagnostic.cs", "src/Pal.Gameplay.Inventory/InventoryValidationReport.cs",
+        "src/Pal.Gameplay.Inventory/InventoryValidationSeverity.cs", "src/Pal.Gameplay.Inventory/InventoryValidationStatus.cs",
+        "src/Pal.Gameplay.Inventory/InventoryValueGuards.cs", "src/Pal.Gameplay.Inventory/ItemCatalogEntry.cs",
+        "src/Pal.Gameplay.Inventory/ItemCatalogEntryDescriptor.cs", "src/Pal.Gameplay.Inventory/ItemCategory.cs",
+        "src/Pal.Gameplay.Inventory/ItemContainer.CompoundOperations.cs", "src/Pal.Gameplay.Inventory/ItemContainer.cs",
+        "src/Pal.Gameplay.Inventory/ItemId.cs", "src/Pal.Gameplay.Inventory/SimpleInventoryItem.cs"
+      ],
+      "project": "src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", "modules": ["GameplayInventory"], "sets": ["GameplayInventory"]
+    },
+    {
+      "name": "tests-inventory-unit",
+      "paths": [
+        "tests/Pal.Gameplay.Inventory.UnitTests/**/*.cs"
+      ],
+      "modules": ["GameplayInventory"],
+      "targets": [
+        "inventory-unit"
       ]
     },
     {
