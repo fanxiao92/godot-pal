@@ -14,16 +14,29 @@ public sealed class BattleEncounterSpecTests
 
         BattleEncounterCatalogSpec catalog = db.ToBattleEncounterCatalog();
 
+        Assert.Equal(4, catalog.AiPolicies.Count);
         Assert.Equal(3, catalog.Enemies.Count);
         Assert.Equal(3, catalog.LootPools.Count);
         Assert.Equal(2, catalog.Encounters.Count);
 
         // Verify immutable read-only dictionary/list wrappers
+        Assert.False(catalog.AiPolicies is Dictionary<string, AiPolicySpec>);
         Assert.False(catalog.Encounters is Dictionary<string, BattleEncounterSpec>);
         Assert.False(catalog.Enemies is Dictionary<string, BattleEnemySpec>);
         Assert.False(catalog.LootPools is Dictionary<string, LootPoolSpec>);
 
-        // Verify Enemy DTO projection + formula values + res:// paths
+        // Verify AI Policy table projection & text resolution
+        AiPolicySpec chiefPolicy = catalog.GetAiPolicy("ai_boss_chieftain");
+        Assert.Equal("首领脚本策略", db.ResolveText(chiefPolicy.NameKey, TableDatabase.DefaultLanguage));
+        Assert.Equal(AiArchetype.BossScripted, chiefPolicy.Archetype);
+        Assert.Equal(AiTargetPreference.HighestThreat, chiefPolicy.TargetPreference);
+
+        AiPolicySpec overridePolicy = catalog.GetAiPolicy("ai_priority_tactician");
+        Assert.Equal("优先规则策略", db.ResolveText(overridePolicy.NameKey, TableDatabase.DefaultLanguage));
+        Assert.Equal(AiArchetype.PriorityRule, overridePolicy.Archetype);
+        Assert.Equal(AiTargetPreference.HighestThreat, overridePolicy.TargetPreference);
+
+        // Verify Enemy DTO projection + formula values + res:// paths + default AI policy
         BattleEnemySpec chief = catalog.GetEnemy("enemy_bandit_chief");
         Assert.Equal("黑风寨主", db.ResolveText(chief.NameKey, TableDatabase.DefaultLanguage));
         Assert.Equal(EnemyRank.Boss, chief.Rank);
@@ -35,6 +48,7 @@ public sealed class BattleEncounterSpecTests
         Assert.Equal(["ability_firebolt", "ability_poison_strike", "ability_heal_pulse"], chief.AbilityIds);
         Assert.Equal("res://enemies/placeholder_chief.tres", chief.SpriteResPath);
         Assert.Equal("res://portraits/placeholder_chief_portrait.tres", chief.PortraitResPath);
+        Assert.Equal(chiefPolicy, chief.DefaultAiPolicy);
         Assert.NotNull(chief.LootPool);
         Assert.Equal("loot_bandit_chief", chief.LootPool.LootPoolId);
         Assert.Equal(100, chief.LootPool.TotalWeight);
@@ -51,14 +65,34 @@ public sealed class BattleEncounterSpecTests
         Assert.Equal("cue.bgm.boss_theme", bossEncounter.BgmCueId);
         Assert.NotNull(bossEncounter.BonusLootPool);
         Assert.Equal("loot_bandit_chief", bossEncounter.BonusLootPool.LootPoolId);
+        Assert.False(bossEncounter.BattlefieldRuleTags is List<string>);
+        Assert.Equal(["Battle.Rule.NoEscape", "Battle.Rule.BossEncounter"], bossEncounter.BattlefieldRuleTags);
 
-        Assert.Equal(2, bossEncounter.Enemies.Count);
-        Assert.Equal(0, bossEncounter.Enemies[0].SlotIndex);
-        Assert.Equal("enemy_forest_bandit", bossEncounter.Enemies[0].Enemy.EnemyId);
-        Assert.Equal(4, bossEncounter.Enemies[0].EffectiveLevel);
-        Assert.Equal(1, bossEncounter.Enemies[1].SlotIndex);
-        Assert.Equal("enemy_bandit_chief", bossEncounter.Enemies[1].Enemy.EnemyId);
-        Assert.Equal(5, bossEncounter.Enemies[1].EffectiveLevel);
+        Assert.False(bossEncounter.Waves is List<EncounterWaveSpec>);
+        EncounterWaveSpec bossWave0 = Assert.Single(bossEncounter.Waves);
+        Assert.Equal(0, bossWave0.WaveIndex);
+        Assert.Null(bossWave0.IntroBannerTextKey);
+        Assert.Null(bossWave0.IntroCueId);
+        Assert.False(bossWave0.Enemies is List<EncounterEnemyPlacementSpec>);
+        Assert.Equal(2, bossWave0.Enemies.Count);
+        Assert.Equal(0, bossWave0.Enemies[0].SlotIndex);
+        Assert.Equal("enemy_forest_bandit", bossWave0.Enemies[0].Enemy.EnemyId);
+        Assert.Equal(4, bossWave0.Enemies[0].EffectiveLevel);
+        Assert.Equal(overridePolicy, bossWave0.Enemies[0].EffectiveAiPolicy);
+        Assert.Equal(1, bossWave0.Enemies[1].SlotIndex);
+        Assert.Equal("enemy_bandit_chief", bossWave0.Enemies[1].Enemy.EnemyId);
+        Assert.Equal(5, bossWave0.Enemies[1].EffectiveLevel);
+        Assert.Equal(chiefPolicy, bossWave0.Enemies[1].EffectiveAiPolicy);
+
+        // Verify forest ambush migrated into wave 0 with inherited default AI policies
+        BattleEncounterSpec ambushEncounter = catalog.GetEncounter("encounter_forest_ambush");
+        Assert.True(ambushEncounter.CanEscape);
+        Assert.Empty(ambushEncounter.BattlefieldRuleTags);
+        EncounterWaveSpec ambushWave0 = Assert.Single(ambushEncounter.Waves);
+        Assert.Equal(0, ambushWave0.WaveIndex);
+        Assert.Equal(2, ambushWave0.Enemies.Count);
+        Assert.Equal(catalog.GetAiPolicy("ai_basic_raider"), ambushWave0.Enemies[0].EffectiveAiPolicy);
+        Assert.Equal(catalog.GetAiPolicy("ai_weighted_striker"), ambushWave0.Enemies[1].EffectiveAiPolicy);
 
         // Verify ALL 6 deterministic hooks are present in bossEncounter
         EncounterHook[] allSixHooks =
@@ -135,6 +169,7 @@ public sealed class BattleEncounterSpecTests
         Assert.Single(defeatedRule.PresentationActions);
 
         // Fail-closed missing lookups
+        Assert.Throws<KeyNotFoundException>(() => catalog.GetAiPolicy("missing_ai_policy"));
         Assert.Throws<KeyNotFoundException>(() => catalog.GetEncounter("missing_encounter"));
         Assert.Throws<KeyNotFoundException>(() => catalog.GetEnemy("missing_enemy"));
         Assert.Throws<KeyNotFoundException>(() => catalog.GetLootPool("missing_pool"));
@@ -156,9 +191,15 @@ public sealed class BattleEncounterSpecTests
                 "backdrop_path": "backdrops/b.tres",
                 "bgm_cue_id": "cue.bgm",
                 "bonus_loot_pool_id": "pool_a",
-                "enemies": [
-                  {"slot_index": 2, "enemy_id": "enemy_a", "level_override": null},
-                  {"slot_index": 0, "enemy_id": "enemy_a", "level_override": 3}
+                "battlefield_rule_tags": [],
+                "waves": [
+                  {
+                    "wave_index": 0,
+                    "enemies": [
+                      {"slot_index": 2, "enemy_id": "enemy_a", "level_override": null},
+                      {"slot_index": 0, "enemy_id": "enemy_a", "level_override": 3, "ai_policy_override_id": "ai_b"}
+                    ]
+                  }
                 ],
                 "director_rules": [
                   {
@@ -192,10 +233,13 @@ public sealed class BattleEncounterSpecTests
 
         BattleEncounterSpec spec = db.ToBattleEncounterSpec("enc_priority_test");
 
-        // Enemy placements ordered deterministically by slot_index ascending
-        Assert.Equal([0, 2], spec.Enemies.Select(e => e.SlotIndex).ToArray());
-        Assert.Equal(3, spec.Enemies[0].EffectiveLevel);
-        Assert.Equal(2, spec.Enemies[1].EffectiveLevel);
+        // Enemy placements inside wave 0 ordered deterministically by slot_index ascending
+        EncounterWaveSpec wave0 = Assert.Single(spec.Waves);
+        Assert.Equal([0, 2], wave0.Enemies.Select(e => e.SlotIndex).ToArray());
+        Assert.Equal(3, wave0.Enemies[0].EffectiveLevel);
+        Assert.Equal("ai_b", wave0.Enemies[0].EffectiveAiPolicy.PolicyId);
+        Assert.Equal(2, wave0.Enemies[1].EffectiveLevel);
+        Assert.Equal("ai_a", wave0.Enemies[1].EffectiveAiPolicy.PolicyId);
 
         // Hook rules ordered by priority desc, preserving original order on ties
         IReadOnlyList<EncounterDirectorRuleSpec> startRules = spec.GetRulesForHook(EncounterHook.OnBattleStart);
@@ -206,9 +250,8 @@ public sealed class BattleEncounterSpecTests
     [Fact]
     public void ToBattleEncounterCatalog_DomainInvalidInputs_FailClosedWithDiagnostics()
     {
-        // 1. Duplicate slot_index in encounter enemies
-        TableDatabase dupSlotDb = LoadValidInMemoryBattleTables(
-            encountersJson: """
+        // 1. Duplicate slot_index in encounter wave enemies (fails at both load and mapper)
+        const string dupSlotEncountersJson = """
             [
               {
                 "id": "enc_dup_slot",
@@ -217,21 +260,29 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [
-                  {"slot_index": 0, "enemy_id": "enemy_a"},
-                  {"slot_index": 0, "enemy_id": "enemy_a"}
+                "battlefield_rule_tags": [],
+                "waves": [
+                  {
+                    "wave_index": 0,
+                    "enemies": [
+                      {"slot_index": 0, "enemy_id": "enemy_a"},
+                      {"slot_index": 0, "enemy_id": "enemy_a"}
+                    ]
+                  }
                 ],
                 "director_rules": []
               }
             ]
-            """);
-        var dupSlotEx = Assert.Throws<TableDataLoadException>(() => dupSlotDb.ToBattleEncounterCatalog());
-        Assert.Contains("enc_dup_slot", dupSlotEx.Message, StringComparison.Ordinal);
-        Assert.Contains("slot_index", dupSlotEx.Message, StringComparison.Ordinal);
+            """;
+        var dupSlotLoadEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(encountersJson: dupSlotEncountersJson));
+        Assert.Contains("enc_dup_slot", dupSlotLoadEx.Message, StringComparison.Ordinal);
+        Assert.Contains("slot_index", dupSlotLoadEx.Message, StringComparison.Ordinal);
+        var dupSlotMapEx = Assert.Throws<TableDataLoadException>(() => BattleEncounterMapper.ToSpec(BuildRawBattleTables(encountersJson: dupSlotEncountersJson)));
+        Assert.Contains("enc_dup_slot", dupSlotMapEx.Message, StringComparison.Ordinal);
+        Assert.Contains("slot_index", dupSlotMapEx.Message, StringComparison.Ordinal);
 
-        // 2. Empty enemies list in encounter
-        TableDatabase emptyEnemiesDb = LoadValidInMemoryBattleTables(
-            encountersJson: """
+        // 2. Empty enemies list in encounter wave (fails at both load and mapper)
+        const string emptyEnemiesEncountersJson = """
             [
               {
                 "id": "enc_no_enemies",
@@ -240,13 +291,22 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [],
+                "battlefield_rule_tags": [],
+                "waves": [
+                  {
+                    "wave_index": 0,
+                    "enemies": []
+                  }
+                ],
                 "director_rules": []
               }
             ]
-            """);
-        var emptyEnemiesEx = Assert.Throws<TableDataLoadException>(() => emptyEnemiesDb.ToBattleEncounterCatalog());
-        Assert.Contains("enc_no_enemies", emptyEnemiesEx.Message, StringComparison.Ordinal);
+            """;
+        var emptyEnemiesLoadEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(encountersJson: emptyEnemiesEncountersJson));
+        Assert.Contains("enc_no_enemies", emptyEnemiesLoadEx.Message, StringComparison.Ordinal);
+        Assert.Contains("waves[0].enemies", emptyEnemiesLoadEx.Message, StringComparison.Ordinal);
+        var emptyEnemiesMapEx = Assert.Throws<TableDataLoadException>(() => BattleEncounterMapper.ToSpec(BuildRawBattleTables(encountersJson: emptyEnemiesEncountersJson)));
+        Assert.Contains("enc_no_enemies", emptyEnemiesMapEx.Message, StringComparison.Ordinal);
 
         // 3. Duplicate rule_id within an encounter
         TableDatabase dupRuleDb = LoadValidInMemoryBattleTables(
@@ -259,7 +319,8 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
                 "director_rules": [
                   {"rule_id": "r1", "hook": 0, "priority": 0, "once": true, "conditions": [], "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]},
                   {"rule_id": "r1", "hook": 1, "priority": 0, "once": true, "conditions": [], "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]}
@@ -281,7 +342,8 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
                 "director_rules": [
                   {"rule_id": "r_empty", "hook": 0, "priority": 0, "once": true, "conditions": [], "actions": []}
                 ]
@@ -303,7 +365,8 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
                 "director_rules": [
                   {
                     "rule_id": "r_bad_eff",
@@ -331,7 +394,8 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
                 "director_rules": [
                   {
                     "rule_id": "r_bad_tag",
@@ -383,7 +447,8 @@ public sealed class BattleEncounterSpecTests
                 "loot_pool_id": "pool_a",
                 "hit_cue_id": "cue.bgm",
                 "sprite_path": "enemies/a.tres",
-                "portrait_path": "portraits/a.tres"
+                "portrait_path": "portraits/a.tres",
+                "default_ai_policy_id": "ai_a"
               }
             ]
             """);
@@ -451,7 +516,8 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 100,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
                 "director_rules": []
               }
             ]
@@ -469,7 +535,8 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
                 "director_rules": [
                   {"rule_id": "r1", "hook": 0, "priority": 101, "once": true, "conditions": [], "actions": [{"$type": "ShowBannerTextAction", "text_key": "t.banner"}]}
                 ]
@@ -488,7 +555,8 @@ public sealed class BattleEncounterSpecTests
                 "can_escape": true,
                 "recommended_level": 1,
                 "backdrop_path": "backdrops/b.tres",
-                "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
                 "director_rules": [
                   {
                     "rule_id": "r1",
@@ -505,6 +573,599 @@ public sealed class BattleEncounterSpecTests
         Assert.Contains("max_alive_enemies", badAliveEx.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ToBattleEncounterCatalog_MultiWaveEncounter_ProjectsWavesRuleTagsOptionalIntrosAndAiOverrides()
+    {
+        TableDatabase db = LoadValidInMemoryBattleTables(
+            encountersJson: """
+            [
+              {
+                "id": "enc_multi_wave",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": false,
+                "recommended_level": 4,
+                "backdrop_path": "backdrops/b.tres",
+                "bgm_cue_id": "cue.bgm",
+                "bonus_loot_pool_id": "pool_a",
+                "battlefield_rule_tags": ["Battle.Rule.NoEscape", "Battle.Rule.NoItem"],
+                "waves": [
+                  {
+                    "wave_index": 0,
+                    "enemies": [
+                      {"slot_index": 4, "enemy_id": "enemy_a", "level_override": null, "ai_policy_override_id": null},
+                      {"slot_index": 0, "enemy_id": "enemy_a", "level_override": 5, "ai_policy_override_id": "ai_b"}
+                    ],
+                    "intro_banner_text_key": "t.banner",
+                    "intro_cue_id": "cue.bgm"
+                  },
+                  {
+                    "wave_index": 1,
+                    "enemies": [
+                      {"slot_index": 0, "enemy_id": "enemy_a", "level_override": 6}
+                    ]
+                  }
+                ],
+                "director_rules": []
+              }
+            ]
+            """);
+
+        BattleEncounterCatalogSpec catalog = db.ToBattleEncounterCatalog();
+        BattleEncounterSpec enc = catalog.GetEncounter("enc_multi_wave");
+
+        Assert.Equal(["Battle.Rule.NoEscape", "Battle.Rule.NoItem"], enc.BattlefieldRuleTags);
+        Assert.Equal(2, enc.Waves.Count);
+
+        // Wave 0: sorted by slot_index ascending, optional intro fields populated, slot 0 overridden, slot 4 inherited
+        EncounterWaveSpec wave0 = enc.Waves[0];
+        Assert.Equal(0, wave0.WaveIndex);
+        Assert.Equal("t.banner", wave0.IntroBannerTextKey);
+        Assert.Equal("cue.bgm", wave0.IntroCueId);
+        Assert.Equal([0, 4], wave0.Enemies.Select(e => e.SlotIndex).ToArray());
+        Assert.Equal(5, wave0.Enemies[0].EffectiveLevel);
+        Assert.Equal(catalog.GetAiPolicy("ai_b"), wave0.Enemies[0].EffectiveAiPolicy);
+        Assert.Equal(catalog.GetAiPolicy("ai_a"), wave0.Enemies[0].Enemy.DefaultAiPolicy);
+        Assert.Equal(2, wave0.Enemies[1].EffectiveLevel);
+        Assert.Equal(catalog.GetAiPolicy("ai_a"), wave0.Enemies[1].EffectiveAiPolicy);
+
+        // Wave 1: same slot_index 0 allowed across distinct waves, optional intros null, inherited default AI policy
+        EncounterWaveSpec wave1 = enc.Waves[1];
+        Assert.Equal(1, wave1.WaveIndex);
+        Assert.Null(wave1.IntroBannerTextKey);
+        Assert.Null(wave1.IntroCueId);
+        EncounterEnemyPlacementSpec wave1Slot0 = Assert.Single(wave1.Enemies);
+        Assert.Equal(0, wave1Slot0.SlotIndex);
+        Assert.Equal(6, wave1Slot0.EffectiveLevel);
+        Assert.Equal(catalog.GetAiPolicy("ai_a"), wave1Slot0.EffectiveAiPolicy);
+
+        // Max boundary: exactly 10 waves (0..9) is valid
+        string tenWavesJson = string.Join(
+            ",",
+            Enumerable.Range(0, 10).Select(i => $$"""{"wave_index": {{i}}, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}"""));
+        TableDatabase tenWaveDb = LoadValidInMemoryBattleTables(
+            encountersJson: $$"""
+            [
+              {
+                "id": "enc_ten_waves",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": ["Battle.Rule.NoItem"],
+                "waves": [{{tenWavesJson}}],
+                "director_rules": []
+              }
+            ]
+            """);
+        BattleEncounterSpec tenWaveSpec = tenWaveDb.ToBattleEncounterSpec("enc_ten_waves");
+        Assert.Equal(10, tenWaveSpec.Waves.Count);
+        Assert.Equal(Enumerable.Range(0, 10).ToArray(), tenWaveSpec.Waves.Select(w => w.WaveIndex).ToArray());
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_InvalidWaves_FailClosedAtLoadAndMapping()
+    {
+        // 1. Zero waves
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_zero_waves",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_zero_waves", "waves"]);
+
+        // 2. More than 10 waves (11 waves)
+        string elevenWavesJson = string.Join(
+            ",",
+            Enumerable.Range(0, 11).Select(i => $$"""{"wave_index": {{Math.Min(i, 9)}}, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}"""));
+        AssertLoadAndMapFail(
+            encountersJson: $$"""
+            [
+              {
+                "id": "enc_eleven_waves",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{{elevenWavesJson}}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_eleven_waves", "waves", "11"]);
+
+        // 3. Wave index not starting at 0
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_wave_starts_at_1",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 1, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_wave_starts_at_1", "waves[0].wave_index"]);
+
+        // 4. Non-contiguous wave_index gap (0, 2)
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_wave_gap",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [
+                  {"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]},
+                  {"wave_index": 2, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}
+                ],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_wave_gap", "waves[1].wave_index"]);
+
+        // 5. Duplicate wave_index (0, 0)
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_dup_wave",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [
+                  {"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]},
+                  {"wave_index": 0, "enemies": [{"slot_index": 1, "enemy_id": "enemy_a"}]}
+                ],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_dup_wave", "duplicate wave_index"]);
+
+        // 6. Out-of-range wave_index (-1 and 10)
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_neg_wave",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": -1, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_neg_wave", "wave_index"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_hi_wave",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 10, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_hi_wave", "wave_index"]);
+
+        // 7. Out-of-range slot_index (< 0 and > 5)
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_neg_slot",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": -1, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_neg_slot", "waves[0].enemies[0].slot_index"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_hi_slot",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 6, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_hi_slot", "waves[0].enemies[0].slot_index"]);
+
+        // 8. Unresolved optional wave intro_banner_text_key and intro_cue_id
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bad_wave_banner",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}], "intro_banner_text_key": "t.missing_banner"}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_bad_wave_banner", "waves[0].intro_banner_text_key", "t.missing_banner"]);
+
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bad_wave_cue",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}], "intro_cue_id": "cue.missing_intro"}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_bad_wave_cue", "waves[0].intro_cue_id", "cue.missing_intro"]);
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_InvalidBattlefieldRuleTagsAndEscapeContradiction_FailClosed()
+    {
+        // 1. Unresolved tag in battlefield_rule_tags
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_missing_rule_tag",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": false,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": ["Battle.Rule.Missing"],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_missing_rule_tag", "battlefield_rule_tags[0]", "Battle.Rule.Missing"]);
+
+        // 2. Non-Battle.Rule.* prefix tag
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bad_prefix_tag",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": false,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": ["State.Ready"],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_bad_prefix_tag", "battlefield_rule_tags[0]", "Battle.Rule."]);
+
+        // 3. Bare "Battle.Rule." prefix with empty suffix
+        AssertLoadAndMapFail(
+            tagsJson: """
+            [
+              {"id":"State.Ready","name_key":"t.tag"},
+              {"id":"Battle.Rule.","name_key":"t.tag"}
+            ]
+            """,
+            encountersJson: """
+            [
+              {
+                "id": "enc_bare_prefix_tag",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": false,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": ["Battle.Rule."],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_bare_prefix_tag", "battlefield_rule_tags[0]", "Battle.Rule."]);
+
+        // 4. Duplicate tag in battlefield_rule_tags
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_dup_rule_tag",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": false,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": ["Battle.Rule.NoItem", "Battle.Rule.NoItem"],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_dup_rule_tag", "battlefield_rule_tags", "duplicate", "Battle.Rule.NoItem"]);
+
+        // 5. Contradiction: can_escape == true with Battle.Rule.NoEscape
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_escape_conflict",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": ["Battle.Rule.NoEscape"],
+                "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["enc_escape_conflict", "can_escape", "Battle.Rule.NoEscape"]);
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_InvalidAiPoliciesEnumsAndReferences_FailClosed()
+    {
+        // 1. Undefined AiArchetype enum value
+        AssertLoadAndMapFail(
+            aiPoliciesJson: """
+            [
+              {"id": "ai_a", "name_key": "t.ai", "archetype": 99, "target_preference": 0}
+            ]
+            """,
+            expectedTokens: ["battle.TbAiPolicy['ai_a'].archetype", "99"]);
+
+        // 2. Undefined AiTargetPreference enum value
+        AssertLoadAndMapFail(
+            aiPoliciesJson: """
+            [
+              {"id": "ai_a", "name_key": "t.ai", "archetype": 0, "target_preference": 99}
+            ]
+            """,
+            expectedTokens: ["battle.TbAiPolicy['ai_a'].target_preference", "99"]);
+
+        // 3. Unresolved AiPolicy name_key
+        AssertLoadAndMapFail(
+            aiPoliciesJson: """
+            [
+              {"id": "ai_a", "name_key": "t.missing_ai_name", "archetype": 0, "target_preference": 0}
+            ]
+            """,
+            expectedTokens: ["battle.TbAiPolicy['ai_a'].name_key", "t.missing_ai_name"]);
+
+        // 4. Blank AiPolicy id
+        AssertLoadAndMapFail(
+            aiPoliciesJson: """
+            [
+              {"id": " ", "name_key": "t.ai", "archetype": 0, "target_preference": 0}
+            ]
+            """,
+            expectedTokens: ["battle.TbAiPolicy", "empty or whitespace id"]);
+
+        // 5. Enemy referencing non-existent default_ai_policy_id
+        AssertLoadAndMapFail(
+            enemiesJson: """
+            [
+              {
+                "id": "enemy_a",
+                "name_key": "t.enemy",
+                "rank": 1,
+                "level": 2,
+                "attribute_set_id": "default",
+                "max_hp": 100,
+                "max_mp": 20,
+                "atk": 15,
+                "def": 8,
+                "spd": 10,
+                "exp_reward": 20,
+                "gold_reward": 10,
+                "ability_ids": ["ability_a"],
+                "loot_pool_id": "pool_a",
+                "hit_cue_id": "cue.bgm",
+                "sprite_path": "enemies/a.tres",
+                "portrait_path": "portraits/a.tres",
+                "default_ai_policy_id": "ai_missing_default"
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEnemy['enemy_a'].default_ai_policy_id", "ai_missing_default"]);
+
+        // 6. Wave enemy slot referencing non-existent ai_policy_override_id
+        AssertLoadAndMapFail(
+            encountersJson: """
+            [
+              {
+                "id": "enc_bad_ai_override",
+                "name_key": "t.enc",
+                "desc_key": "t.enc",
+                "can_escape": true,
+                "recommended_level": 1,
+                "backdrop_path": "backdrops/b.tres",
+                "battlefield_rule_tags": [],
+                "waves": [
+                  {
+                    "wave_index": 0,
+                    "enemies": [
+                      {"slot_index": 0, "enemy_id": "enemy_a", "ai_policy_override_id": "ai_missing_override"}
+                    ]
+                  }
+                ],
+                "director_rules": []
+              }
+            ]
+            """,
+            expectedTokens: ["battle.TbEncounter['enc_bad_ai_override'].waves[0].enemies[0].ai_policy_override_id", "ai_missing_override"]);
+    }
+
+    [Fact]
+    public void BattleEncounterSpecs_PublicSurfaceIsTrulyImmutable_DoesNotExposeMutableCollectionsOrGeneratedTypes()
+    {
+        Type[] publicSpecTypes =
+        [
+            typeof(BattleEncounterCatalogSpec),
+            typeof(BattleEncounterSpec),
+            typeof(EncounterWaveSpec),
+            typeof(EncounterEnemyPlacementSpec),
+            typeof(BattleEnemySpec),
+            typeof(AiPolicySpec),
+            typeof(LootPoolSpec),
+            typeof(LootDropEntrySpec),
+            typeof(EncounterDirectorRuleSpec),
+        ];
+
+        foreach (Type specType in publicSpecTypes)
+        {
+            foreach (System.Reflection.PropertyInfo prop in specType.GetProperties(
+                         System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                AssertNoMutableOrGeneratedReferenceType(prop.PropertyType, $"{specType.Name}.{prop.Name}");
+            }
+        }
+
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
+        BattleEncounterCatalogSpec catalog = db.ToBattleEncounterCatalog();
+        BattleEncounterSpec bossEncounter = catalog.GetEncounter("encounter_bandit_chief_boss");
+
+        Assert.Throws<NotSupportedException>(() => ((IDictionary<string, AiPolicySpec>)catalog.AiPolicies).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<string>)bossEncounter.BattlefieldRuleTags).Add("Battle.Rule.Injected"));
+        Assert.Throws<NotSupportedException>(() => ((IList<EncounterWaveSpec>)bossEncounter.Waves).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IList<EncounterEnemyPlacementSpec>)bossEncounter.Waves[0].Enemies).Clear());
+    }
+
+    private static void AssertLoadAndMapFail(
+        string[] expectedTokens,
+        string? tagsJson = null,
+        string? aiPoliciesJson = null,
+        string? lootPoolsJson = null,
+        string? enemiesJson = null,
+        string? encountersJson = null)
+    {
+        var loadEx = Assert.Throws<TableDataLoadException>(() => LoadValidInMemoryBattleTables(
+            tagsJson: tagsJson,
+            aiPoliciesJson: aiPoliciesJson,
+            lootPoolsJson: lootPoolsJson,
+            enemiesJson: enemiesJson,
+            encountersJson: encountersJson));
+        var mapEx = Assert.Throws<TableDataLoadException>(() => BattleEncounterMapper.ToSpec(BuildRawBattleTables(
+            tagsJson: tagsJson,
+            aiPoliciesJson: aiPoliciesJson,
+            lootPoolsJson: lootPoolsJson,
+            enemiesJson: enemiesJson,
+            encountersJson: encountersJson)));
+
+        foreach (string token in expectedTokens)
+        {
+            Assert.Contains(token, loadEx.Message, StringComparison.Ordinal);
+            Assert.Contains(token, mapEx.Message, StringComparison.Ordinal);
+        }
+    }
+
+    private static void AssertNoMutableOrGeneratedReferenceType(Type type, string memberName)
+    {
+        if (type.IsGenericType)
+        {
+            Type genericDef = type.GetGenericTypeDefinition();
+            Assert.False(genericDef == typeof(List<>), $"Public member '{memberName}' must not expose mutable List<T>.");
+            Assert.False(genericDef == typeof(Dictionary<,>), $"Public member '{memberName}' must not expose mutable Dictionary<K,V>.");
+
+            foreach (Type arg in type.GetGenericArguments())
+            {
+                AssertNoMutableOrGeneratedReferenceType(arg, memberName);
+            }
+        }
+
+        if (!type.IsEnum && type.Namespace is not null &&
+            type.Namespace.StartsWith("Pal.Gameplay.TableData.Generated", StringComparison.Ordinal))
+        {
+            Assert.Fail($"Public member '{memberName}' must not expose mutable Luban generated type '{type.FullName}'.");
+        }
+    }
+
     private const string DefaultBattleTexts = """
     [
       {"key":"t.tag","zh_cn":"标签"},
@@ -515,6 +1176,7 @@ public sealed class BattleEncounterSpecTests
       {"key":"t.ab","zh_cn":"能力"},
       {"key":"t.cat","zh_cn":"分类"},
       {"key":"t.item","zh_cn":"物品"},
+      {"key":"t.ai","zh_cn":"策略"},
       {"key":"t.pool","zh_cn":"掉落池"},
       {"key":"t.enemy","zh_cn":"敌人"},
       {"key":"t.enc","zh_cn":"遭遇"},
@@ -522,7 +1184,14 @@ public sealed class BattleEncounterSpecTests
     ]
     """;
 
-    private const string DefaultBattleTags = """[{"id":"State.Ready","name_key":"t.tag"}]""";
+    private const string DefaultBattleTags = """
+    [
+      {"id":"State.Ready","name_key":"t.tag"},
+      {"id":"Battle.Rule.NoEscape","name_key":"t.tag"},
+      {"id":"Battle.Rule.BossEncounter","name_key":"t.tag"},
+      {"id":"Battle.Rule.NoItem","name_key":"t.tag"}
+    ]
+    """;
     private const string DefaultBattleCues = """[{"id":"cue.bgm","name_key":"t.cue","asset_path":"cues/bgm.tres"}]""";
     private const string DefaultBattleAttrs = """[{"id":"HP","name_key":"t.attr","default_base_value":100,"min_value":0,"max_value":999,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""";
     private const string DefaultBattleSets = """[{"id":"default","name_key":"t.set","attribute_ids":["HP"]}]""";
@@ -578,6 +1247,22 @@ public sealed class BattleEncounterSpecTests
       }
     ]
     """;
+    private const string DefaultBattleAiPolicies = """
+    [
+      {
+        "id": "ai_a",
+        "name_key": "t.ai",
+        "archetype": 0,
+        "target_preference": 2
+      },
+      {
+        "id": "ai_b",
+        "name_key": "t.ai",
+        "archetype": 2,
+        "target_preference": 1
+      }
+    ]
+    """;
     private const string DefaultBattleLootPools = """
     [
       {
@@ -608,7 +1293,8 @@ public sealed class BattleEncounterSpecTests
         "loot_pool_id": "pool_a",
         "hit_cue_id": "cue.bgm",
         "sprite_path": "enemies/a.tres",
-        "portrait_path": "portraits/a.tres"
+        "portrait_path": "portraits/a.tres",
+        "default_ai_policy_id": "ai_a"
       }
     ]
     """;
@@ -623,19 +1309,22 @@ public sealed class BattleEncounterSpecTests
         "backdrop_path": "backdrops/b.tres",
         "bgm_cue_id": "cue.bgm",
         "bonus_loot_pool_id": "pool_a",
-        "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}],
+        "battlefield_rule_tags": [],
+        "waves": [{"wave_index": 0, "enemies": [{"slot_index": 0, "enemy_id": "enemy_a"}]}],
         "director_rules": []
       }
     ]
     """;
 
     private static TableDatabase LoadValidInMemoryBattleTables(
+        string? tagsJson = null,
+        string? aiPoliciesJson = null,
         string? lootPoolsJson = null,
         string? enemiesJson = null,
         string? encountersJson = null) =>
         TableDataTestFixtures.LoadInMemory(
             textsJson: DefaultBattleTexts,
-            tagsJson: DefaultBattleTags,
+            tagsJson: tagsJson ?? DefaultBattleTags,
             cuesJson: DefaultBattleCues,
             attributesJson: DefaultBattleAttrs,
             attributeSetsJson: DefaultBattleSets,
@@ -643,17 +1332,20 @@ public sealed class BattleEncounterSpecTests
             abilitiesJson: DefaultBattleAbilities,
             itemCategoriesJson: DefaultBattleCategories,
             itemsJson: DefaultBattleItems,
+            aiPoliciesJson: aiPoliciesJson ?? DefaultBattleAiPolicies,
             lootPoolsJson: lootPoolsJson ?? DefaultBattleLootPools,
             enemiesJson: enemiesJson ?? DefaultBattleEnemies,
             encountersJson: encountersJson ?? DefaultBattleEncounters);
 
     private static Tables BuildRawBattleTables(
+        string? tagsJson = null,
+        string? aiPoliciesJson = null,
         string? lootPoolsJson = null,
         string? enemiesJson = null,
         string? encountersJson = null) =>
         TableDataTestFixtures.BuildRawTables(
             textsJson: DefaultBattleTexts,
-            tagsJson: DefaultBattleTags,
+            tagsJson: tagsJson ?? DefaultBattleTags,
             cuesJson: DefaultBattleCues,
             attributesJson: DefaultBattleAttrs,
             attributeSetsJson: DefaultBattleSets,
@@ -661,6 +1353,7 @@ public sealed class BattleEncounterSpecTests
             abilitiesJson: DefaultBattleAbilities,
             itemCategoriesJson: DefaultBattleCategories,
             itemsJson: DefaultBattleItems,
+            aiPoliciesJson: aiPoliciesJson ?? DefaultBattleAiPolicies,
             lootPoolsJson: lootPoolsJson ?? DefaultBattleLootPools,
             enemiesJson: enemiesJson ?? DefaultBattleEnemies,
             encountersJson: encountersJson ?? DefaultBattleEncounters);

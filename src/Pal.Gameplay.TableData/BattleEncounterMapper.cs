@@ -10,15 +10,21 @@ namespace Pal.Gameplay.TableData;
 /// </summary>
 public static class BattleEncounterMapper
 {
+    internal const int MinWaveCount = 1;
+    internal const int MaxWaveCount = 10;
+    internal const string BattlefieldRuleTagPrefix = "Battle.Rule.";
+    internal const string NoEscapeRuleTag = "Battle.Rule.NoEscape";
+
     public static BattleEncounterCatalogSpec ToSpec(Tables tables)
     {
         ArgumentNullException.ThrowIfNull(tables);
 
+        Dictionary<string, AiPolicySpec> aiPolicies = BuildAiPolicies(tables);
         Dictionary<string, LootPoolSpec> lootPools = BuildLootPools(tables);
-        Dictionary<string, BattleEnemySpec> enemies = BuildEnemies(tables, lootPools);
-        Dictionary<string, BattleEncounterSpec> encounters = BuildEncounters(tables, lootPools, enemies);
+        Dictionary<string, BattleEnemySpec> enemies = BuildEnemies(tables, lootPools, aiPolicies);
+        Dictionary<string, BattleEncounterSpec> encounters = BuildEncounters(tables, lootPools, enemies, aiPolicies);
 
-        return new BattleEncounterCatalogSpec(lootPools, enemies, encounters);
+        return new BattleEncounterCatalogSpec(aiPolicies, lootPools, enemies, encounters);
     }
 
     public static BattleEncounterSpec ToEncounterSpec(Tables tables, string encounterId)
@@ -28,6 +34,50 @@ public static class BattleEncounterMapper
 
         BattleEncounterCatalogSpec catalog = ToSpec(tables);
         return catalog.GetEncounter(encounterId);
+    }
+
+    internal static Dictionary<string, AiPolicySpec> BuildAiPolicies(Tables tables)
+    {
+        var result = new Dictionary<string, AiPolicySpec>(StringComparer.Ordinal);
+
+        foreach (AiPolicyRow row in tables.TbAiPolicy.DataList)
+        {
+            if (string.IsNullOrWhiteSpace(row.Id))
+            {
+                throw new TableDataLoadException("battle.TbAiPolicy contains a row with an empty or whitespace id.");
+            }
+
+            if (string.IsNullOrWhiteSpace(row.NameKey) || tables.TbText.GetOrDefault(row.NameKey) is null)
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbAiPolicy['{row.Id}'].name_key '{row.NameKey}' does not resolve in l10n.TbText.");
+            }
+
+            if (!Enum.IsDefined(row.Archetype))
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbAiPolicy['{row.Id}'].archetype has undefined AiArchetype value '{(int)row.Archetype}'.");
+            }
+
+            if (!Enum.IsDefined(row.TargetPreference))
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbAiPolicy['{row.Id}'].target_preference has undefined AiTargetPreference value '{(int)row.TargetPreference}'.");
+            }
+
+            var spec = new AiPolicySpec(
+                row.Id,
+                row.NameKey,
+                row.Archetype,
+                row.TargetPreference);
+
+            if (!result.TryAdd(row.Id, spec))
+            {
+                throw new TableDataLoadException($"battle.TbAiPolicy contains duplicate id '{row.Id}'.");
+            }
+        }
+
+        return result;
     }
 
     private static Dictionary<string, LootPoolSpec> BuildLootPools(Tables tables)
@@ -121,7 +171,8 @@ public static class BattleEncounterMapper
 
     private static Dictionary<string, BattleEnemySpec> BuildEnemies(
         Tables tables,
-        Dictionary<string, LootPoolSpec> lootPools)
+        Dictionary<string, LootPoolSpec> lootPools,
+        Dictionary<string, AiPolicySpec> aiPolicies)
     {
         var result = new Dictionary<string, BattleEnemySpec>(StringComparer.Ordinal);
 
@@ -198,6 +249,13 @@ public static class BattleEncounterMapper
             string spriteResPath = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
             string portraitResPath = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
 
+            if (string.IsNullOrWhiteSpace(row.DefaultAiPolicyId) ||
+                !aiPolicies.TryGetValue(row.DefaultAiPolicyId, out AiPolicySpec? defaultAiPolicy))
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbEnemy['{row.Id}'].default_ai_policy_id '{row.DefaultAiPolicyId}' does not resolve in battle.TbAiPolicy.");
+            }
+
             var enemySpec = new BattleEnemySpec(
                 row.Id,
                 row.NameKey,
@@ -215,7 +273,8 @@ public static class BattleEncounterMapper
                 lootPool,
                 hitCueId,
                 spriteResPath,
-                portraitResPath);
+                portraitResPath,
+                defaultAiPolicy);
 
             if (!result.TryAdd(row.Id, enemySpec))
             {
@@ -229,7 +288,8 @@ public static class BattleEncounterMapper
     private static Dictionary<string, BattleEncounterSpec> BuildEncounters(
         Tables tables,
         Dictionary<string, LootPoolSpec> lootPools,
-        Dictionary<string, BattleEnemySpec> enemies)
+        Dictionary<string, BattleEnemySpec> enemies,
+        Dictionary<string, AiPolicySpec> aiPolicies)
     {
         var result = new Dictionary<string, BattleEncounterSpec>(StringComparer.Ordinal);
 
@@ -273,7 +333,8 @@ public static class BattleEncounterMapper
                 }
             }
 
-            ReadOnlyCollection<EncounterEnemyPlacementSpec> placements = BuildPlacements(row, enemies);
+            ReadOnlyCollection<string> battlefieldRuleTags = BuildBattlefieldRuleTags(tables, row);
+            ReadOnlyCollection<EncounterWaveSpec> waves = BuildWaves(tables, row, enemies, aiPolicies);
             (ReadOnlyCollection<EncounterDirectorRuleSpec> rules, Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>> rulesByHook) =
                 BuildDirectorRules(tables, row, enemies, lootPools);
 
@@ -286,7 +347,8 @@ public static class BattleEncounterMapper
                 backdropResPath,
                 bgmCueId,
                 bonusLootPool,
-                placements,
+                battlefieldRuleTags,
+                waves,
                 rules,
                 rulesByHook);
 
@@ -299,49 +361,189 @@ public static class BattleEncounterMapper
         return result;
     }
 
-    private static ReadOnlyCollection<EncounterEnemyPlacementSpec> BuildPlacements(
-        EncounterRow row,
-        Dictionary<string, BattleEnemySpec> enemies)
+    internal static ReadOnlyCollection<string> BuildBattlefieldRuleTags(Tables tables, EncounterRow row)
     {
-        if (row.Enemies is null || row.Enemies.Count == 0)
+        if (row.BattlefieldRuleTags is null || row.BattlefieldRuleTags.Count == 0)
         {
-            throw new TableDataLoadException($"battle.TbEncounter['{row.Id}'].enemies must not be empty.");
+            return new ReadOnlyCollection<string>(Array.Empty<string>());
         }
 
-        var usedSlots = new HashSet<int>();
-        var placements = new List<EncounterEnemyPlacementSpec>(row.Enemies.Count);
+        var seenTags = new HashSet<string>(StringComparer.Ordinal);
+        var projectedTags = new List<string>(row.BattlefieldRuleTags.Count);
 
-        for (int i = 0; i < row.Enemies.Count; i++)
+        for (int i = 0; i < row.BattlefieldRuleTags.Count; i++)
         {
-            EncounterEnemySlot slot = row.Enemies[i]
-                ?? throw new TableDataLoadException($"battle.TbEncounter['{row.Id}'].enemies[{i}] must not be null.");
-
-            if (slot.SlotIndex < 0 || slot.SlotIndex > 5)
+            string tagId = row.BattlefieldRuleTags[i];
+            if (string.IsNullOrWhiteSpace(tagId) || tables.TbGameplayTag.GetOrDefault(tagId) is null)
             {
                 throw new TableDataLoadException(
-                    $"battle.TbEncounter['{row.Id}'].enemies[{i}].slot_index must be in [0, 5] (got {slot.SlotIndex}).");
+                    $"battle.TbEncounter['{row.Id}'].battlefield_rule_tags[{i}] '{tagId}' does not resolve in TbGameplayTag.");
             }
 
-            if (!usedSlots.Add(slot.SlotIndex))
+            if (!tagId.StartsWith(BattlefieldRuleTagPrefix, StringComparison.Ordinal) ||
+                tagId.Length <= BattlefieldRuleTagPrefix.Length)
             {
                 throw new TableDataLoadException(
-                    $"battle.TbEncounter['{row.Id}'].enemies contains duplicate slot_index {slot.SlotIndex}.");
+                    $"battle.TbEncounter['{row.Id}'].battlefield_rule_tags[{i}] '{tagId}' must use the '{BattlefieldRuleTagPrefix}' hierarchy prefix.");
             }
 
-            if (string.IsNullOrWhiteSpace(slot.EnemyId) || !enemies.TryGetValue(slot.EnemyId, out BattleEnemySpec? enemySpec))
+            if (!seenTags.Add(tagId))
             {
                 throw new TableDataLoadException(
-                    $"battle.TbEncounter['{row.Id}'].enemies[{i}].enemy_id '{slot.EnemyId}' does not resolve in battle.TbEnemy.");
+                    $"battle.TbEncounter['{row.Id}'].battlefield_rule_tags contains duplicate tag '{tagId}'.");
             }
 
-            TableDataValidation.ValidateNullableIntRange($"battle.TbEncounter['{row.Id}'].enemies[{i}]", "level_override", slot.LevelOverride, 1, 99);
-            int effectiveLevel = slot.LevelOverride ?? enemySpec.Level;
-
-            placements.Add(new EncounterEnemyPlacementSpec(slot.SlotIndex, enemySpec, effectiveLevel));
+            projectedTags.Add(tagId);
         }
 
-        placements.Sort(static (left, right) => left.SlotIndex.CompareTo(right.SlotIndex));
-        return new ReadOnlyCollection<EncounterEnemyPlacementSpec>(placements);
+        if (row.CanEscape && seenTags.Contains(NoEscapeRuleTag))
+        {
+            throw new TableDataLoadException(
+                $"battle.TbEncounter['{row.Id}'] has contradictory escape configuration: can_escape is true while battlefield_rule_tags contains '{NoEscapeRuleTag}'.");
+        }
+
+        return new ReadOnlyCollection<string>(projectedTags);
+    }
+
+    internal static void ValidateEncounterWaves(Tables tables, EncounterRow row)
+    {
+        if (row.Waves is null || row.Waves.Count < MinWaveCount || row.Waves.Count > MaxWaveCount)
+        {
+            int actualCount = row.Waves?.Count ?? 0;
+            throw new TableDataLoadException(
+                $"battle.TbEncounter['{row.Id}'].waves must contain between {MinWaveCount} and {MaxWaveCount} waves (got {actualCount}).");
+        }
+
+        var seenWaveIndices = new HashSet<int>();
+        for (int w = 0; w < row.Waves.Count; w++)
+        {
+            EncounterWave wave = row.Waves[w]
+                ?? throw new TableDataLoadException($"battle.TbEncounter['{row.Id}'].waves[{w}] must not be null.");
+
+            string waveScope = $"battle.TbEncounter['{row.Id}'].waves[{w}]";
+            TableDataValidation.ValidateIntRange(waveScope, "wave_index", wave.WaveIndex, 0, MaxWaveCount - 1);
+
+            if (!seenWaveIndices.Add(wave.WaveIndex))
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbEncounter['{row.Id}'].waves contains duplicate wave_index {wave.WaveIndex}.");
+            }
+
+            if (wave.WaveIndex != w)
+            {
+                throw new TableDataLoadException(
+                    $"{waveScope}.wave_index must be strictly contiguous starting from 0 (expected {w}, got {wave.WaveIndex}).");
+            }
+
+            if (!string.IsNullOrEmpty(wave.IntroBannerTextKey) && tables.TbText.GetOrDefault(wave.IntroBannerTextKey) is null)
+            {
+                throw new TableDataLoadException(
+                    $"{waveScope}.intro_banner_text_key '{wave.IntroBannerTextKey}' does not resolve in l10n.TbText.");
+            }
+
+            if (!string.IsNullOrEmpty(wave.IntroCueId) && tables.TbCueRef.GetOrDefault(wave.IntroCueId) is null)
+            {
+                throw new TableDataLoadException(
+                    $"{waveScope}.intro_cue_id '{wave.IntroCueId}' does not resolve in TbCueRef.");
+            }
+
+            if (wave.Enemies is null || wave.Enemies.Count == 0)
+            {
+                throw new TableDataLoadException($"{waveScope}.enemies must not be empty.");
+            }
+
+            var usedSlots = new HashSet<int>();
+            for (int s = 0; s < wave.Enemies.Count; s++)
+            {
+                EncounterEnemySlot slot = wave.Enemies[s]
+                    ?? throw new TableDataLoadException($"{waveScope}.enemies[{s}] must not be null.");
+
+                string slotScope = $"{waveScope}.enemies[{s}]";
+                TableDataValidation.ValidateIntRange(slotScope, "slot_index", slot.SlotIndex, 0, 5);
+
+                if (!usedSlots.Add(slot.SlotIndex))
+                {
+                    throw new TableDataLoadException(
+                        $"{waveScope}.enemies contains duplicate slot_index {slot.SlotIndex}.");
+                }
+
+                if (string.IsNullOrWhiteSpace(slot.EnemyId) || tables.TbEnemy.GetOrDefault(slot.EnemyId) is null)
+                {
+                    throw new TableDataLoadException(
+                        $"{slotScope}.enemy_id '{slot.EnemyId}' does not resolve in battle.TbEnemy.");
+                }
+
+                TableDataValidation.ValidateNullableIntRange(slotScope, "level_override", slot.LevelOverride, 1, 99);
+
+                if (!string.IsNullOrEmpty(slot.AiPolicyOverrideId) &&
+                    tables.TbAiPolicy.GetOrDefault(slot.AiPolicyOverrideId) is null)
+                {
+                    throw new TableDataLoadException(
+                        $"{slotScope}.ai_policy_override_id '{slot.AiPolicyOverrideId}' does not resolve in battle.TbAiPolicy.");
+                }
+            }
+        }
+    }
+
+    private static ReadOnlyCollection<EncounterWaveSpec> BuildWaves(
+        Tables tables,
+        EncounterRow row,
+        Dictionary<string, BattleEnemySpec> enemies,
+        Dictionary<string, AiPolicySpec> aiPolicies)
+    {
+        ValidateEncounterWaves(tables, row);
+
+        var waves = new List<EncounterWaveSpec>(row.Waves.Count);
+        for (int w = 0; w < row.Waves.Count; w++)
+        {
+            EncounterWave wave = row.Waves[w];
+            string waveScope = $"battle.TbEncounter['{row.Id}'].waves[{w}]";
+            var placements = new List<EncounterEnemyPlacementSpec>(wave.Enemies.Count);
+
+            for (int s = 0; s < wave.Enemies.Count; s++)
+            {
+                EncounterEnemySlot slot = wave.Enemies[s];
+                string slotScope = $"{waveScope}.enemies[{s}]";
+
+                if (!enemies.TryGetValue(slot.EnemyId, out BattleEnemySpec? enemySpec))
+                {
+                    throw new TableDataLoadException(
+                        $"{slotScope}.enemy_id '{slot.EnemyId}' does not resolve in battle.TbEnemy.");
+                }
+
+                AiPolicySpec effectiveAiPolicy = enemySpec.DefaultAiPolicy;
+                if (!string.IsNullOrEmpty(slot.AiPolicyOverrideId))
+                {
+                    if (!aiPolicies.TryGetValue(slot.AiPolicyOverrideId, out AiPolicySpec? overridePolicy))
+                    {
+                        throw new TableDataLoadException(
+                            $"{slotScope}.ai_policy_override_id '{slot.AiPolicyOverrideId}' does not resolve in battle.TbAiPolicy.");
+                    }
+
+                    effectiveAiPolicy = overridePolicy;
+                }
+
+                int effectiveLevel = slot.LevelOverride ?? enemySpec.Level;
+                placements.Add(new EncounterEnemyPlacementSpec(
+                    slot.SlotIndex,
+                    enemySpec,
+                    effectiveLevel,
+                    effectiveAiPolicy));
+            }
+
+            placements.Sort(static (left, right) => left.SlotIndex.CompareTo(right.SlotIndex));
+
+            string? introBannerTextKey = string.IsNullOrEmpty(wave.IntroBannerTextKey) ? null : wave.IntroBannerTextKey;
+            string? introCueId = string.IsNullOrEmpty(wave.IntroCueId) ? null : wave.IntroCueId;
+
+            waves.Add(new EncounterWaveSpec(
+                wave.WaveIndex,
+                new ReadOnlyCollection<EncounterEnemyPlacementSpec>(placements),
+                introBannerTextKey,
+                introCueId));
+        }
+
+        return new ReadOnlyCollection<EncounterWaveSpec>(waves);
     }
 
     private static (ReadOnlyCollection<EncounterDirectorRuleSpec> AllRules, Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>> RulesByHook)

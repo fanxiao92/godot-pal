@@ -41,6 +41,8 @@ public sealed partial class EnemyRow : Luban.BeanBase
         HitCueId_Ref = null;
         SpritePath = _buf.GetProperty("sprite_path").GetString();
         PortraitPath = _buf.GetProperty("portrait_path").GetString();
+        DefaultAiPolicyId = _buf.GetProperty("default_ai_policy_id").GetString();
+        DefaultAiPolicyId_Ref = null;
     }
 
     public static EnemyRow DeserializeEnemyRow(JsonElement _buf)
@@ -121,6 +123,11 @@ public sealed partial class EnemyRow : Luban.BeanBase
     /// 头像占位资源相对路径
     /// </summary>
     public readonly string PortraitPath;
+    /// <summary>
+    /// 敌人默认 AI 策略ID
+    /// </summary>
+    public readonly string DefaultAiPolicyId;
+    public battle.AiPolicyRow DefaultAiPolicyId_Ref;
    
     public const int __ID__ = -841532984;
     public override int GetTypeId() => __ID__;
@@ -134,6 +141,7 @@ public sealed partial class EnemyRow : Luban.BeanBase
 
         LootPoolId_Ref = LootPoolId!= null ? tables.TbLootPool.GetOrDefault(LootPoolId) : null;
         HitCueId_Ref = HitCueId!= null ? tables.TbCueRef.GetOrDefault(HitCueId) : null;
+        DefaultAiPolicyId_Ref = tables.TbAiPolicy.GetOrDefault(DefaultAiPolicyId);
     }
 
     public override string ToString()
@@ -156,6 +164,7 @@ public sealed partial class EnemyRow : Luban.BeanBase
         + "hitCueId:" + HitCueId + ","
         + "spritePath:" + SpritePath + ","
         + "portraitPath:" + PortraitPath + ","
+        + "defaultAiPolicyId:" + DefaultAiPolicyId + ","
         + "}";
     }
 }

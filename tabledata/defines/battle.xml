@@ -22,6 +22,27 @@
     <var name="BossUnit" alias="首领单位" value="4"/>
   </enum>
 
+  <enum name="AiArchetype" comment="声明式敌人 AI 原型">
+    <var name="BasicAttackOnly" alias="仅普攻" value="0" comment="仅使用基础攻击"/>
+    <var name="WeightedAbility" alias="加权技能" value="1" comment="按权重选取可用技能"/>
+    <var name="PriorityRule" alias="优先规则" value="2" comment="按优先级规则决策"/>
+    <var name="BossScripted" alias="首领脚本" value="3" comment="首领多阶段导演协同策略"/>
+  </enum>
+
+  <enum name="AiTargetPreference" comment="声明式敌人 AI 默认目标偏好">
+    <var name="LowestHp" alias="最低生命" value="0" comment="优先攻击当前生命最低的目标"/>
+    <var name="HighestThreat" alias="最高威胁" value="1" comment="优先攻击最高威胁目标"/>
+    <var name="RandomAlive" alias="随机存活" value="2" comment="从存活目标中确定性随机选取"/>
+  </enum>
+
+  <bean name="AiPolicyRow" comment="声明式敌人 AI 策略表条目">
+    <var name="id" type="string" comment="AI 策略ID"/>
+    <var name="name_key" type="string#ref=l10n.TbText" comment="AI 策略名称稳定文本键"/>
+    <var name="archetype" type="AiArchetype" comment="AI 原型"/>
+    <var name="target_preference" type="AiTargetPreference" comment="默认目标偏好"/>
+  </bean>
+  <table name="TbAiPolicy" value="AiPolicyRow" input="battle/ai_policies.csv" comment="声明式敌人 AI 策略表"/>
+
   <bean name="LootDropEntry" comment="掉落池加权条目">
     <var name="item_id" type="string#ref=rpg.TbItem" comment="掉落物品ID"/>
     <var name="weight" type="int#range=[1,10000]" comment="权重"/>
@@ -56,6 +77,7 @@
     <var name="hit_cue_id" type="string?#ref=TbCueRef" comment="受击表现提示ID（可选）"/>
     <var name="sprite_path" type="string#path=normal;*" comment="战斗精灵占位资源相对路径"/>
     <var name="portrait_path" type="string#path=normal;*" comment="头像占位资源相对路径"/>
+    <var name="default_ai_policy_id" type="string#ref=battle.TbAiPolicy" comment="敌人默认 AI 策略ID"/>
   </bean>
   <table name="TbEnemy" value="EnemyRow" input="battle/enemies.xlsx" comment="敌人数值定义表"/>
 
@@ -63,6 +85,14 @@
     <var name="slot_index" type="int#range=[0,5]" comment="敌方站位槽索引"/>
     <var name="enemy_id" type="string#ref=battle.TbEnemy" comment="敌人ID"/>
     <var name="level_override" type="int?#range=[1,99]" comment="可选等级覆写"/>
+    <var name="ai_policy_override_id" type="string?#ref=battle.TbAiPolicy" comment="可选 AI 策略覆写ID"/>
+  </bean>
+
+  <bean name="EncounterWave" comment="遭遇战单波次敌方编组与开场演出配置">
+    <var name="wave_index" type="int#range=[0,9]" comment="波次索引（从 0 起严格连续，最多 10 波）"/>
+    <var name="enemies" type="list,EncounterEnemySlot" comment="本波次敌方站位编组"/>
+    <var name="intro_banner_text_key" type="string?#ref=l10n.TbText" comment="波次开场横幅稳定文本键（可选）"/>
+    <var name="intro_cue_id" type="string?#ref=TbCueRef" comment="波次开场视听提示ID（可选）"/>
   </bean>
 
   <bean name="EncounterCondition" comment="EncounterDirector 纯状态触发条件（多态）">
@@ -144,7 +174,8 @@
     <var name="backdrop_path" type="string#path=normal;*" comment="战场背景占位资源相对路径"/>
     <var name="bgm_cue_id" type="string?#ref=TbCueRef" comment="战斗背景音乐提示ID（可选）"/>
     <var name="bonus_loot_pool_id" type="string?#ref=battle.TbLootPool" comment="通关额外掉落池ID（可选）"/>
-    <var name="enemies" type="list,EncounterEnemySlot" comment="敌方初始编组"/>
+    <var name="battlefield_rule_tags" type="list,string#ref=TbGameplayTag" comment="战场规则游戏标签列表（须具备 Battle.Rule. 前缀且不重复）"/>
+    <var name="waves" type="list,EncounterWave" comment="有序遭遇波次列表（1 至 10 波）"/>
     <var name="director_rules" type="list,EncounterDirectorRule" comment="EncounterDirector 规则列表"/>
   </bean>
   <table name="TbEncounter" value="EncounterRow" input="battle/encounters" comment="战斗遭遇表"/>

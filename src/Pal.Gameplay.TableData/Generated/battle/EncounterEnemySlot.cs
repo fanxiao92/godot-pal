@@ -24,6 +24,8 @@ public sealed partial class EncounterEnemySlot : Luban.BeanBase
         EnemyId = _buf.GetProperty("enemy_id").GetString();
         EnemyId_Ref = null;
         {if (_buf.TryGetProperty("level_override", out var _j) && _j.ValueKind != JsonValueKind.Null) { LevelOverride = _j.GetInt32(); } else { LevelOverride = null; } }
+        {if (_buf.TryGetProperty("ai_policy_override_id", out var _j) && _j.ValueKind != JsonValueKind.Null) { AiPolicyOverrideId = _j.GetString(); } else { AiPolicyOverrideId = null; } }
+        AiPolicyOverrideId_Ref = null;
     }
 
     public static EncounterEnemySlot DeserializeEncounterEnemySlot(JsonElement _buf)
@@ -44,6 +46,11 @@ public sealed partial class EncounterEnemySlot : Luban.BeanBase
     /// 可选等级覆写
     /// </summary>
     public readonly int? LevelOverride;
+    /// <summary>
+    /// 可选 AI 策略覆写ID
+    /// </summary>
+    public readonly string AiPolicyOverrideId;
+    public battle.AiPolicyRow AiPolicyOverrideId_Ref;
    
     public const int __ID__ = 452041417;
     public override int GetTypeId() => __ID__;
@@ -51,6 +58,7 @@ public sealed partial class EncounterEnemySlot : Luban.BeanBase
     public  void ResolveRef(Tables tables)
     {
         EnemyId_Ref = tables.TbEnemy.GetOrDefault(EnemyId);
+        AiPolicyOverrideId_Ref = AiPolicyOverrideId!= null ? tables.TbAiPolicy.GetOrDefault(AiPolicyOverrideId) : null;
     }
 
     public override string ToString()
@@ -59,6 +67,7 @@ public sealed partial class EncounterEnemySlot : Luban.BeanBase
         + "slotIndex:" + SlotIndex + ","
         + "enemyId:" + EnemyId + ","
         + "levelOverride:" + LevelOverride + ","
+        + "aiPolicyOverrideId:" + AiPolicyOverrideId + ","
         + "}";
     }
 }
