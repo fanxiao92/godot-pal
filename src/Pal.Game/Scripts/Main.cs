@@ -402,7 +402,7 @@ public partial class Main : Node2D
         {
             if (worldManifest is not null)
             {
-                SyncMobileViewportLayoutIfWindowResized();
+                SyncMobileViewportLayoutIfDisplayChanged();
                 SyncSimulationHardPauseState();
                 if (IsSimulationHardPaused)
                 {
