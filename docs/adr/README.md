@@ -23,8 +23,10 @@
 | ADR-0024 | [GAS 效果采用独立效果实例与纯投影生效集/压制模型](0024-gas-independent-effect-instances-and-stack-projection.md) | 2026-12-26 | [GLOSSARY.md](../../GLOSSARY.md) |
 | ADR-0025 | [持续架构巡检、双 Bot 有界校准与护栏固化闭环](0025-continuous-architecture-patrol-and-calibration-loop.md) | 2026-12-29 | [arch-patrol/README.md](../agents/arch-patrol/README.md) |
 | ADR-0026 | [现代 RPG 工具链架构——统一纯文本剧本 DSL、Luban 表驱动配表与战斗导演分层](0026-modern-rpg-toolchain-narrative-dsl-and-luban-pipeline.md) | 2026-12-29 | [modern-rpg-toolchain.md](../design/modern-rpg-toolchain.md) |
-| ADR-0027 | [独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制](0027-standalone-library-godot-addon-layout-and-mirror-sync.md) | 2026-12-29 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md)、[testing.md](../testing.md) |
+| ADR-0028 | [独立子系统库以纯 .NET Library 交付、静态校验收口至 Luban 与唯一合集 Sample 验收策略](0028-standalone-library-delivery-and-unified-sample-demo.md) | 2026-12-30 | [modern-rpg-toolchain.md](../design/modern-rpg-toolchain.md)、[ARCHITECTURE.md](../../ARCHITECTURE.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 
-_当前暂无已退役 ADR。当某项既有决策被新 ADR 取代或依赖前提消失时，将其从上方移入本区并附替代链接或退役原因，原文件原地保留。_
+| 编号 | 决策主题 | 拍板日期 | 退役状态与替代说明 |
+| :--- | :--- | :--- | :--- |
+| ADR-0027 | [独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制](0027-standalone-library-godot-addon-layout-and-mirror-sync.md) | 2026-12-29 | `Superseded`（由 ADR-0028 取代；已合入主干的 `addons/pal_gameplay_gas/` 与 `tests/Pal.Gameplay.GAS.GodotTests/` 原地保留，不再向后续独立库推广） |
