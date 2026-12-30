@@ -24,9 +24,11 @@ public sealed class PureBoundarySuppressionAnalyzer : DiagnosticAnalyzer
         StringComparer.Ordinal,
         "Pal.Core",
         "Pal.BattleSolver",
+        "Pal.Rpg",
         "Pal.Core.UnitTests",
         "Pal.BattleSolver.UnitTests",
-        "Pal.Extract.UnitTests");
+        "Pal.Extract.UnitTests",
+        "Pal.Rpg.Tests");
 
     private static bool IsPureDotNetAssembly(string assemblyName)
     {
