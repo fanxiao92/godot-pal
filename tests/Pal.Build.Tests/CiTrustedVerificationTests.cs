@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
@@ -527,11 +528,10 @@ public sealed class CiTrustedVerificationTests
         const string suite = "Pal.Game.Tests.WorldMenuAndConfirmTests";
         (string Check, string Assembly)[] projects =
         [
-            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"),
-            ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
+            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
             ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
             ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
-            ("prepare", "Pal.Prepare.Tests"), ("game:*", "Pal.Game.Tests"),
+            ("prepare", "Pal.Prepare.Tests"), ("gas-godot", "Pal.Gameplay.GAS.GodotTests"), ("game:*", "Pal.Game.Tests"),
         ];
         string[] otherSmoke =
         [
@@ -550,7 +550,9 @@ public sealed class CiTrustedVerificationTests
                     new { type = suite, method = "Plain", parameterized = false, categories = new[] { "Smoke" }, adapterId = (Guid?)null },
                     .. otherSmoke.Select(s => new { type = "Pal.Game.Tests." + s, method = "Plain", parameterized = false, categories = new[] { "Smoke" }, adapterId = (Guid?)null }),
                 ]
-                : [new { type = factClass, method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)FactId(p.Assembly, factClass, "Check") }],
+                : p.Check == "gas-godot"
+                    ? [new { type = "Pal.Gameplay.GAS.GodotTests.GasEditorPluginLifecycleTests", method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)null }]
+                    : [new { type = factClass, method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)FactId(p.Assembly, factClass, "Check") }],
         }))!;
 
         foreach (var job in new[] { "dotnet", "prepare", "game" })
@@ -603,13 +605,16 @@ public sealed class CiTrustedVerificationTests
                 error = (string?)null, failedPhase = (string?)null,
             }));
 
-            foreach (var (check, asm) in projects.Where(p => (p.Check switch { "prepare" => "prepare", "game:*" => "game", _ => "dotnet" }) == job))
+            foreach (var (check, asm) in projects.Where(p => (p.Check switch { "prepare" => "prepare", "gas-godot" or "game:*" => "game", _ => "dotnet" }) == job))
             {
                 var isGame = check == "game:*";
+                var isGdUnit = isGame || check == "gas-godot";
                 var testRunId = Guid.NewGuid();
                 (string Type, string Method)[] cases = isGame
                     ? [(suite, "Plain"), .. otherSmoke.Select(s => ("Pal.Game.Tests." + s, "Plain"))]
-                    : [(factClass, "Check")];
+                    : check == "gas-godot"
+                        ? [("Pal.Gameplay.GAS.GodotTests.GasEditorPluginLifecycleTests", "Check")]
+                        : [(factClass, "Check")];
 
                 var defs = new XElement(Trx + "TestDefinitions");
                 var results = new XElement(Trx + "Results");
@@ -619,7 +624,7 @@ public sealed class CiTrustedVerificationTests
 
                 foreach (var (type, method) in cases)
                 {
-                    var testId = isGame ? Guid.NewGuid() : FactId(asm, type, method);
+                    var testId = isGdUnit ? Guid.NewGuid() : FactId(asm, type, method);
                     var execId = Guid.NewGuid();
                     defs.Add(new XElement(Trx + "UnitTest",
                         new XAttribute("name", method), new XAttribute("id", testId),
@@ -663,8 +668,10 @@ public sealed class CiTrustedVerificationTests
                 trxFiles.Add(trxRel);
                 totalCases += cases.Length;
 
-                string[] phases = isGame || check == "prepare"
-                    ? ["godot-import:src/Pal.Game", "godot-import:tests/Pal.Game.Tests"] : [];
+                string[] phases = check == "gas-godot"
+                    ? ["godot-import:tests/Pal.Gameplay.GAS.GodotTests"]
+                    : isGame || check == "prepare"
+                        ? ["godot-import:src/Pal.Game", "godot-import:tests/Pal.Game.Tests"] : [];
                 steps.Add(JsonSerializer.SerializeToNode(new { name = asm, durationSec = 1, total = cases.Length, passed = cases.Length, failed = 0, skipped = 0 }));
                 executed.Add(JsonSerializer.SerializeToNode(new
                 {
@@ -705,37 +712,60 @@ public sealed class CiTrustedVerificationTests
         return ms.ToArray();
     }
 
+    [Fact]
+    public async Task LoopbackGitHubServer_RepeatedStartAndImmediateDispose_DoesNotThrowShutdownRace()
+    {
+        for (var i = 0; i < 64; i++)
+        {
+            await using var server = new LoopbackGitHubServer();
+            server.AddJson("/health", new { ok = true });
+        }
+
+        await using var live = new LoopbackGitHubServer();
+        live.AddJson("/repos/a/b?per_page=100", new { ok = true, items = new[] { 1, 2, 3 } });
+        live.AddBytes("/bin", [0x50, 0x4B, 0x03, 0x04], "application/zip");
+
+        using var client = new HttpClient { BaseAddress = new Uri(live.BaseUrl + "/") };
+        var calls = Enumerable.Range(0, 32).Select(async idx =>
+        {
+            var path = (idx % 3) switch
+            {
+                0 => "repos/a/b?per_page=100",
+                1 => "bin",
+                _ => "missing",
+            };
+            using var resp = await client.GetAsync(path);
+            if (idx % 3 == 2)
+            {
+                Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+            }
+            else
+            {
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                var body = await resp.Content.ReadAsByteArrayAsync();
+                Assert.NotEmpty(body);
+            }
+        });
+        await Task.WhenAll(calls);
+    }
+
+    // Minimal loopback HTTP/1.1 server built directly on TcpListener(Loopback, 0) with Connection: close.
+    // Avoids System.Net.HttpListener TOCTOU port probing and Linux managed HttpListener keep-alive/shutdown races.
     private sealed class LoopbackGitHubServer : IAsyncDisposable
     {
-        private readonly HttpListener _listener;
-        private readonly Dictionary<string, (byte[] Body, string ContentType)> _routes = new(StringComparer.Ordinal);
+        private static readonly byte[] NotFoundBody = Encoding.UTF8.GetBytes("{\"message\":\"Not Found\"}");
+        private readonly TcpListener _listener;
+        private readonly ConcurrentDictionary<string, (byte[] Body, string ContentType)> _routes = new(StringComparer.Ordinal);
         private readonly CancellationTokenSource _cts = new();
         private readonly Task _loop;
         public string BaseUrl { get; }
 
         public LoopbackGitHubServer()
         {
-            for (var attempt = 0; ; attempt++)
-            {
-                var tcp = new TcpListener(IPAddress.Loopback, 0);
-                tcp.Start();
-                var port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-                tcp.Stop();
-                var candidate = $"http://127.0.0.1:{port}";
-                var listener = new HttpListener();
-                listener.Prefixes.Add(candidate + "/");
-                try
-                {
-                    listener.Start();
-                    _listener = listener;
-                    BaseUrl = candidate;
-                    break;
-                }
-                catch (HttpListenerException) when (attempt < 7)
-                {
-                    listener.Close();
-                }
-            }
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            BaseUrl = $"http://127.0.0.1:{port}";
             _loop = Task.Run(ServeAsync);
         }
 
@@ -750,51 +780,129 @@ public sealed class CiTrustedVerificationTests
 
         private async Task ServeAsync()
         {
-            while (!_cts.IsCancellationRequested)
+            var activeConnections = new List<Task>();
+            try
             {
-                HttpListenerContext ctx;
-                try { ctx = await _listener.GetContextAsync().ConfigureAwait(false); }
-                catch (HttpListenerException) { break; }
-                catch (ObjectDisposedException) { break; }
+                while (!_cts.IsCancellationRequested)
+                {
+                    TcpClient client;
+                    try
+                    {
+                        client = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException or InvalidOperationException)
+                    {
+                        break;
+                    }
 
+                    activeConnections.RemoveAll(static t => t.IsCompleted);
+                    activeConnections.Add(Task.Run(() => HandleClientAsync(client)));
+                }
+            }
+            finally
+            {
+                if (activeConnections.Count > 0)
+                {
+                    try { await Task.WhenAll(activeConnections).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException or IOException or TimeoutException) { }
+                }
+            }
+        }
+
+        private async Task HandleClientAsync(TcpClient client)
+        {
+            using (client)
+            {
                 try
                 {
-                    var key = ctx.Request.RawUrl ?? "/";
+                    client.NoDelay = true;
+                    using var stream = client.GetStream();
+                    var requestLine = await ReadRequestLineAsync(stream, _cts.Token).ConfigureAwait(false);
+                    if (requestLine == null) return;
+
+                    var parts = requestLine.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                    var key = parts.Length >= 2 ? parts[1] : "/";
+
+                    int statusCode;
+                    string reasonPhrase;
+                    string contentType;
+                    byte[] body;
                     if (_routes.TryGetValue(key, out var hit))
                     {
-                        ctx.Response.StatusCode = 200;
-                        ctx.Response.ContentType = hit.ContentType;
-                        ctx.Response.ContentLength64 = hit.Body.Length;
-                        await ctx.Response.OutputStream.WriteAsync(hit.Body, _cts.Token).ConfigureAwait(false);
+                        statusCode = 200;
+                        reasonPhrase = "OK";
+                        contentType = hit.ContentType;
+                        body = hit.Body;
                     }
                     else
                     {
-                        ctx.Response.StatusCode = 404;
-                        var notFound = Encoding.UTF8.GetBytes("{\"message\":\"Not Found\"}");
-                        ctx.Response.ContentType = "application/json";
-                        ctx.Response.ContentLength64 = notFound.Length;
-                        await ctx.Response.OutputStream.WriteAsync(notFound, _cts.Token).ConfigureAwait(false);
+                        statusCode = 404;
+                        reasonPhrase = "Not Found";
+                        contentType = "application/json";
+                        body = NotFoundBody;
                     }
-                    ctx.Response.Close();
+
+                    var headerBytes = Encoding.ASCII.GetBytes(
+                        $"HTTP/1.1 {statusCode} {reasonPhrase}\r\n" +
+                        $"Content-Type: {contentType}\r\n" +
+                        $"Content-Length: {body.Length}\r\n" +
+                        "Connection: close\r\n\r\n");
+
+                    await stream.WriteAsync(headerBytes, _cts.Token).ConfigureAwait(false);
+                    if (body.Length > 0)
+                    {
+                        await stream.WriteAsync(body, _cts.Token).ConfigureAwait(false);
+                    }
+                    await stream.FlushAsync(_cts.Token).ConfigureAwait(false);
+                    try { client.Client.Shutdown(SocketShutdown.Send); }
+                    catch (SocketException) { }
                 }
-                catch (Exception ex) when (_cts.IsCancellationRequested &&
-                    ex is HttpListenerException or ObjectDisposedException or IOException or OperationCanceledException)
+                catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
                 {
-                    break;
+                    // Client disconnected early or server is shutting down.
                 }
             }
+        }
+
+        private static async Task<string?> ReadRequestLineAsync(NetworkStream stream, CancellationToken token)
+        {
+            var buffer = new byte[4096];
+            using var ms = new MemoryStream();
+            while (ms.Length < 65536)
+            {
+                var read = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
+                if (read == 0) break;
+                ms.Write(buffer, 0, read);
+
+                var data = ms.GetBuffer();
+                var len = (int)ms.Length;
+                if (len >= 4)
+                {
+                    for (var i = Math.Max(0, len - read - 3); i <= len - 4; i++)
+                    {
+                        if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
+                        {
+                            var headerText = Encoding.ASCII.GetString(data, 0, i);
+                            var crlf = headerText.IndexOf("\r\n", StringComparison.Ordinal);
+                            return crlf >= 0 ? headerText[..crlf] : headerText;
+                        }
+                    }
+                }
+            }
+            return null;
         }
 
         public async ValueTask DisposeAsync()
         {
             _cts.Cancel();
-            _listener.Stop();
-            _listener.Close();
+            try { _listener.Stop(); }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
             try
             {
                 await _loop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is OperationCanceledException or HttpListenerException or ObjectDisposedException or IOException)
+            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException or IOException or InvalidOperationException)
             {
                 Assert.True(_cts.IsCancellationRequested);
             }

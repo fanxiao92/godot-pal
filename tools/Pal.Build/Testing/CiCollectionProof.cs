@@ -45,7 +45,7 @@ internal sealed record CiCollectionProof(CiCollectionKey Key, IReadOnlyList<CiAc
             run == null || !Guid.TryParse(run.GetAttribute("id"), out var publicRunId) || publicRunId != testRunId ||
             run.SelectNodes("t:ResultSummary", ns)!.Count != 1 || run.SelectNodes("t:ResultSummary/t:Counters", ns)!.Count != 1 ||
             failed != (step.GetProperty("status").GetString() == "failed") ||
-            evidence.TryGetProperty("linkedFactFailures", out var linked) && linked.GetBoolean() && (key.Check == "game:*" || !failed))
+            evidence.TryGetProperty("linkedFactFailures", out var linked) && linked.GetBoolean() && (CiDeclaredRows.IsGdUnitCheck(key.Check) || !failed))
             throw new CiGateFailure("Row evidence disagrees with the public test run.");
         var results = run.SelectNodes("t:Results", ns)!.OfType<XmlElement>().Single();
         var cases = step.GetProperty("cases");
@@ -69,8 +69,9 @@ internal sealed record CiCollectionProof(CiCollectionKey Key, IReadOnlyList<CiAc
 
         // A test definition may have several parameter executions. Only the execution ID must be unique within the run.
         var executions = new HashSet<Guid>();
+        var gdunit = CiDeclaredRows.IsGdUnitCheck(key.Check);
         var game = key.Check == "game:*";
-        var definitions = CiDiagnosticBundle.ReadOriginalRows(document, game).Results;
+        var definitions = CiDiagnosticBundle.ReadOriginalRows(document, gdunit).Results;
         var linkedSkips = !failed && CiExtractSkips.Bind(key.Check, document, definitions);
         var actual = new List<CiActualRow>(rows.Length);
         for (var i = 0; i < rows.Length; i++)
@@ -101,9 +102,9 @@ internal sealed record CiCollectionProof(CiCollectionKey Key, IReadOnlyList<CiAc
                 // A single xUnit method can have many pre-enumerated cases. The adapter GUID, not the
                 // execution ID, must match the ID computed from the declaration before the tests ran.
                 var hasArguments = hash != VerificationOptions.FilterDigest(method);
-                if (!game && colon < 0 && !hasArguments)
+                if (!gdunit && colon < 0 && !hasArguments)
                     rowKey = CiDeclaration.Key(key.Check, type, method, testId);
-                else if (game && (colon < 0 || colon > 0 && hasArguments))
+                else if (gdunit && (colon < 0 || colon > 0 && hasArguments))
                 {
                     // GdUnit 3.2.0 can omit both arguments and :0 for a single TestCase. Record only
                     // the observed form. The declaration below decides whether that form is sufficient.

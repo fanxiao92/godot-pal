@@ -46,8 +46,8 @@ internal sealed record VerificationPlan(
     public string[] Independent => ["gpu-e2e", "device-input", "visual-review"];
 
     private static readonly string[] Preflight = ["unit-boundary", "repo-hygiene", "check-map"];
-    private static readonly string[] Dotnet = ["core-unit", "gas-unit", "tabledata-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration"];
-    private static readonly string[] Full = [.. Preflight, "check-ledger", "check-tabledata", "solution-build", "resource-lint", .. Dotnet, "prepare", "game:*"];
+    private static readonly string[] Dotnet = ["core-unit", "gas-unit", "inventory-unit", "tabledata-unit", "analyzers-unit", "build-unit", "extract-unit", "solver-unit", "extract-integration", "solver-integration"];
+    private static readonly string[] Full = [.. Preflight, "check-ledger", "check-tabledata", "solution-build", "resource-lint", .. Dotnet, "prepare", "gas-godot", "game:*"];
 
     internal static IEnumerable<string> FullTestChecks => Full.Where(RequiresTrx);
     public static bool RequiresTrx(string id) => TestProjectName(id) != null;
@@ -57,6 +57,8 @@ internal sealed record VerificationPlan(
     {
         "core-unit" => "Pal.Core.UnitTests",
         "gas-unit" => "Pal.Gameplay.GAS.UnitTests",
+        "gas-godot" => "Pal.Gameplay.GAS.GodotTests",
+        "inventory-unit" => "Pal.Gameplay.Inventory.UnitTests",
         "tabledata-unit" => "Pal.Gameplay.TableData.UnitTests",
         "analyzers-unit" => "Pal.Analyzers.Tests",
         "build-unit" => "Pal.Build.Tests",
@@ -81,7 +83,7 @@ internal sealed record VerificationPlan(
             "ci dotnet" when version == 1 => [.. Preflight, "check-ledger", .. Dotnet],
             "ci dotnet" => [.. Preflight, "check-ledger", "check-tabledata", "solution-build", .. Dotnet],
             "ci prepare" => ["resource-lint", "prepare"],
-            "ci game" => ["resource-lint", "game:*"],
+            "ci game" => ["resource-lint", "gas-godot", "game:*"],
             _ => throw new InvalidOperationException("Unknown verification scope."),
         };
         var options = new VerificationOptions(command == "ci dotnet", null, false, godotPath);
@@ -306,7 +308,7 @@ internal sealed class VerificationRun(string? testedCommit, VerificationPlan pla
 
     // Output isolation is broader than plan ownership. Direct runs, previews and the gate never acquire a plan here.
     internal static bool ProtectsEvidence(string command) => IsVerification(command) || command is
-        "test unit" or "test integration" or "test game" or "ci recovery" or "ci gate" or "ci shadow" or "ci verify" or "report";
+        "test unit" or "test integration" or "test game" or "test gas-godot" or "ci recovery" or "ci gate" or "ci shadow" or "ci verify" or "report";
 
     public static string OutputLabel(string root, string directory)
     {

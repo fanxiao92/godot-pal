@@ -85,7 +85,7 @@ internal class CiBatchReplay(CiBatchIdentity identity, IReadOnlyDictionary<strin
             throw new CiGateFailure("Missing or unresolved declaration.", CiGateError.MissingCollectionProof);
         // The authoritative observation plan is always unfiltered L3: one physical root per required project.
         var expected = new CiExpectedSet(check, inventory.Rows.Select(r => new CiExpectedRow(r.Key(check), r.PlatformException,
-            GameParameters: check == "game:*" ? r.Parameterized : null)).ToArray());
+            GameParameters: CiDeclaredRows.IsGdUnitCheck(check) ? r.Parameterized : null)).ToArray());
         CiCollectionProof.RequireComplete(project.Key, project.Cases, new(identity, check, [expected]), project.Proof);
         if (check == "game:*")
         {
@@ -256,7 +256,7 @@ internal sealed class CiPrEvidence(CiGatePlan plan, bool verifyCheckoutSuites = 
         {
             var memberships = new List<string> { check };
             var resolved = known.TryGetValue(row.RowKey, out var declaration) &&
-                (check != "game:*" || declaration.Parameterized == row.GameParameters);
+                (!CiDeclaredRows.IsGdUnitCheck(check) || declaration.Parameterized == row.GameParameters);
             foreach (var (id, types) in classes)
                 if (types.Contains(row.Type)) memberships.Add(id);
             if (check == "game:*")

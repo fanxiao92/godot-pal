@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="GasAttributeSetResource" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAttributeSetResource.cs" id="1_set"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAttributeResource.cs" id="2_attr"]
+
+[sub_resource type="Resource" id="Resource_hp"]
+script = ExtResource("2_attr")
+AttributeId = "HP"
+DefaultBaseValue = 100.0
+MaxAttributeId = "MissingMax"
+
+[sub_resource type="Resource" id="Resource_cycle_a"]
+script = ExtResource("2_attr")
+AttributeId = "CycleA"
+DefaultBaseValue = 10.0
+MaxAttributeId = "CycleB"
+
+[sub_resource type="Resource" id="Resource_cycle_b"]
+script = ExtResource("2_attr")
+AttributeId = "CycleB"
+DefaultBaseValue = 10.0
+MaxAttributeId = "CycleA"
+
+[sub_resource type="Resource" id="Resource_mp"]
+script = ExtResource("2_attr")
+AttributeId = "MP"
+DefaultBaseValue = 50.0
+
+[resource]
+script = ExtResource("1_set")
+Attributes = Array[Resource]([SubResource("Resource_hp"), SubResource("Resource_cycle_a"), SubResource("Resource_cycle_b"), SubResource("Resource_mp")])

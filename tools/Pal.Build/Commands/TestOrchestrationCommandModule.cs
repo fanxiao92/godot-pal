@@ -12,6 +12,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
 
         RegisterUnitCommand(testCommand, executor);
         RegisterIntegrationCommand(testCommand, executor);
+        RegisterGasGodotCommand(testCommand, executor);
         RegisterGameCommand(testCommand, executor);
         RegisterE2ECommand(testCommand, executor);
         RegisterUiQaCommands(testCommand, executor);
@@ -54,7 +55,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
     {
         var projectOption = new Option<string?>("--project")
         {
-            Description = "Unit project scope: core|gas|tabledata|analyzers|extract|solver|build.",
+            Description = "Unit project scope: core|gas|inventory|tabledata|analyzers|extract|solver|build.",
         };
         var filterOption = new Option<string?>("--filter")
         {
@@ -65,7 +66,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             Description = "Enable coverlet.collector XPlat Code Coverage.",
         };
 
-        var cmd = new Command("unit", "Run pure-.NET unit tests (core, gas, tabledata, analyzers, extract, solver, build).");
+        var cmd = new Command("unit", "Run pure-.NET unit tests (core, gas, inventory, tabledata, analyzers, extract, solver, build).");
         cmd.Options.Add(projectOption);
         cmd.Options.Add(filterOption);
         cmd.Options.Add(coverageOption);
@@ -114,6 +115,54 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
                 parseResult,
                 "test integration",
                 (ctx, token) => TestOrchestrator.RunIntegrationTargetAsync(ctx, project, filter, godotPath, emitJunit: false, token),
+                ct);
+        });
+
+        testCommand.Subcommands.Add(cmd);
+    }
+
+    private static void RegisterGasGodotCommand(Command testCommand, PalCommandExecutor executor)
+    {
+        var filterOption = new Option<string?>("--filter")
+        {
+            Description = "Additional test filter expression.",
+        };
+        var blameHangOption = new Option<bool>("--blame-hang")
+        {
+            Description = "Enable VSTest --blame-hang 2m diagnostics.",
+        };
+        var noBuildOption = new Option<bool>("--no-build")
+        {
+            Description = "Skip building before running tests.",
+        };
+        var godotPathOption = new Option<string?>("--godot-path")
+        {
+            Description = "Explicit Godot executable path.",
+        };
+
+        var cmd = new Command("gas-godot", "Run standalone Pal.Gameplay.GAS.GodotTests headless smoke suite with engine lock.");
+        cmd.Options.Add(filterOption);
+        cmd.Options.Add(blameHangOption);
+        cmd.Options.Add(noBuildOption);
+        cmd.Options.Add(godotPathOption);
+
+        cmd.SetAction((parseResult, ct) =>
+        {
+            var filter = parseResult.GetValue(filterOption);
+            var blameHang = parseResult.GetValue(blameHangOption);
+            var noBuild = parseResult.GetValue(noBuildOption);
+            var godotPath = parseResult.GetValue(godotPathOption);
+            return executor.ExecuteAsync(
+                parseResult,
+                "test gas-godot",
+                (ctx, token) => TestOrchestrator.RunGasGodotTargetAsync(
+                    ctx,
+                    filter,
+                    godotPath,
+                    emitJunit: false,
+                    blameHang: blameHang,
+                    noBuild: noBuild,
+                    cancellationToken: token),
                 ct);
         });
 

@@ -438,6 +438,9 @@ public static class TestOrchestrator
             case "gas":
                 selected.Add(("Pal.Gameplay.GAS.UnitTests", "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "Pal.Gameplay.GAS"));
                 break;
+            case "inventory":
+                selected.Add(("Pal.Gameplay.Inventory.UnitTests", "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", "Pal.Gameplay.Inventory"));
+                break;
             case "tabledata":
                 selected.Add(("Pal.Gameplay.TableData.UnitTests", "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", "Pal.Gameplay.TableData"));
                 break;
@@ -456,6 +459,7 @@ public static class TestOrchestrator
             case "":
                 selected.Add(("Pal.Core.UnitTests", "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "Pal.Core"));
                 selected.Add(("Pal.Gameplay.GAS.UnitTests", "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "Pal.Gameplay.GAS"));
+                selected.Add(("Pal.Gameplay.Inventory.UnitTests", "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", "Pal.Gameplay.Inventory"));
                 selected.Add(("Pal.Gameplay.TableData.UnitTests", "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", "Pal.Gameplay.TableData"));
                 selected.Add(("Pal.Analyzers.Tests", "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", "Pal.Analyzers"));
                 selected.Add(("Pal.Extract.UnitTests", "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", "Pal.Extract"));
@@ -464,7 +468,7 @@ public static class TestOrchestrator
                 break;
             default:
                 throw new InvalidOperationException(
-                    $"Unknown unit project '{projectScope}'. Allowed: core, gas, tabledata, analyzers, extract, solver, build.");
+                    $"Unknown unit project '{projectScope}'. Allowed: core, gas, inventory, tabledata, analyzers, extract, solver, build.");
         }
 
         if (context.Verification == null)
@@ -559,6 +563,74 @@ public static class TestOrchestrator
                     GodotExe: godotExe),
                 cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    public static async Task RunGasGodotTargetAsync(
+        PalCommandContext context,
+        string? filter,
+        string? godotPath,
+        bool emitJunit = false,
+        bool blameHang = false,
+        bool noBuild = false,
+        string lockOwner = "test-gas-godot",
+        bool forceImportWarmup = false,
+        CancellationToken cancellationToken = default)
+    {
+        const string projectRelDir = "tests/Pal.Gameplay.GAS.GodotTests";
+        const string projectRelPath = "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj";
+        const string runSettingsRelPath = "tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings";
+
+        using var engineLock = PalLockManager.AcquireEngineLock(context.RepoRoot, lockOwner);
+        var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(godotPath, context.RepoRoot, cancellationToken).ConfigureAwait(false);
+
+        var projectDir = Path.Combine(context.RepoRoot, "tests", "Pal.Gameplay.GAS.GodotTests");
+        var mirroredAddonDir = Path.Combine(projectDir, "addons", "pal_gameplay_gas");
+        var needsImport = forceImportWarmup || !HasGodotImportCache(projectDir);
+
+        if (needsImport)
+        {
+            if (!noBuild && !Directory.Exists(mirroredAddonDir))
+            {
+                var projFull = Path.Combine(context.RepoRoot, projectRelPath.Replace('/', Path.DirectorySeparatorChar));
+                var buildExit = await ProcessRunner.RunStreamingAsync(
+                    "dotnet",
+                    ["build", projFull, "--configuration", "Debug", "--nologo", "-v", "minimal"],
+                    context.RepoRoot,
+                    cancellationToken).ConfigureAwait(false);
+                if (buildExit != 0)
+                {
+                    throw new CheckProcessException("build", buildExit, $"Pre-import mirror build failed for {projectRelPath} (exit {buildExit}).");
+                }
+            }
+
+            var isolatedEnv = PalUserIsolation.GetIsolatedUserEnv(context.RepoRoot, godotExe: godotExe);
+            var envOverrides = isolatedEnv.ToDictionary(kv => kv.Key, kv => (string?)kv.Value, StringComparer.Ordinal);
+            var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
+            await GodotCommandModule.WarmGodotProjectImportAsync(
+                context,
+                godotExe,
+                envOverrides,
+                projectRelDir,
+                logger,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        if (context.Verification == null)
+        {
+            context.TestScope = new("gas-godot", VerificationOptions.FilterDigest(filter));
+        }
+
+        var options = new DotnetTestStepOptions(
+            Name: "Pal.Gameplay.GAS.GodotTests",
+            ProjectRelPath: projectRelPath,
+            RunSettingsRelPath: runSettingsRelPath,
+            Filter: filter,
+            EmitJunit: emitJunit,
+            BlameHang: emitJunit || blameHang,
+            NoBuild: noBuild,
+            GodotExe: godotExe);
+
+        await RunDotnetTestStepAsync(context, options, cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task RunGameTargetAsync(

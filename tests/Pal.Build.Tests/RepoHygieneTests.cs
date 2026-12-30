@@ -799,4 +799,31 @@ public sealed class RepoHygieneTests : IAsyncLifetime
         Assert.NotEqual(0, blockedRes.ExitCode);
         Assert.Contains("data/raw/copyright.mkf", Combined(blockedRes), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task StandaloneAddonDirectory_AllowedAtRoot_AndEnforcesCsUidAndRunSettings()
+    {
+        Put("addons/pal_gameplay_gas/plugin.cfg", "[plugin]\nname=\"Pal Gameplay GAS\"\n");
+        Put("addons/pal_gameplay_gas/GasEditorPlugin.cs", "namespace Pal.Gameplay.GAS.Godot;\npublic partial class GasEditorPlugin {}\n");
+        Put("addons/pal_gameplay_gas/GasEditorPlugin.cs.uid", "uid://gas-plugin\n");
+        Put("tests/Pal.Gameplay.GAS.GodotTests/Tests/SmokeTests.cs", "namespace Pal.Gameplay.GAS.GodotTests;\npublic sealed class SmokeTests {}\n");
+        Put("tests/Pal.Gameplay.GAS.GodotTests/Tests/SmokeTests.cs.uid", "uid://gas-smoke\n");
+        Put("tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings", "<RunSettings><RunConfiguration><TreatNoTestsAsError>true</TreatNoTestsAsError></RunConfiguration></RunSettings>\n");
+
+        var okRes = await RunHygieneAsync();
+        Assert.True(okRes.ExitCode == 0, Combined(okRes));
+
+        File.Delete(Path.Combine(_root, "addons", "pal_gameplay_gas", "GasEditorPlugin.cs.uid"));
+        var missingUidRes = await RunHygieneAsync();
+        Assert.NotEqual(0, missingUidRes.ExitCode);
+        Assert.Contains("[hygiene:missing-cs-uid]", Combined(missingUidRes), StringComparison.Ordinal);
+        Assert.Contains("addons/pal_gameplay_gas/GasEditorPlugin.cs", Combined(missingUidRes), StringComparison.Ordinal);
+
+        Put("addons/pal_gameplay_gas/GasEditorPlugin.cs.uid", "uid://gas-plugin\n");
+        Put("tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings", "<RunSettings><RunConfiguration><TreatNoTestsAsError>false</TreatNoTestsAsError></RunConfiguration></RunSettings>\n");
+        var weakSettingsRes = await RunHygieneAsync();
+        Assert.NotEqual(0, weakSettingsRes.ExitCode);
+        Assert.Contains("[hygiene:runsettings-strict]", Combined(weakSettingsRes), StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings", Combined(weakSettingsRes), StringComparison.Ordinal);
+    }
 }

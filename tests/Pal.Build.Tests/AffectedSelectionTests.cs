@@ -286,8 +286,13 @@ public sealed class AffectedSelectionTests
             ("tests/Fixtures/SolverBattleFixture.cs", "L3", FullTargets),
             ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", "L1", ["solver-unit", "game:Smoke"]),
             ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration", "game:Smoke"]),
-            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-unit", "tabledata-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-godot", "gas-unit", "tabledata-unit", "game:Smoke"]),
             ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit", "game:Smoke"]),
+            ("addons/pal_gameplay_gas/GasEditorPlugin.cs", "L2", ["gas-godot", "game:Smoke"]),
+            ("addons/pal_gameplay_gas/plugin.cfg", "L2", ["gas-godot", "game:Smoke"]),
+            ("tests/Pal.Gameplay.GAS.GodotTests/Tests/GasEditorPluginLifecycleTests.cs", "L1", ["gas-godot", "game:Smoke"]),
+            ("src/Pal.Gameplay.Inventory/ItemId.cs", "L2", ["inventory-unit", "game:Smoke"]),
+            ("tests/Pal.Gameplay.Inventory.UnitTests/ItemIdTests.cs", "L1", ["inventory-unit", "game:Smoke"]),
             ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L2", ["tabledata-unit", "game:Smoke"]),
             ("src/Pal.Gameplay.TableData/GasTableMapper.cs", "L2", ["tabledata-unit", "game:Smoke"]),
             ("src/Pal.Gameplay.TableData/BattleEncounterMapper.cs", "L2", ["tabledata-unit", "game:Smoke"]),
@@ -316,7 +321,7 @@ public sealed class AffectedSelectionTests
         }
     }
 
-    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "tabledata-unit", "extract-unit", "extract-integration", "solver-unit",
+    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "gas-godot", "inventory-unit", "tabledata-unit", "extract-unit", "extract-integration", "solver-unit",
         "solver-integration", "prepare", "game:*", "build-unit", "analyzers-unit"];
 
     [Fact]

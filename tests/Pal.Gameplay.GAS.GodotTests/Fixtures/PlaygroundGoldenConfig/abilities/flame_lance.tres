@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="GasAbilityResource" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAbilityResource.cs" id="1_ability"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasTagQueryResource.cs" id="2_query"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAbilityCostResource.cs" id="3_cost"]
+[ext_resource type="Resource" path="res://Fixtures/PlaygroundGoldenConfig/effects/cooldowns/cd_fire_school.tres" id="4_cd"]
+[ext_resource type="Resource" path="res://Fixtures/PlaygroundGoldenConfig/effects/combat/fire_blast.tres" id="5_blast"]
+
+[sub_resource type="Resource" id="Resource_act_query"]
+script = ExtResource("2_query")
+Kind = 2
+MatchMode = 0
+Tags = Array[String](["Cooldown.School.Fire"])
+
+[sub_resource type="Resource" id="Resource_cost_mp"]
+script = ExtResource("3_cost")
+AttributeId = "MP"
+Amount = 10.0
+
+[resource]
+script = ExtResource("1_ability")
+AbilityId = "ability.flame_lance"
+ActivationQuery = SubResource("Resource_act_query")
+Costs = Array[Resource]([SubResource("Resource_cost_mp")])
+CooldownEffect = ExtResource("4_cd")
+TargetEffects = Array[Resource]([ExtResource("5_blast")])

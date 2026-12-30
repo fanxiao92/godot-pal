@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="GasEffectResource" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasEffectResource.cs" id="1_effect"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasEffectModifierResource.cs" id="2_mod"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasMagnitudeResource.cs" id="3_mag"]
+
+[sub_resource type="Resource" id="Resource_mag"]
+script = ExtResource("3_mag")
+Mode = 0
+ConstantValue = 5.0
+
+[sub_resource type="Resource" id="Resource_mod"]
+script = ExtResource("2_mod")
+AttributeId = "MISSING_ATTR"
+Operation = 0
+Magnitude = SubResource("Resource_mag")
+
+[resource]
+script = ExtResource("1_effect")
+EffectId = "effect.unverified_bad"
+DurationType = 1
+DurationSteps = 0
+Modifiers = Array[Resource]([SubResource("Resource_mod")])
+GrantedTags = Array[String](["State.AnyValidTag"])

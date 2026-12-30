@@ -9,13 +9,15 @@ internal sealed class AffectedRules
 {
     private static readonly string[] BusinessIds =
     [
-        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver", "GAS", "TableData",
+        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver", "GAS", "GameplayInventory", "TableData",
     ];
     // These are the executable bindings in TestOrchestrator, not interchangeable target labels.
     private static readonly Dictionary<string, string> ProjectBindings = new(StringComparer.Ordinal)
     {
         ["tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj"] = "core-unit",
         ["tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj"] = "gas-unit",
+        ["tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj"] = "gas-godot",
+        ["tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj"] = "inventory-unit",
         ["tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj"] = "tabledata-unit",
         ["tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj"] = "analyzers-unit",
         ["tests/Pal.Build.Tests/Pal.Build.Tests.csproj"] = "build-unit",
@@ -95,7 +97,8 @@ internal sealed class AffectedRules
             {
                 if (entry.Name is "bin" or "obj" or ".godot" or "TestResults" or ".git" or ".artifacts" ||
                     path is "tests/Pal.Game.Tests/Fixtures/DotnetBoundary" or "tests/Pal.Game.Tests/gdunit4_testadapter_v5" or
-                        "tests/Pal.Game.Tests/Assets" or "tests/Pal.Game.Tests/T3Real" or "tests/Pal.Game/Assets") continue;
+                        "tests/Pal.Game.Tests/Assets" or "tests/Pal.Game.Tests/T3Real" or "tests/Pal.Game/Assets" or
+                        "tests/Pal.Gameplay.GAS.GodotTests/gdunit4_testadapter_v5" or "tests/Pal.Gameplay.GAS.GodotTests/addons") continue;
                 foreach (var file in TestSources(root, path + "/")) yield return file;
             }
             else if (entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) yield return path;
@@ -111,6 +114,8 @@ internal sealed class AffectedRules
     {
         if (!ProjectBindings.TryGetValue(project, out var target) ||
             file.StartsWith("tests/Pal.Game.Tests/gdunit4_testadapter_v5/", StringComparison.Ordinal) ||
+            file.StartsWith("tests/Pal.Gameplay.GAS.GodotTests/gdunit4_testadapter_v5/", StringComparison.Ordinal) ||
+            file.StartsWith("tests/Pal.Gameplay.GAS.GodotTests/addons/", StringComparison.Ordinal) ||
             file.StartsWith(ProjectDirectory(project) + "TestResults/", StringComparison.Ordinal)) return;
         var matches = Matches(file);
         // Only a whole-project full rule (Build/Analyzers) may omit its own target. A full fallback
@@ -396,7 +401,10 @@ internal sealed class AffectedRules
                     glob.StartsWith("tests/", StringComparison.Ordinal)) && rule.Action != "none" &&
                     glob.IndexOfAny(['*', '?']) < 0 && !MappedFileExists(root, glob))
                     missingSources.Add((glob, index + 1));
-                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) &&
+                var isStandaloneAddonGlob = glob.StartsWith("addons/", StringComparison.Ordinal) &&
+                    rule.Project == null && rule.Modules.Count > 0 && targets.Count > 0 &&
+                    targets.All(t => !t.StartsWith("game:", StringComparison.Ordinal));
+                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) && !isStandaloneAddonGlob &&
                     (rule.Project == null || rule.Modules.Count == 0 || glob.Contains('*') || glob.Contains('?')))
                     InvalidRule("Production targeting requires explicit owned files, not a catch-all.", "affected.rule-conflict");
                 if (rule.Action == null && glob.StartsWith("tests/", StringComparison.Ordinal) &&
