@@ -150,7 +150,7 @@ public sealed class MobileExplorationHudTests
             var startPos = (host.Main.Exploration!.Leader.X, host.Main.Exploration!.Leader.Y);
 
             // 1. Touch-down in left safe-area pillarbox (outside 320x200 GameRect) lands semi-floating
-            var downPos = new Vector2(region.DefaultCenter.X, region.DefaultCenter.Y - 18f);
+            var downPos = new Vector2(region.Zone.X + region.OuterRadius + 8f, region.DefaultCenter.Y - 18f);
             AssertThat(layout.IsInsideGameRect(downPos.X, downPos.Y)).IsFalse();
             SceneRunnerInput.SendScreenTouch(host.Main, downPos, pressed: true, index: 0);
             await host.AwaitUpdates(1);
@@ -521,6 +521,204 @@ public sealed class MobileExplorationHudTests
             AssertThat(outerHud.AppliedOpacity).IsEqualApprox(1.00f, 0.01f);
             AssertThat(joyHud.Visible).IsTrue();
             AssertThat(joyHud.AppliedOpacity).IsEqualApprox(1.00f, 0.01f);
+        }
+        finally
+        {
+            CleanupUserDirectory(root);
+        }
+    }
+
+    [TestCase(Timeout = 10000)]
+    public void Outer_icon_painter_enlarges_all_seven_glyphs_with_rim_margin_and_adaptive_stroke_scaling()
+    {
+        float[] slotDiameters = [36f, 80f, 136f, 220f];
+        MobileOuterGlyphKind[] allKinds = Enum.GetValues<MobileOuterGlyphKind>();
+        AssertThat(allKinds.Length).IsEqual(7);
+
+        // Backdrop border scales strictly monotonically with physical slot size without a low pixel cap
+        float prevBackdropStroke = 0f;
+        foreach (float diameter in slotDiameters)
+        {
+            var slot = new Rect2(0f, 0f, diameter, diameter);
+            MobileOuterButtonBackdropMetrics backdrop = PalMobileOuterIconPainter.ComputeBackdropMetrics(slot);
+            AssertThat(backdrop.Radius).IsGreater(0f);
+            AssertThat(backdrop.StrokeWidth).IsGreaterEqual(1.5f);
+            AssertThat(backdrop.StrokeWidth).IsGreater(prevBackdropStroke);
+            AssertThat(backdrop.InnerRimRadius).IsGreater(0f);
+            prevBackdropStroke = backdrop.StrokeWidth;
+        }
+
+        // High-DPI 220px slot must have a substantial border stroke (> 6.5px), not a tiny 1080p-only hairline
+        MobileOuterButtonBackdropMetrics highDpiBackdrop =
+            PalMobileOuterIconPainter.ComputeBackdropMetrics(new Rect2(0f, 0f, 220f, 220f));
+        AssertThat(highDpiBackdrop.StrokeWidth).IsGreater(6.5f);
+
+        // All 7 procedural glyphs: enlarged visual proportion, safe inner-rim clearance, and smooth stroke scaling
+        foreach (MobileOuterGlyphKind kind in allKinds)
+        {
+            float prevStroke = 0f;
+            float prevRadial = 0f;
+            foreach (float diameter in slotDiameters)
+            {
+                var slot = new Rect2(0f, 0f, diameter, diameter);
+                MobileOuterButtonBackdropMetrics backdrop = PalMobileOuterIconPainter.ComputeBackdropMetrics(slot);
+                MobileOuterGlyphMetrics glyph = PalMobileOuterIconPainter.ComputeGlyphMetrics(kind, slot);
+
+                // Bold visual proportion: every glyph spans >= 75% of backdrop radius and >= 60% of circle diameter
+                float radialRatio = glyph.MaxRadialExtent / backdrop.Radius;
+                float spanRatio = MathF.Max(glyph.BoundsWidth, glyph.BoundsHeight) / (backdrop.Radius * 2f);
+                AssertThat(radialRatio).IsGreaterEqual(0.75f);
+                AssertThat(spanRatio).IsGreaterEqual(0.60f);
+
+                // Clear margin from circular rim: never collides with or overflows inner border edge
+                float rimMargin = backdrop.InnerRimRadius - glyph.MaxRadialExtent;
+                AssertThat(rimMargin).IsGreaterEqual(MathF.Max(1.5f, backdrop.Radius * 0.10f));
+
+                // Monotonic scaling across small -> medium -> 1080p -> 2K physical sizes
+                AssertThat(glyph.MaxRadialExtent).IsGreater(prevRadial);
+                AssertThat(glyph.PrimaryFeatureThickness).IsGreaterEqual(1.5f);
+                AssertThat(glyph.PrimaryFeatureThickness).IsGreater(prevStroke);
+                prevRadial = glyph.MaxRadialExtent;
+                prevStroke = glyph.PrimaryFeatureThickness;
+            }
+        }
+    }
+
+    [TestCase(Timeout = 10000)]
+    public void Outer_joystick_vector_strokes_and_ticks_scale_smoothly_without_low_pixel_caps()
+    {
+        // Small screen floor (28px minimum radius)
+        MobileOuterJoystickVectorMetrics tiny = PalMobileOuterJoystickHud.ComputeVectorMetrics(28f);
+        AssertThat(tiny.RingStrokeWidth).IsGreaterEqual(1.5f);
+        AssertThat(tiny.TickHeight).IsGreaterEqual(4.0f);
+        AssertThat(tiny.KnobStrokeWidth).IsGreaterEqual(1.25f);
+        AssertThat(tiny.TickTipRadius).IsLess(tiny.OuterRadius - tiny.RingStrokeWidth * 0.5f);
+
+        // Smooth monotonic scaling across 720p (48px), 1080p (96px), tablet (140px), and 2K high-DPI (220px)
+        float[] radii = [48f, 96f, 140f, 220f];
+        float prevRing = 0f;
+        float prevTickH = 0f;
+        float prevTickHalfBase = 0f;
+        float prevGlowOuter = 0f;
+        float prevGlowCore = 0f;
+        float prevKnob = 0f;
+
+        foreach (float radius in radii)
+        {
+            MobileOuterJoystickVectorMetrics m = PalMobileOuterJoystickHud.ComputeVectorMetrics(radius);
+            AssertThat(m.RingStrokeWidth).IsGreater(prevRing);
+            AssertThat(m.TickHeight).IsGreater(prevTickH);
+            AssertThat(m.TickHalfBase).IsGreater(prevTickHalfBase);
+            AssertThat(m.RimGlowOuterStrokeWidth).IsGreater(prevGlowOuter);
+            AssertThat(m.RimGlowCoreStrokeWidth).IsGreater(prevGlowCore);
+            AssertThat(m.KnobStrokeWidth).IsGreater(prevKnob);
+
+            // Ticks remain strictly inside outer ring inner edge and outside the resting knob
+            AssertThat(m.TickTipRadius).IsLess(m.OuterRadius - m.RingStrokeWidth * 0.5f);
+            AssertThat(m.TickTipRadius - m.TickHeight).IsGreater(m.OuterRadius * 0.50f);
+
+            prevRing = m.RingStrokeWidth;
+            prevTickH = m.TickHeight;
+            prevTickHalfBase = m.TickHalfBase;
+            prevGlowOuter = m.RimGlowOuterStrokeWidth;
+            prevGlowCore = m.RimGlowCoreStrokeWidth;
+            prevKnob = m.KnobStrokeWidth;
+        }
+
+        // High-DPI 2K joystick (220px radius) must break past old 3.5px / 10px / 3.0px ceilings
+        MobileOuterJoystickVectorMetrics highDpi = PalMobileOuterJoystickHud.ComputeVectorMetrics(220f);
+        AssertThat(highDpi.RingStrokeWidth).IsGreater(6.5f);
+        AssertThat(highDpi.TickHeight).IsGreater(18f);
+        AssertThat(highDpi.RimGlowOuterStrokeWidth).IsGreater(25f);
+        AssertThat(highDpi.RimGlowCoreStrokeWidth).IsGreater(12f);
+        AssertThat(highDpi.KnobStrokeWidth).IsGreater(5.5f);
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Outer_hud_and_joystick_render_all_procedural_glyphs_cleanly_across_small_1080p_and_2k_sizes()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        string root = $"user://mobile-721-vector-smoke-{fixture.Guid}";
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+        try
+        {
+            var config = fixture.CreateConfiguration(
+                saveDirectory: $"{root}/saves",
+                settingsPath: $"{root}/settings.json",
+                platformOverride: RuntimePlatform.Android);
+
+            using var host = new WorldBoundaryHost(config);
+            await host.WaitFor(() => host.Main.MobileOuterHud is { IsContextActionVisible: true }, "mobile outer hud ready");
+
+            var outerHud = host.Main.MobileOuterHud!;
+            var joyHud = host.Main.MobileOuterJoystickHud!;
+
+            // Exercise live _Draw() across small (800x480), 1080p (2340x1080), and 2K (3200x1440) physical screens
+            (Vector2I size, Rect2I safe)[] viewports =
+            [
+                (new Vector2I(800, 480), new Rect2I(0, 0, 800, 480)),
+                (new Vector2I(2340, 1080), new Rect2I(120, 0, 2220, 1040)),
+                (new Vector2I(3200, 1440), new Rect2I(160, 0, 3040, 1380)),
+            ];
+
+            foreach ((Vector2I size, Rect2I safe) in viewports)
+            {
+                host.Main.SetMobileViewportTestOverride(size, safe);
+                await host.AwaitUpdates(2);
+
+                // Drag joystick to trigger locked-direction rim glow + active ticks + active knob stroke redraw
+                var down = new Vector2(joyHud.Region.DefaultCenter.X, joyHud.Region.DefaultCenter.Y);
+                float dragDist = joyHud.Region.OuterRadius * 0.85f;
+                SceneRunnerInput.SendScreenTouch(host.Main, down, pressed: true, index: 0);
+                SceneRunnerInput.SendScreenDrag(host.Main, fingerIndex: 0, down + new Vector2(dragDist, 0f));
+                await host.AwaitUpdates(2);
+                AssertThat(joyHud.HasDirectionalRimGlow).IsTrue();
+
+                SceneRunnerInput.SendScreenTouch(host.Main, down + new Vector2(dragDist, 0f), pressed: false, index: 0);
+                await host.AwaitUpdates(1);
+                host.AssertHealthy();
+            }
+
+            // Directly exercise all 7 procedural vector draw routines across small (36px) and high-DPI (220px) slots
+            int drawPassCount = 0;
+            var drawProbe = new Node2D { Name = "Mobile721VectorDrawProbe" };
+            drawProbe.Draw += () =>
+            {
+                drawPassCount++;
+                foreach (float slotSize in new[] { 36f, 220f })
+                {
+                    var slot = new Rect2(16f, 16f, slotSize, slotSize);
+                    PalMobileOuterIconPainter.DrawCircularButtonBackdrop(drawProbe, slot, pressed: false, enabled: true);
+                    PalMobileOuterIconPainter.DrawCircularButtonBackdrop(drawProbe, slot, pressed: true, enabled: true);
+                    PalMobileOuterIconPainter.DrawCircularButtonBackdrop(drawProbe, slot, pressed: false, enabled: false);
+                    PalMobileOuterIconPainter.DrawGearIcon(drawProbe, slot, pressed: false, enabled: true);
+                    PalMobileOuterIconPainter.DrawScrollBagIcon(drawProbe, slot, pressed: false, enabled: true);
+                    PalMobileOuterIconPainter.DrawBackArrowIcon(drawProbe, slot, pressed: true, enabled: true);
+                    PalMobileOuterIconPainter.DrawSkipIcon(drawProbe, slot, pressed: false, enabled: true);
+                    PalMobileOuterIconPainter.DrawInteractIcon(drawProbe, slot, ExplorationInteractKind.Talk, pressed: false, enabled: true);
+                    PalMobileOuterIconPainter.DrawInteractIcon(drawProbe, slot, ExplorationInteractKind.Open, pressed: true, enabled: true);
+                    PalMobileOuterIconPainter.DrawInteractIcon(drawProbe, slot, ExplorationInteractKind.Investigate, pressed: false, enabled: false);
+                }
+            };
+            host.Main.AddChild(drawProbe);
+            try
+            {
+                drawProbe.QueueRedraw();
+                await host.AwaitUpdates(2);
+                AssertThat(drawPassCount).IsGreaterEqual(1);
+                host.AssertHealthy();
+            }
+            finally
+            {
+                drawProbe.QueueFree();
+            }
+
+            // Zero-size slots remain safe no-ops for both backdrop and glyph metrics
+            var emptySlot = new Rect2(0f, 0f, 0f, 0f);
+            AssertThat(PalMobileOuterIconPainter.ComputeBackdropMetrics(emptySlot)).IsEqual(default(MobileOuterButtonBackdropMetrics));
+            AssertThat(PalMobileOuterIconPainter.ComputeGlyphMetrics(MobileOuterGlyphKind.Gear, emptySlot))
+                .IsEqual(default(MobileOuterGlyphMetrics));
+            AssertThat(outerHud.IsGearButtonVisible).IsTrue();
         }
         finally
         {

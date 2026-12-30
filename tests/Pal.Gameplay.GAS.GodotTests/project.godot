@@ -1,4 +1,4 @@
-; Blank headless Godot smoke test project for Pal.Gameplay.GAS addon (ADR-0026)
+; Blank headless Godot smoke test project for Pal.Gameplay.GAS addon (ADR-0027)
 config_version=5
 
 [application]

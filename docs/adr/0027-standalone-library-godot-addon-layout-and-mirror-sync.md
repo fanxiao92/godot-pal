@@ -3,7 +3,7 @@ status: Accepted
 date: 2026-12-29
 ---
 
-# ADR-0026：独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制
+# ADR-0027：独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制
 
 - **现状文档**：架构护栏与验证入口见 [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md) 与 [docs/testing.md](../testing.md)
 - **演进关系**：承接 [ADR-0023](0023-standalone-gameplay-library-layout-and-guardrails.md) 确立的 `Pal.Gameplay.*` 纯 .NET 独立库边界，以及 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md) 的 Worktree 级本地 Godot 并发隔离锁；以 `Pal.Gameplay.GAS` 为首例建立独立子系统库 Godot Addon 与无头冒烟测试工程的统一样板，后续供 `Inventory`、`Interaction`、`Dialogue` 复用。

@@ -313,7 +313,7 @@ public sealed class FakeRepoFixture : IDisposable
             };
             WriteFile(Path.Combine(BinDir, Path.GetFileName(project) + ".items.json"), JsonSerializer.Serialize(new { Items = items }));
         }
-        foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Extract", "Pal.BattleSolver" })
+        foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Extract", "Pal.BattleSolver" })
             WriteFile(Path.Combine(RepoDir, $"tests/{project}.UnitTests/Sample.cs"), "class Sample {}\n");
         var gasGodotSample = Path.Combine(RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/Tests/SampleTests.cs");
         WriteFile(gasGodotSample, "namespace Pal.Gameplay.GAS.GodotTests;\npublic sealed class SampleTests {}\n");

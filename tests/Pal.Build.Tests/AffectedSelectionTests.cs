@@ -291,6 +291,8 @@ public sealed class AffectedSelectionTests
             ("addons/pal_gameplay_gas/GasEditorPlugin.cs", "L2", ["gas-godot", "game:Smoke"]),
             ("addons/pal_gameplay_gas/plugin.cfg", "L2", ["gas-godot", "game:Smoke"]),
             ("tests/Pal.Gameplay.GAS.GodotTests/Tests/GasEditorPluginLifecycleTests.cs", "L1", ["gas-godot", "game:Smoke"]),
+            ("src/Pal.Gameplay.Inventory/ItemId.cs", "L2", ["inventory-unit", "game:Smoke"]),
+            ("tests/Pal.Gameplay.Inventory.UnitTests/ItemIdTests.cs", "L1", ["inventory-unit", "game:Smoke"]),
             ("tools/Pal.Extract/Program.cs", "L2", ["build-unit", "extract-unit", "extract-integration", "prepare", "solver-integration", "game:Smoke"]),
             ("tests/Fixtures/BattleContextTestFixture.cs", "L3", FullTargets),
             ("tests/Fixtures/OwnedFixtureDirectory.cs", "L3", FullTargets),
@@ -313,7 +315,7 @@ public sealed class AffectedSelectionTests
         }
     }
 
-    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "gas-godot", "extract-unit", "extract-integration", "solver-unit",
+    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "gas-godot", "inventory-unit", "extract-unit", "extract-integration", "solver-unit",
         "solver-integration", "prepare", "game:*", "build-unit", "analyzers-unit"];
 
     [Fact]
