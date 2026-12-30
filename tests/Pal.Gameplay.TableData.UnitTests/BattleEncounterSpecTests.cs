@@ -1923,6 +1923,98 @@ public sealed class BattleEncounterSpecTests
         Assert.Throws<NotSupportedException>(() => ((IList<EncounterEnemyPlacementSpec>)bossEncounter.Waves[0].Enemies).Clear());
     }
 
+    [Fact]
+    public void BattleEncounterSpecs_PureMemoryConstructors_FreezeCollectionsAndProjectRuleViews()
+    {
+        var aiPolicy = new AiPolicySpec("ai_mem", "t.ai", AiArchetype.BasicAttackOnly, AiTargetPreference.LowestHp);
+        var lootEntries = new List<LootDropEntrySpec> { new("item_herb", 60, 1, 2), new("item_elixir", 40, 1, 1) };
+        var lootPool = new LootPoolSpec("pool_mem", "t.pool", rollCount: 1, guaranteedGold: 25, lootEntries);
+        lootEntries.Clear();
+
+        Assert.Equal(2, lootPool.Entries.Count);
+        Assert.Equal(100, lootPool.TotalWeight);
+
+        var abilities = new List<string> { "ability_slash" };
+        var enemy = new BattleEnemySpec(
+            "enemy_mem",
+            "t.enemy",
+            EnemyRank.Normal,
+            level: 3,
+            attributeSetId: "default",
+            maxHp: 120,
+            maxMp: 20,
+            atk: 18,
+            def: 10,
+            spd: 12,
+            expReward: 30,
+            goldReward: 15,
+            abilities,
+            lootPool,
+            hitCueId: "cue.hit",
+            spriteResPath: "res://enemies/mem.tres",
+            portraitResPath: "res://portraits/mem.tres",
+            defaultAiPolicy: aiPolicy);
+        abilities.Clear();
+
+        Assert.Single(enemy.AbilityIds);
+
+        var placements = new List<EncounterEnemyPlacementSpec>
+        {
+            new(0, enemy, EffectiveLevel: 7, EffectiveAiPolicy: aiPolicy),
+        };
+        var wave = new EncounterWaveSpec(0, placements, "t.intro", "cue.intro");
+        placements.Clear();
+
+        Assert.Single(wave.Enemies);
+        Assert.Equal(7, wave.Enemies[0].EffectiveLevel);
+
+        var conditions = new List<EncounterConditionSpec> { new WaveIndexIsConditionSpec(0) };
+        var actions = new List<EncounterActionSpec>
+        {
+            new GrantTagActionSpec(EncounterTargetScope.AllEnemies, "State.Ready"),
+            new PlayBattleScriptActionSpec("battle.mem.opening", "entry"),
+        };
+        var ruleLow = new EncounterDirectorRuleSpec("rule_low", EncounterHook.OnBattleStart, priority: 5, once: true, conditions, actions);
+        var ruleHigh = new EncounterDirectorRuleSpec("rule_high", EncounterHook.OnBattleStart, priority: 20, once: true, [], []);
+        conditions.Clear();
+        actions.Clear();
+
+        Assert.Single(ruleLow.Conditions);
+        Assert.Equal(2, ruleLow.Actions.Count);
+        Assert.Single(ruleLow.LogicActions);
+        Assert.Single(ruleLow.PresentationActions);
+
+        var tags = new List<string> { "Battle.Rule.BossEncounter" };
+        var waves = new List<EncounterWaveSpec> { wave };
+        var rules = new List<EncounterDirectorRuleSpec> { ruleLow, ruleHigh };
+        var encounter = new BattleEncounterSpec(
+            "enc_mem",
+            "t.enc",
+            "t.enc.desc",
+            canEscape: true,
+            recommendedLevel: 5,
+            backdropResPath: "res://backdrops/mem.tres",
+            bgmCueId: "cue.bgm",
+            bonusLootPool: lootPool,
+            battlefieldRuleTags: tags,
+            waves: waves,
+            directorRules: rules);
+        tags.Clear();
+        waves.Clear();
+        rules.Clear();
+
+        Assert.Single(encounter.BattlefieldRuleTags);
+        Assert.Single(encounter.Waves);
+        Assert.Equal(2, encounter.DirectorRules.Count);
+        Assert.Equal(["rule_high", "rule_low"], encounter.GetRulesForHook(EncounterHook.OnBattleStart).Select(r => r.RuleId));
+
+        var catalog = new BattleEncounterCatalogSpec([aiPolicy], [lootPool], [enemy], [encounter]);
+        Assert.Same(encounter, catalog.GetEncounter("enc_mem"));
+        Assert.Same(enemy, catalog.GetEnemy("enemy_mem"));
+        Assert.Same(lootPool, catalog.GetLootPool("pool_mem"));
+        Assert.Same(aiPolicy, catalog.GetAiPolicy("ai_mem"));
+    }
+
     private static void AssertLoadAndMapFail(
         string[] expectedTokens,
         string? tagsJson = null,
