@@ -62,7 +62,7 @@ public static class NarrativeLineTagger
 
                 mappedErrors.Add(new NarrativeDiagnostic(
                     NarrativeDiagnosticSeverity.Error,
-                    "YARN_TAG",
+                    NarrativeDiagnosticCodes.YarnLineTagError,
                     message,
                     docName));
             }

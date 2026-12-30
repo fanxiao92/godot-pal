@@ -1,95 +1,27 @@
 using Xunit;
+using static Pal.Gameplay.Narrative.UnitTests.NarrativeTestFixtures;
 
 namespace Pal.Gameplay.Narrative.UnitTests;
 
 public sealed class NarrativeDynamicBindingPolicyTests
 {
-    private static readonly NarrativeContextId Exploration = new("Exploration");
-    private static readonly NarrativeContextId Battle = new("Battle");
-
-    private static readonly NarrativeReferenceDomainId ItemDomain = new("Item");
-    private static readonly NarrativeReferenceDomainId FlagDomain = new("Flag");
-    private static readonly NarrativeReferenceDomainId ActorDomain = new("Actor");
-    private static readonly NarrativeReferenceDomainId WaypointDomain = new("Waypoint");
-
     private static NarrativeSchemaRegistry CreateSchema() =>
-        new NarrativeSchemaRegistryBuilder()
-            .RegisterContext(Exploration)
-            .RegisterContext(Battle)
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(ItemDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(FlagDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(ActorDomain, "scene"))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(WaypointDomain, "scene"))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "face",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("direction", NarrativeValueType.String),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Skip))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "walk_to",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("waypoint", NarrativeValueType.Reference(WaypointDomain)),
-                    new NarrativeParameterSpec("speed", NarrativeValueType.Float),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.SnapToFinal))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "grant_buff",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("tier", NarrativeValueType.Int),
-                ],
-                [Exploration, Battle],
-                NarrativeSkipBehavior.Execute))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "set_flag",
-                [
-                    new NarrativeParameterSpec("flag", NarrativeValueType.Reference(FlagDomain)),
-                    new NarrativeParameterSpec("value", NarrativeValueType.Bool),
-                ],
-                [Exploration, Battle],
-                NarrativeSkipBehavior.Execute))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "actor_hp_below",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("threshold", NarrativeValueType.Int),
-                ],
-                NarrativeScalarType.Bool,
-                [Exploration, Battle]))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "check_tier",
-                [new NarrativeParameterSpec("tier", NarrativeValueType.Int)],
-                NarrativeScalarType.Bool,
-                [Exploration, Battle]))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$self", NarrativeValueType.Reference(ActorDomain)))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$party_leader", NarrativeValueType.Reference(ActorDomain)))
+        CreateBaseSchemaBuilder(
+            includeGrantBuff: true,
+            includeActorHpBelow: true,
+            includeCheckTier: true)
             .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$difficulty_tier", NarrativeValueType.Int))
             .Build();
 
     private static InMemoryReferenceCatalog CreateCatalog() =>
-        new InMemoryReferenceCatalogBuilder()
-            .AddGlobalRange(ItemDomain, ["ferry_ticket"])
-            .AddGlobalRange(FlagDomain, ["after_skip_cmd", "after_exec"])
-            .AddScopedRange(ActorDomain, "scene", "ferry_dock", ["boatman", "hero", "ally"])
-            .AddScopedRange(WaypointDomain, "scene", "ferry_dock", ["pier", "gangplank"])
+        CreateBaseCatalogBuilder(
+            items: ["ferry_ticket"],
+            flags: ["after_skip_cmd", "after_exec"],
+            dockActors: ["boatman", "hero", "ally"])
             .Build();
 
-    private static CompiledNarrativeBundle CompileOrThrow(string script, string docName = "bindings.yarn")
-    {
-        var result = NarrativeCompiler.Compile(
-            [new NarrativeSourceDocument(docName, script)],
-            CreateSchema(),
-            CreateCatalog());
-        Assert.True(
-            result.IsSuccess,
-            $"Compile failed: {string.Join(" | ", result.Diagnostics.Select(d => $"{d.Code}@{d.DocumentName}:{d.Line}:{d.Message}"))}");
-        return result.Bundle!;
-    }
+    private static CompiledNarrativeBundle CompileOrThrow(string script, string docName = "bindings.yarn") =>
+        NarrativeTestFixtures.CompileOrThrow(script, CreateSchema(), CreateCatalog(), docName);
 
     [Fact]
     public void Options_DefaultPolicyIsFailLoud_AndInvalidEnumThrows()

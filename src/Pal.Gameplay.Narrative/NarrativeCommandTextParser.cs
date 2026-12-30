@@ -14,7 +14,8 @@ internal sealed record CommandSyntaxError(string Message, int Line, int Column);
 internal sealed record ParsedCommandStatement(
     string CommandName,
     IReadOnlyList<ParsedInvocationArgument> Arguments,
-    IReadOnlyList<CommandSyntaxError> SyntaxErrors);
+    IReadOnlyList<CommandSyntaxError> SyntaxErrors,
+    IReadOnlyList<NarrativeCommandTemplatePart> TemplateParts);
 
 /// <summary>
 /// Parses Yarn Spinner 3 command statements (<c>Command_formatted_textContext</c>) and Yarn expressions
@@ -45,12 +46,14 @@ internal static class NarrativeCommandTextParser
             return new ParsedCommandStatement(
                 string.Empty,
                 [],
-                [new CommandSyntaxError("Command statement cannot be empty.", cmdLine, cmdColumn)]);
+                [new CommandSyntaxError("Command statement cannot be empty.", cmdLine, cmdColumn)],
+                []);
         }
 
         // Coalesce adjacent COMMAND_TEXT terminal tokens (Yarn 3 lexer emits COMMAND_TEXT character-by-character)
         // while preserving exact 1-based (Line, Column) coordinates for every character.
         var segments = BuildSegments(formatted, cmdLine);
+        var templateParts = BuildTemplateParts(segments);
 
         string? commandName = null;
         var args = new List<ParsedInvocationArgument>();
@@ -62,6 +65,9 @@ internal static class NarrativeCommandTextParser
         var quoteBuffer = new StringBuilder();
         var quoteRawBuffer = new StringBuilder();
         var quoteHasInterpolation = false;
+        var quoteHasLiteralChars = false;
+        var quoteExpressionCount = 0;
+        ExpressionSegment? singleQuoteExpression = null;
         var pendingTokenGluedToNext = false;
 
         foreach (var segment in segments)
@@ -71,6 +77,8 @@ internal static class NarrativeCommandTextParser
                 if (inQuotedString)
                 {
                     quoteHasInterpolation = true;
+                    quoteExpressionCount++;
+                    singleQuoteExpression = quoteExpressionCount == 1 ? exprSeg : null;
                     quoteRawBuffer.Append('{').Append(exprSeg.Expression.GetText()).Append('}');
                     continue;
                 }
@@ -125,7 +133,8 @@ internal static class NarrativeCommandTextParser
                     {
                         var next = chars[idx + 1];
                         quoteRawBuffer.Append(next.Char);
-                        quoteBuffer.Append(UnescapeChar(next.Char));
+                        quoteBuffer.Append(NarrativeSyntaxHelpers.UnescapeChar(next.Char));
+                        quoteHasLiteralChars = true;
                         idx += 2;
                         continue;
                     }
@@ -143,6 +152,26 @@ internal static class NarrativeCommandTextParser
                                 quoteStartLine,
                                 quoteStartCol));
                             commandName = string.Empty;
+                        }
+                        else if (quoteHasInterpolation
+                            && quoteExpressionCount == 1
+                            && !quoteHasLiteralChars
+                            && singleQuoteExpression is not null)
+                        {
+                            var innerParsed = ParseExpressionArgument(singleQuoteExpression.Expression, isInterpolated: true);
+                            var innerArg = innerParsed.Argument;
+                            args.Add(new ParsedInvocationArgument(
+                                new NarrativeInvocationArgument(
+                                    innerArg.Kind,
+                                    raw,
+                                    quoteStartLine,
+                                    quoteStartCol,
+                                    stringValue: innerArg.StringValue,
+                                    boolValue: innerArg.BoolValue,
+                                    intValue: innerArg.IntValue,
+                                    floatValue: innerArg.FloatValue,
+                                    isInterpolated: true),
+                                innerParsed.ExpressionContext));
                         }
                         else if (quoteHasInterpolation)
                         {
@@ -170,11 +199,15 @@ internal static class NarrativeCommandTextParser
                         quoteBuffer.Clear();
                         quoteRawBuffer.Clear();
                         quoteHasInterpolation = false;
+                        quoteHasLiteralChars = false;
+                        quoteExpressionCount = 0;
+                        singleQuoteExpression = null;
                         pendingTokenGluedToNext = false;
                         continue;
                     }
 
                     quoteBuffer.Append(current.Char);
+                    quoteHasLiteralChars = true;
                     idx++;
                     continue;
                 }
@@ -201,6 +234,9 @@ internal static class NarrativeCommandTextParser
                     quoteRawBuffer.Clear();
                     quoteRawBuffer.Append('"');
                     quoteHasInterpolation = false;
+                    quoteHasLiteralChars = false;
+                    quoteExpressionCount = 0;
+                    singleQuoteExpression = null;
                     idx++;
                     continue;
                 }
@@ -277,7 +313,7 @@ internal static class NarrativeCommandTextParser
             commandName = string.Empty;
         }
 
-        return new ParsedCommandStatement(commandName, args, errors);
+        return new ParsedCommandStatement(commandName, args, errors, templateParts);
     }
 
     public static ParsedInvocationArgument ParseExpressionArgument(
@@ -447,7 +483,7 @@ internal static class NarrativeCommandTextParser
     {
         if (tokenText.StartsWith('$'))
         {
-            if (IsValidVariableReference(tokenText))
+            if (NarrativeSyntaxHelpers.IsValidVariableReference(tokenText))
             {
                 return new ParsedInvocationArgument(
                     new NarrativeInvocationArgument(
@@ -575,6 +611,39 @@ internal static class NarrativeCommandTextParser
             exprCtx);
     }
 
+    private static List<NarrativeCommandTemplatePart> BuildTemplateParts(List<CommandSegment> segments)
+    {
+        var parts = new List<NarrativeCommandTemplatePart>(segments.Count);
+        foreach (var segment in segments)
+        {
+            if (segment is TextSegment ts)
+            {
+                var sb = new StringBuilder(ts.Chars.Count);
+                foreach (var pc in ts.Chars)
+                {
+                    sb.Append(pc.Char);
+                }
+
+                parts.Add(NarrativeCommandTemplatePart.Literal(sb.ToString()));
+            }
+            else if (segment is ExpressionSegment es)
+            {
+                var parsedExpr = ParseExpressionArgument(es.Expression, isInterpolated: true);
+                if (parsedExpr.Argument.Kind == NarrativeInvocationArgumentKind.DynamicBinding
+                    && !string.IsNullOrEmpty(parsedExpr.Argument.StringValue))
+                {
+                    parts.Add(NarrativeCommandTemplatePart.DynamicBinding(parsedExpr.Argument.StringValue));
+                }
+                else
+                {
+                    parts.Add(NarrativeCommandTemplatePart.Expression());
+                }
+            }
+        }
+
+        return parts;
+    }
+
     private static YarnSpinnerParser.ExpressionContext UnwrapParens(YarnSpinnerParser.ExpressionContext expr)
     {
         var current = expr;
@@ -586,29 +655,6 @@ internal static class NarrativeCommandTextParser
         return current;
     }
 
-    private static bool IsValidVariableReference(string token)
-    {
-        if (token.Length < 2 || token[0] != '$')
-        {
-            return false;
-        }
-
-        if (!(char.IsLetter(token[1]) || token[1] == '_'))
-        {
-            return false;
-        }
-
-        for (var i = 2; i < token.Length; i++)
-        {
-            if (!(char.IsLetterOrDigit(token[i]) || token[i] == '_'))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private static string UnquoteYarnString(string literal)
     {
         if (literal.Length >= 2 && literal[0] == '"' && literal[^1] == '"')
@@ -618,7 +664,7 @@ internal static class NarrativeCommandTextParser
             {
                 if (literal[i] == '\\' && i + 1 < literal.Length - 1)
                 {
-                    sb.Append(UnescapeChar(literal[i + 1]));
+                    sb.Append(NarrativeSyntaxHelpers.UnescapeChar(literal[i + 1]));
                     i++;
                 }
                 else
@@ -632,16 +678,6 @@ internal static class NarrativeCommandTextParser
 
         return literal;
     }
-
-    private static char UnescapeChar(char escaped) => escaped switch
-    {
-        'n' => '\n',
-        'r' => '\r',
-        't' => '\t',
-        '"' => '"',
-        '\\' => '\\',
-        _ => escaped,
-    };
 
     private static void AdvancePosition(char c, ref int line, ref int col)
     {

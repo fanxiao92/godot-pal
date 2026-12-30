@@ -40,3 +40,10 @@ date: 2026-12-25
 1. **纯 `.NET` 零引擎边界**：强校验仅使用 `Microsoft.NET.Sdk`、零 `GodotSharp`、零三方运行时 NuGet 包、零游戏业务工程引用（严禁引用 `Pal.Core`、`Pal.Game`、`Pal.BattleSolver`、`Pal.Extract`），并显式挂载 `tools/Pal.Analyzers` 与 `Microsoft.CodeAnalysis.BannedApiAnalyzers`。
 2. **只读磁盘边界（`BannedSymbols.TableData.txt`）**：在完整保留 `BannedSymbols.PureDotNet.txt`（零 Godot/GdUnit4/进程/墙钟/P/Invoke/全局日志/Console）全部禁令的基础上，为支撑纯 `.NET` 目录加载入口 `TableDataLoader.LoadFromDirectory`，显式禁止 `System.IO.File` / `Directory` 的全部写/删/建/移/改属性重载及 `FileInfo`/`DirectoryInfo`/`FileStream`/`StreamWriter`/`FileSystemWatcher`/`Path.GetTemp*`，仅放行只读表加载（`Directory.Exists`、`File.Exists`、`File.ReadAllBytes`、`File.ReadAllText`）；原有独立核心库仍严格保持 `BannedSymbols.PureDotNet.txt` 零磁盘 I/O 不变。
 3. **单向依赖防反转**：`TableDataLibrary` 仅允许单向引用已登记为 `StandaloneLibraryCore` 的独立 `Pal.Gameplay.*` 核心库（用于显式 `ToSpec()` 映射）；所有 `StandaloneLibraryCore` 工程继续强制零运行期项目引用，机械禁止任何独立核心库反向引用 `Pal.Gameplay.TableData`。
+
+## 演进说明（2026-12-30 · Spec #881 / #882 剧情内核库锁定版本包白名单）
+
+随 Release 2.0 剧情脚本内核库（`#881` / `#882`–`#885`）落地，`src/Pal.Gameplay.Narrative` 与 `tests/Pal.Gameplay.Narrative.UnitTests` 登记在既有 `StandaloneLibraryCore` / `StandaloneLibraryUnitTest` 层级中，并在 `ProjectGuardrailChecker` 增设显式锁定版本包白名单机制（`PinnedAllowedPackages`）：
+
+1. **受控锁定版本包白名单**：仅为 `src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj` 放行锁定版本的 `YarnSpinner`（`3.3.2`）与 `YarnSpinner.Compiler`（`3.3.2`），由 `ProjectGuardrailChecker` 机械校验包名与精确版本号（拒绝浮动版本、拒绝未登记的三方运行时 NuGet 包）；其余所有 `StandaloneLibraryCore` 工程（`Pal.Gameplay.GAS`、`Pal.Gameplay.Inventory` 及未获本 ADR 显式演进授权的后续独立核心库）继续强制零三方运行时 NuGet 包。
+2. **既有零耦合与纯内存边界不变**：`Pal.Gameplay.Narrative` 同样强制 `Microsoft.NET.Sdk`、运行期项目引用恒为空（`[]`）、零 `GodotSharp`、零 `InternalsVisibleTo`、显式挂载 `tools/Pal.Analyzers` 与 `BannedSymbols.PureDotNet.txt`（零磁盘 I/O，纯内存编译/打标/校验/步进）。

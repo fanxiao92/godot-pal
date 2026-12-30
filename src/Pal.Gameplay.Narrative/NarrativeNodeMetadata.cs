@@ -74,7 +74,7 @@ public sealed class NarrativeNodeMetadata
 
         var tagArray = tags.ToArray();
         Tags = new ReadOnlyCollection<string>(tagArray);
-        IsUnskippable = tagArray.Contains("unskippable", StringComparer.Ordinal);
+        IsUnskippable = tagArray.Contains(NarrativeSyntaxHelpers.UnskippableTag, StringComparer.Ordinal);
         Commands = new ReadOnlyCollection<NarrativeCommandInvocation>(commands.ToArray());
         Queries = new ReadOnlyCollection<NarrativeQueryInvocation>(queries is null ? [] : queries.ToArray());
         JumpTargets = new ReadOnlyCollection<string>(jumpTargets.ToArray());
@@ -130,7 +130,7 @@ public sealed class NarrativeNodeMetadata
     public IReadOnlyList<string> JumpTargets { get; }
 
     /// <summary>Convenience accessor for the <c>context</c> header value, if present.</summary>
-    public string? Context => Headers.TryGetValue("context", out var value) ? value : null;
+    public string? Context => Headers.TryGetValue(NarrativeSyntaxHelpers.ContextHeaderKey, out var value) ? value : null;
 
     public bool TryGetHeader(string key, [NotNullWhen(true)] out string? value)
     {

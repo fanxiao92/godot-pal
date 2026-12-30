@@ -14,7 +14,7 @@ public sealed record NarrativeDynamicBindingSchema
         }
 
         var trimmed = variableName.Trim();
-        if (trimmed.Length < 2 || trimmed[0] != '$' || !IsValidVariableIdentifier(trimmed.AsSpan(1)))
+        if (!NarrativeSyntaxHelpers.IsValidVariableReference(trimmed))
         {
             throw new ArgumentException(
                 $"Dynamic binding variable name '{variableName}' must start with '$' followed by a valid identifier.",
@@ -33,23 +33,4 @@ public sealed record NarrativeDynamicBindingSchema
     public string VariableName { get; }
 
     public NarrativeValueType ValueType { get; }
-
-    private static bool IsValidVariableIdentifier(ReadOnlySpan<char> name)
-    {
-        if (name.IsEmpty || !(char.IsLetter(name[0]) || name[0] == '_'))
-        {
-            return false;
-        }
-
-        for (var i = 1; i < name.Length; i++)
-        {
-            var c = name[i];
-            if (!(char.IsLetterOrDigit(c) || c == '_'))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
 }

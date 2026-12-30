@@ -166,44 +166,12 @@ public sealed class NarrativeSchemaRegistryBuilder
     {
         foreach (var command in _commands.Values)
         {
-            foreach (var context in command.AllowedContexts)
-            {
-                if (!_contexts.Contains(context))
-                {
-                    throw new InvalidOperationException(
-                        $"Command '{command.Name}' references unregistered execution context '{context.Value}'.");
-                }
-            }
-
-            foreach (var param in command.Parameters)
-            {
-                if (param.Type.IsReferenceDomain && !_referenceDomains.ContainsKey(param.Type.ReferenceDomain))
-                {
-                    throw new InvalidOperationException(
-                        $"Command '{command.Name}' parameter '{param.Name}' references unregistered domain '{param.Type.ReferenceDomain.Value}'.");
-                }
-            }
+            ValidateCallableContract("Command", command.Name, command.AllowedContexts, command.Parameters);
         }
 
         foreach (var query in _queries.Values)
         {
-            foreach (var context in query.AllowedContexts)
-            {
-                if (!_contexts.Contains(context))
-                {
-                    throw new InvalidOperationException(
-                        $"Query '{query.Name}' references unregistered execution context '{context.Value}'.");
-                }
-            }
-
-            foreach (var param in query.Parameters)
-            {
-                if (param.Type.IsReferenceDomain && !_referenceDomains.ContainsKey(param.Type.ReferenceDomain))
-                {
-                    throw new InvalidOperationException(
-                        $"Query '{query.Name}' parameter '{param.Name}' references unregistered domain '{param.Type.ReferenceDomain.Value}'.");
-                }
-            }
+            ValidateCallableContract("Query", query.Name, query.AllowedContexts, query.Parameters);
         }
 
         foreach (var binding in _dynamicBindings.Values)
@@ -227,5 +195,30 @@ public sealed class NarrativeSchemaRegistryBuilder
             _queries.ToFrozenDictionary(StringComparer.Ordinal),
             _dynamicBindings.ToFrozenDictionary(StringComparer.Ordinal),
             scopeHeaderKeys);
+    }
+
+    private void ValidateCallableContract(
+        string kindLabel,
+        string name,
+        IReadOnlySet<NarrativeContextId> allowedContexts,
+        IReadOnlyList<NarrativeParameterSpec> parameters)
+    {
+        foreach (var context in allowedContexts)
+        {
+            if (!_contexts.Contains(context))
+            {
+                throw new InvalidOperationException(
+                    $"{kindLabel} '{name}' references unregistered execution context '{context.Value}'.");
+            }
+        }
+
+        foreach (var param in parameters)
+        {
+            if (param.Type.IsReferenceDomain && !_referenceDomains.ContainsKey(param.Type.ReferenceDomain))
+            {
+                throw new InvalidOperationException(
+                    $"{kindLabel} '{name}' parameter '{param.Name}' references unregistered domain '{param.Type.ReferenceDomain.Value}'.");
+            }
+        }
     }
 }

@@ -1,103 +1,21 @@
 using Xunit;
+using static Pal.Gameplay.Narrative.UnitTests.NarrativeTestFixtures;
 
 namespace Pal.Gameplay.Narrative.UnitTests;
 
 public sealed class NarrativeStepperTests
 {
-    private static readonly NarrativeContextId Exploration = new("Exploration");
-    private static readonly NarrativeContextId Battle = new("Battle");
-    private static readonly NarrativeReferenceDomainId ItemDomain = new("Item");
-    private static readonly NarrativeReferenceDomainId FlagDomain = new("Flag");
-    private static readonly NarrativeReferenceDomainId ActorDomain = new("Actor");
-    private static readonly NarrativeReferenceDomainId WaypointDomain = new("Waypoint");
-
     private static NarrativeSchemaRegistry CreateSchema() =>
-        new NarrativeSchemaRegistryBuilder()
-            .RegisterContext(Exploration)
-            .RegisterContext(Battle)
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(ItemDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(FlagDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(ActorDomain, "scene"))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(WaypointDomain, "scene"))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "walk_to",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("waypoint", NarrativeValueType.Reference(WaypointDomain)),
-                    new NarrativeParameterSpec("speed", NarrativeValueType.Float),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.SnapToFinal))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "face",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("direction", NarrativeValueType.String),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Skip))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "give_item",
-                [
-                    new NarrativeParameterSpec("item", NarrativeValueType.Reference(ItemDomain)),
-                    new NarrativeParameterSpec("delta", NarrativeValueType.Int),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Execute))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "set_flag",
-                [
-                    new NarrativeParameterSpec("flag", NarrativeValueType.Reference(FlagDomain)),
-                    new NarrativeParameterSpec("value", NarrativeValueType.Bool),
-                ],
-                [Exploration, Battle],
-                NarrativeSkipBehavior.Execute))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "notify",
-                [
-                    new NarrativeParameterSpec("message", NarrativeValueType.String),
-                    new NarrativeParameterSpec("urgent", NarrativeValueType.Bool),
-                ],
-                [Exploration, Battle],
-                NarrativeSkipBehavior.Skip))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "has_item",
-                [new NarrativeParameterSpec("item", NarrativeValueType.Reference(ItemDomain))],
-                NarrativeScalarType.Bool,
-                [Exploration]))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "get_party_size",
-                [],
-                NarrativeScalarType.Int,
-                [Exploration, Battle]))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$self", NarrativeValueType.Reference(ActorDomain)))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$party_leader", NarrativeValueType.Reference(ActorDomain)))
+        CreateBaseSchemaBuilder(
+            includeNotify: true,
+            includeGetPartySize: true)
             .Build();
 
     private static InMemoryReferenceCatalog CreateCatalog() =>
-        new InMemoryReferenceCatalogBuilder()
-            .AddGlobalRange(ItemDomain, ["ferry_ticket", "coin"])
-            .AddGlobalRange(FlagDomain, ["boarded_ferry", "quest_done"])
-            .AddScopedRange(ActorDomain, "scene", "ferry_dock", ["boatman", "hero"])
-            .AddScopedRange(WaypointDomain, "scene", "ferry_dock", ["pier", "gangplank"])
+        CreateBaseCatalogBuilder(
+            items: ["ferry_ticket", "coin"],
+            flags: ["boarded_ferry", "quest_done"])
             .Build();
-
-    private static CompiledNarrativeBundle CompileOrThrow(
-        string script,
-        NarrativeSchemaRegistry? schema = null,
-        IReferenceCatalog? catalog = null,
-        string docName = "test.yarn")
-    {
-        var doc = new NarrativeSourceDocument(docName, script);
-        var result = schema is null
-            ? NarrativeCompiler.Compile([doc])
-            : NarrativeCompiler.Compile([doc], schema, catalog);
-
-        Assert.True(
-            result.IsSuccess,
-            $"Expected compilation to succeed, got: {string.Join("; ", result.Diagnostics.Select(d => $"{d.Code}@{d.Line}: {d.Message}"))}");
-        return result.Bundle!;
-    }
 
     [Fact]
     public void Stepper_PullLifecycle_DeliversLineWithStableKeyMarkupAndIdempotentStep()

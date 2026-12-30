@@ -14,9 +14,9 @@ internal sealed record RuntimeCommandResolution(
     bool IsDynamicBindingFailure = false);
 
 /// <summary>
-/// Tokenizes Yarn runtime <see cref="Command.Text"/> and binds strongly typed arguments against
-/// <see cref="NarrativeSchemaRegistry"/> and <see cref="NarrativeTrackingVariableStore"/> without using Yarn 3's buggy
-/// <c>StructuredCommandParser.ParseResult.IsValid</c>.
+/// Matches and tokenizes Yarn runtime <see cref="Command.Text"/> and binds strongly typed arguments against
+/// <see cref="NarrativeSchemaRegistry"/> and <see cref="NarrativeDynamicBindingResolver"/> without using Yarn 3's
+/// buggy <c>StructuredCommandParser.ParseResult.IsValid</c>.
 /// </summary>
 internal static class NarrativeRuntimeCommandParser
 {
@@ -25,15 +25,48 @@ internal static class NarrativeRuntimeCommandParser
         NarrativeCommandToken receiptToken,
         bool isSkipMode,
         string nodeTitle,
-        NarrativeNodeMetadata? nodeMetadata,
         ref int nodeCommandCursor,
-        NarrativeSchemaRegistry? schema,
-        NarrativeTrackingVariableStore variableStorage,
-        IReferenceCatalog? referenceCatalog)
+        in RuntimeResolutionContext context)
     {
-        var trimmed = rawCommandText?.Trim() ?? string.Empty;
-        var defaultDoc = nodeMetadata?.DocumentName ?? string.Empty;
-        var defaultLine = nodeMetadata?.BodyStartLine ?? 0;
+        var rawText = rawCommandText ?? string.Empty;
+        var trimmed = rawText.Trim();
+        var defaultDoc = context.NodeMetadata?.DocumentName ?? string.Empty;
+        var defaultLine = context.NodeMetadata?.BodyStartLine ?? 0;
+
+        var matchedInvocation = MatchInvocation(
+            context.NodeMetadata,
+            rawText,
+            trimmed,
+            context.VariableStorage,
+            ref nodeCommandCursor,
+            out var matchedByExactTemplate);
+
+        // Command execution is a statement boundary; clear recorded VM variable reads after matching.
+        context.VariableStorage.ClearRecentReads();
+
+        var documentName = matchedInvocation?.DocumentName ?? defaultDoc;
+        var sourceLine = matchedInvocation?.Line ?? defaultLine;
+        var sourceColumn = matchedInvocation?.Column ?? (sourceLine > 0 ? 1 : 0);
+
+        // Fast path: when matched directly by exact template and all authored arguments are literals or
+        // dynamic bindings (no complex expressions), bind directly from the parsed invocation metadata.
+        // This handles braced String bindings containing spaces, quotes, backslashes, or empty strings verbatim.
+        if (matchedInvocation is not null
+            && matchedByExactTemplate
+            && !string.IsNullOrEmpty(matchedInvocation.CommandName)
+            && HasOnlyDirectArguments(matchedInvocation))
+        {
+            return ResolveFromMatchedInvocation(
+                matchedInvocation,
+                trimmed,
+                receiptToken,
+                isSkipMode,
+                nodeTitle,
+                documentName,
+                sourceLine,
+                sourceColumn,
+                in context);
+        }
 
         if (!TryTokenize(trimmed, out var tokens, out var tokenizeError))
         {
@@ -43,11 +76,11 @@ internal static class NarrativeRuntimeCommandParser
                     NarrativeDiagnosticSeverity.Error,
                     NarrativeDiagnosticCodes.RuntimeCommandInvalid,
                     tokenizeError ?? "Failed to parse narrative command text.",
-                    defaultDoc,
-                    defaultLine,
-                    column: defaultLine > 0 ? 1 : 0,
+                    documentName,
+                    sourceLine,
+                    column: sourceColumn,
                     nodeTitle: nodeTitle),
-                MatchedInvocation: null);
+                MatchedInvocation: matchedInvocation);
         }
 
         if (tokens.Count == 0 || tokens[0].IsQuoted || string.IsNullOrWhiteSpace(tokens[0].Text))
@@ -58,27 +91,22 @@ internal static class NarrativeRuntimeCommandParser
                     NarrativeDiagnosticSeverity.Error,
                     NarrativeDiagnosticCodes.RuntimeCommandInvalid,
                     "Command statement cannot be empty or start with a quoted string.",
-                    defaultDoc,
-                    defaultLine,
-                    column: defaultLine > 0 ? 1 : 0,
+                    documentName,
+                    sourceLine,
+                    column: sourceColumn,
                     nodeTitle: nodeTitle),
-                MatchedInvocation: null);
+                MatchedInvocation: matchedInvocation);
         }
 
         var commandName = tokens[0].Text;
         var argTokens = tokens.GetRange(1, tokens.Count - 1);
-        var matchedInvocation = MatchInvocation(nodeMetadata, commandName, trimmed, argTokens, ref nodeCommandCursor);
 
-        var documentName = matchedInvocation?.DocumentName ?? defaultDoc;
-        var sourceLine = matchedInvocation?.Line ?? defaultLine;
-        var sourceColumn = matchedInvocation?.Column ?? (sourceLine > 0 ? 1 : 0);
-
-        if (schema is null)
+        if (context.Schema is null)
         {
             var inferredArgs = new List<NarrativeValue>(argTokens.Count);
             foreach (var tok in argTokens)
             {
-                inferredArgs.Add(InferTokenValue(tok, variableStorage));
+                inferredArgs.Add(InferTokenValue(tok, context.VariableStorage));
             }
 
             var payload = new NarrativeCommandPayload(
@@ -98,7 +126,7 @@ internal static class NarrativeRuntimeCommandParser
             return new RuntimeCommandResolution(payload, ErrorDiagnostic: null, matchedInvocation);
         }
 
-        if (!schema.TryGetCommand(commandName, out var cmdSchema))
+        if (!context.Schema.TryGetCommand(commandName, out var cmdSchema))
         {
             return new RuntimeCommandResolution(
                 Payload: null,
@@ -127,13 +155,10 @@ internal static class NarrativeRuntimeCommandParser
 
                     var bindingName = authoredArg.StringValue ?? authoredArg.RawText;
                     var param = cmdSchema.Parameters[i];
-                    if (!TryResolveDynamicBinding(
+                    if (!NarrativeDynamicBindingResolver.TryResolveDynamicBinding(
                         bindingName,
                         param.Type,
-                        schema,
-                        variableStorage,
-                        nodeMetadata,
-                        referenceCatalog,
+                        in context,
                         out _,
                         out var bindingError))
                     {
@@ -183,7 +208,7 @@ internal static class NarrativeRuntimeCommandParser
 
             NarrativeValue boundValue;
             string? dynamicBindingName = null;
-            if (!token.IsQuoted && IsVariableReference(token.Text))
+            if (!token.IsQuoted && NarrativeSyntaxHelpers.IsValidVariableReference(token.Text))
             {
                 dynamicBindingName = token.Text;
             }
@@ -194,13 +219,10 @@ internal static class NarrativeRuntimeCommandParser
 
             if (dynamicBindingName is not null)
             {
-                if (!TryResolveDynamicBinding(
+                if (!NarrativeDynamicBindingResolver.TryResolveDynamicBinding(
                     dynamicBindingName,
                     param.Type,
-                    schema,
-                    variableStorage,
-                    nodeMetadata,
-                    referenceCatalog,
+                    in context,
                     out boundValue,
                     out var bindingError))
                 {
@@ -257,6 +279,147 @@ internal static class NarrativeRuntimeCommandParser
         return new RuntimeCommandResolution(typedPayload, ErrorDiagnostic: null, matchedInvocation, cmdSchema);
     }
 
+    private static RuntimeCommandResolution ResolveFromMatchedInvocation(
+        NarrativeCommandInvocation matchedInvocation,
+        string trimmedRawText,
+        NarrativeCommandToken receiptToken,
+        bool isSkipMode,
+        string nodeTitle,
+        string documentName,
+        int sourceLine,
+        int sourceColumn,
+        in RuntimeResolutionContext context)
+    {
+        var commandName = matchedInvocation.CommandName;
+
+        if (context.Schema is null)
+        {
+            var inferredArgs = new List<NarrativeValue>(matchedInvocation.Arguments.Count);
+            foreach (var authored in matchedInvocation.Arguments)
+            {
+                inferredArgs.Add(InferAuthoredArgumentValue(authored, context.VariableStorage));
+            }
+
+            var schemaLessPayload = new NarrativeCommandPayload(
+                token: receiptToken,
+                commandName: commandName,
+                rawText: trimmedRawText,
+                arguments: inferredArgs,
+                namedArguments: null,
+                skipBehavior: NarrativeSkipBehavior.Execute,
+                stopsSkip: false,
+                isSkipMode: isSkipMode,
+                nodeTitle: nodeTitle,
+                documentName: documentName,
+                sourceLine: sourceLine,
+                sourceColumn: sourceColumn);
+
+            return new RuntimeCommandResolution(schemaLessPayload, ErrorDiagnostic: null, matchedInvocation);
+        }
+
+        if (!context.Schema.TryGetCommand(commandName, out var cmdSchema))
+        {
+            return new RuntimeCommandResolution(
+                Payload: null,
+                ErrorDiagnostic: new NarrativeDiagnostic(
+                    NarrativeDiagnosticSeverity.Error,
+                    NarrativeDiagnosticCodes.RuntimeCommandInvalid,
+                    $"Unknown narrative command '{commandName}' encountered at runtime in node '{nodeTitle}'.",
+                    documentName,
+                    sourceLine,
+                    sourceColumn,
+                    nodeTitle),
+                matchedInvocation);
+        }
+
+        if (matchedInvocation.Arguments.Count != cmdSchema.Parameters.Count)
+        {
+            return new RuntimeCommandResolution(
+                Payload: null,
+                ErrorDiagnostic: new NarrativeDiagnostic(
+                    NarrativeDiagnosticSeverity.Error,
+                    NarrativeDiagnosticCodes.RuntimeCommandInvalid,
+                    $"Command '{commandName}' expects {cmdSchema.Parameters.Count} argument(s), but received {matchedInvocation.Arguments.Count} at runtime.",
+                    documentName,
+                    sourceLine,
+                    sourceColumn,
+                    nodeTitle),
+                MatchedInvocation: matchedInvocation,
+                ResolvedSchema: cmdSchema);
+        }
+
+        var resolvedArgs = new List<NarrativeValue>(cmdSchema.Parameters.Count);
+        var namedArgs = new Dictionary<string, NarrativeValue>(cmdSchema.Parameters.Count, StringComparer.Ordinal);
+
+        for (var i = 0; i < cmdSchema.Parameters.Count; i++)
+        {
+            var param = cmdSchema.Parameters[i];
+            var authored = matchedInvocation.Arguments[i];
+
+            NarrativeValue boundValue;
+            if (authored.Kind == NarrativeInvocationArgumentKind.DynamicBinding)
+            {
+                var bindingName = authored.StringValue ?? authored.RawText;
+                if (!NarrativeDynamicBindingResolver.TryResolveDynamicBinding(
+                    bindingName,
+                    param.Type,
+                    in context,
+                    out boundValue,
+                    out var bindingError))
+                {
+                    return new RuntimeCommandResolution(
+                        Payload: null,
+                        ErrorDiagnostic: new NarrativeDiagnostic(
+                            NarrativeDiagnosticSeverity.Error,
+                            NarrativeDiagnosticCodes.RuntimeDynamicBindingUnresolved,
+                            $"Command '{commandName}' parameter '{param.Name}': {bindingError}",
+                            documentName,
+                            authored.Line,
+                            authored.Column,
+                            nodeTitle),
+                        MatchedInvocation: matchedInvocation,
+                        ResolvedSchema: cmdSchema,
+                        IsDynamicBindingFailure: true);
+                }
+            }
+            else if (!TryBindAuthoredLiteral(authored, param, out boundValue, out var literalError))
+            {
+                return new RuntimeCommandResolution(
+                    Payload: null,
+                    ErrorDiagnostic: new NarrativeDiagnostic(
+                        NarrativeDiagnosticSeverity.Error,
+                        NarrativeDiagnosticCodes.RuntimeCommandInvalid,
+                        $"Command '{commandName}' parameter '{param.Name}': {literalError}",
+                        documentName,
+                        authored.Line,
+                        authored.Column,
+                        nodeTitle),
+                    MatchedInvocation: matchedInvocation,
+                    ResolvedSchema: cmdSchema);
+            }
+
+            resolvedArgs.Add(boundValue);
+            namedArgs[param.Name] = boundValue;
+        }
+
+        var effectiveIsSkipMode = cmdSchema.StopsSkip ? false : isSkipMode;
+        var typedPayload = new NarrativeCommandPayload(
+            token: receiptToken,
+            commandName: commandName,
+            rawText: trimmedRawText,
+            arguments: resolvedArgs,
+            namedArguments: namedArgs,
+            skipBehavior: cmdSchema.SkipBehavior,
+            stopsSkip: cmdSchema.StopsSkip,
+            isSkipMode: effectiveIsSkipMode,
+            nodeTitle: nodeTitle,
+            documentName: documentName,
+            sourceLine: sourceLine,
+            sourceColumn: sourceColumn);
+
+        return new RuntimeCommandResolution(typedPayload, ErrorDiagnostic: null, matchedInvocation, cmdSchema);
+    }
+
     internal static bool TryTokenize(string text, out List<RuntimeCommandToken> tokens, out string? errorMessage)
     {
         tokens = [];
@@ -291,16 +454,7 @@ internal static class NarrativeRuntimeCommandParser
                             return false;
                         }
 
-                        var esc = text[i++];
-                        sb.Append(esc switch
-                        {
-                            'n' => '\n',
-                            'r' => '\r',
-                            't' => '\t',
-                            '"' => '"',
-                            '\\' => '\\',
-                            _ => esc,
-                        });
+                        sb.Append(NarrativeSyntaxHelpers.UnescapeChar(text[i++]));
                         continue;
                     }
 
@@ -339,6 +493,146 @@ internal static class NarrativeRuntimeCommandParser
         }
 
         return true;
+    }
+
+    private static bool HasOnlyDirectArguments(NarrativeCommandInvocation invocation)
+    {
+        foreach (var arg in invocation.Arguments)
+        {
+            if (arg.Kind == NarrativeInvocationArgumentKind.Expression)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryBindAuthoredLiteral(
+        NarrativeInvocationArgument authored,
+        NarrativeParameterSpec parameter,
+        out NarrativeValue value,
+        out string errorMessage)
+    {
+        value = NarrativeValue.Invalid;
+        errorMessage = string.Empty;
+
+        var targetType = parameter.Type;
+        if (targetType.IsReferenceDomain)
+        {
+            if (authored.Kind == NarrativeInvocationArgumentKind.StringLiteral
+                && !string.IsNullOrWhiteSpace(authored.StringValue))
+            {
+                value = NarrativeValue.FromReference(targetType.ReferenceDomain, authored.StringValue);
+                return true;
+            }
+
+            errorMessage = $"expected non-empty reference id for domain '{targetType.ReferenceDomain.Value}'.";
+            return false;
+        }
+
+        switch (targetType.ScalarType)
+        {
+            case NarrativeScalarType.String:
+                if (authored.Kind == NarrativeInvocationArgumentKind.StringLiteral)
+                {
+                    value = NarrativeValue.FromString(authored.StringValue ?? string.Empty);
+                    return true;
+                }
+
+                value = NarrativeValue.FromString(authored.RawText);
+                return true;
+
+            case NarrativeScalarType.Bool:
+                if (authored.Kind == NarrativeInvocationArgumentKind.BoolLiteral && authored.BoolValue.HasValue)
+                {
+                    value = NarrativeValue.FromBool(authored.BoolValue.Value);
+                    return true;
+                }
+
+                errorMessage = $"cannot convert '{authored.RawText}' to Bool.";
+                return false;
+
+            case NarrativeScalarType.Int:
+                if (authored.Kind == NarrativeInvocationArgumentKind.IntLiteral && authored.IntValue.HasValue)
+                {
+                    value = NarrativeValue.FromInt(authored.IntValue.Value);
+                    return true;
+                }
+
+                if (authored.Kind == NarrativeInvocationArgumentKind.FloatLiteral
+                    && authored.FloatValue.HasValue
+                    && NarrativeValue.TryConvertFloatToInt(authored.FloatValue.Value, out var convertedInt))
+                {
+                    value = NarrativeValue.FromInt(convertedInt);
+                    return true;
+                }
+
+                errorMessage = $"cannot convert '{authored.RawText}' to Int.";
+                return false;
+
+            case NarrativeScalarType.Float:
+                if (authored.Kind == NarrativeInvocationArgumentKind.FloatLiteral
+                    && authored.FloatValue.HasValue
+                    && float.IsFinite(authored.FloatValue.Value))
+                {
+                    value = NarrativeValue.FromFloat(authored.FloatValue.Value);
+                    return true;
+                }
+
+                if (authored.Kind == NarrativeInvocationArgumentKind.IntLiteral && authored.IntValue.HasValue)
+                {
+                    value = NarrativeValue.FromFloat(authored.IntValue.Value);
+                    return true;
+                }
+
+                errorMessage = $"cannot convert '{authored.RawText}' to Float.";
+                return false;
+
+            default:
+                errorMessage = $"unsupported parameter type '{targetType}'.";
+                return false;
+        }
+    }
+
+    private static NarrativeValue InferAuthoredArgumentValue(
+        NarrativeInvocationArgument authored,
+        NarrativeTrackingVariableStore variableStorage)
+    {
+        switch (authored.Kind)
+        {
+            case NarrativeInvocationArgumentKind.DynamicBinding:
+            {
+                var varName = authored.StringValue ?? authored.RawText;
+                if (variableStorage.TryGetTypedValue(varName, out var typed) && typed.IsValid)
+                {
+                    return typed;
+                }
+
+                if (variableStorage.TryGetStoredValue<object>(varName, out var raw)
+                    && NarrativeValue.TryFromRuntimeObjectInferred(raw, out var inferred))
+                {
+                    return inferred;
+                }
+
+                return NarrativeValue.FromString(varName);
+            }
+
+            case NarrativeInvocationArgumentKind.BoolLiteral when authored.BoolValue.HasValue:
+                return NarrativeValue.FromBool(authored.BoolValue.Value);
+
+            case NarrativeInvocationArgumentKind.IntLiteral when authored.IntValue.HasValue:
+                return NarrativeValue.FromInt(authored.IntValue.Value);
+
+            case NarrativeInvocationArgumentKind.FloatLiteral when authored.FloatValue.HasValue && float.IsFinite(authored.FloatValue.Value):
+                return NarrativeValue.FromFloat(authored.FloatValue.Value);
+
+            case NarrativeInvocationArgumentKind.StringLiteral:
+                return NarrativeValue.FromString(authored.StringValue ?? string.Empty);
+
+            default:
+                return NarrativeValue.FromString(authored.RawText);
+        }
     }
 
     private static bool TryBindLiteralToken(
@@ -389,12 +683,9 @@ internal static class NarrativeRuntimeCommandParser
 
                 if (!token.IsQuoted
                     && float.TryParse(token.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var asFloat)
-                    && float.IsFinite(asFloat)
-                    && MathF.Truncate(asFloat) == asFloat
-                    && asFloat >= int.MinValue
-                    && asFloat <= int.MaxValue)
+                    && NarrativeValue.TryConvertFloatToInt(asFloat, out var convertedInt))
                 {
-                    value = NarrativeValue.FromInt((int)asFloat);
+                    value = NarrativeValue.FromInt(convertedInt);
                     return true;
                 }
 
@@ -419,311 +710,18 @@ internal static class NarrativeRuntimeCommandParser
         }
     }
 
-    internal static bool TryResolveDynamicBinding(
-        string variableName,
-        NarrativeValueType expectedType,
-        NarrativeSchemaRegistry? schema,
-        NarrativeTrackingVariableStore variableStorage,
-        NarrativeNodeMetadata? nodeMetadata,
-        IReferenceCatalog? referenceCatalog,
-        out NarrativeValue value,
-        out string errorMessage)
-    {
-        value = NarrativeValue.Invalid;
-        errorMessage = string.Empty;
-
-        var isRegisteredBinding = schema?.TryGetDynamicBinding(variableName, out _) == true;
-        if (isRegisteredBinding && !variableStorage.IsExplicitlyBound(variableName))
-        {
-            errorMessage = $"dynamic binding '{variableName}' is missing.";
-            return false;
-        }
-
-        if (variableStorage.TryGetTypedValue(variableName, out var typedVal))
-        {
-            if (!typedVal.IsValid)
-            {
-                errorMessage = $"dynamic binding '{variableName}' has an invalid value.";
-                return false;
-            }
-
-            if (expectedType.IsReferenceDomain)
-            {
-                string refId;
-                if (typedVal.ValueType.IsReferenceDomain)
-                {
-                    if (typedVal.ValueType.ReferenceDomain != expectedType.ReferenceDomain)
-                    {
-                        errorMessage = $"dynamic binding '{variableName}' has reference domain '{typedVal.ValueType.ReferenceDomain.Value}', expected '{expectedType.ReferenceDomain.Value}'.";
-                        return false;
-                    }
-
-                    refId = typedVal.AsString();
-                }
-                else if (typedVal.ValueType == NarrativeValueType.String)
-                {
-                    refId = typedVal.AsString();
-                    if (string.IsNullOrWhiteSpace(refId))
-                    {
-                        errorMessage = $"dynamic binding '{variableName}' for domain '{expectedType.ReferenceDomain.Value}' is empty or whitespace.";
-                        return false;
-                    }
-                }
-                else
-                {
-                    errorMessage = $"dynamic binding '{variableName}' has type '{typedVal.ValueType}', expected reference domain '{expectedType.ReferenceDomain.Value}'.";
-                    return false;
-                }
-
-                if (!TryValidateRuntimeReferenceCatalog(
-                    variableName,
-                    expectedType.ReferenceDomain,
-                    refId,
-                    schema,
-                    nodeMetadata,
-                    referenceCatalog,
-                    out errorMessage))
-                {
-                    return false;
-                }
-
-                value = NarrativeValue.FromReference(expectedType.ReferenceDomain, refId);
-                return true;
-            }
-
-            return TryConvertTypedScalarBinding(variableName, typedVal, expectedType, out value, out errorMessage);
-        }
-
-        if (!variableStorage.TryGetValue<object>(variableName, out var raw) || raw is null)
-        {
-            errorMessage = $"dynamic binding '{variableName}' is missing.";
-            return false;
-        }
-
-        if (expectedType.IsReferenceDomain)
-        {
-            if (raw is string refId && !string.IsNullOrWhiteSpace(refId))
-            {
-                if (!TryValidateRuntimeReferenceCatalog(
-                    variableName,
-                    expectedType.ReferenceDomain,
-                    refId,
-                    schema,
-                    nodeMetadata,
-                    referenceCatalog,
-                    out errorMessage))
-                {
-                    return false;
-                }
-
-                value = NarrativeValue.FromReference(expectedType.ReferenceDomain, refId);
-                return true;
-            }
-
-            errorMessage = $"dynamic binding '{variableName}' for domain '{expectedType.ReferenceDomain.Value}' is missing or empty.";
-            return false;
-        }
-
-        switch (expectedType.ScalarType)
-        {
-            case NarrativeScalarType.Bool:
-                if (raw is bool b)
-                {
-                    value = NarrativeValue.FromBool(b);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' is not a Bool.";
-                return false;
-
-            case NarrativeScalarType.Int:
-                if (raw is int iVal)
-                {
-                    value = NarrativeValue.FromInt(iVal);
-                    return true;
-                }
-
-                if (raw is float numInt
-                    && float.IsFinite(numInt)
-                    && MathF.Truncate(numInt) == numInt
-                    && numInt >= int.MinValue
-                    && numInt <= int.MaxValue)
-                {
-                    value = NarrativeValue.FromInt((int)numInt);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' is not an integral number.";
-                return false;
-
-            case NarrativeScalarType.Float:
-                if (raw is float numFloat && float.IsFinite(numFloat))
-                {
-                    value = NarrativeValue.FromFloat(numFloat);
-                    return true;
-                }
-
-                if (raw is int numIntToFloat)
-                {
-                    value = NarrativeValue.FromFloat(numIntToFloat);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' is not a finite number.";
-                return false;
-
-            case NarrativeScalarType.String:
-                if (raw is string str)
-                {
-                    value = NarrativeValue.FromString(str);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' is not a String.";
-                return false;
-
-            default:
-                errorMessage = $"unsupported dynamic binding type '{expectedType}'.";
-                return false;
-        }
-    }
-
-    private static bool TryConvertTypedScalarBinding(
-        string variableName,
-        NarrativeValue typedVal,
-        NarrativeValueType expectedType,
-        out NarrativeValue value,
-        out string errorMessage)
-    {
-        value = NarrativeValue.Invalid;
-        errorMessage = string.Empty;
-
-        switch (expectedType.ScalarType)
-        {
-            case NarrativeScalarType.Bool:
-                if (typedVal.TryGetBool(out var b))
-                {
-                    value = NarrativeValue.FromBool(b);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' has type '{typedVal.ValueType}', expected Bool.";
-                return false;
-
-            case NarrativeScalarType.Int:
-                if (typedVal.TryGetInt(out var i))
-                {
-                    value = NarrativeValue.FromInt(i);
-                    return true;
-                }
-
-                if (typedVal.ValueType == NarrativeValueType.Float
-                    && typedVal.TryGetFloat(out var fInt)
-                    && float.IsFinite(fInt)
-                    && MathF.Truncate(fInt) == fInt
-                    && fInt >= int.MinValue
-                    && fInt <= int.MaxValue)
-                {
-                    value = NarrativeValue.FromInt((int)fInt);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' has type '{typedVal.ValueType}', expected Int.";
-                return false;
-
-            case NarrativeScalarType.Float:
-                if (typedVal.TryGetFloat(out var f) && float.IsFinite(f))
-                {
-                    value = NarrativeValue.FromFloat(f);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' has type '{typedVal.ValueType}', expected Float.";
-                return false;
-
-            case NarrativeScalarType.String:
-                if (typedVal.ValueType == NarrativeValueType.String && typedVal.TryGetString(out var s))
-                {
-                    value = NarrativeValue.FromString(s);
-                    return true;
-                }
-
-                errorMessage = $"dynamic binding '{variableName}' has type '{typedVal.ValueType}', expected String.";
-                return false;
-
-            default:
-                errorMessage = $"unsupported dynamic binding type '{expectedType}'.";
-                return false;
-        }
-    }
-
-    private static bool TryValidateRuntimeReferenceCatalog(
-        string variableName,
-        NarrativeReferenceDomainId domainId,
-        string referenceId,
-        NarrativeSchemaRegistry? schema,
-        NarrativeNodeMetadata? nodeMetadata,
-        IReferenceCatalog? referenceCatalog,
-        out string errorMessage)
-    {
-        errorMessage = string.Empty;
-        if (referenceCatalog is null || schema is null || !schema.TryGetReferenceDomain(domainId, out var domainSpec))
-        {
-            return true;
-        }
-
-        var trimmedId = referenceId.Trim();
-        if (domainSpec.ScopeMode == NarrativeReferenceScopeMode.Global)
-        {
-            if (!referenceCatalog.ContainsGlobal(domainId, trimmedId))
-            {
-                errorMessage = $"dynamic binding '{variableName}' resolved to unknown global reference '{trimmedId}' in domain '{domainId.Value}'.";
-                return false;
-            }
-
-            return true;
-        }
-
-        if (domainSpec.ScopeMode == NarrativeReferenceScopeMode.ScopedByHeader && domainSpec.ScopeHeaderKey is not null)
-        {
-            if (nodeMetadata is null || !nodeMetadata.ScopeHeaders.TryGetValue(domainSpec.ScopeHeaderKey, out var scopeValue))
-            {
-                errorMessage = $"dynamic binding '{variableName}' cannot be verified in scoped domain '{domainId.Value}' because node header '{domainSpec.ScopeHeaderKey}' is missing.";
-                return false;
-            }
-
-            if (!referenceCatalog.ContainsScoped(domainId, domainSpec.ScopeHeaderKey, scopeValue, trimmedId))
-            {
-                errorMessage = $"dynamic binding '{variableName}' resolved to unknown scoped reference '{trimmedId}' in domain '{domainId.Value}' ({domainSpec.ScopeHeaderKey}='{scopeValue}').";
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static NarrativeValue InferTokenValue(RuntimeCommandToken token, IVariableStorage variableStorage)
+    private static NarrativeValue InferTokenValue(RuntimeCommandToken token, NarrativeTrackingVariableStore variableStorage)
     {
         if (token.IsQuoted)
         {
             return NarrativeValue.FromString(token.Text);
         }
 
-        if (IsVariableReference(token.Text)
-            && variableStorage.TryGetValue<object>(token.Text, out var raw)
-            && raw is not null)
+        if (NarrativeSyntaxHelpers.IsValidVariableReference(token.Text)
+            && variableStorage.TryGetStoredValue<object>(token.Text, out var raw)
+            && NarrativeValue.TryFromRuntimeObjectInferred(raw, out var inferred))
         {
-            switch (raw)
-            {
-                case bool b:
-                    return NarrativeValue.FromBool(b);
-                case int iv:
-                    return NarrativeValue.FromInt(iv);
-                case float f when float.IsFinite(f):
-                    return NarrativeValue.FromFloat(f);
-                case string s:
-                    return NarrativeValue.FromString(s);
-            }
+            return inferred;
         }
 
         if (string.Equals(token.Text, "true", StringComparison.Ordinal))
@@ -753,11 +751,13 @@ internal static class NarrativeRuntimeCommandParser
 
     private static NarrativeCommandInvocation? MatchInvocation(
         NarrativeNodeMetadata? nodeMetadata,
-        string commandName,
         string rawCommandText,
-        List<RuntimeCommandToken> argTokens,
-        ref int cursor)
+        string trimmedCommandText,
+        NarrativeTrackingVariableStore variableStorage,
+        ref int cursor,
+        out bool matchedByExactTemplate)
     {
+        matchedByExactTemplate = false;
         if (nodeMetadata is null || nodeMetadata.Commands.Count == 0)
         {
             return null;
@@ -766,150 +766,242 @@ internal static class NarrativeRuntimeCommandParser
         var commands = nodeMetadata.Commands;
         var count = commands.Count;
         var start = cursor >= 0 && cursor < count ? cursor : 0;
+        var recentReads = variableStorage.RecentReads;
 
-        // Pass 1: exact raw text match (handles non-interpolated commands deterministically).
+        NarrativeCommandInvocation? bestCandidate = null;
+        var bestIdx = -1;
+        var bestSpecificity = -1;
+        var bestIsExact = false;
+
         for (var offset = 0; offset < count; offset++)
         {
             var idx = (start + offset) % count;
             var candidate = commands[idx];
-            if (string.Equals(candidate.CommandName, commandName, StringComparison.Ordinal)
-                && string.Equals(candidate.RawText, rawCommandText, StringComparison.Ordinal))
-            {
-                cursor = (idx + 1) % count;
-                return candidate;
-            }
-        }
-
-        // Pass 2: match by command name + arity + static non-interpolated arguments (handles braced {$var} interpolation).
-        for (var offset = 0; offset < count; offset++)
-        {
-            var idx = (start + offset) % count;
-            var candidate = commands[idx];
-            if (!string.Equals(candidate.CommandName, commandName, StringComparison.Ordinal))
+            if (!TryMatchCommandCandidate(
+                candidate,
+                rawCommandText,
+                trimmedCommandText,
+                recentReads,
+                out var specificity,
+                out var isExact))
             {
                 continue;
             }
 
-            if (candidate.Arguments.Count != argTokens.Count)
+            if (specificity > bestSpecificity || (specificity == bestSpecificity && isExact && !bestIsExact))
             {
-                continue;
-            }
-
-            if (MatchesStaticArguments(candidate, argTokens))
-            {
-                cursor = (idx + 1) % count;
-                return candidate;
+                bestSpecificity = specificity;
+                bestIsExact = isExact;
+                bestCandidate = candidate;
+                bestIdx = idx;
             }
         }
 
-        // Pass 2.5: match interpolated commands where an empty/whitespace braced dynamic binding collapsed a token.
-        for (var offset = 0; offset < count; offset++)
+        if (bestCandidate is not null)
         {
-            var idx = (start + offset) % count;
-            var candidate = commands[idx];
-            if (!string.Equals(candidate.CommandName, commandName, StringComparison.Ordinal)
-                || argTokens.Count >= candidate.Arguments.Count)
-            {
-                continue;
-            }
-
-            if (candidate.Arguments.Any(static a => a.IsInterpolated && a.Kind == NarrativeInvocationArgumentKind.DynamicBinding)
-                && MatchesStaticSubsequence(candidate, argTokens))
-            {
-                cursor = (idx + 1) % count;
-                return candidate;
-            }
+            cursor = (bestIdx + 1) % count;
+            matchedByExactTemplate = bestIsExact;
         }
 
-        // Pass 3: fallback to next command with matching name.
-        for (var offset = 0; offset < count; offset++)
-        {
-            var idx = (start + offset) % count;
-            var candidate = commands[idx];
-            if (string.Equals(candidate.CommandName, commandName, StringComparison.Ordinal))
-            {
-                cursor = (idx + 1) % count;
-                return candidate;
-            }
-        }
-
-        return null;
+        return bestCandidate;
     }
 
-    private static bool MatchesStaticArguments(
+    private static bool TryMatchCommandCandidate(
         NarrativeCommandInvocation candidate,
-        List<RuntimeCommandToken> argTokens)
+        string rawCommandText,
+        string trimmedCommandText,
+        IReadOnlyList<VariableReadRecord> recentReads,
+        out int specificity,
+        out bool isExactTemplate)
     {
-        for (var i = 0; i < candidate.Arguments.Count; i++)
+        specificity = 0;
+        isExactTemplate = false;
+
+        var parts = candidate.TemplateParts;
+        var slotCount = 0;
+        var hasComplexSlot = false;
+        List<string>? bindingSlots = null;
+
+        for (var i = 0; i < parts.Count; i++)
         {
-            var authored = candidate.Arguments[i];
-            if (authored.IsInterpolated
-                || authored.Kind is NarrativeInvocationArgumentKind.DynamicBinding or NarrativeInvocationArgumentKind.Expression)
+            if (!parts[i].IsExpressionSlot)
             {
                 continue;
             }
 
-            var runtime = argTokens[i].Text;
-            var matched = authored.Kind switch
+            slotCount++;
+            if (parts[i].DynamicBindingName is not null)
             {
-                NarrativeInvocationArgumentKind.StringLiteral =>
-                    string.Equals(authored.StringValue, runtime, StringComparison.Ordinal),
-                NarrativeInvocationArgumentKind.BoolLiteral =>
-                    bool.TryParse(runtime, out var b) && b == authored.BoolValue,
-                NarrativeInvocationArgumentKind.IntLiteral =>
-                    int.TryParse(runtime, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var iv)
-                    && iv == authored.IntValue,
-                NarrativeInvocationArgumentKind.FloatLiteral =>
-                    float.TryParse(runtime, NumberStyles.Float, CultureInfo.InvariantCulture, out var fv)
-                    && authored.FloatValue.HasValue
-                    && MathF.Abs(fv - authored.FloatValue.Value) < 1e-5f,
-                _ => true,
-            };
+                bindingSlots ??= [];
+                bindingSlots.Add(parts[i].DynamicBindingName!);
+            }
+            else
+            {
+                hasComplexSlot = true;
+            }
+        }
 
-            if (!matched)
+        // Case A: Non-interpolated command (0 expression slots) -> exact raw text match.
+        if (slotCount == 0)
+        {
+            if (string.Equals(candidate.RawText, trimmedCommandText, StringComparison.Ordinal))
+            {
+                specificity = 0;
+                isExactTemplate = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        // Case B: Pure dynamic-binding interpolation slots -> exact trailing read history + exact rendered match.
+        if (!hasComplexSlot && bindingSlots is not null)
+        {
+            if (recentReads.Count < bindingSlots.Count)
             {
                 return false;
+            }
+
+            var tailStart = recentReads.Count - bindingSlots.Count;
+            var hasBoolSlot = false;
+            for (var k = 0; k < bindingSlots.Count; k++)
+            {
+                var rec = recentReads[tailStart + k];
+                if (!string.Equals(rec.VariableName, bindingSlots[k], StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                if (NarrativeValue.UnwrapRuntimeValue(rec.Value) is bool)
+                {
+                    hasBoolSlot = true;
+                }
+            }
+
+            var rendered = RenderTemplate(parts, recentReads, tailStart, lowerCaseBool: false);
+            if (MatchesRawOrTrimmed(rendered, rawCommandText, trimmedCommandText)
+                || (hasBoolSlot && MatchesRawOrTrimmed(RenderTemplate(parts, recentReads, tailStart, lowerCaseBool: true), rawCommandText, trimmedCommandText)))
+            {
+                specificity = bindingSlots.Count;
+                isExactTemplate = true;
+                return true;
+            }
+
+            return false;
+        }
+
+        // Case C: Mixed template containing complex expression slots -> match literal parts in order and dynamic reads.
+        if (!MatchesTemplateLiteralsInOrder(parts, trimmedCommandText))
+        {
+            return false;
+        }
+
+        if (bindingSlots is not null && !MatchesReadsSubsequence(recentReads, bindingSlots))
+        {
+            return false;
+        }
+
+        specificity = bindingSlots?.Count ?? 0;
+        isExactTemplate = false;
+        return true;
+    }
+
+    private static string RenderTemplate(
+        IReadOnlyList<NarrativeCommandTemplatePart> parts,
+        IReadOnlyList<VariableReadRecord> recentReads,
+        int tailStart,
+        bool lowerCaseBool)
+    {
+        var sb = new StringBuilder();
+        var slotIdx = 0;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            if (!part.IsExpressionSlot)
+            {
+                sb.Append(part.LiteralText);
+            }
+            else
+            {
+                var formatted = NarrativeDynamicBindingResolver.FormatYarnCommandInterpolation(
+                    recentReads[tailStart + slotIdx++].Value);
+                if (lowerCaseBool && (formatted == "True" || formatted == "False"))
+                {
+                    formatted = formatted == "True" ? "true" : "false";
+                }
+
+                sb.Append(formatted);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool MatchesRawOrTrimmed(string rendered, string rawCommandText, string trimmedCommandText) =>
+        string.Equals(rendered, rawCommandText, StringComparison.Ordinal)
+        || string.Equals(rendered.Trim(), trimmedCommandText, StringComparison.Ordinal);
+
+    private static bool MatchesTemplateLiteralsInOrder(
+        IReadOnlyList<NarrativeCommandTemplatePart> parts,
+        string trimmedCommandText)
+    {
+        var pos = 0;
+        var lastPartIdx = parts.Count - 1;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            if (part.IsExpressionSlot || string.IsNullOrEmpty(part.LiteralText))
+            {
+                continue;
+            }
+
+            var literal = part.LiteralText;
+            if (i == 0)
+            {
+                literal = literal.TrimStart();
+                if (!trimmedCommandText.AsSpan(pos).StartsWith(literal.AsSpan(), StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                pos += literal.Length;
+            }
+            else if (i == lastPartIdx)
+            {
+                literal = literal.TrimEnd();
+                if (!trimmedCommandText.AsSpan(pos).EndsWith(literal.AsSpan(), StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                pos = trimmedCommandText.Length;
+            }
+            else
+            {
+                var foundIdx = trimmedCommandText.IndexOf(literal, pos, StringComparison.Ordinal);
+                if (foundIdx < 0)
+                {
+                    return false;
+                }
+
+                pos = foundIdx + literal.Length;
             }
         }
 
         return true;
     }
 
-    private static bool MatchesStaticSubsequence(
-        NarrativeCommandInvocation candidate,
-        List<RuntimeCommandToken> argTokens)
+    private static bool MatchesReadsSubsequence(
+        IReadOnlyList<VariableReadRecord> recentReads,
+        IReadOnlyList<string> expectedBindings)
     {
-        var tokenIdx = 0;
-        for (var i = 0; i < candidate.Arguments.Count; i++)
+        var readIdx = 0;
+        for (var i = 0; i < expectedBindings.Count; i++)
         {
-            var authored = candidate.Arguments[i];
-            if (authored.IsInterpolated
-                || authored.Kind is NarrativeInvocationArgumentKind.DynamicBinding or NarrativeInvocationArgumentKind.Expression)
-            {
-                continue;
-            }
-
             var found = false;
-            while (tokenIdx < argTokens.Count)
+            while (readIdx < recentReads.Count)
             {
-                var runtime = argTokens[tokenIdx++].Text;
-                var matched = authored.Kind switch
-                {
-                    NarrativeInvocationArgumentKind.StringLiteral =>
-                        string.Equals(authored.StringValue, runtime, StringComparison.Ordinal),
-                    NarrativeInvocationArgumentKind.BoolLiteral =>
-                        bool.TryParse(runtime, out var b) && b == authored.BoolValue,
-                    NarrativeInvocationArgumentKind.IntLiteral =>
-                        int.TryParse(runtime, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var iv)
-                        && iv == authored.IntValue,
-                    NarrativeInvocationArgumentKind.FloatLiteral =>
-                        float.TryParse(runtime, NumberStyles.Float, CultureInfo.InvariantCulture, out var fv)
-                        && authored.FloatValue.HasValue
-                        && MathF.Abs(fv - authored.FloatValue.Value) < 1e-5f,
-                    _ => true,
-                };
-
-                if (matched)
+                if (string.Equals(recentReads[readIdx++].VariableName, expectedBindings[i], StringComparison.Ordinal))
                 {
                     found = true;
                     break;
@@ -917,29 +1009,6 @@ internal static class NarrativeRuntimeCommandParser
             }
 
             if (!found)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    internal static bool IsVariableReference(string token)
-    {
-        if (token.Length < 2 || token[0] != '$')
-        {
-            return false;
-        }
-
-        if (!(char.IsLetter(token[1]) || token[1] == '_'))
-        {
-            return false;
-        }
-
-        for (var i = 2; i < token.Length; i++)
-        {
-            if (!(char.IsLetterOrDigit(token[i]) || token[i] == '_'))
             {
                 return false;
             }

@@ -1,4 +1,5 @@
 using Xunit;
+using static Pal.Gameplay.Narrative.UnitTests.NarrativeTestFixtures;
 
 namespace Pal.Gameplay.Narrative.UnitTests;
 
@@ -11,15 +12,6 @@ namespace Pal.Gameplay.Narrative.UnitTests;
 /// </summary>
 public sealed class NarrativeEndToEndContractAcceptanceTests
 {
-    private static readonly NarrativeContextId Exploration = new("Exploration");
-    private static readonly NarrativeContextId Battle = new("Battle");
-
-    private static readonly NarrativeReferenceDomainId ItemDomain = new("Item");
-    private static readonly NarrativeReferenceDomainId FlagDomain = new("Flag");
-    private static readonly NarrativeReferenceDomainId SceneDomain = new("Scene");
-    private static readonly NarrativeReferenceDomainId ActorDomain = new("Actor");
-    private static readonly NarrativeReferenceDomainId WaypointDomain = new("Waypoint");
-    private static readonly NarrativeReferenceDomainId BattleVfxDomain = new("BattleVfx");
 
     private const string FerryDockUntaggedScript = """
         title: FerryDock_Entry
@@ -92,91 +84,19 @@ public sealed class NarrativeEndToEndContractAcceptanceTests
         """;
 
     private static NarrativeSchemaRegistry CreateAcceptanceSchema() =>
-        new NarrativeSchemaRegistryBuilder()
-            .RegisterContext(Exploration)
-            .RegisterContext(Battle)
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(ItemDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(FlagDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(SceneDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(ActorDomain, "scene"))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(WaypointDomain, "scene"))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(BattleVfxDomain, "map"))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "face",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("direction", NarrativeValueType.String),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Skip))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "play_sfx",
-                [new NarrativeParameterSpec("cue", NarrativeValueType.String)],
-                [Exploration, Battle],
-                NarrativeSkipBehavior.Skip))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "walk_to",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("waypoint", NarrativeValueType.Reference(WaypointDomain)),
-                    new NarrativeParameterSpec("speed", NarrativeValueType.Float),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.SnapToFinal))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "give_item",
-                [
-                    new NarrativeParameterSpec("item", NarrativeValueType.Reference(ItemDomain)),
-                    new NarrativeParameterSpec("delta", NarrativeValueType.Int),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Execute))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "set_flag",
-                [
-                    new NarrativeParameterSpec("flag", NarrativeValueType.Reference(FlagDomain)),
-                    new NarrativeParameterSpec("value", NarrativeValueType.Bool),
-                ],
-                [Exploration, Battle],
-                NarrativeSkipBehavior.Execute))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "goto_scene",
-                [new NarrativeParameterSpec("scene", NarrativeValueType.Reference(SceneDomain))],
-                [Exploration],
-                NarrativeSkipBehavior.Execute,
-                stopsSkip: true))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "battle_vfx",
-                [
-                    new NarrativeParameterSpec("vfx", NarrativeValueType.Reference(BattleVfxDomain)),
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                ],
-                [Battle],
-                NarrativeSkipBehavior.Skip))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "has_item",
-                [new NarrativeParameterSpec("item", NarrativeValueType.Reference(ItemDomain))],
-                NarrativeScalarType.Bool,
-                [Exploration]))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "actor_hp_below",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("threshold", NarrativeValueType.Int),
-                ],
-                NarrativeScalarType.Bool,
-                [Exploration, Battle]))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$self", NarrativeValueType.Reference(ActorDomain)))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$party_leader", NarrativeValueType.Reference(ActorDomain)))
+        CreateBaseSchemaBuilder(
+            includeSceneDomain: true,
+            includeBattleVfxDomain: true,
+            includePlaySfx: true,
+            includeBattleVfxCommand: true,
+            includeGotoScene: true,
+            includeActorHpBelow: true)
             .Build();
 
     private static InMemoryReferenceCatalog CreateAcceptanceCatalog() =>
-        new InMemoryReferenceCatalogBuilder()
-            .AddGlobalRange(ItemDomain, ["ferry_ticket"])
-            .AddGlobalRange(FlagDomain, ["boarded_ferry", "boss_taunted"])
+        CreateBaseCatalogBuilder(
+            items: ["ferry_ticket"])
             .AddGlobalRange(SceneDomain, ["ferry_dock", "ferry_deck"])
-            .AddScopedRange(ActorDomain, "scene", "ferry_dock", ["boatman", "hero"])
-            .AddScopedRange(WaypointDomain, "scene", "ferry_dock", ["pier", "gangplank"])
             .AddScopedRange(BattleVfxDomain, "map", "boss_arena", ["thunder"])
             .Build();
 
@@ -197,32 +117,17 @@ public sealed class NarrativeEndToEndContractAcceptanceTests
             ===
             """;
 
-        var result = NarrativeCompiler.Compile(
+        return CompileOrThrow(
             [
                 new NarrativeSourceDocument("ferry_dock.yarn", taggedFerryDock.TaggedSource),
                 new NarrativeSourceDocument("ferry_deck.yarn", deckScript),
             ],
             CreateAcceptanceSchema(),
             CreateAcceptanceCatalog());
-
-        Assert.True(
-            result.IsSuccess,
-            $"Compile failed: {string.Join(" | ", result.Diagnostics.Select(d => $"{d.Code}@{d.DocumentName}:{d.Line}:{d.Message}"))}");
-        return result.Bundle!;
     }
 
-    private static CompiledNarrativeBundle CompileBattleScript(string script, string docName = "battle_boss.yarn")
-    {
-        var result = NarrativeCompiler.Compile(
-            [new NarrativeSourceDocument(docName, script)],
-            CreateAcceptanceSchema(),
-            CreateAcceptanceCatalog());
-
-        Assert.True(
-            result.IsSuccess,
-            $"Compile failed: {string.Join(" | ", result.Diagnostics.Select(d => $"{d.Code}@{d.DocumentName}:{d.Line}:{d.Message}"))}");
-        return result.Bundle!;
-    }
+    private static CompiledNarrativeBundle CompileBattleScript(string script, string docName = "battle_boss.yarn") =>
+        CompileOrThrow(script, CreateAcceptanceSchema(), CreateAcceptanceCatalog(), docName);
 
     [Fact]
     public void EndToEnd_FerryTicketScenario_NormalPlaybackAndThreeStateSkip_AreDeterministicAndStateEquivalent()

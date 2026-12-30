@@ -169,7 +169,7 @@ public static class NarrativeCompiler
                 continue;
             }
 
-            var code = string.IsNullOrWhiteSpace(diag.Code) ? "YARN" : diag.Code.Trim();
+            var code = string.IsNullOrWhiteSpace(diag.Code) ? NarrativeDiagnosticCodes.YarnDiagnosticFallback : diag.Code.Trim();
             var severity = diag.Severity switch
             {
                 Diagnostic.DiagnosticSeverity.Error => NarrativeDiagnosticSeverity.Error,

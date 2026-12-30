@@ -32,4 +32,7 @@ public static class NarrativeDiagnosticCodes
     public const string RuntimeQueryFailed = "NARR_RUNTIME_QUERY_FAILED";
     public const string RuntimeDynamicBindingUnresolved = "NARR_RUNTIME_DYNAMIC_BINDING_UNRESOLVED";
     public const string RuntimeExecutionError = "NARR_RUNTIME_EXECUTION_ERROR";
+
+    public const string YarnDiagnosticFallback = "YARN";
+    public const string YarnLineTagError = "YARN_TAG";
 }

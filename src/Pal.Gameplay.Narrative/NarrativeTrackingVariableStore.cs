@@ -3,17 +3,28 @@ using Yarn;
 
 namespace Pal.Gameplay.Narrative;
 
+internal readonly record struct VariableReadRecord(string VariableName, object? Value);
+
 /// <summary>
 /// Thin wrapper around Yarn's <see cref="MemoryVariableStore"/> that tracks which variables were explicitly
-/// provided at runtime (via <see cref="NarrativeStepperOptions.InitialVariables"/> or <c>&lt;&lt;set&gt;&gt;</c>)
-/// and preserves strongly typed <see cref="NarrativeValue"/> metadata (such as reference domains and int vs float)
-/// so runtime dynamic binding resolution can distinguish missing/invalid bindings from Yarn compiler defaults.
+/// provided at runtime (via <see cref="NarrativeStepperOptions.InitialVariables"/> or <c>&lt;&lt;set&gt;&gt;</c>),
+/// records Yarn VM variable reads for accurate branch disambiguation, and preserves strongly typed
+/// <see cref="NarrativeValue"/> metadata (such as reference domains and int vs float).
 /// </summary>
 internal sealed class NarrativeTrackingVariableStore : IVariableStorage
 {
+    private enum YarnStorageKind
+    {
+        Unknown = -1,
+        String = 0,
+        Number = 1,
+        Bool = 2,
+    }
+
     private readonly MemoryVariableStore _inner = new();
     private readonly HashSet<string> _explicitlyBound = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NarrativeValue> _typedValues = new(StringComparer.Ordinal);
+    private readonly List<VariableReadRecord> _recentReads = [];
 
     public Program? Program
     {
@@ -27,10 +38,43 @@ internal sealed class NarrativeTrackingVariableStore : IVariableStorage
         set => _inner.SmartVariableEvaluator = value;
     }
 
+    public IReadOnlyList<VariableReadRecord> RecentReads => _recentReads;
+
     public VariableKind GetVariableKind(string name) => _inner.GetVariableKind(name);
 
-    public bool TryGetValue<T>(string variableName, [NotNullWhen(true)] out T? result) =>
+    /// <summary>
+    /// Called by the Yarn VM during expression and command interpolation evaluation; records successful reads
+    /// so runtime query/command call-site disambiguation knows the exact variables evaluated in the taken branch.
+    /// </summary>
+    public bool TryGetValue<T>(string variableName, [NotNullWhen(true)] out T? result)
+    {
+        var found = _inner.TryGetValue(variableName, out result);
+        if (found)
+        {
+            _recentReads.Add(new VariableReadRecord(variableName, result));
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// Internal read helper that bypasses Yarn VM read-history tracking.
+    /// </summary>
+    public bool TryGetStoredValue<T>(string variableName, [NotNullWhen(true)] out T? result) =>
         _inner.TryGetValue(variableName, out result);
+
+    public void ClearRecentReads() => _recentReads.Clear();
+
+    public void ConsumeTrailingReads(int count)
+    {
+        if (count <= 0 || _recentReads.Count == 0)
+        {
+            return;
+        }
+
+        var removeCount = Math.Min(count, _recentReads.Count);
+        _recentReads.RemoveRange(_recentReads.Count - removeCount, removeCount);
+    }
 
     public void SetValue(string variableName, string stringValue)
     {
@@ -60,6 +104,7 @@ internal sealed class NarrativeTrackingVariableStore : IVariableStorage
         _inner.Clear();
         _explicitlyBound.Clear();
         _typedValues.Clear();
+        _recentReads.Clear();
     }
 
     public void SetInitialVariable(
@@ -107,26 +152,22 @@ internal sealed class NarrativeTrackingVariableStore : IVariableStorage
     public bool TryGetTypedValue(string variableName, out NarrativeValue value) =>
         _typedValues.TryGetValue(variableName, out value);
 
-    private static bool HasCompatibleYarnStorageKind(NarrativeValueType actual, NarrativeValueType declared)
-    {
-        var actualKind = GetYarnStorageKind(actual);
-        var declaredKind = GetYarnStorageKind(declared);
-        return actualKind == declaredKind;
-    }
+    private static bool HasCompatibleYarnStorageKind(NarrativeValueType actual, NarrativeValueType declared) =>
+        GetYarnStorageKind(actual) == GetYarnStorageKind(declared);
 
-    private static int GetYarnStorageKind(NarrativeValueType type)
+    private static YarnStorageKind GetYarnStorageKind(NarrativeValueType type)
     {
         if (type.IsReferenceDomain)
         {
-            return 0; // Yarn string
+            return YarnStorageKind.String;
         }
 
         return type.ScalarType switch
         {
-            NarrativeScalarType.String => 0,
-            NarrativeScalarType.Int or NarrativeScalarType.Float => 1, // Yarn number
-            NarrativeScalarType.Bool => 2, // Yarn bool
-            _ => -1,
+            NarrativeScalarType.String => YarnStorageKind.String,
+            NarrativeScalarType.Int or NarrativeScalarType.Float => YarnStorageKind.Number,
+            NarrativeScalarType.Bool => YarnStorageKind.Bool,
+            _ => YarnStorageKind.Unknown,
         };
     }
 

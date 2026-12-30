@@ -1,3 +1,4 @@
+using System.Globalization;
 using Antlr4.Runtime.Tree;
 using Yarn;
 using Yarn.Compiler;
@@ -10,6 +11,16 @@ namespace Pal.Gameplay.Narrative;
 /// </summary>
 internal static class NarrativeStaticValidator
 {
+    private readonly record struct NodeValidationContext(
+        string NodeTitle,
+        string DocumentName,
+        NarrativeContextId? NodeContext,
+        Dictionary<string, string> NodeHeaders,
+        NarrativeSchemaRegistry? Schema,
+        IReferenceCatalog? ReferenceCatalog,
+        Dictionary<string, NarrativeValueType> ScriptVariables,
+        List<NarrativeDiagnostic> Diagnostics);
+
     private static readonly HashSet<string> EngineBuiltInFunctions = new(StringComparer.Ordinal)
     {
         StandardLibrary.EngineProvidedFunctionNames.Visited,
@@ -106,8 +117,8 @@ internal static class NarrativeStaticValidator
 
         if (titleHeader is not null && !string.IsNullOrWhiteSpace(title))
         {
-            headerEntries.Add(new KeyValuePair<string, string>("title", title));
-            headersMap["title"] = title;
+            headerEntries.Add(new KeyValuePair<string, string>(NarrativeSyntaxHelpers.TitleHeaderKey, title));
+            headersMap[NarrativeSyntaxHelpers.TitleHeaderKey] = title;
         }
 
         string? contextRawValue = null;
@@ -129,14 +140,14 @@ internal static class NarrativeStaticValidator
                 headerEntries.Add(new KeyValuePair<string, string>(key, value));
                 headersMap[key] = value;
 
-                if (string.Equals(key, "context", StringComparison.Ordinal))
+                if (string.Equals(key, NarrativeSyntaxHelpers.ContextHeaderKey, StringComparison.Ordinal))
                 {
                     contextRawValue = value;
                     contextHeaderLine = Math.Max(1, header.Start?.Line ?? titleLine);
                     contextHeaderColumn = Math.Max(1, (header.Start?.Column ?? 0) + 1);
                 }
 
-                if (string.Equals(key, "tags", StringComparison.Ordinal))
+                if (string.Equals(key, NarrativeSyntaxHelpers.TagsHeaderKey, StringComparison.Ordinal))
                 {
                     foreach (var tag in value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
@@ -157,8 +168,8 @@ internal static class NarrativeStaticValidator
                 var rawWhen = whenHeader.GetText().Trim();
                 var colonIndex = rawWhen.IndexOf(':');
                 var whenValue = colonIndex >= 0 ? rawWhen[(colonIndex + 1)..].Trim() : rawWhen;
-                headerEntries.Add(new KeyValuePair<string, string>("when", whenValue));
-                headersMap["when"] = whenValue;
+                headerEntries.Add(new KeyValuePair<string, string>(NarrativeSyntaxHelpers.WhenHeaderKey, whenValue));
+                headersMap[NarrativeSyntaxHelpers.WhenHeaderKey] = whenValue;
             }
         }
 
@@ -171,7 +182,7 @@ internal static class NarrativeStaticValidator
                 diagnostics.Add(new NarrativeDiagnostic(
                     NarrativeDiagnosticSeverity.Error,
                     NarrativeDiagnosticCodes.MissingContextHeader,
-                    $"Node '{title}' is missing mandatory 'context' header.",
+                    $"Node '{title}' is missing mandatory '{NarrativeSyntaxHelpers.ContextHeaderKey}' header.",
                     documentName,
                     titleLine,
                     1,
@@ -212,6 +223,15 @@ internal static class NarrativeStaticValidator
         var queries = new List<NarrativeQueryInvocation>();
         var jumpTargets = new List<string>();
         var seenJumps = new HashSet<string>(StringComparer.Ordinal);
+        var validationContext = new NodeValidationContext(
+            title,
+            documentName,
+            validatedContext,
+            headersMap,
+            schema,
+            referenceCatalog,
+            scriptVariables,
+            diagnostics);
 
         // Walk when_header expressions as well as node body so query calls in `when:` headers are validated too
         if (whenHeaders is not null)
@@ -222,17 +242,7 @@ internal static class NarrativeStaticValidator
                 {
                     if (treeNode is YarnSpinnerParser.Function_callContext fnCtx)
                     {
-                        ValidateAndRecordQuery(
-                            fnCtx,
-                            title,
-                            documentName,
-                            validatedContext,
-                            headersMap,
-                            schema,
-                            referenceCatalog,
-                            scriptVariables,
-                            queries,
-                            diagnostics);
+                        ValidateAndRecordQuery(fnCtx, in validationContext, queries);
                     }
                 }
             }
@@ -246,36 +256,12 @@ internal static class NarrativeStaticValidator
                 switch (treeNode)
                 {
                     case YarnSpinnerParser.Command_statementContext cmdCtx:
-                    {
-                        ValidateAndRecordCommand(
-                            cmdCtx,
-                            title,
-                            documentName,
-                            validatedContext,
-                            headersMap,
-                            schema,
-                            referenceCatalog,
-                            scriptVariables,
-                            commands,
-                            diagnostics);
+                        ValidateAndRecordCommand(cmdCtx, in validationContext, commands);
                         break;
-                    }
 
                     case YarnSpinnerParser.Function_callContext fnCtx:
-                    {
-                        ValidateAndRecordQuery(
-                            fnCtx,
-                            title,
-                            documentName,
-                            validatedContext,
-                            headersMap,
-                            schema,
-                            referenceCatalog,
-                            scriptVariables,
-                            queries,
-                            diagnostics);
+                        ValidateAndRecordQuery(fnCtx, in validationContext, queries);
                         break;
-                    }
 
                     case YarnSpinnerParser.JumpToNodeNameContext jumpCtx:
                     {
@@ -355,15 +341,8 @@ internal static class NarrativeStaticValidator
 
     private static void ValidateAndRecordCommand(
         YarnSpinnerParser.Command_statementContext cmdCtx,
-        string nodeTitle,
-        string documentName,
-        NarrativeContextId? nodeContext,
-        Dictionary<string, string> nodeHeaders,
-        NarrativeSchemaRegistry? schema,
-        IReferenceCatalog? referenceCatalog,
-        Dictionary<string, NarrativeValueType> scriptVariables,
-        List<NarrativeCommandInvocation> commands,
-        List<NarrativeDiagnostic> diagnostics)
+        in NodeValidationContext ctx,
+        List<NarrativeCommandInvocation> commands)
     {
         var rawText = cmdCtx.command_formatted_text()?.GetText()?.Trim() ?? string.Empty;
         var cmdLine = cmdCtx.Start?.Line ?? 0;
@@ -382,14 +361,15 @@ internal static class NarrativeStaticValidator
             commands.Add(new NarrativeCommandInvocation(
                 commandName,
                 rawText,
-                documentName,
+                ctx.DocumentName,
                 cmdLine,
                 cmdColumn,
                 cmdTags,
-                parsed.Arguments.Select(static a => a.Argument)));
+                parsed.Arguments.Select(static a => a.Argument),
+                parsed.TemplateParts));
         }
 
-        if (schema is null)
+        if (ctx.Schema is null)
         {
             return;
         }
@@ -397,14 +377,14 @@ internal static class NarrativeStaticValidator
         var hasSyntaxErrors = parsed.SyntaxErrors.Count > 0;
         foreach (var syntaxError in parsed.SyntaxErrors)
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.CommandSyntaxError,
                 syntaxError.Message,
-                documentName,
+                ctx.DocumentName,
                 syntaxError.Line,
                 syntaxError.Column,
-                nodeTitle));
+                ctx.NodeTitle));
         }
 
         if (string.IsNullOrEmpty(commandName))
@@ -412,7 +392,7 @@ internal static class NarrativeStaticValidator
             return;
         }
 
-        if (!schema.TryGetCommand(commandName, out var cmdSchema))
+        if (!ctx.Schema.TryGetCommand(commandName, out var cmdSchema))
         {
             // Yarn Spinner built-in `<<stop>>` terminates execution at VM level without a host command handler.
             if (string.Equals(commandName, "stop", StringComparison.Ordinal) && parsed.Arguments.Count == 0 && !hasSyntaxErrors)
@@ -420,27 +400,27 @@ internal static class NarrativeStaticValidator
                 return;
             }
 
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.UnknownCommand,
-                $"Unknown narrative command '{commandName}' in node '{nodeTitle}'.",
-                documentName,
+                $"Unknown narrative command '{commandName}' in node '{ctx.NodeTitle}'.",
+                ctx.DocumentName,
                 Math.Max(1, cmdLine),
                 Math.Max(1, cmdColumn),
-                nodeTitle));
+                ctx.NodeTitle));
             return;
         }
 
-        if (nodeContext is { IsValid: true } validContext && !cmdSchema.AllowedContexts.Contains(validContext))
+        if (ctx.NodeContext is { IsValid: true } validContext && !cmdSchema.AllowedContexts.Contains(validContext))
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.CommandContextNotAllowed,
-                $"Command '{commandName}' is not allowed in execution context '{validContext.Value}' (node '{nodeTitle}').",
-                documentName,
+                $"Command '{commandName}' is not allowed in execution context '{validContext.Value}' (node '{ctx.NodeTitle}').",
+                ctx.DocumentName,
                 Math.Max(1, cmdLine),
                 Math.Max(1, cmdColumn),
-                nodeTitle));
+                ctx.NodeTitle));
         }
 
         if (hasSyntaxErrors)
@@ -450,14 +430,14 @@ internal static class NarrativeStaticValidator
 
         if (parsed.Arguments.Count != cmdSchema.Parameters.Count)
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.CommandArityMismatch,
                 $"Command '{commandName}' expects {cmdSchema.Parameters.Count} argument(s), but received {parsed.Arguments.Count}.",
-                documentName,
+                ctx.DocumentName,
                 Math.Max(1, cmdLine),
                 Math.Max(1, cmdColumn),
-                nodeTitle));
+                ctx.NodeTitle));
         }
 
         var checkCount = Math.Min(parsed.Arguments.Count, cmdSchema.Parameters.Count);
@@ -468,27 +448,14 @@ internal static class NarrativeStaticValidator
                 isCommand: true,
                 parsedArg: parsed.Arguments[i],
                 parameter: cmdSchema.Parameters[i],
-                nodeTitle: nodeTitle,
-                documentName: documentName,
-                nodeHeaders: nodeHeaders,
-                schema: schema,
-                referenceCatalog: referenceCatalog,
-                scriptVariables: scriptVariables,
-                diagnostics: diagnostics);
+                in ctx);
         }
     }
 
     private static void ValidateAndRecordQuery(
         YarnSpinnerParser.Function_callContext fnCtx,
-        string nodeTitle,
-        string documentName,
-        NarrativeContextId? nodeContext,
-        Dictionary<string, string> nodeHeaders,
-        NarrativeSchemaRegistry? schema,
-        IReferenceCatalog? referenceCatalog,
-        Dictionary<string, NarrativeValueType> scriptVariables,
-        List<NarrativeQueryInvocation> queries,
-        List<NarrativeDiagnostic> diagnostics)
+        in NodeValidationContext ctx,
+        List<NarrativeQueryInvocation> queries)
     {
         var queryName = fnCtx.FUNC_ID()?.GetText()?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(queryName))
@@ -503,13 +470,13 @@ internal static class NarrativeStaticValidator
             .Select(static expr => NarrativeCommandTextParser.ParseExpressionArgument(expr, isInterpolated: false))
             .ToArray();
 
-        if (schema is null)
+        if (ctx.Schema is null)
         {
             if (!IsYarnBuiltInFunction(queryName))
             {
                 queries.Add(new NarrativeQueryInvocation(
                     queryName,
-                    documentName,
+                    ctx.DocumentName,
                     line,
                     column,
                     parsedArgs.Select(static a => a.Argument)));
@@ -518,53 +485,53 @@ internal static class NarrativeStaticValidator
             return;
         }
 
-        if (!schema.TryGetQuery(queryName, out var querySchema))
+        if (!ctx.Schema.TryGetQuery(queryName, out var querySchema))
         {
             if (IsYarnBuiltInFunction(queryName))
             {
                 return;
             }
 
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.UnknownQuery,
-                $"Unknown narrative query function '{queryName}' in node '{nodeTitle}'.",
-                documentName,
+                $"Unknown narrative query function '{queryName}' in node '{ctx.NodeTitle}'.",
+                ctx.DocumentName,
                 line,
                 column,
-                nodeTitle));
+                ctx.NodeTitle));
             return;
         }
 
         queries.Add(new NarrativeQueryInvocation(
             queryName,
-            documentName,
+            ctx.DocumentName,
             line,
             column,
             parsedArgs.Select(static a => a.Argument)));
 
-        if (nodeContext is { IsValid: true } validContext && !querySchema.AllowedContexts.Contains(validContext))
+        if (ctx.NodeContext is { IsValid: true } validContext && !querySchema.AllowedContexts.Contains(validContext))
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.QueryContextNotAllowed,
-                $"Query '{queryName}' is not allowed in execution context '{validContext.Value}' (node '{nodeTitle}').",
-                documentName,
+                $"Query '{queryName}' is not allowed in execution context '{validContext.Value}' (node '{ctx.NodeTitle}').",
+                ctx.DocumentName,
                 line,
                 column,
-                nodeTitle));
+                ctx.NodeTitle));
         }
 
         if (parsedArgs.Length != querySchema.Parameters.Count)
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.QueryArityMismatch,
                 $"Query '{queryName}' expects {querySchema.Parameters.Count} argument(s), but received {parsedArgs.Length}.",
-                documentName,
+                ctx.DocumentName,
                 line,
                 column,
-                nodeTitle));
+                ctx.NodeTitle));
         }
 
         var checkCount = Math.Min(parsedArgs.Length, querySchema.Parameters.Count);
@@ -575,13 +542,7 @@ internal static class NarrativeStaticValidator
                 isCommand: false,
                 parsedArg: parsedArgs[i],
                 parameter: querySchema.Parameters[i],
-                nodeTitle: nodeTitle,
-                documentName: documentName,
-                nodeHeaders: nodeHeaders,
-                schema: schema,
-                referenceCatalog: referenceCatalog,
-                scriptVariables: scriptVariables,
-                diagnostics: diagnostics);
+                in ctx);
         }
     }
 
@@ -590,14 +551,9 @@ internal static class NarrativeStaticValidator
         bool isCommand,
         ParsedInvocationArgument parsedArg,
         NarrativeParameterSpec parameter,
-        string nodeTitle,
-        string documentName,
-        Dictionary<string, string> nodeHeaders,
-        NarrativeSchemaRegistry schema,
-        IReferenceCatalog? referenceCatalog,
-        Dictionary<string, NarrativeValueType> scriptVariables,
-        List<NarrativeDiagnostic> diagnostics)
+        in NodeValidationContext ctx)
     {
+        var schema = ctx.Schema!;
         var arg = parsedArg.Argument;
         var kindLabel = isCommand ? "Command" : "Query";
         var typeMismatchCode = isCommand
@@ -612,44 +568,44 @@ internal static class NarrativeStaticValidator
             {
                 if (!bindingSchema.ValueType.IsAssignableTo(parameter.Type))
                 {
-                    diagnostics.Add(new NarrativeDiagnostic(
+                    ctx.Diagnostics.Add(new NarrativeDiagnostic(
                         NarrativeDiagnosticSeverity.Error,
                         NarrativeDiagnosticCodes.DynamicBindingTypeMismatch,
                         $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' expects type '{parameter.Type}', but dynamic binding '{varName}' has incompatible type '{bindingSchema.ValueType}'.",
-                        documentName,
+                        ctx.DocumentName,
                         arg.Line,
                         arg.Column,
-                        nodeTitle));
+                        ctx.NodeTitle));
                 }
 
                 return;
             }
 
-            if (scriptVariables.TryGetValue(varName, out var scriptVarType))
+            if (ctx.ScriptVariables.TryGetValue(varName, out var scriptVarType))
             {
                 if (!scriptVarType.IsAssignableTo(parameter.Type))
                 {
-                    diagnostics.Add(new NarrativeDiagnostic(
+                    ctx.Diagnostics.Add(new NarrativeDiagnostic(
                         NarrativeDiagnosticSeverity.Error,
                         NarrativeDiagnosticCodes.DynamicBindingTypeMismatch,
                         $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' expects type '{parameter.Type}', but script variable '{varName}' has incompatible type '{scriptVarType}'.",
-                        documentName,
+                        ctx.DocumentName,
                         arg.Line,
                         arg.Column,
-                        nodeTitle));
+                        ctx.NodeTitle));
                 }
 
                 return;
             }
 
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.UndeclaredDynamicBinding,
                 $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' references undeclared dynamic binding '{varName}'.",
-                documentName,
+                ctx.DocumentName,
                 arg.Line,
                 arg.Column,
-                nodeTitle));
+                ctx.NodeTitle));
             return;
         }
 
@@ -658,28 +614,28 @@ internal static class NarrativeStaticValidator
         {
             if (parameter.Type.IsReferenceDomain)
             {
-                diagnostics.Add(new NarrativeDiagnostic(
+                ctx.Diagnostics.Add(new NarrativeDiagnostic(
                     NarrativeDiagnosticSeverity.Error,
                     typeMismatchCode,
                     $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' expects reference domain '{parameter.Type.ReferenceDomain.Value}' (literal or typed dynamic binding), but received expression '{arg.RawText}'.",
-                    documentName,
+                    ctx.DocumentName,
                     arg.Line,
                     arg.Column,
-                    nodeTitle));
+                    ctx.NodeTitle));
                 return;
             }
 
-            var inferred = InferExpressionType(parsedArg.ExpressionContext, schema, scriptVariables);
+            var inferred = InferExpressionType(parsedArg.ExpressionContext, schema, ctx.ScriptVariables);
             if (inferred.IsValid && !inferred.IsAssignableTo(parameter.Type))
             {
-                diagnostics.Add(new NarrativeDiagnostic(
+                ctx.Diagnostics.Add(new NarrativeDiagnostic(
                     NarrativeDiagnosticSeverity.Error,
                     typeMismatchCode,
                     $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' expects type '{parameter.Type}', but expression '{arg.RawText}' has type '{inferred}'.",
-                    documentName,
+                    ctx.DocumentName,
                     arg.Line,
                     arg.Column,
-                    nodeTitle));
+                    ctx.NodeTitle));
             }
 
             return;
@@ -699,14 +655,14 @@ internal static class NarrativeStaticValidator
 
             if (!literalType.IsAssignableTo(parameter.Type))
             {
-                diagnostics.Add(new NarrativeDiagnostic(
+                ctx.Diagnostics.Add(new NarrativeDiagnostic(
                     NarrativeDiagnosticSeverity.Error,
                     typeMismatchCode,
                     $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' expects type '{parameter.Type}', but received {literalType} literal '{arg.RawText}'.",
-                    documentName,
+                    ctx.DocumentName,
                     arg.Line,
                     arg.Column,
-                    nodeTitle));
+                    ctx.NodeTitle));
             }
 
             return;
@@ -715,14 +671,14 @@ internal static class NarrativeStaticValidator
         // Literal bound to a ReferenceDomain
         if (arg.Kind != NarrativeInvocationArgumentKind.StringLiteral)
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 typeMismatchCode,
                 $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' expects reference literal for domain '{parameter.Type.ReferenceDomain.Value}', but received '{arg.RawText}'.",
-                documentName,
+                ctx.DocumentName,
                 arg.Line,
                 arg.Column,
-                nodeTitle));
+                ctx.NodeTitle));
             return;
         }
 
@@ -731,16 +687,16 @@ internal static class NarrativeStaticValidator
 
         if (domainSpec.ScopeMode == NarrativeReferenceScopeMode.Global)
         {
-            if (referenceCatalog is not null && !referenceCatalog.ContainsGlobal(domainSpec.Id, referenceId))
+            if (ctx.ReferenceCatalog is not null && !ctx.ReferenceCatalog.ContainsGlobal(domainSpec.Id, referenceId))
             {
-                diagnostics.Add(new NarrativeDiagnostic(
+                ctx.Diagnostics.Add(new NarrativeDiagnostic(
                     NarrativeDiagnosticSeverity.Error,
                     NarrativeDiagnosticCodes.UnknownGlobalReference,
                     $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' references unknown global {domainSpec.Id.Value} '{referenceId}'.",
-                    documentName,
+                    ctx.DocumentName,
                     arg.Line,
                     arg.Column,
-                    nodeTitle));
+                    ctx.NodeTitle));
             }
 
             return;
@@ -748,30 +704,30 @@ internal static class NarrativeStaticValidator
 
         // ScopedByHeader domain
         var scopeHeaderKey = domainSpec.ScopeHeaderKey!;
-        if (!nodeHeaders.TryGetValue(scopeHeaderKey, out var scopeHeaderValue) || string.IsNullOrWhiteSpace(scopeHeaderValue))
+        if (!ctx.NodeHeaders.TryGetValue(scopeHeaderKey, out var scopeHeaderValue) || string.IsNullOrWhiteSpace(scopeHeaderValue))
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.MissingScopeHeader,
-                $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' references scoped {domainSpec.Id.Value} literal '{referenceId}', but node '{nodeTitle}' is missing required header '{scopeHeaderKey}'.",
-                documentName,
+                $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' references scoped {domainSpec.Id.Value} literal '{referenceId}', but node '{ctx.NodeTitle}' is missing required header '{scopeHeaderKey}'.",
+                ctx.DocumentName,
                 arg.Line,
                 arg.Column,
-                nodeTitle));
+                ctx.NodeTitle));
             return;
         }
 
-        if (referenceCatalog is not null
-            && !referenceCatalog.ContainsScoped(domainSpec.Id, scopeHeaderKey, scopeHeaderValue, referenceId))
+        if (ctx.ReferenceCatalog is not null
+            && !ctx.ReferenceCatalog.ContainsScoped(domainSpec.Id, scopeHeaderKey, scopeHeaderValue, referenceId))
         {
-            diagnostics.Add(new NarrativeDiagnostic(
+            ctx.Diagnostics.Add(new NarrativeDiagnostic(
                 NarrativeDiagnosticSeverity.Error,
                 NarrativeDiagnosticCodes.UnknownScopedReference,
                 $"{kindLabel} '{invocationName}' parameter '{parameter.Name}' references unknown {domainSpec.Id.Value} '{referenceId}' in {scopeHeaderKey} '{scopeHeaderValue}'.",
-                documentName,
+                ctx.DocumentName,
                 arg.Line,
                 arg.Column,
-                nodeTitle));
+                ctx.NodeTitle));
         }
     }
 
@@ -781,30 +737,8 @@ internal static class NarrativeStaticValidator
     {
         var result = new Dictionary<string, NarrativeValueType>(StringComparer.Ordinal);
 
-        // First read from Yarn Declarations (covers explicit `<<declare>>` with resolved types)
-        if (yarnResult.Declarations is not null)
-        {
-            foreach (var decl in yarnResult.Declarations)
-            {
-                if (!decl.IsVariable || string.IsNullOrWhiteSpace(decl.Name) || decl.IsImplicit)
-                {
-                    continue;
-                }
-
-                if (schema is not null && schema.TryGetDynamicBinding(decl.Name, out _))
-                {
-                    continue;
-                }
-
-                var mapped = MapYarnTypeToScalarValueType(decl.Type);
-                if (mapped.IsValid)
-                {
-                    result[decl.Name] = mapped;
-                }
-            }
-        }
-
-        // Also scan parse trees for `<<declare $var = ...>>` in case Yarn aborted before finalizing Declarations
+        // Scan parse trees first so script-declared integer literal initializers (e.g. `<<declare $count = 3>>`)
+        // preserve NarrativeValueType.Int instead of being widened to Float by Yarn's single `number` type.
         if (yarnResult.ParseResults is not null)
         {
             foreach (var parseResult in yarnResult.ParseResults)
@@ -832,27 +766,99 @@ internal static class NarrativeStaticValidator
                         continue;
                     }
 
+                    var expr = declareCtx.expression();
                     var typeToken = declareCtx.type?.Text?.Trim();
                     var inferred = typeToken switch
                     {
                         "bool" => NarrativeValueType.Bool,
-                        "number" => NarrativeValueType.Float,
                         "string" => NarrativeValueType.String,
-                        _ => declareCtx.expression() is not null
-                            ? InferExpressionType(declareCtx.expression(), schema, result)
+                        "number" => expr is not null && IsIntegerLiteralExpression(expr)
+                            ? NarrativeValueType.Int
+                            : NarrativeValueType.Float,
+                        _ => expr is not null
+                            ? InferExpressionType(expr, schema, result)
                             : NarrativeValueType.Invalid,
                     };
 
                     if (inferred.IsValid)
                     {
-                        // Yarn stores numeric variables as float
-                        result[varName] = inferred == NarrativeValueType.Int ? NarrativeValueType.Float : inferred;
+                        result[varName] = inferred;
                     }
                 }
             }
         }
 
+        // Supplement with Yarn Declarations for any non-implicit script variable not already captured above.
+        if (yarnResult.Declarations is not null)
+        {
+            foreach (var decl in yarnResult.Declarations)
+            {
+                if (!decl.IsVariable || string.IsNullOrWhiteSpace(decl.Name) || decl.IsImplicit)
+                {
+                    continue;
+                }
+
+                if (result.ContainsKey(decl.Name))
+                {
+                    continue;
+                }
+
+                if (schema is not null && schema.TryGetDynamicBinding(decl.Name, out _))
+                {
+                    continue;
+                }
+
+                var mapped = MapYarnTypeToScalarValueType(decl.Type);
+                if (mapped.IsValid)
+                {
+                    result[decl.Name] = mapped;
+                }
+            }
+        }
+
         return result;
+    }
+
+    private static bool IsIntegerLiteralExpression(YarnSpinnerParser.ExpressionContext? expr)
+    {
+        if (expr is null)
+        {
+            return false;
+        }
+
+        while (expr is YarnSpinnerParser.ExpParensContext parens && parens.expression() is not null)
+        {
+            expr = parens.expression();
+        }
+
+        if (expr is YarnSpinnerParser.ExpNegativeContext negCtx)
+        {
+            var inner = negCtx.expression();
+            while (inner is YarnSpinnerParser.ExpParensContext innerParens && innerParens.expression() is not null)
+            {
+                inner = innerParens.expression();
+            }
+
+            if (inner is YarnSpinnerParser.ExpValueContext innerVal
+                && innerVal.value() is YarnSpinnerParser.ValueNumberContext negNumCtx)
+            {
+                var numText = "-" + (negNumCtx.NUMBER()?.GetText() ?? string.Empty);
+                return !numText.Contains('.')
+                    && int.TryParse(numText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _);
+            }
+
+            return false;
+        }
+
+        if (expr is YarnSpinnerParser.ExpValueContext valCtx
+            && valCtx.value() is YarnSpinnerParser.ValueNumberContext numCtx)
+        {
+            var numText = numCtx.NUMBER()?.GetText() ?? string.Empty;
+            return !numText.Contains('.')
+                && int.TryParse(numText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _);
+        }
+
+        return false;
     }
 
     private static NarrativeValueType InferExpressionType(
@@ -878,7 +884,9 @@ internal static class NarrativeStaticValidator
             case YarnSpinnerParser.ExpAndOrXorContext:
                 return NarrativeValueType.Bool;
 
-            case YarnSpinnerParser.ExpNegativeContext:
+            case YarnSpinnerParser.ExpNegativeContext negCtx:
+                return IsIntegerLiteralExpression(negCtx) ? NarrativeValueType.Int : NarrativeValueType.Float;
+
             case YarnSpinnerParser.ExpMultDivModContext:
                 return NarrativeValueType.Float;
 
@@ -909,7 +917,10 @@ internal static class NarrativeStaticValidator
                     case YarnSpinnerParser.ValueNumberContext numCtx:
                     {
                         var numText = numCtx.NUMBER()?.GetText() ?? string.Empty;
-                        return numText.Contains('.') ? NarrativeValueType.Float : NarrativeValueType.Int;
+                        return !numText.Contains('.')
+                            && int.TryParse(numText, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _)
+                            ? NarrativeValueType.Int
+                            : NarrativeValueType.Float;
                     }
 
                     case YarnSpinnerParser.ValueStringContext:

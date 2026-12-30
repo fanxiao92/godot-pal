@@ -2,6 +2,18 @@ using System.Collections.ObjectModel;
 
 namespace Pal.Gameplay.Narrative;
 
+internal readonly record struct NarrativeCommandTemplatePart(
+    string? LiteralText,
+    string? DynamicBindingName,
+    bool IsExpressionSlot)
+{
+    public static NarrativeCommandTemplatePart Literal(string text) => new(text, null, false);
+
+    public static NarrativeCommandTemplatePart DynamicBinding(string variableName) => new(null, variableName, true);
+
+    public static NarrativeCommandTemplatePart Expression() => new(null, null, true);
+}
+
 /// <summary>
 /// Immutable metadata for a single command invocation (<c>&lt;&lt;...&gt;&gt;</c>) extracted from a Yarn node.
 /// </summary>
@@ -15,6 +27,19 @@ public sealed record NarrativeCommandInvocation
         int column,
         IEnumerable<string>? tags = null,
         IEnumerable<NarrativeInvocationArgument>? arguments = null)
+        : this(commandName, rawText, documentName, line, column, tags, arguments, templateParts: null)
+    {
+    }
+
+    internal NarrativeCommandInvocation(
+        string commandName,
+        string rawText,
+        string documentName,
+        int line,
+        int column,
+        IEnumerable<string>? tags,
+        IEnumerable<NarrativeInvocationArgument>? arguments,
+        IReadOnlyList<NarrativeCommandTemplatePart>? templateParts)
     {
         ArgumentNullException.ThrowIfNull(commandName);
         ArgumentNullException.ThrowIfNull(rawText);
@@ -44,6 +69,9 @@ public sealed record NarrativeCommandInvocation
                 : tags.Where(static t => !string.IsNullOrWhiteSpace(t)).Select(static t => t.Trim()).ToArray());
         Arguments = new ReadOnlyCollection<NarrativeInvocationArgument>(
             arguments is null ? [] : arguments.ToArray());
+        TemplateParts = templateParts is null
+            ? Array.Empty<NarrativeCommandTemplatePart>()
+            : new ReadOnlyCollection<NarrativeCommandTemplatePart>(templateParts.ToArray());
     }
 
     public string CommandName { get; }
@@ -62,4 +90,10 @@ public sealed record NarrativeCommandInvocation
 
     /// <summary>Parsed command arguments with exact 1-based source locations.</summary>
     public IReadOnlyList<NarrativeInvocationArgument> Arguments { get; }
+
+    /// <summary>
+    /// Internal ordered literal/interpolation segments preserved from the Yarn parse tree so runtime
+    /// command resolution can match braced interpolations accurately without re-splitting arbitrary strings.
+    /// </summary>
+    internal IReadOnlyList<NarrativeCommandTemplatePart> TemplateParts { get; }
 }

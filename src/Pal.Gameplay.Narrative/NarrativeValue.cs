@@ -168,18 +168,55 @@ public readonly struct NarrativeValue : IEquatable<NarrativeValue>
         };
     }
 
+    internal static bool TryConvertFloatToInt(float value, out int result)
+    {
+        if (float.IsFinite(value)
+            && MathF.Truncate(value) == value
+            && (double)value >= int.MinValue
+            && (double)value <= int.MaxValue)
+        {
+            result = (int)value;
+            return true;
+        }
+
+        result = 0;
+        return false;
+    }
+
+    internal static bool TryConvertDoubleToInt(double value, out int result)
+    {
+        if (double.IsFinite(value)
+            && Math.Truncate(value) == value
+            && value >= int.MinValue
+            && value <= int.MaxValue)
+        {
+            result = (int)value;
+            return true;
+        }
+
+        result = 0;
+        return false;
+    }
+
     internal static bool TryFromYarnValue(
         IConvertible? yarnValue,
         NarrativeValueType expectedType,
-        out NarrativeValue value)
+        out NarrativeValue value) =>
+        TryFromRuntimeObject(yarnValue, expectedType, out value, allowStringCoercion: true);
+
+    internal static bool TryFromRuntimeObject(
+        object? rawValue,
+        NarrativeValueType expectedType,
+        out NarrativeValue value,
+        bool allowStringCoercion = true)
     {
         value = Invalid;
-        if (yarnValue is null || !expectedType.IsValid)
+        if (rawValue is null || !expectedType.IsValid)
         {
             return false;
         }
 
-        object? unwrapped = UnwrapYarnValue(yarnValue);
+        var unwrapped = UnwrapRuntimeValue(rawValue);
         if (unwrapped is null)
         {
             return false;
@@ -214,15 +251,15 @@ public readonly struct NarrativeValue : IEquatable<NarrativeValue>
                     return true;
                 }
 
-                if (unwrapped is float f && float.IsFinite(f) && MathF.Truncate(f) == f && f >= int.MinValue && f <= int.MaxValue)
+                if (unwrapped is float f && TryConvertFloatToInt(f, out var fInt))
                 {
-                    value = FromInt((int)f);
+                    value = FromInt(fInt);
                     return true;
                 }
 
-                if (unwrapped is double d && double.IsFinite(d) && Math.Truncate(d) == d && d >= int.MinValue && d <= int.MaxValue)
+                if (unwrapped is double d && TryConvertDoubleToInt(d, out var dInt))
                 {
-                    value = FromInt((int)d);
+                    value = FromInt(dInt);
                     return true;
                 }
 
@@ -254,37 +291,75 @@ public readonly struct NarrativeValue : IEquatable<NarrativeValue>
                 return false;
 
             case NarrativeScalarType.String:
-                value = FromString(Convert.ToString(unwrapped, CultureInfo.InvariantCulture) ?? string.Empty);
-                return true;
+                if (unwrapped is string s)
+                {
+                    value = FromString(s);
+                    return true;
+                }
+
+                if (allowStringCoercion)
+                {
+                    value = FromString(Convert.ToString(unwrapped, CultureInfo.InvariantCulture) ?? string.Empty);
+                    return true;
+                }
+
+                return false;
 
             default:
                 return false;
         }
     }
 
-    internal static NarrativeValue FromYarnValueInferred(IConvertible? yarnValue)
+    internal static bool TryFromRuntimeObjectInferred(object? rawValue, out NarrativeValue value)
     {
-        var unwrapped = UnwrapYarnValue(yarnValue);
-        return unwrapped switch
+        var unwrapped = UnwrapRuntimeValue(rawValue);
+        switch (unwrapped)
         {
-            null => FromString(string.Empty),
-            bool b => FromBool(b),
-            int i => FromInt(i),
-            float f when float.IsFinite(f) => FromFloat(f),
-            double d when double.IsFinite(d) && float.IsFinite((float)d) => FromFloat((float)d),
-            string s => FromString(s),
-            _ => FromString(Convert.ToString(unwrapped, CultureInfo.InvariantCulture) ?? string.Empty),
-        };
+            case bool b:
+                value = FromBool(b);
+                return true;
+            case int i:
+                value = FromInt(i);
+                return true;
+            case float f when float.IsFinite(f):
+                value = FromFloat(f);
+                return true;
+            case double d when double.IsFinite(d) && float.IsFinite((float)d):
+                value = FromFloat((float)d);
+                return true;
+            case string s:
+                value = FromString(s);
+                return true;
+            default:
+                value = Invalid;
+                return false;
+        }
     }
 
-    private static object? UnwrapYarnValue(IConvertible? yarnValue)
+    internal static NarrativeValue FromYarnValueInferred(IConvertible? yarnValue)
     {
-        if (yarnValue is null)
+        var unwrapped = UnwrapRuntimeValue(yarnValue);
+        if (unwrapped is null)
+        {
+            return FromString(string.Empty);
+        }
+
+        if (TryFromRuntimeObjectInferred(unwrapped, out var inferred))
+        {
+            return inferred;
+        }
+
+        return FromString(Convert.ToString(unwrapped, CultureInfo.InvariantCulture) ?? string.Empty);
+    }
+
+    internal static object? UnwrapRuntimeValue(object? rawValue)
+    {
+        if (rawValue is null)
         {
             return null;
         }
 
-        if (yarnValue is Value yv)
+        if (rawValue is Value yv)
         {
             if (ReferenceEquals(yv.Type, Types.Boolean))
             {
@@ -310,7 +385,7 @@ public readonly struct NarrativeValue : IEquatable<NarrativeValue>
             };
         }
 
-        return yarnValue;
+        return rawValue;
     }
 
     public bool Equals(NarrativeValue other)

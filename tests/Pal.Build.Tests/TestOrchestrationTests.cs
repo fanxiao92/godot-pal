@@ -457,35 +457,64 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         }
     }
 
-    [Fact]
-    public async Task CiDotnet_DeclaresInventoryUnitFixedDependencyEnumInlineRows()
+    [Theory]
+    [InlineData(
+        "inventory-unit",
+        "Pal.Gameplay.Inventory",
+        "Pal.Gameplay.Inventory.InventoryFailureReason",
+        "Pal.Gameplay.Inventory.UnitTests",
+        "Pal.Gameplay.Inventory.UnitTests.InventoryResultTests",
+        "InventoryOperationResult_Failure_PreservesReasonAndMessage",
+        "reason",
+        1, 2, 3)]
+    [InlineData(
+        "narrative-unit",
+        "Pal.Gameplay.Narrative",
+        "Pal.Gameplay.Narrative.NarrativeDiagnosticSeverity",
+        "Pal.Gameplay.Narrative.UnitTests",
+        "Pal.Gameplay.Narrative.UnitTests.NarrativeDiagnosticTests",
+        "NarrativeDiagnostic_PreservesSeverity",
+        "severity",
+        0, 1, 2)]
+    public async Task CiDotnet_DeclaresStandaloneUnitFixedDependencyEnumInlineRows(
+        string checkName,
+        string libraryAssemblyName,
+        string fullEnumName,
+        string testProjectName,
+        string testSuiteFullName,
+        string testMethodName,
+        string parameterName,
+        int value1,
+        int value2,
+        int value3)
     {
+        var enumValues = new[] { value1, value2, value3 };
         using var fixture = new FakeRepoFixture();
         var sha = await fixture.InitializeVerificationRepositoryAsync();
         WriteFakeSmartDotnet(fixture);
         File.AppendAllText(Path.Combine(fixture.RepoDir, ".git/info/exclude"), "\nbin/\n");
 
-        var binDir = Path.Combine(fixture.RepoDir, "tests/Pal.Gameplay.Inventory.UnitTests/bin/Debug/net10.0");
+        var binDir = Path.Combine(fixture.RepoDir, $"tests/{testProjectName}/bin/Debug/net10.0");
         Directory.CreateDirectory(binDir);
 
-        var invEnumType = SaveMinimalInt32EnumAssembly(
-            Path.Combine(binDir, "Pal.Gameplay.Inventory.dll"),
-            "Pal.Gameplay.Inventory",
-            "Pal.Gameplay.Inventory.InventoryFailureReason");
+        var enumType = SaveMinimalInt32EnumAssembly(
+            Path.Combine(binDir, $"{libraryAssemblyName}.dll"),
+            libraryAssemblyName,
+            fullEnumName);
 
-        var testDllPath = Path.Combine(binDir, "Pal.Gameplay.Inventory.UnitTests.dll");
-        var assembly = new PersistedAssemblyBuilder(new AssemblyName("Pal.Gameplay.Inventory.UnitTests"), typeof(object).Assembly);
-        var module = assembly.DefineDynamicModule("Pal.Gameplay.Inventory.UnitTests.dll");
-        var suite = module.DefineType("Pal.Gameplay.Inventory.UnitTests.InventoryResultTests", TypeAttributes.Public | TypeAttributes.Sealed);
+        var testDllPath = Path.Combine(binDir, $"{testProjectName}.dll");
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName(testProjectName), typeof(object).Assembly);
+        var module = assembly.DefineDynamicModule($"{testProjectName}.dll");
+        var suite = module.DefineType(testSuiteFullName, TypeAttributes.Public | TypeAttributes.Sealed);
         var theoryCtor = typeof(TheoryAttribute).GetConstructor(Type.EmptyTypes)!;
         var inlineCtor = typeof(InlineDataAttribute).GetConstructor([typeof(object[])])!;
-        var method = suite.DefineMethod("InventoryOperationResult_Failure_PreservesReasonAndMessage", MethodAttributes.Public, typeof(void), [invEnumType]);
-        method.DefineParameter(1, ParameterAttributes.None, "reason");
+        var method = suite.DefineMethod(testMethodName, MethodAttributes.Public, typeof(void), [enumType]);
+        method.DefineParameter(1, ParameterAttributes.None, parameterName);
         method.GetILGenerator().Emit(OpCodes.Ret);
         method.SetCustomAttribute(theoryCtor, [0x01, 0x00, 0x00, 0x00]);
-        const string invEnumSerialized = "Pal.Gameplay.Inventory.InventoryFailureReason, Pal.Gameplay.Inventory, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
-        foreach (var value in new[] { 1, 2, 3 })
-            method.SetCustomAttribute(inlineCtor, BuildSingleEnumInlineDataBlob(invEnumSerialized, value));
+        var enumSerialized = $"{fullEnumName}, {libraryAssemblyName}, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
+        foreach (var value in enumValues)
+            method.SetCustomAttribute(inlineCtor, BuildSingleEnumInlineDataBlob(enumSerialized, value));
         suite.CreateType();
         assembly.Save(testDllPath);
 
@@ -497,54 +526,9 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
 
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var inventories = doc.RootElement.GetProperty("verification").GetProperty("declaredRows").EnumerateArray().ToArray();
-        var inv = Assert.Single(inventories, item => item.GetProperty("check").GetString() == "inventory-unit");
-        Assert.Equal(0, inv.GetProperty("unresolved").GetInt32());
-        Assert.Equal(3, inv.GetProperty("rows").GetArrayLength());
-    }
-
-    [Fact]
-    public async Task CiDotnet_DeclaresNarrativeUnitFixedDependencyEnumInlineRows()
-    {
-        using var fixture = new FakeRepoFixture();
-        var sha = await fixture.InitializeVerificationRepositoryAsync();
-        WriteFakeSmartDotnet(fixture);
-        File.AppendAllText(Path.Combine(fixture.RepoDir, ".git/info/exclude"), "\nbin/\n");
-
-        var binDir = Path.Combine(fixture.RepoDir, "tests/Pal.Gameplay.Narrative.UnitTests/bin/Debug/net10.0");
-        Directory.CreateDirectory(binDir);
-
-        var narEnumType = SaveMinimalInt32EnumAssembly(
-            Path.Combine(binDir, "Pal.Gameplay.Narrative.dll"),
-            "Pal.Gameplay.Narrative",
-            "Pal.Gameplay.Narrative.NarrativeDiagnosticSeverity");
-
-        var testDllPath = Path.Combine(binDir, "Pal.Gameplay.Narrative.UnitTests.dll");
-        var assembly = new PersistedAssemblyBuilder(new AssemblyName("Pal.Gameplay.Narrative.UnitTests"), typeof(object).Assembly);
-        var module = assembly.DefineDynamicModule("Pal.Gameplay.Narrative.UnitTests.dll");
-        var suite = module.DefineType("Pal.Gameplay.Narrative.UnitTests.NarrativeDiagnosticTests", TypeAttributes.Public | TypeAttributes.Sealed);
-        var theoryCtor = typeof(TheoryAttribute).GetConstructor(Type.EmptyTypes)!;
-        var inlineCtor = typeof(InlineDataAttribute).GetConstructor([typeof(object[])])!;
-        var method = suite.DefineMethod("NarrativeDiagnostic_PreservesSeverity", MethodAttributes.Public, typeof(void), [narEnumType]);
-        method.DefineParameter(1, ParameterAttributes.None, "severity");
-        method.GetILGenerator().Emit(OpCodes.Ret);
-        method.SetCustomAttribute(theoryCtor, [0x01, 0x00, 0x00, 0x00]);
-        const string narEnumSerialized = "Pal.Gameplay.Narrative.NarrativeDiagnosticSeverity, Pal.Gameplay.Narrative, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null";
-        foreach (var value in new[] { 0, 1, 2 })
-            method.SetCustomAttribute(inlineCtor, BuildSingleEnumInlineDataBlob(narEnumSerialized, value));
-        suite.CreateType();
-        assembly.Save(testDllPath);
-
-        var env = fixture.CreateMainJobEnv("dotnet", sha);
-        env["PAL_FAKE_TEST_EXIT"] = "7";
-        var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
-        Assert.Equal(1, result.ExitCode);
-
-        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
-        var inventories = doc.RootElement.GetProperty("verification").GetProperty("declaredRows").EnumerateArray().ToArray();
-        var nar = Assert.Single(inventories, item => item.GetProperty("check").GetString() == "narrative-unit");
-        Assert.Equal(0, nar.GetProperty("unresolved").GetInt32());
-        Assert.Equal(3, nar.GetProperty("rows").GetArrayLength());
+        var check = Assert.Single(inventories, item => item.GetProperty("check").GetString() == checkName);
+        Assert.Equal(0, check.GetProperty("unresolved").GetInt32());
+        Assert.Equal(enumValues.Length, check.GetProperty("rows").GetArrayLength());
     }
 
     private static Type SaveMinimalInt32EnumAssembly(string dllPath, string assemblyName, string fullEnumName)

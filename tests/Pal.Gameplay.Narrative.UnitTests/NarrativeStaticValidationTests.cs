@@ -1,105 +1,24 @@
 using Xunit;
+using static Pal.Gameplay.Narrative.UnitTests.NarrativeTestFixtures;
 
 namespace Pal.Gameplay.Narrative.UnitTests;
 
 public sealed class NarrativeStaticValidationTests
 {
-    private static readonly NarrativeContextId Exploration = new("Exploration");
-    private static readonly NarrativeContextId Battle = new("Battle");
-
-    private static readonly NarrativeReferenceDomainId ItemDomain = new("Item");
-    private static readonly NarrativeReferenceDomainId FlagDomain = new("Flag");
-    private static readonly NarrativeReferenceDomainId ActorDomain = new("Actor");
-    private static readonly NarrativeReferenceDomainId WaypointDomain = new("Waypoint");
-    private static readonly NarrativeReferenceDomainId BattleVfxDomain = new("BattleVfx");
-
-    private static NarrativeSchemaRegistry CreateDefaultSchema()
-    {
-        return new NarrativeSchemaRegistryBuilder()
-            .RegisterContext(Exploration)
-            .RegisterContext(Battle)
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(ItemDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.Global(FlagDomain))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(ActorDomain, "scene"))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(WaypointDomain, "scene"))
-            .RegisterReferenceDomain(NarrativeReferenceDomainSpec.ScopedByHeader(BattleVfxDomain, "map"))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "walk_to",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("waypoint", NarrativeValueType.Reference(WaypointDomain)),
-                    new NarrativeParameterSpec("speed", NarrativeValueType.Float),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.SnapToFinal))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "face",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("direction", NarrativeValueType.String),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Skip))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "give_item",
-                [
-                    new NarrativeParameterSpec("item", NarrativeValueType.Reference(ItemDomain)),
-                    new NarrativeParameterSpec("delta", NarrativeValueType.Int),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Execute))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "set_flag",
-                [
-                    new NarrativeParameterSpec("flag", NarrativeValueType.Reference(FlagDomain)),
-                    new NarrativeParameterSpec("value", NarrativeValueType.Bool),
-                ],
-                [Exploration, Battle],
-                NarrativeSkipBehavior.Execute))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "start_battle",
-                [
-                    new NarrativeParameterSpec("encounterId", NarrativeValueType.String),
-                ],
-                [Exploration],
-                NarrativeSkipBehavior.Execute,
-                stopsSkip: true))
-            .RegisterCommand(new NarrativeCommandSchema(
-                "battle_vfx",
-                [
-                    new NarrativeParameterSpec("vfx", NarrativeValueType.Reference(BattleVfxDomain)),
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                ],
-                [Battle],
-                NarrativeSkipBehavior.Skip))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "has_item",
-                [new NarrativeParameterSpec("item", NarrativeValueType.Reference(ItemDomain))],
-                NarrativeScalarType.Bool,
-                [Exploration]))
-            .RegisterQuery(new NarrativeQuerySchema(
-                "actor_hp_below",
-                [
-                    new NarrativeParameterSpec("actor", NarrativeValueType.Reference(ActorDomain)),
-                    new NarrativeParameterSpec("threshold", NarrativeValueType.Int),
-                ],
-                NarrativeScalarType.Bool,
-                [Exploration, Battle]))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$self", NarrativeValueType.Reference(ActorDomain)))
-            .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$party_leader", NarrativeValueType.Reference(ActorDomain)))
+    private static NarrativeSchemaRegistry CreateDefaultSchema() =>
+        CreateBaseSchemaBuilder(
+            includeBattleVfxDomain: true,
+            includeBattleVfxCommand: true,
+            includeStartBattle: true,
+            includeActorHpBelow: true)
             .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$gold", NarrativeValueType.Int))
             .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$elapsed_sec", NarrativeValueType.Float))
             .RegisterDynamicBinding(new NarrativeDynamicBindingSchema("$ticket_item", NarrativeValueType.Reference(ItemDomain)))
             .Build();
-    }
 
     private static RecordingReferenceCatalog CreateDefaultCatalog()
     {
-        var inner = new InMemoryReferenceCatalogBuilder()
-            .AddGlobalRange(ItemDomain, ["ferry_ticket", "healing_herb"])
-            .AddGlobalRange(FlagDomain, ["boarded_ferry", "boss_taunted"])
-            .AddScopedRange(ActorDomain, "scene", "ferry_dock", ["boatman", "hero"])
-            .AddScopedRange(WaypointDomain, "scene", "ferry_dock", ["pier", "gangplank"])
+        var inner = CreateBaseCatalogBuilder()
             .AddScopedRange(ActorDomain, "scene", "village_square", ["elder"])
             .AddScopedRange(WaypointDomain, "scene", "village_square", ["well"])
             .AddScopedRange(BattleVfxDomain, "map", "ch03_harbor", ["slash", "thunder"])
