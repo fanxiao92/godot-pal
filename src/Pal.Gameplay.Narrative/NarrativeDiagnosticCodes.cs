@@ -25,4 +25,11 @@ public static class NarrativeDiagnosticCodes
     public const string MissingScopeHeader = "NARR_MISSING_SCOPE_HEADER";
     public const string UnknownGlobalReference = "NARR_UNKNOWN_GLOBAL_REFERENCE";
     public const string UnknownScopedReference = "NARR_UNKNOWN_SCOPED_REFERENCE";
+
+    public const string InfiniteLoopDetected = "NARR_INFINITE_LOOP";
+    public const string RuntimeCommandInvalid = "NARR_RUNTIME_COMMAND_INVALID";
+    public const string RuntimeQueryHandlerMissing = "NARR_RUNTIME_QUERY_HANDLER_MISSING";
+    public const string RuntimeQueryFailed = "NARR_RUNTIME_QUERY_FAILED";
+    public const string RuntimeDynamicBindingUnresolved = "NARR_RUNTIME_DYNAMIC_BINDING_UNRESOLVED";
+    public const string RuntimeExecutionError = "NARR_RUNTIME_EXECUTION_ERROR";
 }
