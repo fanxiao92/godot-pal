@@ -1,0 +1,15 @@
+; Blank headless Godot smoke test project for Pal.Gameplay.GAS addon (ADR-0027)
+config_version=5
+
+[application]
+config/name="Pal.Gameplay.GAS.GodotTests"
+config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
+
+[dotnet]
+project/assembly_name="Pal.Gameplay.GAS.GodotTests"
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/pal_gameplay_gas/plugin.cfg")
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

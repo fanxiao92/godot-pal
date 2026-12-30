@@ -23,6 +23,7 @@
 | ADR-0024 | [GAS 效果采用独立效果实例与纯投影生效集/压制模型](0024-gas-independent-effect-instances-and-stack-projection.md) | 2026-12-26 | [GLOSSARY.md](../../GLOSSARY.md) |
 | ADR-0025 | [持续架构巡检、双 Bot 有界校准与护栏固化闭环](0025-continuous-architecture-patrol-and-calibration-loop.md) | 2026-12-29 | [arch-patrol/README.md](../agents/arch-patrol/README.md) |
 | ADR-0026 | [现代 RPG 工具链架构——统一纯文本剧本 DSL、Luban 表驱动配表与战斗导演分层](0026-modern-rpg-toolchain-narrative-dsl-and-luban-pipeline.md) | 2026-12-29 | [modern-rpg-toolchain.md](../design/modern-rpg-toolchain.md) |
+| ADR-0027 | [独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制](0027-standalone-library-godot-addon-layout-and-mirror-sync.md) | 2026-12-29 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[GLOSSARY.md](../../GLOSSARY.md)、[testing.md](../testing.md) |
 
 ## 历史 ADR（Superseded / Deprecated）
 

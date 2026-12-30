@@ -300,7 +300,9 @@ public sealed class FakeRepoFixture : IDisposable
             var project = CheckedInput(RepoDir, RepoDir, relative, ".csproj");
             WriteFile(project, File.ReadAllText(CheckedInput(repo, repo, relative, ".csproj")));
             var xml = XDocument.Load(project);
-            string[] Includes(string name) => xml.Descendants(name).Attributes("Include").Select(a => a.Value).Distinct().ToArray();
+            string[] Includes(string name) => xml.Descendants(name)
+                .Where(n => n.Ancestors().All(a => a.Name.LocalName != "Target"))
+                .Attributes("Include").Select(a => a.Value).Distinct().ToArray();
             var links = Includes("Compile");
             foreach (var link in links)
                 WriteFile(CheckedInput(RepoDir, Path.GetDirectoryName(project)!, link, ".cs"), "class Fixture {}\n");
@@ -313,6 +315,11 @@ public sealed class FakeRepoFixture : IDisposable
         }
         foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Extract", "Pal.BattleSolver" })
             WriteFile(Path.Combine(RepoDir, $"tests/{project}.UnitTests/Sample.cs"), "class Sample {}\n");
+        var gasGodotSample = Path.Combine(RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/Tests/SampleTests.cs");
+        WriteFile(gasGodotSample, "namespace Pal.Gameplay.GAS.GodotTests;\npublic sealed class SampleTests {}\n");
+        WriteFile(gasGodotSample + ".uid", "uid://gas-godot-sample\n");
+        WriteFile(Path.Combine(RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings"),
+            File.ReadAllText(Path.Combine(repo, "tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings")));
         var map = File.ReadAllText(Path.Combine(repo, "tests/affected-map.json"));
         WriteFile(Path.Combine(RepoDir, "tests/affected-map.json"), map);
         using var doc = JsonDocument.Parse(map);

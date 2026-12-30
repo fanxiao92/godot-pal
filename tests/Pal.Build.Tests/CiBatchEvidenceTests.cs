@@ -42,7 +42,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
         ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
         ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
-        ("prepare", "Pal.Prepare.Tests"), ("game:*", "Pal.Game.Tests"),
+        ("prepare", "Pal.Prepare.Tests"), ("gas-godot", "Pal.Gameplay.GAS.GodotTests"), ("game:*", "Pal.Game.Tests"),
     ];
     private const string Suite = "Pal.Game.Tests.WorldMenuAndConfirmTests";
     private const string Outside = "Pal.Game.Tests.OutsideSmokeTests";
@@ -73,6 +73,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         check = p.Check, assemblySha256 = Hash("assembly:" + p.Assembly),
         unresolved = problem == "shadow-unit-gap" && p.Check == "core-unit" || problem == "shadow-game-gap" && p.Check == "game:*" ? 1 : 0,
         rows = p.Check == "game:*" ? GameDeclarations(problem) :
+            p.Check == "gas-godot" ? [new { type = "Pal.Gameplay.GAS.GodotTests.GasEditorPluginLifecycleTests", method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)null }] :
             p.Check == "extract-integration" ? ExtractDeclarations(p.Assembly, problem) :
             new[] { Fact(p.Assembly, FactClass, "Check") },
     }))!;
@@ -110,11 +111,13 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
     private static JsonNode Project(string directory, string check, string assembly, Guid runId, string tested, string problem)
     {
         var game = check == "game:*";
+        var gdunit = game || check == "gas-godot";
         var run = problem == "reused-test-run" && check is "core-unit" or "game:*"
             ? Guid.Parse("ee110444-f621-4e38-bcb1-f2e7779648e0") : Guid.NewGuid();
         (string Type, string Method)[] methods = game ?
             [(Suite, problem is "wrong-slot" or "joint-gap" ? "Move:2" : "Move:1"), (Suite, "Single"), (Suite, "Move:0"), (Suite, "Plain"),
                 .. OtherSmokeSuites.Reverse().Select(name => ("Pal.Game.Tests." + name, "Plain"))] :
+            check == "gas-godot" ? [("Pal.Gameplay.GAS.GodotTests.GasEditorPluginLifecycleTests", "Check")] :
             check == "extract-integration" ? [(ExtractClass, ExtractCase), (FactClass, "Check")] : [(FactClass, "Check")];
         var failedGame = game && problem.StartsWith("shadow-", StringComparison.Ordinal);
         if (failedGame) methods = [.. methods, .. Enumerable.Range(0, 28).Reverse().Select(i => (Outside, $"Move:{i}"))];
@@ -127,7 +130,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         if (collision) methods = [.. methods, (ExportClass, ExportCase)];
         var rows = methods.Select(m => new
         {
-            testId = game ? Guid.NewGuid() : FactId(assembly, m.Type, m.Method), executionId = Guid.NewGuid(),
+            testId = gdunit ? Guid.NewGuid() : FactId(assembly, m.Type, m.Method), executionId = Guid.NewGuid(),
             className = game && m.Method.Contains(':') ? m.Type + "." + m.Method.Split(':')[0] : m.Type, methodName = m.Method,
             // GdUnit 3.2.0 emits the same bare form for one argument and none. Keep the explicit-form
             // synthetic case too: only an independently proved argument form can fill a parameter slot.
@@ -191,6 +194,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         var digest = Digest(path);
         var original = Hash("original:" + check);
         var phases = check == "prepare" && problem == "partial-import" ? ["godot-import:src/Pal.Game"] :
+            check == "gas-godot" ? ["godot-import:tests/Pal.Gameplay.GAS.GodotTests"] :
             game || check == "prepare" ? new[] { "godot-import:src/Pal.Game", "godot-import:tests/Pal.Game.Tests" } : Array.Empty<string>();
         var project = JsonSerializer.SerializeToNode(new
         {
@@ -266,7 +270,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         executed.Add(JsonSerializer.SerializeToNode(new { id = job == "dotnet" ? "solution-build" : "resource-lint", durationSec = 1,
             status = "passed", exitCode = 0, processes = Array.Empty<object>(), trx = (string?)null, trxSha256 = (string?)null,
             cases = Array.Empty<object>(), error = (string?)null, failedPhase = (string?)null }));
-        foreach (var (check, assembly) in Projects.Where(p => (p.Check switch { "prepare" => "prepare", "game:*" => "game", _ => "dotnet" }) == job))
+        foreach (var (check, assembly) in Projects.Where(p => (p.Check switch { "prepare" => "prepare", "gas-godot" or "game:*" => "game", _ => "dotnet" }) == job))
         {
             var project = Project(directory, check, assembly, runId, tested, problem);
             var count = project["cases"]!.AsArray().Count;
@@ -550,7 +554,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
         {
             if (problem == "collision-valid")
             {
-                Assert.Equal(22, summary["counts"]!["passed"]!.GetValue<int>());
+                Assert.Equal(23, summary["counts"]!["passed"]!.GetValue<int>());
                 Assert.Equal(2, summary["counts"]!["skipped"]!.GetValue<int>());
                 Assert.Contains("平台例外 2", markdown);
                 var partial = await PreviewAsync();
@@ -559,7 +563,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
                 Assert.Null(partial["cases"]!["proposedOmissions"]);
                 return;
             }
-            Assert.Equal(23, summary["counts"]!["passed"]!.GetValue<int>());
+            Assert.Equal(24, summary["counts"]!["passed"]!.GetValue<int>());
             Assert.Contains("上游证据核验通过", markdown);
             Assert.Null(summary["verification"]);
             Assert.Empty(summary["trxFiles"]!.AsArray());
@@ -567,7 +571,7 @@ public sealed class CiBatchEvidenceTests(CiBatchFixture batch) : IClassFixture<C
             var report = await PreviewAsync();
             Assert.Equal("compared", report["status"]!.GetValue<string>());
             Assert.Equal("L1", report["candidate"]!["level"]!.GetValue<string>());
-            Assert.Equal(23, report["cases"]!["matchedKeys"]!.GetValue<int>());
+            Assert.Equal(24, report["cases"]!["matchedKeys"]!.GetValue<int>());
             // Solver plus Smoke's core, analyzer and build checks. Twelve Game rows overlap both sets.
             var selection = report["candidate"]!["selections"]!.AsArray();
             Assert.Equal(["Category_Smoke", "Smoke", "analyzers-unit", "build-unit", "core-unit", "solver-unit"],

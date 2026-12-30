@@ -124,6 +124,7 @@ public static class RepoHygieneChecker
         ".claude",
         ".github",
         ".packages",
+        "addons",
         "data",
         "docs",
         "reference",
@@ -997,7 +998,22 @@ public static class RepoHygieneChecker
 
     private static void CheckGodotCsUidPairing(string root, List<string> failures)
     {
-        foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
+        var godotUidExcludedDirs = new HashSet<string>(BuildOutputDirs, StringComparer.OrdinalIgnoreCase)
+        {
+            "gdunit4_testadapter_v5",
+        };
+        var smokeProjectExcludedDirs = new HashSet<string>(godotUidExcludedDirs, StringComparer.OrdinalIgnoreCase)
+        {
+            "addons",
+        };
+
+        foreach (var (godotDir, excludedDirs) in new[]
+        {
+            ("src/Pal.Game", godotUidExcludedDirs),
+            ("tests/Pal.Game.Tests", godotUidExcludedDirs),
+            ("addons/pal_gameplay_gas", godotUidExcludedDirs),
+            ("tests/Pal.Gameplay.GAS.GodotTests", smokeProjectExcludedDirs),
+        })
         {
             var projectRoot = Path.Combine(root, godotDir.Replace('/', Path.DirectorySeparatorChar));
             if (!IsScanDirectory(root, projectRoot))
@@ -1008,14 +1024,14 @@ public static class RepoHygieneChecker
             var ignoredDirs = EnumerateFilesPruned(
                     root, projectRoot,
                     f => string.Equals(Path.GetFileName(f), ".gdignore", StringComparison.OrdinalIgnoreCase),
-                    BuildOutputDirs)
+                    excludedDirs)
                 .Select(f => Path.GetDirectoryName(f)!.TrimEnd('\\', '/') + Path.DirectorySeparatorChar)
                 .ToList();
 
             foreach (var cs in EnumerateFilesPruned(
                 root, projectRoot,
                 f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase),
-                BuildOutputDirs))
+                excludedDirs))
             {
                 if (ignoredDirs.Any(ign => cs.StartsWith(ign, StringComparison.OrdinalIgnoreCase)))
                 {
@@ -1246,7 +1262,7 @@ public static class RepoHygieneChecker
             }
         }
 
-        foreach (var rsRel in new[] { "tests/unit.runsettings", "tests/Pal.Game.Tests/game.runsettings", "tests/Pal.Game.Tests/e2e-gpu.runsettings" })
+        foreach (var rsRel in new[] { "tests/unit.runsettings", "tests/Pal.Game.Tests/game.runsettings", "tests/Pal.Game.Tests/e2e-gpu.runsettings", "tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings" })
         {
             var rsFull = Path.Combine(root, rsRel.Replace('/', Path.DirectorySeparatorChar));
             if (!IsScanFile(root, rsFull))

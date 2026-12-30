@@ -457,6 +457,8 @@ public sealed class ReportCommandModule : IPalCommandModule
             "check-ledger" => exits is [("export-capability-ledger", 0), ("export-asset-consumption-ledger", 0)],
             "prepare" or "game:*" when boundImport => exits is
                 [("godot-import:src/Pal.Game", 0), ("godot-import:tests/Pal.Game.Tests", 0)],
+            "gas-godot" when boundImport => exits is [("godot-import:tests/Pal.Gameplay.GAS.GodotTests", 0)],
+            "gas-godot" => exits is [] or [("godot-import:tests/Pal.Gameplay.GAS.GodotTests", 0)],
             _ when id.StartsWith("game:", StringComparison.Ordinal) => exits is [] or
                 [("godot-import:src/Pal.Game", 0)] or [("godot-import:tests/Pal.Game.Tests", 0)] or
                 [("godot-import:src/Pal.Game", 0), ("godot-import:tests/Pal.Game.Tests", 0)],

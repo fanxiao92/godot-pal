@@ -508,7 +508,7 @@ public static class TestReportEngine
     {
         var name = TryGetString(step, "name");
         if (name is "Build: resource lint" or "Pal.Analyzers.Tests" or "Pal.Build.Tests" or "Pal.Build.Tests.ResourceLint" or "Pal.Core.UnitTests"
-            or "Pal.Gameplay.GAS.UnitTests" or "Pal.Gameplay.Inventory.UnitTests" or "Pal.Extract.UnitTests" or "Pal.BattleSolver.UnitTests" or "Pal.Extract.IntegrationTests"
+            or "Pal.Gameplay.GAS.UnitTests" or "Pal.Gameplay.GAS.GodotTests" or "Pal.Gameplay.Inventory.UnitTests" or "Pal.Extract.UnitTests" or "Pal.BattleSolver.UnitTests" or "Pal.Extract.IntegrationTests"
             or "Pal.BattleSolver.IntegrationTests" or "Pal.Prepare.Tests" or "Pal.Game.Tests"
             or "Game regression inventory" or CiJobBinding.PrStep or CiJobBinding.MainStep) return name;
         if (name != null && name.StartsWith("e2e-", StringComparison.Ordinal) && IsReportIdentifier(name)) return name;
@@ -529,7 +529,7 @@ public static class TestReportEngine
             {
                 FailedPhase = phase is "build" or "msbuild" or "export-capability-ledger" or "export-asset-consumption-ledger"
                     or "git-lfs-fsck" or "git-diff-index" or "git-grep-index" or "git-grep-checkout" or "git-ls-files"
-                    or "git-status-reference" or "godot-import:src/Pal.Game" or "godot-import:tests/Pal.Game.Tests"
+                    or "git-status-reference" or "godot-import:src/Pal.Game" or "godot-import:tests/Pal.Game.Tests" or "godot-import:tests/Pal.Gameplay.GAS.GodotTests"
                     or "[hygiene:private-path]" or "[hygiene:lfs-storage]" or "[hygiene:lfs-checkout]"
                     or "[guardrail:analyzer-suppression]" or "[guardrail:analyzer-wiring]" or "[guardrail:assembly-attribute]"
                     or "[guardrail:build-side-effect]" or "[guardrail:compile-boundary]" or "[guardrail:editorconfig]"

@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="GasEffectResource" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasEffectResource.cs" id="1_effect"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasEffectModifierResource.cs" id="2_mod"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasMagnitudeResource.cs" id="3_mag"]
+[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasTagQueryResource.cs" id="4_query"]
+
+[sub_resource type="Resource" id="Resource_mag"]
+script = ExtResource("3_mag")
+Mode = 0
+ConstantValue = 5.0
+
+[sub_resource type="Resource" id="Resource_mod"]
+script = ExtResource("2_mod")
+AttributeId = "DEF"
+Operation = 0
+Magnitude = SubResource("Resource_mag")
+
+[sub_resource type="Resource" id="Resource_imm"]
+script = ExtResource("4_query")
+Kind = 1
+MatchMode = 0
+Tags = Array[String](["Effect.Damage.Fire"])
+
+[resource]
+script = ExtResource("1_effect")
+EffectId = "effect.fire_ward"
+DurationType = 2
+EffectTags = Array[String](["Effect.Buff.FireWard"])
+Modifiers = Array[Resource]([SubResource("Resource_mod")])
+GrantedTags = Array[String](["Status.Buff.FireWard"])
+ImmunityQuery = SubResource("Resource_imm")
