@@ -27,6 +27,10 @@ public partial class Tables
     /// </summary>
     public TbCueRef TbCueRef {get; }
     /// <summary>
+    /// 声明式敌人 AI 策略表
+    /// </summary>
+    public battle.TbAiPolicy TbAiPolicy {get; }
+    /// <summary>
     /// 掉落池表
     /// </summary>
     public battle.TbLootPool TbLootPool {get; }
@@ -76,6 +80,7 @@ public partial class Tables
         TbText = new l10n.TbText(loader("l10n_tbtext"));
         TbGameplayTag = new TbGameplayTag(loader("tbgameplaytag"));
         TbCueRef = new TbCueRef(loader("tbcueref"));
+        TbAiPolicy = new battle.TbAiPolicy(loader("battle_tbaipolicy"));
         TbLootPool = new battle.TbLootPool(loader("battle_tblootpool"));
         TbEnemy = new battle.TbEnemy(loader("battle_tbenemy"));
         TbEncounter = new battle.TbEncounter(loader("battle_tbencounter"));
@@ -95,6 +100,7 @@ public partial class Tables
         TbText.ResolveRef(this);
         TbGameplayTag.ResolveRef(this);
         TbCueRef.ResolveRef(this);
+        TbAiPolicy.ResolveRef(this);
         TbLootPool.ResolveRef(this);
         TbEnemy.ResolveRef(this);
         TbEncounter.ResolveRef(this);

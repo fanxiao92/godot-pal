@@ -9,3 +9,6 @@
 ,Ability.Element.Heal,tag.ability.element.heal.name
 ,Cooldown.Ability.Firebolt,tag.cooldown.ability.firebolt.name
 ,Cooldown.Ability.PoisonStrike,tag.cooldown.ability.poison_strike.name
+,Battle.Rule.NoEscape,tag.battle.rule.no_escape.name
+,Battle.Rule.BossEncounter,tag.battle.rule.boss_encounter.name
+,Battle.Rule.NoItem,tag.battle.rule.no_item.name

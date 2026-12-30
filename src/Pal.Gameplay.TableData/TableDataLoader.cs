@@ -402,6 +402,8 @@ public static class TableDataLoader
 
     private static void ValidateBattleTables(Tables tables)
     {
+        _ = BattleEncounterMapper.BuildAiPolicies(tables);
+
         foreach (var row in tables.TbLootPool.DataList)
         {
             if (string.IsNullOrWhiteSpace(row.Id))
@@ -494,6 +496,12 @@ public static class TableDataLoader
 
             _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
             _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
+
+            if (string.IsNullOrWhiteSpace(row.DefaultAiPolicyId) || row.DefaultAiPolicyId_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbEnemy['{row.Id}'].default_ai_policy_id '{row.DefaultAiPolicyId}' does not resolve in battle.TbAiPolicy.");
+            }
         }
 
         foreach (var row in tables.TbEncounter.DataList)
@@ -530,18 +538,8 @@ public static class TableDataLoader
                     $"battle.TbEncounter['{row.Id}'].bonus_loot_pool_id '{row.BonusLootPoolId}' does not resolve in battle.TbLootPool.");
             }
 
-            if (row.Enemies is not null)
-            {
-                for (int i = 0; i < row.Enemies.Count; i++)
-                {
-                    EncounterEnemySlot? slot = row.Enemies[i];
-                    if (slot is not null)
-                    {
-                        TableDataValidation.ValidateIntRange($"{scope}.enemies[{i}]", "slot_index", slot.SlotIndex, 0, 5);
-                        TableDataValidation.ValidateNullableIntRange($"{scope}.enemies[{i}]", "level_override", slot.LevelOverride, 1, 99);
-                    }
-                }
-            }
+            _ = BattleEncounterMapper.BuildBattlefieldRuleTags(tables, row);
+            BattleEncounterMapper.ValidateEncounterWaves(tables, row);
 
             if (row.DirectorRules is not null)
             {

@@ -18,7 +18,8 @@
     "loot_pool_id": "loot_forest_bandit",
     "hit_cue_id": "cue.combat.hit",
     "sprite_path": "enemies/placeholder_bandit.tres",
-    "portrait_path": "portraits/placeholder_bandit_portrait.tres"
+    "portrait_path": "portraits/placeholder_bandit_portrait.tres",
+    "default_ai_policy_id": "ai_basic_raider"
   },
   {
     "id": "enemy_venom_viper",
@@ -39,7 +40,8 @@
     "loot_pool_id": "loot_venom_viper",
     "hit_cue_id": "cue.combat.hit",
     "sprite_path": "enemies/placeholder_viper.tres",
-    "portrait_path": "portraits/placeholder_viper_portrait.tres"
+    "portrait_path": "portraits/placeholder_viper_portrait.tres",
+    "default_ai_policy_id": "ai_weighted_striker"
   },
   {
     "id": "enemy_bandit_chief",
@@ -62,6 +64,7 @@
     "loot_pool_id": "loot_bandit_chief",
     "hit_cue_id": "cue.combat.hit",
     "sprite_path": "enemies/placeholder_chief.tres",
-    "portrait_path": "portraits/placeholder_chief_portrait.tres"
+    "portrait_path": "portraits/placeholder_chief_portrait.tres",
+    "default_ai_policy_id": "ai_boss_chieftain"
   }
 ]

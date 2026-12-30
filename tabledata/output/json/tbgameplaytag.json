@@ -30,5 +30,17 @@
   {
     "id": "Cooldown.Ability.PoisonStrike",
     "name_key": "tag.cooldown.ability.poison_strike.name"
+  },
+  {
+    "id": "Battle.Rule.NoEscape",
+    "name_key": "tag.battle.rule.no_escape.name"
+  },
+  {
+    "id": "Battle.Rule.BossEncounter",
+    "name_key": "tag.battle.rule.boss_encounter.name"
+  },
+  {
+    "id": "Battle.Rule.NoItem",
+    "name_key": "tag.battle.rule.no_item.name"
   }
 ]
