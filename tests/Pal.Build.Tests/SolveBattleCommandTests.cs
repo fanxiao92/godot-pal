@@ -13,7 +13,7 @@ public sealed class SolveBattleCommandTests
         fixture.WriteFakeDotnet(exitCode: 99);
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["solve-battle", "--help"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -55,7 +55,7 @@ public sealed class SolveBattleCommandTests
         // All tokens in this matrix are space-free. Inline rows give each argument vector a declaration before execution.
         args.AddRange(tokens.Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             args,
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -86,7 +86,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "solve-battle",
                 "--repo-root", fixture.RepoDir,
@@ -156,7 +156,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "--repo-root", fixture.RepoDir,
                 "solve-battle",
@@ -202,7 +202,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["solve-battle", "--repo-root", fixture.RepoDir, "--input", inputPath],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -237,7 +237,7 @@ public sealed class SolveBattleCommandTests
             ["PAL_ARTIFACTS_DIR"] = artifactsBase,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["solve-battle", "--repo-root", fixture.RepoDir, "--input", inputPath],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

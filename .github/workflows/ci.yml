@@ -21,6 +21,7 @@ jobs:
       # A command receipt is not a job receipt until staging and upload both succeeded.
       ci_run_id: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_run_id || '' }}
       ci_summary_sha256: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_summary_sha256 || '' }}
+      ci_fast_path: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_fast_path || '' }}
       # Diagnostic provenance only. Never feed a failed bundle into the success receipt.
       ci_failure_sha256: ${{ steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.evidence.outputs.ci_failure_sha256 || '' }}
     runs-on: ubuntu-24.04
@@ -184,8 +185,9 @@ jobs:
 
   dotnet:
     needs: preflight
-    # Skipped checks can satisfy protection. Keep one existing required check red.
-    if: always()
+    # Skipped checks can satisfy protection. Keep one existing required check red when preflight fails,
+    # while allowing verified L0 documentation-only PRs to take the fast path.
+    if: always() && !(github.event_name == 'pull_request' && needs.preflight.result == 'success' && needs.preflight.outputs.ci_fast_path == 'l0')
     outputs:
       # A command receipt is not a job receipt until staging and upload both succeeded.
       ci_run_id: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_run_id || '' }}
@@ -358,6 +360,7 @@ jobs:
 
   prepare:
     needs: preflight
+    if: needs.preflight.result == 'success' && !(github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path == 'l0')
     outputs:
       # A command receipt is not a job receipt until staging and upload both succeeded.
       ci_run_id: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_run_id || '' }}
@@ -536,6 +539,7 @@ jobs:
 
   game:
     needs: preflight
+    if: needs.preflight.result == 'success' && !(github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path == 'l0')
     outputs:
       # A command receipt is not a job receipt until staging and upload both succeeded.
       ci_run_id: ${{ steps.verify.outcome == 'success' && steps.evidence.outcome == 'success' && steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' && steps.verify.outputs.ci_run_id || '' }}
@@ -714,7 +718,7 @@ jobs:
 
   ci-shadow:
     name: PR shadow report (not a gate)
-    if: always() && !cancelled() && github.event_name == 'pull_request'
+    if: always() && !cancelled() && github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path != 'l0'
     needs: [preflight, dotnet, prepare, game]
     runs-on: ubuntu-24.04
     steps:

@@ -32,7 +32,7 @@ public sealed class AssetsPipelineAndStatusTests
         // A file sentinel stops the old CLI before it can create output or launch Godot.
         string output = Path.Combine(fixture.RepoDir, "sentinel");
         File.WriteAllText(output, "original");
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "pack", option, source, "--out-dir", output, "--only", "audio", "--repo-root", fixture.RepoDir],
             fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
@@ -81,7 +81,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_DIR"] = Path.Combine(fixture.RootDir, "cache"),
         });
 
-        var textResult = await PalCliProcessRunner.RunCliAsync(
+        var textResult = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "status", "--assets-pck-dir", packDir, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -93,7 +93,7 @@ public sealed class AssetsPipelineAndStatusTests
         Assert.Contains("packs=pal-assets.pck,pal-audio.pck", textResult.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("packs-secret-dir", textResult.StdOut, StringComparison.OrdinalIgnoreCase);
 
-        var jsonResult = await PalCliProcessRunner.RunCliAsync(
+        var jsonResult = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "status", "--assets-pck-dir", packDir, "--json", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -156,7 +156,7 @@ public sealed class AssetsPipelineAndStatusTests
         }
         else
         {
-            var status = await PalCliProcessRunner.RunCliAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
+            var status = await PalCliProcessRunner.RunInProcessAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
                 fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_CACHE_DIR"] = fixture.RootDir }));
             Assert.True(status.ExitCode == 1, $"Unexpected status exit={status.ExitCode}");
             message = status.StdErr;
@@ -275,7 +275,7 @@ public sealed class AssetsPipelineAndStatusTests
         }
         else
         {
-            var status = await PalCliProcessRunner.RunCliAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
+            var status = await PalCliProcessRunner.RunInProcessAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", fixture.RepoDir],
                 fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_CACHE_DIR"] = fixture.RootDir }));
             Assert.False(status.ExitCode == 0 && status.StdOut.Contains("status=READY", StringComparison.Ordinal), "Status reported READY for a same-signature legacy pack");
             Assert.Equal(1, status.ExitCode);
@@ -368,7 +368,7 @@ public sealed class AssetsPipelineAndStatusTests
                 _ => path,
             } };
         });
-        var status = await PalCliProcessRunner.RunCliAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", dir],
+        var status = await PalCliProcessRunner.RunInProcessAsync(["assets", "status", "--assets-pck-dir", dir, "--repo-root", dir],
             dir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_CACHE_DIR"] = fixture.RootDir }));
         var error = Record.Exception(() => ResolvePacks(fixture, dir));
         if (spelling == "short")
@@ -429,7 +429,7 @@ public sealed class AssetsPipelineAndStatusTests
             }
         }
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "status", "--assets-pck-dir", packDir, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             fixture.CreateIsolatedEnv());
@@ -463,7 +463,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_DIR"] = Path.Combine(fixture.RootDir, "cache"),
         });
 
-        var jsonResult = await PalCliProcessRunner.RunCliAsync(
+        var jsonResult = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "inspect", "--json", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -539,7 +539,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_DIR"] = Path.Combine(fixture.RootDir, "cache"),
         });
 
-        var jsonResult = await PalCliProcessRunner.RunCliAsync(
+        var jsonResult = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "audit", "--assets-pck-dir", packDir, "--json", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -585,7 +585,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         // First run: stages all 12 domains + runs Layer A closure audit.
         var cold = fixture.CreateArtifactDir("cold");
-        var first = await PalCliProcessRunner.RunCliAsync(
+        var first = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir, "--out", cold],
             fixture.RepoDir,
             env,
@@ -605,7 +605,7 @@ public sealed class AssetsPipelineAndStatusTests
         // Second run: cache hit (zero new Godot invocations, still runs Layer A audit).
         File.Delete(fixture.CallsLogPath);
         var warm = fixture.CreateArtifactDir("warm");
-        var second = await PalCliProcessRunner.RunCliAsync(
+        var second = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir, "--out", warm],
             fixture.RepoDir,
             env,
@@ -681,7 +681,7 @@ public sealed class AssetsPipelineAndStatusTests
         });
 
         // 1. Cold run: stages all 12 domains, cleans transient src/Pal.Game/Assets, runs closure audit, writes audit marker.
-        var first = await PalCliProcessRunner.RunCliAsync(
+        var first = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -711,7 +711,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         // 2. Warm run: cache hit (zero Godot invocations), still runs closure audit.
         File.Delete(fixture.CallsLogPath);
-        var second = await PalCliProcessRunner.RunCliAsync(
+        var second = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -728,7 +728,7 @@ public sealed class AssetsPipelineAndStatusTests
         File.WriteAllText(dialogueStampPath, """{"name":"dialogue","hash":"stale-legacy-hash"}""", Utf8NoBom);
         File.Delete(fixture.CallsLogPath);
 
-        var third = await PalCliProcessRunner.RunCliAsync(
+        var third = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -758,7 +758,7 @@ public sealed class AssetsPipelineAndStatusTests
         async Task<(string Output, IReadOnlyList<string> Calls)> StageAsync(int timeoutSeconds)
         {
             File.Delete(fixture.CallsLogPath);
-            var result = await PalCliProcessRunner.RunCliAsync(
+            var result = await PalCliProcessRunner.RunInProcessAsync(
                 ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
                 fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(timeoutSeconds));
             Assert.True(result.ExitCode == 0, result.StdOut + "\n" + result.StdErr);
@@ -878,7 +878,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_CACHE_WRITE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "cache-write.lock"),
             ["TMP"] = temp, ["TEMP"] = temp, ["TMPDIR"] = temp,
         });
-        var initial = await PalCliProcessRunner.RunCliAsync(
+        var initial = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "stage", "--godot-path", godot, "--repo-root", fixture.RepoDir],
             fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, initial.ExitCode);
@@ -896,7 +896,7 @@ public sealed class AssetsPipelineAndStatusTests
         File.Delete(fixture.CallsLogPath);
         string output = fixture.CreateArtifactDir();
         string packs = Path.Combine(fixture.RootDir, "packs");
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "pack", "--out-dir", packs, "--godot-path", godot, "--out", output, "--repo-root", fixture.RepoDir],
             fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(60));
 
@@ -947,7 +947,7 @@ public sealed class AssetsPipelineAndStatusTests
             File.Delete(fixture.CallsLogPath);
             env["PAL_TEST_FAIL_AUDIT"] = failAudit ? "1" : null;
             var output = fixture.CreateArtifactDir(step);
-            var result = await PalCliProcessRunner.RunCliAsync(
+            var result = await PalCliProcessRunner.RunInProcessAsync(
                 ["assets", "stage", "--godot-path", godot, "--repo-root", fixture.RepoDir, "--out", output],
                 fixture.RepoDir, env, timeout: TimeSpan.FromSeconds(seconds));
             Assert.True(result.ExitCode == (failAudit ? 1 : 0), $"{step}: {result.StdErr}");
@@ -1055,7 +1055,7 @@ public sealed class AssetsPipelineAndStatusTests
         env["OutDir"] = "bin/alternate/";
         string output = fixture.CreateArtifactDir("audit-build");
         string[] args = ["assets", "stage", "--godot-path", godot, "--repo-root", fixture.RepoDir, "--out", output];
-        var cold = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env, TimeSpan.FromSeconds(120));
+        var cold = await PalCliProcessRunner.RunInProcessAsync(args, fixture.RepoDir, env, TimeSpan.FromSeconds(120));
         Assert.Equal(0, cold.ExitCode);
         string staging = Directory.EnumerateDirectories(Path.Combine(cache, "staging")).Single();
         string stamps = Path.Combine(staging, ".stamps");
@@ -1069,7 +1069,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         File.Delete(fixture.CallsLogPath);
         env["PAL_TEST_FAIL_AUDIT"] = failure;
-        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env, TimeSpan.FromSeconds(60));
+        var result = await PalCliProcessRunner.RunInProcessAsync(args, fixture.RepoDir, env, TimeSpan.FromSeconds(60));
         var calls = fixture.ReadCalls();
         if (calls.Contains("audit-entered"))
             Assert.Fail("Staging audit started without a product from this build.");
@@ -1112,7 +1112,7 @@ public sealed class AssetsPipelineAndStatusTests
         });
 
         // First stage succeeds and creates closure-audit.json.
-        var initial = await PalCliProcessRunner.RunCliAsync(
+        var initial = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             envPass,
@@ -1131,7 +1131,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["PAL_TEST_FAIL_AUDIT"] = "1",
         };
         var outDir = fixture.CreateArtifactDir("stage-audit-fail");
-        var failed = await PalCliProcessRunner.RunCliAsync(
+        var failed = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "stage", "--godot-path", fakeGodotPath, "--out", outDir, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             envFail,
@@ -1162,7 +1162,7 @@ public sealed class AssetsPipelineAndStatusTests
 
         // 1. Cold cache: `assets pack` triggers stage + closure audit + pack out-of-the-box.
         var coldPackOut = Path.Combine(fixture.RootDir, "packs-cold");
-        var coldPack = await PalCliProcessRunner.RunCliAsync(
+        var coldPack = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "pack", "--out-dir", coldPackOut, "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -1180,7 +1180,7 @@ public sealed class AssetsPipelineAndStatusTests
         // 2. Warm cache: `assets pack` reuses staged intermediate (zero Prepare*.tscn calls), runs PackExternalAssets.tscn.
         File.Delete(fixture.CallsLogPath);
         var warmPackOut = Path.Combine(fixture.RootDir, "packs-warm");
-        var warmPack = await PalCliProcessRunner.RunCliAsync(
+        var warmPack = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "pack", "--out-dir", warmPackOut, "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,

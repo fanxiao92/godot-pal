@@ -96,7 +96,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-locate-pass");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "locate", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir, "--json"],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -119,7 +119,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-locate-bad-ver");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "locate", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -142,7 +142,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir($"godot-sc-{markerFile}");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "locate", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -172,7 +172,7 @@ public sealed class GodotCommandTests
             ["PAL_WORKTREE_LOCK_TOKEN"] = null,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "import", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -215,7 +215,7 @@ public sealed class GodotCommandTests
                 ["PAL_WORKTREE_LOCK_TOKEN"] = null,
             });
 
-            var result = await PalCliProcessRunner.RunCliAsync(
+            var result = await PalCliProcessRunner.RunInProcessAsync(
                 ["godot", "import", "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir, "--out", outDir],
                 workingDirectory: fixture.RepoDir,
                 environmentOverrides: env);
@@ -237,7 +237,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-install-existing");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "install", "--destination", existingDest, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -256,7 +256,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-install-bad-sha");
         var env = fixture.CreateIsolatedEnv();
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "install", "--platform", "win64", "--destination", destDir, "--archive", badZip, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -323,7 +323,7 @@ public sealed class GodotCommandTests
         var outDir = fixture.CreateArtifactDir("godot-tpl-idem");
         var env = fixture.CreateIsolatedEnv();
 
-        var idemResult = await PalCliProcessRunner.RunCliAsync(
+        var idemResult = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "install-templates", "--destination", readyDir, "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -337,7 +337,7 @@ public sealed class GodotCommandTests
         var failDest = Path.Combine(fixture.RootDir, "templates-fail", PinnedTemplateVersion);
         var failOut = fixture.CreateArtifactDir("godot-tpl-bad");
 
-        var badResult = await PalCliProcessRunner.RunCliAsync(
+        var badResult = await PalCliProcessRunner.RunInProcessAsync(
             ["godot", "install-templates", "--destination", failDest, "--archive", badTpz, "--repo-root", fixture.RepoDir, "--out", failOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);

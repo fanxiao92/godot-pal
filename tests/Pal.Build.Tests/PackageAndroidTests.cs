@@ -75,7 +75,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         var outDir = fixture.CreateArtifactDir("android-bad-vcode");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--version", "v1.0.0",
@@ -99,7 +99,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         var outDir = fixture.CreateArtifactDir("android-bad-signing");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--signing", "unsigned",
@@ -146,7 +146,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         var outDir = fixture.CreateArtifactDir("android-release-fail-closed");
         var env = CreateCleanAndroidEnv(fixture, extra: extraEnv);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--signing", "release",
@@ -183,7 +183,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         Assert.Equal("invoked\n", File.ReadAllText(calls));
         File.Delete(calls);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["package", "android", "--version", "v1", "--godot-path", godot, "--jdk-home", jdk,
                 "--android-sdk", sdk, "--templates-dir", templates, "--repo-root", fixture.RepoDir,
                 "--out", fixture.CreateArtifactDir()], fixture.RepoDir, env);
@@ -279,7 +279,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         var path = Path.Combine(game, "export_presets.cfg");
         var bytes = Utf8NoBom.GetBytes("[preset.0]\nname=\"Android\"\nrunnable=true\n" + tail);
         File.WriteAllBytes(path, bytes);
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["package", "android", "--version", "v1", "--godot-path", godot, "--jdk-home", jdk,
                 "--android-sdk", sdk, "--templates-dir", templates, "--repo-root", fixture.RepoDir,
                 "--out", fixture.CreateArtifactDir()], fixture.RepoDir, CreateCleanAndroidEnv(fixture));
@@ -299,7 +299,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         File.WriteAllBytes(path, bytes);
         var capture = Path.Combine(fixture.RootDir, "captured.cfg");
         var env = CreateCleanAndroidEnv(fixture, extra: new Dictionary<string, string?> { ["PAL_FAKE_CAPTURE_PRESETS"] = capture });
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["package", "android", "--version", "v1", "--version-code", "42", "--godot-path", godot,
                 "--jdk-home", jdk, "--android-sdk", sdk, "--templates-dir", templates,
                 "--repo-root", fixture.RepoDir, "--out", fixture.CreateArtifactDir()], fixture.RepoDir, env);
@@ -334,7 +334,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             ["PAL_FAKE_CAPTURE_PRESETS"] = capturedPresetsPath,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -423,7 +423,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
                 ["PAL_FAKE_CAPTURE_PRESETS"] = capturedPresetsPath,
             });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--signing", "release",
@@ -525,7 +525,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         var outDir = fixture.CreateArtifactDir("android-shell-dirty-presets");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -614,7 +614,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             "--godot-path", godot, "--jdk-home", jdk, "--android-sdk", sdk, "--templates-dir", templates,
             "--repo-root", fixture.RepoDir, "--out", dir };
         if (embedded) args.Add("--embed-assets");
-        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(args, fixture.RepoDir, env);
 
         Assert.Equal(1, result.ExitCode);
         if (control is not null)
@@ -664,7 +664,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--signing", "release",
@@ -712,7 +712,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             ["PAL_FAKE_BREAK_PRESET"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["package", "android", "--signing", "release", "--embed-assets", "--version", "v1",
                 "--godot-path", godot, "--jdk-home", jdk, "--android-sdk", sdk, "--templates-dir", templates,
                 "--repo-root", fixture.RepoDir, "--out", output], fixture.RepoDir, env);
@@ -759,7 +759,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             ["PAL_FAKE_BENIGN_ADB_NOISE"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -795,7 +795,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             ["PAL_FAKE_CAPTURE_PRESETS"] = capturedPresetsPath,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--embed-assets",
@@ -860,7 +860,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             ["PAL_FAKE_ANDROID_EXPORT_FAIL"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--embed-assets",
@@ -945,7 +945,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
         var outDir = fixture.CreateArtifactDir("android-missing-sdk");
         var env = CreateCleanAndroidEnv(fixture);
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--version", "v1.2.3",
@@ -982,7 +982,7 @@ public sealed class PackageAndroidTests(WindowsToolFixture tool) : IClassFixture
             ["PAL_CACHE_DIR"] = emptyCacheDir,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             [
                 "package", "android",
                 "--embed-assets",

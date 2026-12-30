@@ -60,7 +60,7 @@ internal sealed record CiMainIdentity(string Repository, string EventName, strin
 
 internal sealed record CiGatePlan(CiIdentity Identity, VerificationPlan Plan)
 {
-    internal static string EnvironmentValue(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
+    internal static string EnvironmentValue(string name) => PalEnvironment.Get(name) is { Length: > 0 } value
         ? value : throw new CiGateFailure($"Missing Actions input: {name}.");
 
     internal static long PositiveNumber(string name) =>
@@ -113,19 +113,31 @@ internal sealed record CiGatePlan(CiIdentity Identity, VerificationPlan Plan)
                 throw new CiGateFailure("Git HEAD parents disagree with PR base/head or are unavailable.");
             await RequireCleanAsync(root, token).ConfigureAwait(false);
 
-            // No trusted monotone per-head label history or incremental admission in observation mode.
+            // L0 documentation-only fast path is eligible only when ci:full is absent, action is not unlabeled
+            // (preserving monotone ci:full history), and Git comparison + affected-map confirm pure L0.
+            // Any code change or untrusted/unlabeled event still executes full L3.
             stage = CiGateError.InvalidPlan;
-            var run = await VerificationRun.PlanAsync(root, baseCommit, true, new(true, null, false, null), token).ConfigureAwait(false);
-            if (run.TestedCommit != tested || run.Plan.Level != "L3" || run.Plan.Version != 2 ||
+            var forceFull = full || action == "unlabeled";
+            var run = await VerificationRun.PlanAsync(root, baseCommit, forceFull, new(true, null, false, null), token).ConfigureAwait(false);
+            var isL0FastPath = !forceFull &&
+                run.Plan.Level == "L0" &&
+                run.Plan.Changes is { MapVersion: 2, Mode: "no-op", CandidateLevel: "L0", UnmatchedFiles.Count: 0, MandatoryReasons.Length: 0, Targets.Count: 0, Modules.Length: 0, Git.Trusted: true };
+            if (!isL0FastPath && run.Plan.Level != "L3")
+                run = await VerificationRun.PlanAsync(root, baseCommit, true, new(true, null, false, null), token).ConfigureAwait(false);
+
+            if (run.TestedCommit != tested || run.Plan.Version != 2 ||
                 run.Plan.Changes is not { MapVersion: 2, Git: { Source: "pull_request" } git } ||
                 git.BaseTip != baseCommit || git.PullRequestHead != headCommit || git.TestedCommit != tested ||
                 run.Plan.BaseCommit != git.MergeBase || git.Trusted && git.MergeBase == null ||
-                run.Plan.AllowedSkips.Count != 0 || run.Plan.Options.Filtered || run.Plan.Options.IncludeRealAssets)
-                throw new CiGateFailure("Expected a complete public L3 plan for this PR merge commit.");
+                run.Plan.Options.Filtered || run.Plan.Options.IncludeRealAssets ||
+                (isL0FastPath ? run.Plan.Level != "L0" || run.Plan.AllowedSkips.Count == 0
+                              : run.Plan.Level != "L3" || run.Plan.AllowedSkips.Count != 0))
+                throw new CiGateFailure("Expected a valid public L0 or L3 plan for this PR merge commit.");
             var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(run.Plan, JsonSerializerOptions.Web)));
+            var fullReason = full ? "ci:full" : isL0FastPath ? "l0-docs-fast-path" : "observation-no-trusted-history";
             var identity = new CiIdentity(repository, number, baseCommit, headCommit, tested,
                 PositiveNumber("GITHUB_RUN_ID"), PositiveNumber("GITHUB_RUN_ATTEMPT"), action,
-                full ? "ci:full" : "observation-no-trusted-history", digest);
+                fullReason, digest);
             return new(identity, run.Plan);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -154,10 +166,10 @@ internal sealed record CiJobBinding([property: JsonPropertyName("ciBinding")] Js
     private static string? BoundJob(PalCommandContext context)
     {
         // Local commands, dispatch and isolated CLI fixtures must not inherit the enclosing job's authority.
-        var job = Environment.GetEnvironmentVariable("GITHUB_JOB");
-        var workspace = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE");
-        return Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
-            Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") is ("pull_request" or "push") &&
+        var job = PalEnvironment.Get("GITHUB_JOB");
+        var workspace = PalEnvironment.Get("GITHUB_WORKSPACE");
+        return PalEnvironment.Get("GITHUB_ACTIONS") == "true" &&
+            PalEnvironment.Get("GITHUB_EVENT_NAME") is ("pull_request" or "push") &&
             job != null && Jobs.Contains(job) && context.CommandLabel == $"ci {job}" && !string.IsNullOrEmpty(workspace) &&
             Path.GetRelativePath(workspace, context.RepoRoot) == "." ? job : null;
     }
@@ -203,7 +215,7 @@ internal sealed record CiJobBinding([property: JsonPropertyName("ciBinding")] Js
     }
 
     // Offline replay checks internal consistency only. Neither this payload nor a report can issue a trusted green.
-    internal static CiBatchIdentity? ReadRecorded(JsonElement summary, out string job)
+    internal static CiBatchIdentity? ReadRecorded(JsonElement summary, out string job, bool allowSupersetScope = false)
     {
         job = "";
         if (!summary.TryGetProperty("steps", out var steps)) return null;
@@ -213,9 +225,22 @@ internal sealed record CiJobBinding([property: JsonPropertyName("ciBinding")] Js
         job = binding.GetProperty("job").GetString() ?? "";
         var runId = binding.GetProperty("runId").GetGuid();
         var command = $"ci {job}";
-        if (!Jobs.Contains(job) || runId == Guid.Empty || !JsonElement.DeepEquals(summary.GetProperty("verification").GetProperty("plan"),
-                JsonSerializer.SerializeToElement(VerificationPlan.ForScope(command, null), JsonSerializerOptions.Web)))
+        if (!Jobs.Contains(job) || runId == Guid.Empty)
             throw new CiGateFailure("Unexpected bound CI scope.");
+        var recordedPlan = summary.GetProperty("verification").GetProperty("plan");
+        if (allowSupersetScope)
+        {
+            try { VerificationPlan.ReadForSupersetReplay(command, recordedPlan); }
+            catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+            {
+                throw new CiGateFailure("Unexpected bound CI scope.");
+            }
+        }
+        else if (!JsonElement.DeepEquals(recordedPlan,
+                JsonSerializer.SerializeToElement(VerificationPlan.ForScope(command, null), JsonSerializerOptions.Web)))
+        {
+            throw new CiGateFailure("Unexpected bound CI scope.");
+        }
 
         var value = binding.GetProperty("identity");
         if (value.TryGetProperty("eventName", out _))
@@ -228,7 +253,7 @@ internal sealed record CiJobBinding([property: JsonPropertyName("ciBinding")] Js
         var pr = value.Deserialize<CiIdentity>(JsonSerializerOptions.Web);
         if (pr == null || pr.PullRequest <= 0 || pr.ActionsRunId <= 0 || pr.Attempt <= 0 || string.IsNullOrWhiteSpace(pr.Repository) ||
             pr.Action is not ("opened" or "synchronize" or "reopened" or "ready_for_review" or "labeled" or "unlabeled") ||
-            pr.FullReason is not ("ci:full" or "observation-no-trusted-history") || !ShadowIdentity.Digest(pr.PlanSha256) ||
+            pr.FullReason is not ("ci:full" or "observation-no-trusted-history" or "l0-docs-fast-path") || !ShadowIdentity.Digest(pr.PlanSha256) ||
             !ShadowIdentity.Digest(pr.BaseCommit, 40) || !ShadowIdentity.Digest(pr.HeadCommit, 40) || !ShadowIdentity.Digest(pr.TestedCommit, 40))
             throw new CiGateFailure("Invalid PR identity.");
         Create(pr, job, runId).RequireIdentity(summary, command, runId, pr.TestedCommit);
@@ -264,8 +289,19 @@ internal sealed record CiJobBinding([property: JsonPropertyName("ciBinding")] Js
             binding.RequireIdentity(document.RootElement, context.CommandLabel, run.RunId, run.TestedCommit);
             RequirePassed(document.RootElement);
             var digest = Convert.ToHexString(SHA256.HashData(bytes));
+            var extra = "";
+            if (job == "preflight")
+            {
+                var identity = binding.Value.GetProperty("identity");
+                if (!identity.TryGetProperty("eventName", out _) &&
+                    identity.TryGetProperty("fullReason", out var reasonEl) &&
+                    reasonEl.GetString() == "l0-docs-fast-path")
+                {
+                    extra = "ci_fast_path=l0\n";
+                }
+            }
             File.AppendAllText(CiGatePlan.EnvironmentValue("GITHUB_OUTPUT"),
-                $"ci_run_id={run.RunId:D}\nci_summary_sha256={digest}\n");
+                $"ci_run_id={run.RunId:D}\nci_summary_sha256={digest}\n{extra}");
         }
         catch (Exception)
         {

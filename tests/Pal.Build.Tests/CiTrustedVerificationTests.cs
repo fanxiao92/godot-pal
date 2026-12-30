@@ -15,7 +15,7 @@ using Xunit;
 
 namespace Pal.Build.Tests;
 
-// Read-only synthetic checkout and preflight receipts shared across trusted-verify scenarios.
+// Read-only synthetic checkouts and preflight receipts shared across trusted-verify scenarios.
 public sealed class CiTrustedVerifyRepoFixture : IAsyncLifetime
 {
     internal const string Repository = "fixture/project";
@@ -23,11 +23,16 @@ public sealed class CiTrustedVerifyRepoFixture : IAsyncLifetime
     internal const int TargetAttempt = 2;
 
     internal FakeRepoFixture Repo { get; } = new();
+    internal FakeRepoFixture DocsRepo { get; } = new();
     internal string MainHead { get; private set; } = string.Empty;
     internal string PrHead { get; private set; } = string.Empty;
     internal string TestedCommit { get; private set; } = string.Empty;
     internal Dictionary<string, byte[]> PrArtifacts { get; private set; } = [];
     internal Dictionary<string, byte[]> MainArtifacts { get; private set; } = [];
+    internal string DocsMainHead { get; private set; } = string.Empty;
+    internal string DocsPrHead { get; private set; } = string.Empty;
+    internal string DocsTestedCommit { get; private set; } = string.Empty;
+    internal Dictionary<string, byte[]> DocsArtifacts { get; private set; } = [];
 
     public async Task InitializeAsync()
     {
@@ -42,11 +47,23 @@ public sealed class CiTrustedVerifyRepoFixture : IAsyncLifetime
 
         PrArtifacts = CiTrustedVerificationTests.BuildPrArtifactZips(prSetup, TargetRunId, TargetAttempt);
         MainArtifacts = await CiTrustedVerificationTests.BuildMainArtifactZipsAsync(Repo, Repository, MainHead, TargetRunId, TargetAttempt);
+
+        var docsPrSetup = await CiPolicyContractTests.PrCheckoutAsync(DocsRepo, "synchronize", "docs/README.md");
+        DocsMainHead = docsPrSetup.Base;
+        DocsPrHead = docsPrSetup.Head;
+        DocsTestedCommit = docsPrSetup.Merge;
+        var checkoutDocsMain = await PalCliProcessRunner.RunProcessAsync("git", ["checkout", "--detach", DocsMainHead], DocsRepo.RepoDir);
+        Assert.True(checkoutDocsMain.ExitCode == 0, checkoutDocsMain.StdErr);
+        DocsArtifacts = new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [$"ci-preflight-{TargetRunId}-{TargetAttempt}"] = CiTrustedVerificationTests.BuildPreflightOnlyZip(docsPrSetup),
+        };
     }
 
     public Task DisposeAsync()
     {
         Repo.Dispose();
+        DocsRepo.Dispose();
         return Task.CompletedTask;
     }
 }
@@ -86,6 +103,48 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         Assert.NotNull(docType.GetProperty("Cases")!.GetValue(doc));
         Assert.NotNull(docType.GetProperty("Admissions")!.GetValue(doc));
         Assert.NotNull(docType.GetProperty("CandidateIndependentRuns")!.GetValue(doc));
+    }
+
+    [Theory]
+    [InlineData("GameplayInventory")]
+    [InlineData("TableData")]
+    public void CheckedInShadowLedgers_ParseUnderStrictSchemaAndMatchSourceSha256(string module)
+    {
+        var loaderType = BuildType("Testing.CiTrustedGovernanceLoader");
+        var shadowDir = (string)loaderType.GetField("ShadowLedgerDirectory", BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
+        var strictOptions = (JsonSerializerOptions)loaderType.GetField("StrictLedgerJson", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var docType = BuildType("Testing.ShadowModuleLedgerDocument");
+
+        var repoRoot = PalCliProcessRunner.FindRepositoryRoot();
+        var ledgerPath = Path.Combine(repoRoot, shadowDir.Replace('/', Path.DirectorySeparatorChar), $"{module}.json");
+        Assert.True(File.Exists(ledgerPath), $"Expected checked-in shadow ledger at {shadowDir}/{module}.json.");
+
+        var doc = JsonSerializer.Deserialize(File.ReadAllBytes(ledgerPath), docType, strictOptions);
+        Assert.NotNull(doc);
+        Assert.Equal(1, (int)docType.GetProperty("Version")!.GetValue(doc)!);
+        Assert.Equal(module, (string)docType.GetProperty("Module")!.GetValue(doc)!);
+        Assert.Equal("LowRisk", (string)docType.GetProperty("Boundary")!.GetValue(doc)!);
+        Assert.NotEmpty((string[])docType.GetProperty("RuleTestKeys")!.GetValue(doc)!);
+        Assert.NotEmpty((string[])docType.GetProperty("RegressionKeys")!.GetValue(doc)!);
+        Assert.NotEmpty((Array)docType.GetProperty("Filtered")!.GetValue(doc)!);
+        Assert.Empty((int[])docType.GetProperty("OpenMissIssues")!.GetValue(doc)!);
+
+        foreach (var (pathProp, shaProp) in new[]
+        {
+            ("RulesSourcePath", "RulesSourceSha256"),
+            ("HistorySourcePath", "HistorySourceSha256"),
+            ("FilterSourcePath", "FilterSourceSha256"),
+            ("ReviewSourcePath", "ReviewSourceSha256"),
+        })
+        {
+            var relPath = (string)docType.GetProperty(pathProp)!.GetValue(doc)!;
+            var expectedSha = (string)docType.GetProperty(shaProp)!.GetValue(doc)!;
+            var fullPath = Path.Combine(repoRoot, relPath.Replace('/', Path.DirectorySeparatorChar));
+            Assert.True(File.Exists(fullPath), $"Missing shadow source file: {relPath}");
+            var normalizedBytes = File.ReadAllText(fullPath, Encoding.UTF8).ReplaceLineEndings("\n");
+            var actualSha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedBytes)));
+            Assert.Equal(actualSha, expectedSha);
+        }
     }
 
     [Theory]
@@ -198,6 +257,8 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
 
     [Theory]
     [InlineData("pr-clean-pass")]
+    [InlineData("pr-l0-fast-path-pass")]
+    [InlineData("pr-new-test-project-outside-main-map-pass")]
     [InlineData("pr-main-incident-authorized")]
     [InlineData("pr-shared-distrust-independent-l3")]
     [InlineData("pr-shadow-open-miss-blocks-admission")]
@@ -207,10 +268,11 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
 
     internal static async Task RunTrustedVerifyScenarioAsync(CiTrustedVerifyRepoFixture sharedRepo, string scenario)
     {
-        var repo = sharedRepo.Repo;
-        var mainHead = sharedRepo.MainHead;
-        var prHead = sharedRepo.PrHead;
-        var testedCommit = sharedRepo.TestedCommit;
+        var isL0Scenario = scenario is "pr-l0-fast-path-pass" or "pr-l0-monotone-escalated-rejects-skip";
+        var repo = isL0Scenario ? sharedRepo.DocsRepo : sharedRepo.Repo;
+        var mainHead = isL0Scenario ? sharedRepo.DocsMainHead : sharedRepo.MainHead;
+        var prHead = isL0Scenario ? sharedRepo.DocsPrHead : sharedRepo.PrHead;
+        var testedCommit = isL0Scenario ? sharedRepo.DocsTestedCommit : sharedRepo.TestedCommit;
 
         const string repository = CiTrustedVerifyRepoFixture.Repository;
         const long targetRunId = CiTrustedVerifyRepoFixture.TargetRunId;
@@ -219,7 +281,11 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         var t0 = new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
 
         var isMainPush = scenario == "main-push-pass";
-        var artifacts = isMainPush ? sharedRepo.MainArtifacts : sharedRepo.PrArtifacts;
+        var artifacts = isMainPush
+            ? sharedRepo.MainArtifacts
+            : isL0Scenario
+                ? sharedRepo.DocsArtifacts
+                : sharedRepo.PrArtifacts;
 
         await using var server = new LoopbackGitHubServer();
         server.AddJson($"/repos/{repository}/git/ref/heads/main", new { @ref = "refs/heads/main", @object = new { sha = mainHead } });
@@ -265,14 +331,15 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         server.AddJson($"/repos/{repository}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={prHead}&per_page=100",
             new { workflow_runs = runsList });
 
+        var downstreamConclusion = isL0Scenario ? "skipped" : "success";
         server.AddJson($"/repos/{repository}/actions/runs/{targetRunId}/attempts/{targetAttempt}/jobs?per_page=100", new
         {
             jobs = new[]
             {
                 new { id = 1L, name = "preflight", status = "completed", conclusion = "success", started_at = t0.AddSeconds(5), completed_at = t0.AddSeconds(35) },
-                new { id = 2L, name = "dotnet", status = "completed", conclusion = "success", started_at = t0.AddSeconds(40), completed_at = t0.AddSeconds(160) },
-                new { id = 3L, name = "prepare", status = "completed", conclusion = "success", started_at = t0.AddSeconds(40), completed_at = t0.AddSeconds(130) },
-                new { id = 4L, name = "game", status = "completed", conclusion = "success", started_at = t0.AddSeconds(40), completed_at = t0.AddSeconds(300) },
+                new { id = 2L, name = "dotnet", status = "completed", conclusion = downstreamConclusion, started_at = t0.AddSeconds(40), completed_at = t0.AddSeconds(160) },
+                new { id = 3L, name = "prepare", status = "completed", conclusion = downstreamConclusion, started_at = t0.AddSeconds(40), completed_at = t0.AddSeconds(130) },
+                new { id = 4L, name = "game", status = "completed", conclusion = downstreamConclusion, started_at = t0.AddSeconds(40), completed_at = t0.AddSeconds(300) },
             },
         });
 
@@ -287,7 +354,7 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         server.AddJson($"/repos/{repository}/actions/runs/{targetRunId}/artifacts?per_page=100", new { artifacts = artifactEntries });
 
         // Timeline for monotone ci:full
-        object[] timeline = scenario == "pr-monotone-escalated-after-run"
+        object[] timeline = scenario is "pr-monotone-escalated-after-run" or "pr-l0-monotone-escalated-rejects-skip"
             ? [
                 new { @event = "committed", created_at = t0.AddMinutes(-5), sha = prHead },
                 new { @event = "labeled", created_at = t0.AddMinutes(1), label = new { name = "ci:full" } },
@@ -297,9 +364,14 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         server.AddJson($"/repos/{repository}/issues/{prNumber}/timeline?per_page=100", timeline);
 
         // PR files & compare
+        var prFilePath = scenario == "pr-new-test-project-outside-main-map-pass"
+            ? "tests/Pal.Gameplay.Narrative.UnitTests/SampleTests.cs"
+            : isL0Scenario
+                ? "docs/README.md"
+                : "tests/Pal.BattleSolver.UnitTests/Sample.cs";
         server.AddJson($"/repos/{repository}/pulls/{prNumber}/files?per_page=100", new[]
         {
-            new { filename = "tests/Pal.BattleSolver.UnitTests/Sample.cs", status = "modified" },
+            new { filename = prFilePath, status = "modified" },
         });
         server.AddJson($"/repos/{repository}/compare/{mainHead}...{prHead}", new
         {
@@ -410,7 +482,9 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
             server.AddFile($"/repos/{repository}/contents/.github/ci-governance/shadow/BattleSolver.json?ref={mainHead}", shadowDocBytes);
         }
 
-        var eventPath = Path.Combine(repo.RootDir, $"workflow_run-{scenario}.json");
+        var scenarioDir = Path.Combine(repo.RootDir, $"scenario-{scenario}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(scenarioDir);
+        var eventPath = Path.Combine(scenarioDir, "workflow_run.json");
         File.WriteAllText(eventPath, JsonSerializer.Serialize(new
         {
             action = "completed",
@@ -418,9 +492,9 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
             workflow_run = targetRunObj,
         }, WebJson));
 
-        var actionsSummary = Path.Combine(repo.RootDir, $"step-summary-{scenario}.md");
-        var actionsOutput = Path.Combine(repo.RootDir, $"github-output-{scenario}.txt");
-        var outDir = repo.CreateArtifactDir($"trusted-out-{scenario}");
+        var actionsSummary = Path.Combine(scenarioDir, "step-summary.md");
+        var actionsOutput = Path.Combine(scenarioDir, "github-output.txt");
+        var outDir = Path.Combine(scenarioDir, "trusted-out");
         var secretToken = "ghs_secret_must_never_leak_737";
         var env = new Dictionary<string, string?>
         {
@@ -440,7 +514,10 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
             ["PAL_CI_CANCELLED"] = "false",
         };
 
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "verify", "--out", outDir], repo.RepoDir, env);
+        // Keep pr-clean-pass exercising the full CLI subprocess boundary; run remaining scenarios in-process.
+        var result = scenario == "pr-clean-pass"
+            ? await PalCliProcessRunner.RunCliAsync(["ci", "verify", "--out", outDir], repo.RepoDir, env)
+            : await PalCliProcessRunner.RunInProcessAsync(["ci", "verify", "--out", outDir], repo.RepoDir, env);
         var summaryText = File.ReadAllText(Path.Combine(outDir, "run-summary.json"));
         var summary = JsonNode.Parse(summaryText)!;
         var md = File.ReadAllText(actionsSummary);
@@ -451,7 +528,8 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         Assert.DoesNotContain(secretToken, result.StdErr);
         Assert.DoesNotContain(repo.RootDir, md);
 
-        var expectPass = scenario is "pr-clean-pass" or "pr-main-incident-authorized" or "pr-shared-distrust-independent-l3" or "pr-shadow-open-miss-blocks-admission" or "main-push-pass";
+        var expectPass = scenario is "pr-clean-pass" or "pr-l0-fast-path-pass" or "pr-new-test-project-outside-main-map-pass"
+            or "pr-main-incident-authorized" or "pr-shared-distrust-independent-l3" or "pr-shadow-open-miss-blocks-admission" or "main-push-pass";
         if (expectPass)
         {
             Assert.True(result.ExitCode == 0, $"Expected pass for {scenario}, stderr: {result.StdErr}");
@@ -459,6 +537,12 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
             Assert.StartsWith("passed 1", File.ReadAllText(Path.Combine(outDir, "ci-upload.sha256")));
             Assert.Contains("可信核验通过", md);
 
+            if (scenario == "pr-l0-fast-path-pass")
+            {
+                Assert.Contains("dotnet: exempt", summaryText);
+                Assert.Contains("prepare: exempt", summaryText);
+                Assert.Contains("game: exempt", summaryText);
+            }
             if (scenario == "pr-shadow-open-miss-blocks-admission")
             {
                 var shadowPath = Path.Combine(outDir, "ci-shadow.json");
@@ -482,6 +566,7 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
                 "pr-stale-head" => "StalePullRequestHead",
                 "pr-superseded-run" => "SupersededRun",
                 "pr-monotone-escalated-after-run" => "MonotoneFullRequired",
+                "pr-l0-monotone-escalated-rejects-skip" => "UnplannedSkip",
                 "pr-main-incident-blocked" or "pr-main-incident-non-maintainer-rejected" or "pr-shared-distrust-blocked" => "RecoveryBlocked",
                 _ => throw new InvalidOperationException(),
             };
@@ -491,12 +576,48 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
     }
 
     [Fact]
+    public void SupersetScopeReplay_AllowsNewPrChecksWhileRejectingMissingBaselineChecks()
+    {
+        var planType = BuildType("Testing.VerificationPlan");
+        var forScope = planType.GetMethod("ForScope", BindingFlags.Public | BindingFlags.Static)!;
+        var superset = planType.GetMethod("ReadForSupersetReplay", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+        var baseline = forScope.Invoke(null, ["ci dotnet", null])!;
+        var json = JsonSerializer.SerializeToNode(baseline, WebJson)!;
+        var extended = json.DeepClone();
+        extended["required"]!.AsArray().Add("narrative-unit");
+        using var extendedDoc = JsonDocument.Parse(extended.ToJsonString());
+        var parsed = superset.Invoke(null, ["ci dotnet", extendedDoc.RootElement]);
+        Assert.NotNull(parsed);
+
+        var reduced = json.DeepClone();
+        reduced["required"]!.AsArray().RemoveAt(reduced["required"]!.AsArray().Count - 1);
+        using var reducedDoc = JsonDocument.Parse(reduced.ToJsonString());
+        var ex = Assert.Throws<TargetInvocationException>(() => superset.Invoke(null, ["ci dotnet", reducedDoc.RootElement]));
+        Assert.IsType<InvalidOperationException>(ex.InnerException);
+    }
+
+    internal static byte[] BuildPreflightOnlyZip(
+        (string Base, string Head, string Merge, string Download, Dictionary<string, string?> Environment, Dictionary<string, string> Outputs, string Receipt) prSetup)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var entry = zip.CreateEntry("run-summary.json");
+            using var s = entry.Open();
+            var bytes = File.ReadAllBytes(prSetup.Receipt);
+            s.Write(bytes, 0, bytes.Length);
+        }
+        return ms.ToArray();
+    }
+
+    [Fact]
     public async Task CiVerify_RejectsLocalNonWorkflowRunInvocation()
     {
         using var repo = new FakeRepoFixture();
         await repo.InitializeVerificationRepositoryAsync();
         var outDir = repo.CreateArtifactDir("local-verify");
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "verify", "--out", outDir], repo.RepoDir);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "verify", "--out", outDir], repo.RepoDir);
         Assert.Equal(1, result.ExitCode);
         var summary = JsonNode.Parse(File.ReadAllText(Path.Combine(outDir, "run-summary.json")))!;
         Assert.Equal("failed", summary["status"]!.GetValue<string>());
@@ -532,8 +653,8 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         payload["repository"]!["full_name"] = repository;
         File.WriteAllText(env["GITHUB_EVENT_PATH"]!, payload.ToJsonString());
 
-        var preOut = repo.CreateArtifactDir("main-pre");
-        var preRes = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", preOut], repo.RepoDir, env);
+        var preOut = repo.CreateArtifactDir($"main-pre-{Guid.NewGuid():N}");
+        var preRes = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", preOut], repo.RepoDir, env);
         Assert.True(preRes.ExitCode == 0, preRes.StdErr);
         var preSummaryBytes = File.ReadAllBytes(Path.Combine(preOut, "public", "run-summary.json"));
         var preSummary = JsonNode.Parse(preSummaryBytes)!;
@@ -939,6 +1060,7 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
 public sealed class CiTrustedVerificationRejectionTests(CiTrustedVerifyRepoFixture sharedRepo) : IClassFixture<CiTrustedVerifyRepoFixture>
 {
     [Theory]
+    [InlineData("pr-l0-monotone-escalated-rejects-skip")]
     [InlineData("pr-no-ledger-unknown")]
     [InlineData("pr-stale-head")]
     [InlineData("pr-superseded-run")]

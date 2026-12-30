@@ -211,7 +211,7 @@ public sealed class TableDataTextConvTests
 
         // Run setup-git-diff via the compiled CLI process against the isolated repo.
         var setupOutDir = fixture.CreateArtifactDir("setup-git-diff");
-        var setupRes = await PalCliProcessRunner.RunCliAsync(
+        var setupRes = await PalCliProcessRunner.RunInProcessAsync(
             ["tabledata", "setup-git-diff", "--repo-root", repoDir, "--out", setupOutDir, "--json"],
             workingDirectory: repoDir,
             environmentOverrides: gitEnv);
@@ -283,7 +283,7 @@ public sealed class TableDataTextConvTests
         IReadOnlyDictionary<string, string?> gitEnv,
         string outDir)
     {
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "affected", "--base", "HEAD", "--explain", "--repo-root", repoDir, "--out", outDir],
             workingDirectory: repoDir,
             environmentOverrides: gitEnv);
@@ -306,7 +306,7 @@ public sealed class TableDataTextConvTests
         var outDir = fixture.CreateArtifactDir("setup-nongit");
         var env = FakeRepoFixture.CreateGitEnvironment(fixture.RepoDir);
 
-        var res = await PalCliProcessRunner.RunCliAsync(
+        var res = await PalCliProcessRunner.RunInProcessAsync(
             ["tabledata", "setup-git-diff", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -339,7 +339,7 @@ public sealed class TableDataTextConvTests
         await RunGitCheckedAsync(mainRepo, gitEnv, "worktree", "add", "-b", "wt-branch", worktreeDir);
 
         var setupOutDir = fixture.CreateArtifactDir("setup-wt");
-        var setupRes = await PalCliProcessRunner.RunCliAsync(
+        var setupRes = await PalCliProcessRunner.RunInProcessAsync(
             ["tabledata", "setup-git-diff", "--repo-root", worktreeDir, "--out", setupOutDir],
             workingDirectory: worktreeDir,
             environmentOverrides: gitEnv);

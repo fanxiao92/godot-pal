@@ -102,7 +102,7 @@ public sealed class CiCommandModule : IPalCommandModule
         CancellationToken cancellationToken, Func<string>? renderCheckedGate)
     {
         var local = Path.Combine(context.ArtifactsDir, "summary.md");
-        var actions = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
+        var actions = PalEnvironment.Get("GITHUB_STEP_SUMMARY");
         var directory = Path.Combine(context.ArtifactsDir, "public");
         var publicPath = Path.Combine(directory, "run-summary.json");
         // Keep the same lock through confirmation or withdrawal: reacquiring it can leave a stale PASS.

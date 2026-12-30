@@ -81,7 +81,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
 
     public static string ResolveHostArtifactsDirectory(string repoRoot)
     {
-        var envArtifacts = Environment.GetEnvironmentVariable("PAL_ARTIFACTS_DIR");
+        var envArtifacts = PalEnvironment.Get("PAL_ARTIFACTS_DIR");
         var explicitOut = !string.IsNullOrWhiteSpace(envArtifacts)
             ? Path.Combine(envArtifacts, "solve-battle-host", Guid.NewGuid().ToString("N"))
             : null;

@@ -22,6 +22,16 @@ internal sealed record CiDeclaredRows(string Check, string? AssemblySha256, CiDe
 
     internal static bool IsGdUnitCheck(string check) => check is "game:*" or "gas-godot";
 
+    internal bool ValidSupersetExtraRows()
+    {
+        if (string.IsNullOrWhiteSpace(Check) || Unresolved < 0 || Rows == null ||
+            Rows.Any(r => r == null || string.IsNullOrEmpty(r.Type) || string.IsNullOrEmpty(r.Method) ||
+                r.Categories == null || r.AdapterId == Guid.Empty) ||
+            !ShadowComparison.Unique(Rows.Select(r => r.Key(Check))))
+            return false;
+        return !Rows.Any(r => r.PlatformException != null);
+    }
+
     // Recheck the declaration grammar on replay. Matching results cannot legitimize a gapped set of slots.
     internal bool ValidRows()
     {

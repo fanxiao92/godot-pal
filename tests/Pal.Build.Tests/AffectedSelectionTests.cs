@@ -178,7 +178,7 @@ public sealed class AffectedSelectionTests
         using var fixture = new FakeRepoFixture();
         await fixture.InitializeVerificationRepositoryAsync();
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--all", "--explain", "--include-real-assets", "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--all", "--explain", "--include-real-assets", "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_ACTIONS"] = "true" }));
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("local-only", result.StdErr);
@@ -192,10 +192,10 @@ public sealed class AffectedSelectionTests
         var sha = await fixture.InitializeVerificationRepositoryAsync();
         var output = fixture.CreateArtifactDir();
         var root = fixture.RepoDir;
-        var preview = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", "--out", output], root);
+        var preview = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--explain", "--out", output], root);
         Assert.Equal(0, preview.ExitCode);
         Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "next"], root)).ExitCode);
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], root);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], root);
         Assert.Equal(0, report.ExitCode);
         Assert.Contains(sha, report.StdOut);
         Assert.Contains("PREVIEW", report.StdOut);
@@ -213,7 +213,7 @@ public sealed class AffectedSelectionTests
         var output = fixture.CreateArtifactDir();
         var previous = Path.Combine(output, "run-summary.json");
         FakeRepoFixture.WriteFile(previous, "{\"status\":\"failed\"}");
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", "--json", "--out", output], fixture.RepoDir);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--explain", "--json", "--out", output], fixture.RepoDir);
         Assert.Equal(1, result.ExitCode);
         Assert.Equal("{\"status\":\"failed\"}", File.ReadAllText(previous));
         Assert.Contains("new output", result.StdErr);
@@ -226,7 +226,7 @@ public sealed class AffectedSelectionTests
         using var fixture = new FakeRepoFixture();
         var output = fixture.CreateArtifactDir("private-output");
         var privateArgument = Path.Combine(fixture.RootDir, "private-input");
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", privateArgument, "--out", output], fixture.RepoDir);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--explain", privateArgument, "--out", output], fixture.RepoDir);
         Assert.Equal(1, result.ExitCode);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var summary = doc.RootElement;
@@ -242,7 +242,7 @@ public sealed class AffectedSelectionTests
     {
         using var fixture = new FakeRepoFixture();
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--base", fixture.RootDir, "--out", output], fixture.RepoDir);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--base", fixture.RootDir, "--out", output], fixture.RepoDir);
         Assert.Equal(1, result.ExitCode);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var summary = doc.RootElement;
@@ -254,19 +254,38 @@ public sealed class AffectedSelectionTests
         Assert.Empty(summary.GetProperty("trxFiles").EnumerateArray());
     }
 
+    private static readonly GitComparison SyntheticTrustedGit = new(
+        "worktree",
+        "deadbeef00000000000000000000000000000000",
+        "deadbeef00000000000000000000000000000000",
+        null,
+        "deadbeef00000000000000000000000000000000",
+        []);
+
     [Fact]
     public async Task AffectedSelection_EmptyAndPureDocs_ReturnsNoOp()
     {
-        using var fixture = new FakeRepoFixture();
         var realRepo = PalCliProcessRunner.FindRepositoryRoot();
+        var batch = AffectedSelector.ResolveSelections(
+            realRepo,
+            [
+                ([], false),
+                (["docs/README.md", "README.md", "AGENTS.md"], false),
+                ([".agents/skills/change-verify/SKILL.md"], false),
+            ],
+            SyntheticTrustedGit);
 
-        var emptyRes = await RunExplainWithFakeGitAsync(fixture, realRepo, []);
-        Assert.True(emptyRes.ExitCode == 0, emptyRes.StdErr);
-        Assert.Equal("no-op", ParseMode(emptyRes.StdOut));
-        Assert.Empty(ParseSelectedTargets(emptyRes.StdOut));
+        foreach (var selection in batch)
+        {
+            Assert.Equal("no-op", selection.Mode);
+            Assert.Equal("L0", selection.CandidateLevel);
+            Assert.Empty(selection.Targets);
+        }
 
+        // End-to-end CLI --explain process boundary smoke check with fake Git.
+        using var fixture = new FakeRepoFixture();
         var docsRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["docs/README.md", "README.md", "AGENTS.md"]);
-        Assert.Equal(0, docsRes.ExitCode);
+        Assert.True(docsRes.ExitCode == 0, docsRes.StdErr);
         Assert.Equal("no-op", ParseMode(docsRes.StdOut));
         Assert.Empty(ParseSelectedTargets(docsRes.StdOut));
     }
@@ -282,21 +301,24 @@ public sealed class AffectedSelectionTests
             ("src/Pal.Core/Battle/BattleEngine.cs", "L3", FullTargets),
             ("src/Pal.Core/Battle/BattleCommand.cs", "L2", ["build-unit", "core-unit", "extract-unit", "extract-integration", "solver-unit", "solver-integration", "prepare", "game:Smoke"]),
             ("src/Pal.BattleSolver/BattleSolver.cs", "L2", ["solver-unit", "solver-integration", "prepare", "game:Smoke"]),
-            ("tools/Pal.BattleSolver.Cli/Program.cs", "L1", ["solver-unit", "solver-integration", "game:Smoke"]),
+            ("tools/Pal.BattleSolver.Cli/Program.cs", "L1", ["solver-unit", "solver-integration"]),
             ("tests/Fixtures/SolverBattleFixture.cs", "L3", FullTargets),
-            ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", "L1", ["solver-unit", "game:Smoke"]),
-            ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration", "game:Smoke"]),
+            ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", "L1", ["solver-unit"]),
+            ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration"]),
             ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-godot", "gas-unit", "tabledata-unit", "game:Smoke"]),
-            ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.GAS/Effects/NewEffectSpec.cs", "L2", ["gas-godot", "gas-unit", "tabledata-unit", "game:Smoke"]),
+            ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit"]),
             ("addons/pal_gameplay_gas/GasEditorPlugin.cs", "L2", ["gas-godot", "game:Smoke"]),
             ("addons/pal_gameplay_gas/plugin.cfg", "L2", ["gas-godot", "game:Smoke"]),
-            ("tests/Pal.Gameplay.GAS.GodotTests/Tests/GasEditorPluginLifecycleTests.cs", "L1", ["gas-godot", "game:Smoke"]),
-            ("src/Pal.Gameplay.Inventory/ItemId.cs", "L2", ["inventory-unit", "game:Smoke"]),
-            ("tests/Pal.Gameplay.Inventory.UnitTests/ItemIdTests.cs", "L1", ["inventory-unit", "game:Smoke"]),
-            ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L2", ["tabledata-unit", "game:Smoke"]),
-            ("src/Pal.Gameplay.TableData/GasTableMapper.cs", "L2", ["tabledata-unit", "game:Smoke"]),
-            ("src/Pal.Gameplay.TableData/BattleEncounterMapper.cs", "L2", ["tabledata-unit", "game:Smoke"]),
-            ("tests/Pal.Gameplay.TableData.UnitTests/TableDataLoaderTests.cs", "L1", ["tabledata-unit", "game:Smoke"]),
+            ("tests/Pal.Gameplay.GAS.GodotTests/Tests/GasEditorPluginLifecycleTests.cs", "L2", ["gas-godot", "game:Smoke"]),
+            ("src/Pal.Gameplay.Inventory/ItemId.cs", "L1", ["inventory-unit"]),
+            ("src/Pal.Gameplay.Inventory/NewExchangeSnapshot.cs", "L1", ["inventory-unit"]),
+            ("tests/Pal.Gameplay.Inventory.UnitTests/ItemIdTests.cs", "L1", ["inventory-unit"]),
+            ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L1", ["tabledata-unit"]),
+            ("src/Pal.Gameplay.TableData/GasTableMapper.cs", "L1", ["tabledata-unit"]),
+            ("src/Pal.Gameplay.TableData/BattleEncounterMapper.cs", "L1", ["tabledata-unit"]),
+            ("src/Pal.Gameplay.TableData/NewGeneratedMapper.cs", "L1", ["tabledata-unit"]),
+            ("tests/Pal.Gameplay.TableData.UnitTests/TableDataLoaderTests.cs", "L1", ["tabledata-unit"]),
             ("tabledata/data/cue_refs.csv", "L3", FullTargets),
             ("tools/Luban/VERSION.json", "L3", FullTargets),
             ("tools/Pal.Extract/Program.cs", "L2", ["build-unit", "extract-unit", "extract-integration", "prepare", "solver-integration", "game:Smoke"]),
@@ -305,13 +327,13 @@ public sealed class AffectedSelectionTests
             ("src/Pal.Game/Scripts/Profiles/PalExplorationProfile.cs", "L3", FullTargets),
             ("tests/Pal.Game.Tests/Tests/WorldMenuAndConfirmTests.cs", "L2", ["game:MultiScene", "game:Smoke"]),
             ("tests/Pal.Game.Tests/Tests/PalMapSceneTests.cs", "L3", FullTargets),
+            (".agents/skills/change-verify/script.py", "L3", FullTargets),
         };
 
-        var trustedGit = new GitComparison("local", "deadbeef00000000000000000000000000000000", "deadbeef00000000000000000000000000000000", null, "deadbeef00000000000000000000000000000000", []);
         var results = AffectedSelector.ResolveSelections(
             realRepo,
             cases.Select(c => ((IReadOnlyList<string>)[c.Path], false)),
-            trustedGit);
+            SyntheticTrustedGit);
 
         for (var i = 0; i < cases.Length; i++)
         {
@@ -324,14 +346,15 @@ public sealed class AffectedSelectionTests
             if (level != "L3") Assert.Contains("admitted", sel.Reason, StringComparison.OrdinalIgnoreCase);
         }
 
-        // Keep one real CLI subprocess roundtrip to verify stdout rendering of candidate vs actual L3.
+        // End-to-end CLI --explain formatting smoke test.
         using var fixture = new FakeRepoFixture();
-        var cliRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["src/Pal.Core/Battle/BattleCommand.cs"]);
+        var cliRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["src/Pal.Gameplay.Inventory/ItemId.cs"]);
         Assert.True(cliRes.ExitCode == 0, cliRes.StdErr);
         Assert.Equal("full", ParseMode(cliRes.StdOut));
         Assert.Equal(fullTargets, ParseSelectedTargets(cliRes.StdOut));
         var candidate = Assert.Single(cliRes.StdOut.Split('\n'), s => s.StartsWith("Candidate ", StringComparison.Ordinal));
-        Assert.StartsWith("Candidate L2: ", candidate, StringComparison.Ordinal);
+        Assert.StartsWith("Candidate L1: ", candidate, StringComparison.Ordinal);
+        Assert.Equal(["inventory-unit"], candidate["Candidate L1: ".Length..].Trim().Split(", "));
         Assert.Contains("admitted", cliRes.StdOut, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -358,11 +381,11 @@ public sealed class AffectedSelectionTests
             ".gitignore",
         ];
 
-        var trustedGit = new GitComparison("local", "deadbeef00000000000000000000000000000000", "deadbeef00000000000000000000000000000000", null, "deadbeef00000000000000000000000000000000", []);
         var allQueries = infraPaths.Select(p => ((IReadOnlyList<string>)[p], false))
             .Append(((IReadOnlyList<string>)["unmapped/random.txt"], false))
+            .Append(((IReadOnlyList<string>)["docs/README.md"], true))
             .ToArray();
-        var results = AffectedSelector.ResolveSelections(realRepo, allQueries, trustedGit);
+        var results = AffectedSelector.ResolveSelections(realRepo, allQueries, SyntheticTrustedGit);
 
         for (var i = 0; i < infraPaths.Length; i++)
         {
@@ -374,11 +397,16 @@ public sealed class AffectedSelectionTests
             Assert.Contains(sel.FileDecisions, d => d.File == path);
         }
 
-        var unknownSel = results[^1];
+        var unknownSel = results[^2];
         Assert.Equal("full", unknownSel.Mode);
         Assert.Equal(fullTargets, unknownSel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
-        Assert.Contains(unknownSel.FileDecisions, d => d.File == "unmapped/random.txt");
+        Assert.Contains("unmapped/random.txt", unknownSel.UnmatchedFiles, StringComparer.Ordinal);
 
+        var forceAllSel = results[^1];
+        Assert.Equal("full", forceAllSel.Mode);
+        Assert.Equal(fullTargets, forceAllSel.Targets.ToHashSet(StringComparer.OrdinalIgnoreCase));
+
+        // End-to-end CLI --explain --all smoke test.
         using var fixture = new FakeRepoFixture();
         var forceAllRes = await RunExplainWithFakeGitAsync(fixture, realRepo, ["docs/README.md"], "--all");
         Assert.Equal(0, forceAllRes.ExitCode);
@@ -536,7 +564,7 @@ public sealed class AffectedSelectionTests
         await fixture.InitializeVerificationRepositoryAsync();
         if (docs) File.AppendAllText(Path.Combine(fixture.RepoDir, "docs/README.md"), "# note\n");
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--base", "main", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--base", "main", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.True(result.ExitCode == 0, result.StdErr);
         Assert.Contains("NO-OP", result.StdOut, StringComparison.Ordinal);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
@@ -565,7 +593,7 @@ public sealed class AffectedSelectionTests
             "commit", "-am", "base before move"], fakeRepo)).ExitCode);
         Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["mv", before, after], fakeRepo)).ExitCode);
         var expOut = fixture.CreateArtifactDir("explain-out");
-        var expRes = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", "--repo-root", fakeRepo, "--base", "main", "--out", expOut], fakeRepo);
+        var expRes = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--explain", "--repo-root", fakeRepo, "--base", "main", "--out", expOut], fakeRepo);
         Assert.True(expRes.ExitCode == 0, expRes.StdErr);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(expOut, "run-summary.json")));
         var changes = doc.RootElement.GetProperty("verification").GetProperty("plan").GetProperty("changes");
@@ -613,7 +641,7 @@ public sealed class AffectedSelectionTests
             case "conflicting-owner": File.WriteAllText(map, File.ReadAllText(map).Replace("src/Pal.Core/Input/TouchJoystickController.cs", "src/Pal.Core/Menu/MenuFrameInputLatch.cs")); break;
             case "missing-input": File.WriteAllText(map, File.ReadAllText(map).Replace("MenuFrameInputLatch.cs", "MissingLatch.cs")); break;
         }
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "check-map", "--out", fixture.CreateArtifactDir()], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "check-map", "--out", fixture.CreateArtifactDir()], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         Assert.Contains(expected, result.StdOut + result.StdErr);
     }
@@ -653,7 +681,7 @@ public sealed class AffectedSelectionTests
         File.Delete(Path.Combine(root, removed));
         File.WriteAllText(Path.Combine(root, untracked), "new\n");
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", "--base", "main", "--out", output], root, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--explain", "--base", "main", "--out", output], root, fixture.CreateIsolatedEnv());
         Assert.True(result.ExitCode == 0, result.StdErr);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var changes = doc.RootElement.GetProperty("verification").GetProperty("plan").GetProperty("changes");
@@ -694,7 +722,7 @@ public sealed class AffectedSelectionTests
         if (problem == "ambiguous") await GitAsync("tag", "main");
         File.AppendAllText(Path.Combine(root, "docs/README.md"), "docs only\n");
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", .. comparison, "--out", output], root, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--explain", .. comparison, "--out", output], root, fixture.CreateIsolatedEnv());
         Assert.True(result.ExitCode == 0, result.StdErr);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var run = doc.RootElement.GetProperty("verification");
@@ -714,7 +742,7 @@ public sealed class AffectedSelectionTests
         const string privateName = "PrivateSentinelTests.cs";
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Unregistered", privateName), "class Unregistered {}\n");
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--all", "--explain", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--all", "--explain", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         Assert.Equal(1, doc.RootElement.GetProperty("exitCode").GetInt32());
@@ -731,7 +759,7 @@ public sealed class AffectedSelectionTests
         File.WriteAllText(Path.Combine(fixture.RepoDir, ".git/shallow"), head + "\n");
         File.AppendAllText(Path.Combine(fixture.RepoDir, "docs/README.md"), "docs only\n");
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--explain", "--base", "main", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--explain", "--base", "main", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.True(result.ExitCode == 0, result.StdErr);
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var plan = doc.RootElement.GetProperty("verification").GetProperty("plan");
@@ -747,7 +775,7 @@ public sealed class AffectedSelectionTests
         using var fixture = new FakeRepoFixture(createMinimalRepo: false);
 
         var realOut = fixture.CreateArtifactDir("real-check-map");
-        var realRes = await PalCliProcessRunner.RunCliAsync(["test", "check-map", "--repo-root", realRepo, "--out", realOut], realRepo, timeout: TimeSpan.FromSeconds(120));
+        var realRes = await PalCliProcessRunner.RunInProcessAsync(["test", "check-map", "--repo-root", realRepo, "--out", realOut], realRepo, timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, realRes.ExitCode);
         Assert.Contains("PASS map self-check:", realRes.StdOut, StringComparison.Ordinal);
 
@@ -776,7 +804,7 @@ public sealed class AffectedSelectionTests
             """);
 
         var fakeOut = fixture.CreateArtifactDir("fake-check-map");
-        var fakeRes = await PalCliProcessRunner.RunCliAsync(["test", "check-map", "--repo-root", fakeRepo, "--out", fakeOut], fakeRepo, timeout: TimeSpan.FromSeconds(60));
+        var fakeRes = await PalCliProcessRunner.RunInProcessAsync(["test", "check-map", "--repo-root", fakeRepo, "--out", fakeOut], fakeRepo, timeout: TimeSpan.FromSeconds(60));
         Assert.Equal(1, fakeRes.ExitCode);
         var combined = fakeRes.StdOut + "\n" + fakeRes.StdErr;
         Assert.Contains("missing from TestProjects", combined, StringComparison.Ordinal);
@@ -791,12 +819,12 @@ public sealed class AffectedSelectionTests
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "pal-fixture-0123456789abcdef0123456789abcdef", "Transient.cs"), "class Transient {}\n");
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "repo-hygiene-fedcba9876543210fedcba9876543210", "Transient.cs"), "class Transient {}\n");
 
-        var ok = await RunExplainWithFakeGitAsync(fixture, fixture.RepoDir, ["docs/README.md"]);
-        Assert.True(ok.ExitCode == 0, ok.StdErr);
+        var ok = AffectedSelector.ResolveSelections(fixture.RepoDir, [(["docs/README.md"], false)], SyntheticTrustedGit)[0];
+        Assert.Equal("no-op", ok.Mode);
 
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Unowned", "Leak.cs"), "class Leak {}\n");
-        var bad = await RunExplainWithFakeGitAsync(fixture, fixture.RepoDir, ["docs/README.md"]);
-        Assert.Equal(1, bad.ExitCode);
-        Assert.Contains("No registered owner for test source", bad.StdErr, StringComparison.Ordinal);
+        var ex = Assert.Throws<AffectedAnalysisException>(() =>
+            AffectedSelector.ResolveSelections(fixture.RepoDir, [(["docs/README.md"], false)], SyntheticTrustedGit));
+        Assert.Contains("No registered owner for test source", ex.SafeMessage, StringComparison.Ordinal);
     }
 }

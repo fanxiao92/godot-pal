@@ -13,8 +13,8 @@ public sealed class ScopedUserIsolation : IDisposable
         _saved = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var (key, value) in envMap)
         {
-            _saved[key] = Environment.GetEnvironmentVariable(key);
-            Environment.SetEnvironmentVariable(key, value);
+            _saved[key] = PalEnvironment.Get(key);
+            PalEnvironment.Set(key, value);
         }
     }
 
@@ -29,7 +29,7 @@ public sealed class ScopedUserIsolation : IDisposable
 
         foreach (var (key, prevValue) in _saved)
         {
-            Environment.SetEnvironmentVariable(key, prevValue);
+            PalEnvironment.Set(key, prevValue);
         }
     }
 }
@@ -76,7 +76,7 @@ public static class PalUserIsolation
 
         if (OperatingSystem.IsWindows())
         {
-            var appData = Environment.GetEnvironmentVariable("APPDATA");
+            var appData = PalEnvironment.Get("APPDATA");
             if (string.IsNullOrWhiteSpace(appData))
             {
                 throw new InvalidOperationException(
@@ -88,7 +88,7 @@ public static class PalUserIsolation
 
         if (OperatingSystem.IsLinux())
         {
-            var xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            var xdgData = PalEnvironment.Get("XDG_DATA_HOME");
             if (string.IsNullOrWhiteSpace(xdgData))
             {
                 var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -141,7 +141,7 @@ public static class PalUserIsolation
 
         // 1. Materialize pinned values BEFORE redirecting APPDATA / LOCALAPPDATA / XDG_*.
         var pinnedCacheDir = ResolvePinnedCacheDir();
-        var rawDataEnv = Environment.GetEnvironmentVariable("PAL_RAW_DATA_DIR");
+        var rawDataEnv = PalEnvironment.Get("PAL_RAW_DATA_DIR");
         var pinnedRawDir = !string.IsNullOrWhiteSpace(rawDataEnv) ? Path.GetFullPath(rawDataEnv) : null;
 
         var pinnedGodot = ResolvePinnedGodot(godotExe);
@@ -303,13 +303,13 @@ public static class PalUserIsolation
 
     private static string ResolvePinnedCacheDir()
     {
-        var cacheEnv = Environment.GetEnvironmentVariable("PAL_CACHE_DIR");
+        var cacheEnv = PalEnvironment.Get("PAL_CACHE_DIR");
         if (!string.IsNullOrWhiteSpace(cacheEnv))
         {
             return Path.GetFullPath(cacheEnv);
         }
 
-        var localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        var localAppData = PalEnvironment.Get("LOCALAPPDATA");
         if (OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(localAppData))
         {
             return Path.GetFullPath(Path.Combine(localAppData, "godot-pal-cache"));
@@ -331,13 +331,13 @@ public static class PalUserIsolation
             return Path.GetFullPath(godotExe);
         }
 
-        var godotBin = Environment.GetEnvironmentVariable("GODOT_BIN");
+        var godotBin = PalEnvironment.Get("GODOT_BIN");
         if (!string.IsNullOrWhiteSpace(godotBin))
         {
             return Path.GetFullPath(godotBin);
         }
 
-        var palTestGodot = Environment.GetEnvironmentVariable("PAL_TEST_GODOT");
+        var palTestGodot = PalEnvironment.Get("PAL_TEST_GODOT");
         if (!string.IsNullOrWhiteSpace(palTestGodot))
         {
             return Path.GetFullPath(palTestGodot);

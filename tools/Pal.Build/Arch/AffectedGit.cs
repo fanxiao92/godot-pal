@@ -30,8 +30,8 @@ internal sealed class AffectedGit(string root, CancellationToken token)
         var shallow = (await RunAsync(["rev-parse", "--is-shallow-repository"]).ConfigureAwait(false))!.TrimEnd('\r', '\n');
         if (shallow is not ("true" or "false")) throw new InvalidDataException("Malformed Git history status.");
 
-        var isPr = Environment.GetEnvironmentVariable("GITHUB_EVENT_NAME") is "pull_request" or "pull_request_target" ||
-            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GITHUB_HEAD_REF"));
+        var isPr = PalEnvironment.Get("GITHUB_EVENT_NAME") is "pull_request" or "pull_request_target" ||
+            !string.IsNullOrEmpty(PalEnvironment.Get("GITHUB_HEAD_REF"));
         string? baseTip;
         string? prHead = null;
         string? mergeBase = null;
@@ -124,7 +124,7 @@ internal sealed class AffectedGit(string root, CancellationToken token)
 
     private static (string? Base, string? Head) ReadPullRequest()
     {
-        var path = Environment.GetEnvironmentVariable("GITHUB_EVENT_PATH");
+        var path = PalEnvironment.Get("GITHUB_EVENT_PATH");
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return (null, null);
         using var stream = File.OpenRead(path);
         using var doc = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowDuplicateProperties = false });

@@ -17,7 +17,7 @@ internal class CiBatchReplay(CiBatchIdentity identity, IReadOnlyDictionary<strin
     private protected readonly Dictionary<string, CiReplayedJob> jobs = new(StringComparer.Ordinal);
 
     internal void Replay(string directory, string job, Guid runId, JsonElement summary, bool failed, CancellationToken token,
-        TrxTimingReport? timings = null, bool shadowOnly = false)
+        TrxTimingReport? timings = null, bool shadowOnly = false, bool allowSupersetScope = false)
     {
         var verification = summary.GetProperty("verification");
         if (jobs.ContainsKey(job) || !CiJobBinding.Jobs.Contains(job) || summary.GetProperty("command").GetString() != $"ci {job}" ||
@@ -51,21 +51,38 @@ internal class CiBatchReplay(CiBatchIdentity identity, IReadOnlyDictionary<strin
                 // Keep the replayed outcomes, not a partial row mapping. Strict verification rejects this project below.
                 batch.Add(new(key, cases, null, ex is CiGateFailure failure ? failure.Code : CiGateError.AmbiguousRow));
             }
-        }, expectTestFailure: failed);
+        }, expectTestFailure: failed, allowSupersetScope: allowSupersetScope);
 
         // Nothing is committed until the final project, process sequence and job totals agree.
         if (job == "dotnet" && verification.TryGetProperty("declaredRows", out var declarations))
         {
             var items = declarations.Deserialize<CiDeclaredRows[]>(JsonSerializerOptions.Web);
-            // Only the shadow report can retain an ordered subset. Never shift an inventory by position,
-            // tolerate unknown/duplicate roots, or credit an absent declaration in RequireComplete.
+            // Only the shadow report can retain an ordered subset. In trusted cross-version superset replay,
+            // PRs that add a new test project may include extra checks beyond main's FullTestChecks,
+            // while still proving every baseline check in main.
             var present = items?.Select(item => item?.Check).ToHashSet(StringComparer.Ordinal);
-            var required = VerificationPlan.FullTestChecks.Where(check => !shadowOnly || present?.Contains(check) == true);
-            if (items == null || !required.SequenceEqual(items.Select(item => item?.Check)) ||
-                items.Any(item => !item.ValidRows()) ||
-                !JsonElement.DeepEquals(declarations, JsonSerializer.SerializeToElement(items, JsonSerializerOptions.Web)))
+            var known = VerificationPlan.FullTestChecks.ToHashSet(StringComparer.Ordinal);
+            bool validDeclarations;
+            if (items == null || !JsonElement.DeepEquals(declarations, JsonSerializer.SerializeToElement(items, JsonSerializerOptions.Web)))
+            {
+                validDeclarations = false;
+            }
+            else if (allowSupersetScope && !shadowOnly)
+            {
+                var checks = items.Select(item => item?.Check ?? "").ToArray();
+                validDeclarations = checks.Distinct(StringComparer.Ordinal).Count() == checks.Length &&
+                    known.All(k => present!.Contains(k)) &&
+                    items.All(item => known.Contains(item.Check) ? item.ValidRows() : item.ValidSupersetExtraRows());
+            }
+            else
+            {
+                var required = VerificationPlan.FullTestChecks.Where(check => !shadowOnly || present?.Contains(check) == true);
+                validDeclarations = required.SequenceEqual(items.Select(item => item?.Check)) &&
+                    items.All(item => item.ValidRows());
+            }
+            if (!validDeclarations)
                 throw new CiGateFailure("Invalid solution declarations.", CiGateError.MissingCollectionProof);
-            foreach (var item in items) declared.Add(item.Check, item);
+            foreach (var item in items!) declared.Add(item.Check, item);
         }
         if (job == "preflight") preflight = verification;
         foreach (var project in batch) projects.Add(project.Key.Check, project);

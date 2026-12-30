@@ -364,6 +364,9 @@ public sealed class FakeRepoFixture : IDisposable
         WriteFile(Path.Combine(RepoDir, "tabledata/luban.conf"), "{}\n");
         WriteFile(Path.Combine(RepoDir, "tabledata/assets/cues/placeholder_hit.tres"), "[gd_resource type=\"Resource\" format=3]\n");
         WriteFile(Path.Combine(RepoDir, "tabledata/output/json/l10n_tbtext.json"), "[]\n");
+        WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.TableData/Generated/Tables.cs"), "\n");
+        WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.GAS/GrantSource.cs"), "\n");
+        WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.Inventory/ItemId.cs"), "\n");
 
         async Task<string> GitAsync(params string[] args)
         {

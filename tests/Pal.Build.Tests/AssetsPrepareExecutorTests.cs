@@ -31,7 +31,7 @@ public sealed class AssetsPrepareExecutorTests
             _ => ["assets", "prepare", "--domain", "fire-effects", "--input", inputDir, "--output", outputDir, "--mode", "bogus", "--repo-root", fixture.RepoDir],
         };
 
-        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(args, fixture.RepoDir, fixture.CreateIsolatedEnv());
 
         Assert.Equal(2, result.ExitCode);
         Assert.DoesNotContain(unavailableGodot, result.StdOut + result.StdErr, StringComparison.Ordinal);
@@ -91,7 +91,7 @@ public sealed class AssetsPrepareExecutorTests
         }
 
         var unavailableGodot = Path.Combine(fixture.RootDir, "must-not-start.exe");
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "world", "--input", inputDir, "--output", outputDir, "--godot-path", unavailableGodot, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             fixture.CreateIsolatedEnv());
@@ -146,7 +146,7 @@ public sealed class AssetsPrepareExecutorTests
         var effectiveOutput = kind == "output-ancestor" ? Path.Combine(linkPath, "nested") : outputDir;
         var unavailableGodot = Path.Combine(fixture.RootDir, "must-not-start.exe");
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "world", "--input", effectiveInput, "--output", effectiveOutput, "--godot-path", unavailableGodot, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             fixture.CreateIsolatedEnv());
@@ -191,7 +191,7 @@ public sealed class AssetsPrepareExecutorTests
             ["PAL_PREPARE_SKIP_BUILD"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "audio", "--input", inputDir, "--output", outputDir, "--godot-path", fakeGodot, "--timeout-seconds", "1", "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
@@ -248,7 +248,7 @@ public sealed class AssetsPrepareExecutorTests
         var args = new List<string> { "assets", "prepare", "--domain", domain, "--input", input, "--output", output,
             video ? "--ffmpeg-path" : "--godot-path", tool, "--timeout-seconds", "3", "--repo-root", fixture.RepoDir, "--out", dir };
         if (domain == "world") args.AddRange(["--events", events]);
-        var result = await PalCliProcessRunner.RunCliAsync(args, fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(args, fixture.RepoDir, env);
 
         Assert.Equal(1, result.ExitCode);
         if (control is not null)
@@ -287,7 +287,7 @@ public sealed class AssetsPrepareExecutorTests
         var env = fixture.CreateIsolatedEnv();
 
         // 1. Missing input directory -> legal skip
-        var missingDirRes = await PalCliProcessRunner.RunCliAsync(
+        var missingDirRes = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", Path.Combine(fixture.RootDir, "absent-dir"), "--output", outputDir, "--ffmpeg-path", missingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -297,7 +297,7 @@ public sealed class AssetsPrepareExecutorTests
         // 2. Empty input directory -> legal skip
         var emptyAviDir = Path.Combine(fixture.RootDir, "empty-avi");
         Directory.CreateDirectory(emptyAviDir);
-        var noAviRes = await PalCliProcessRunner.RunCliAsync(
+        var noAviRes = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", emptyAviDir, "--output", outputDir, "--ffmpeg-path", missingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -308,7 +308,7 @@ public sealed class AssetsPrepareExecutorTests
         var hasAviDir = Path.Combine(fixture.RootDir, "has-avi");
         Directory.CreateDirectory(Path.Combine(hasAviDir, "avi"));
         File.WriteAllBytes(Path.Combine(hasAviDir, "avi", "1.avi"), [0, 1, 2, 3]);
-        var failMissingFfmpeg = await PalCliProcessRunner.RunCliAsync(
+        var failMissingFfmpeg = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", hasAviDir, "--output", outputDir, "--ffmpeg-path", missingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -317,7 +317,7 @@ public sealed class AssetsPrepareExecutorTests
 
         // 4. AVI present, fake ffmpeg succeeds and writes non-empty .ogv -> exit 0
         var fakeFfmpeg = WriteFakeFfmpeg(fixture, shouldSucceed: true);
-        var okRes = await PalCliProcessRunner.RunCliAsync(
+        var okRes = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", hasAviDir, "--output", outputDir, "--ffmpeg-path", fakeFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -328,7 +328,7 @@ public sealed class AssetsPrepareExecutorTests
         // 5. AVI present, fake ffmpeg fails -> fail-closed
         var failingFfmpeg = WriteFakeFfmpeg(fixture, shouldSucceed: false);
         var outputDir2 = Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Assets", "CutsceneVideosOut2");
-        var failExecRes = await PalCliProcessRunner.RunCliAsync(
+        var failExecRes = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "cutscene-videos", "--input", hasAviDir, "--output", outputDir2, "--ffmpeg-path", failingFfmpeg, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);
@@ -375,7 +375,7 @@ public sealed class AssetsPrepareExecutorTests
             ["PAL_PREPARE_SKIP_BUILD"] = "1",
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["assets", "prepare", "--domain", "fire-effects", "--mode", "effect", "--input", inputDir, "--output", outputDir, "--godot-path", fakeGodot, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env);

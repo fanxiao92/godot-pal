@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text;
+using Pal.Build.Cli;
 using Pal.Build.Core;
+using Pal.Core.Logging;
 
 namespace Pal.Build.Tests.Fixtures;
 
@@ -70,6 +72,71 @@ public static class PalCliProcessRunner
         string? standardInput = null) =>
         RunProcessAsync(GetRealDotnetPath(), [CliDllPath, .. arguments], workingDirectory ?? FindRepositoryRoot(),
             environmentOverrides, timeout, standardInput);
+
+    public static async Task<ProcessRunResult> RunInProcessAsync(
+        IEnumerable<string> arguments,
+        string? workingDirectory = null,
+        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides = null,
+        TimeSpan? timeout = null,
+        string? standardInput = null,
+        CancellationToken cancellationToken = default)
+    {
+        var repoDir = workingDirectory ?? FindRepositoryRoot();
+        var argList = arguments.ToList();
+        var hasRepoRoot = argList.Any(a => string.Equals(a, "--repo-root", StringComparison.Ordinal));
+        var isHelpOrVersion = argList.Any(a => a is "--help" or "-h" or "-?" or "--version");
+        if (!hasRepoRoot && !isHelpOrVersion)
+        {
+            argList.Add("--repo-root");
+            argList.Add(repoDir);
+        }
+
+        var effectiveOverrides = HostActionsEnvVars.Select(static key => new KeyValuePair<string, string?>(key, null))
+            .Append(new KeyValuePair<string, string?>("PAL_NO_ENV_LOCAL", "1"))
+            .Concat(FakeRepoFixture.CreateGitEnvironment(repoDir))
+            .Concat(environmentOverrides ?? [])
+            .Concat(GitRepositoryRedirects.Select(static key => new KeyValuePair<string, string?>(key, null)))
+            .ToArray();
+
+        var envLookup = new Dictionary<string, string?>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var (key, value) in effectiveOverrides)
+        {
+            envLookup[key] = value;
+        }
+
+        var extraExternalRoots = new List<string>();
+        if (envLookup.TryGetValue("PAL_ASSETS_PACK_DIR", out var packDir) && !string.IsNullOrWhiteSpace(packDir))
+            extraExternalRoots.Add(packDir);
+        if (envLookup.TryGetValue("PAL_RAW_DATA_DIR", out var rawDir) && !string.IsNullOrWhiteSpace(rawDir))
+            extraExternalRoots.Add(rawDir);
+        var redactor = new LogPathRedactor(
+            worktreeRoot: repoDir,
+            homeRoot: Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            caseInsensitive: OperatingSystem.IsWindows(),
+            additionalExternalAssetRoots: extraExternalRoots);
+
+        using var stdin = new StringReader(standardInput ?? string.Empty);
+        using var stdout = new StringWriter(new StringBuilder());
+        using var stderr = new StringWriter(new StringBuilder());
+        using var loggingHost = CliLoggingHost.Create(stderr, pathRedactor: redactor, useStderrWriterSink: true);
+        var io = new PalCliIo(stdin, stdout, stderr, loggingHost.LoggerFactory, loggingHost.PathRedactor);
+
+        using var timeoutCts = timeout.HasValue
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        if (timeoutCts is not null && timeout.HasValue)
+        {
+            timeoutCts.CancelAfter(timeout.Value);
+        }
+
+        var effectiveToken = timeoutCts?.Token ?? cancellationToken;
+        var clock = Stopwatch.StartNew();
+        var exitCode = await PalCliApp.RunAsync(argList.ToArray(), io, ledgerExporter: null, effectiveOverrides, effectiveToken)
+            .ConfigureAwait(false);
+        clock.Stop();
+        return new ProcessRunResult(exitCode, stdout.ToString(), stderr.ToString(),
+            new ProcessRunTimings(clock.Elapsed, TimeSpan.Zero, clock.Elapsed));
+    }
 
     public static async Task<ProcessRunResult> RunProcessAsync(
         string fileName,

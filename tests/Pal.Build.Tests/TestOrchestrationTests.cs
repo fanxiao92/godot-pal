@@ -99,7 +99,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             File.ReadAllText(solverProj).Replace("../Pal.Core/Pal.Core.csproj", "../Pal.Game/Pal.Game.csproj", StringComparison.Ordinal));
         fixture.WriteFakeDotnet(1);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", command, "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", command, "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("[guardrail:project-reference]", result.StdErr);
         Assert.Empty(fixture.ReadCalls());
@@ -178,7 +178,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             args.AddRange(["--godot-path", WriteFakeGodot(fixture)]);
         }
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync([.. args, "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        var result = await PalCliProcessRunner.RunInProcessAsync([.. args, "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
         {
             ["PAL_FAKE_TRX_SRC"] = trx,
             ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
@@ -255,7 +255,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         foreach (var (group, command) in new[] { ("ci", "game"), ("godot", "import") })
         {
             var before = fixture.ReadCalls().Count;
-            var result = await PalCliProcessRunner.RunCliAsync([group, command, "--godot-path", godot, "--out", fixture.CreateArtifactDir(command)], fixture.RepoDir, env);
+            var result = await PalCliProcessRunner.RunInProcessAsync([group, command, "--godot-path", godot, "--out", fixture.CreateArtifactDir(command)], fixture.RepoDir, env);
             Assert.True(result.ExitCode == 0, result.StdErr);
             var calls = fixture.ReadCalls().Skip(before).ToArray();
             Assert.Equal(2, calls.Count(c => c.Contains("--import")));
@@ -273,7 +273,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         WriteFakeSmartDotnet(fixture);
         var actions = Path.Combine(fixture.RootDir, "actions.md");
         File.WriteAllText(actions, "earlier step\n");
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["GITHUB_STEP_SUMMARY"] = actions, ["PAL_FAKE_BLOCK_SUMMARY"] = Path.Combine(output, "summary.md"),
@@ -334,7 +334,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var env = fixture.CreateMainJobEnv("dotnet", sha);
         env["PAL_FAKE_TEST_EXIT"] = "7";
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Pal.Core.UnitTests", Assert.Single(fixture.ReadCalls(), line => line.StartsWith("dotnet test")));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
@@ -401,7 +401,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var env = fixture.CreateMainJobEnv("dotnet", sha);
         env["PAL_FAKE_TEST_EXIT"] = "7";
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
         Assert.Equal(1, result.ExitCode);
 
         using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json"))))
@@ -445,7 +445,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         // Unlisted external assembly enums must never be opened or resolved.
         SaveMinimalGasUnitTestsAssembly(testDllPath, gasEnumType, foreignEnumType);
         var output2 = fixture.CreateArtifactDir("unlisted");
-        var result2 = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output2], fixture.RepoDir, env);
+        var result2 = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output2], fixture.RepoDir, env);
         Assert.Equal(1, result2.ExitCode);
 
         using (var doc2 = JsonDocument.Parse(File.ReadAllText(Path.Combine(output2, "run-summary.json"))))
@@ -492,7 +492,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var env = fixture.CreateMainJobEnv("dotnet", sha);
         env["PAL_FAKE_TEST_EXIT"] = "7";
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
         Assert.Equal(1, result.ExitCode);
 
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
@@ -567,7 +567,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var trx = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(trx, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output, "--json"], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output, "--json"], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_FAKE_TRX_SRC"] = trx,
@@ -598,7 +598,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/project.godot"), "config_version=5\n");
         WriteFakeSmartDotnet(fixture);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "game", "--godot-path", WriteFakeGodot(fixture, 23), "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "game", "--godot-path", WriteFakeGodot(fixture, 23), "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
@@ -622,7 +622,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         File.AppendAllText(Path.Combine(fixture.RepoDir, "docs/README.md"), $"[note](/home/{sentinel}/note.md)\n");
         var output = fixture.CreateArtifactDir();
         var actions = Path.Combine(fixture.RootDir, "actions.md");
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = actions }));
         Assert.Equal(1, result.ExitCode);
         foreach (var channel in new[] { result.StdErr, File.ReadAllText(Path.Combine(output, "run-summary.json")),
@@ -669,7 +669,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             """);
         var output = fixture.CreateArtifactDir();
         var actions = Path.Combine(fixture.RootDir, "actions.md");
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_ORIGINAL_PATH"] = Environment.GetEnvironmentVariable("PATH"),
@@ -705,7 +705,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, file), "version https://git-lfs.github.com/spec/v1\n");
         Assert.Equal(0, (await PalCliProcessRunner.RunProcessAsync("git", ["add", file], fixture.RepoDir)).ExitCode);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         var json = File.ReadAllText(Path.Combine(output, "run-summary.json"));
         using var doc = JsonDocument.Parse(json);
@@ -726,7 +726,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         await fixture.InitializeVerificationRepositoryAsync();
         fixture.WriteFakeDotnet(23);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("msbuild", Assert.Single(fixture.ReadCalls()));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
@@ -749,7 +749,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         // Evaluate the graph normally but never generate an output file, even for a zero exit.
         fixture.WriteFakeDotnet(childExit, evaluateProjects: true);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = null }));
 
         Assert.Equal(1, result.ExitCode);
@@ -800,7 +800,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         await fixture.InitializeVerificationRepositoryAsync();
         fixture.WriteFakeDotnet(19);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "prepare", "--out", output, "--godot-path", WriteFakeGodot(fixture)],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "prepare", "--out", output, "--godot-path", WriteFakeGodot(fixture)],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["GITHUB_STEP_SUMMARY"] = null }));
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Lint.targets", Assert.Single(fixture.ReadCalls()));
@@ -828,7 +828,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var trx = Path.Combine(fixture.RootDir, "source.trx");
         FakeRepoFixture.WriteFile(trx, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "check-arch", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "check-arch", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = trx }));
         Assert.True(result.ExitCode == 0, result.StdErr);
         var summaryPath = Path.Combine(output, "run-summary.json");
@@ -845,7 +845,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             case "unverified": run["unverified"]!.AsArray().Add("analyzers-unit"); break;
         }
         File.WriteAllText(summaryPath, summary.ToJsonString());
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(1, report.ExitCode);
         Assert.Contains("TRX", report.StdErr);
         Assert.DoesNotContain("PASS", report.StdOut);
@@ -863,7 +863,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var xml = malformed ? "<TestRun>" : FailingTrxXml.Replace("Boom assertion failed", "private-sentinel /private/host.txt");
         FakeRepoFixture.WriteFile(trx, xml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
         {
             ["PAL_FAKE_TRX_SRC"] = trx,
             ["GITHUB_STEP_SUMMARY"] = null,
@@ -895,9 +895,9 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             ["PAL_FAKE_TRX_SRC"] = source,
             ["GITHUB_STEP_SUMMARY"] = null,
         });
-        var ci = await PalCliProcessRunner.RunCliAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
+        var ci = await PalCliProcessRunner.RunInProcessAsync(["ci", "dotnet", "--out", output], fixture.RepoDir, env);
         Assert.Equal(passing ? 0 : 1, ci.ExitCode);
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output, "--format", "summary"], fixture.RepoDir, env);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output, "--format", "summary"], fixture.RepoDir, env);
         Assert.Equal(0, report.ExitCode);
         Assert.Contains(passing ? "用例累计 `1s`" : "用例累计 `0.2s`", report.StdOut);
         Assert.DoesNotContain("Boom assertion failed", report.StdOut);
@@ -910,27 +910,27 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         using var fixture = new FakeRepoFixture();
         await fixture.InitializeVerificationRepositoryAsync();
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--base", "HEAD", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--base", "HEAD", "--out", output], fixture.RepoDir, fixture.CreateIsolatedEnv());
         Assert.Equal(0, result.ExitCode);
         var path = Path.Combine(output, "run-summary.json");
         var summary = JsonNode.Parse(File.ReadAllText(path))!;
         Assert.Equal("no-tests", summary["status"]!.GetValue<string>());
-        Assert.Contains("NO-TESTS", (await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir)).StdOut);
+        Assert.Contains("NO-TESTS", (await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir)).StdOut);
         summary["status"] = "passed";
         File.WriteAllText(path, summary.ToJsonString());
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(1, report.ExitCode);
         Assert.DoesNotContain("PASS", report.StdOut);
 
         var preflight = fixture.CreateArtifactDir("preflight");
-        Assert.Equal(0, (await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--out", preflight], fixture.RepoDir, fixture.CreateIsolatedEnv())).ExitCode);
+        Assert.Equal(0, (await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", preflight], fixture.RepoDir, fixture.CreateIsolatedEnv())).ExitCode);
         using var preflightDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(preflight, "run-summary.json")));
         var checks = preflightDoc.RootElement.GetProperty("verification").GetProperty("executed").EnumerateArray().ToArray();
         Assert.Equal(JsonValueKind.Null, checks.Single(c => c.GetProperty("id").GetString() == "unit-boundary").GetProperty("exitCode").ValueKind);
         var hygiene = checks.Single(c => c.GetProperty("id").GetString() == "repo-hygiene");
         Assert.Contains(hygiene.GetProperty("processes").EnumerateArray(), p =>
             p.GetProperty("phase").GetString() == "git-grep-checkout" && p.GetProperty("exitCode").GetInt32() == 1);
-        var valid = await PalCliProcessRunner.RunCliAsync(["report", "--from", preflight], fixture.RepoDir);
+        var valid = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", preflight], fixture.RepoDir);
         Assert.Equal(0, valid.ExitCode);
         Assert.Contains("PASS", valid.StdOut);
     }
@@ -945,7 +945,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var source = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(source, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source, ["PAL_FAKE_MOVE_HEAD"] = "1" }));
         Assert.NotEqual(initial, (await PalCliProcessRunner.RunProcessAsync("git", ["rev-parse", "HEAD"], fixture.RepoDir)).StdOut.Trim());
         Assert.Equal(1, result.ExitCode);
@@ -978,7 +978,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var full = Path.Combine(fixture.RepoDir, ".artifacts", "full");
         var candidate = Path.Combine(fixture.RepoDir, ".artifacts", "candidate");
         FakeRepoFixture.WriteFile(trx, AudioTrx("reference"));
-        var export = await PalCliProcessRunner.RunCliAsync(["test", "game", "--export-manifest", "--godot-path", fake, "--out", full], fixture.RepoDir, env);
+        var export = await PalCliProcessRunner.RunInProcessAsync(["test", "game", "--export-manifest", "--godot-path", fake, "--out", full], fixture.RepoDir, env);
         Assert.True(export.ExitCode == 0, export.StdErr);
         var summaryPath = Path.Combine(full, "run-summary.json");
         var source = JsonNode.Parse(File.ReadAllText(summaryPath))!;
@@ -991,7 +991,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             File.WriteAllText(summaryPath, source.ToJsonString());
         }
         if (scenario != "reused-run") FakeRepoFixture.WriteFile(trx, AudioTrx(scenario));
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "game", "--set", "Audio", "--compare-full", full, "--godot-path", fake,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "game", "--set", "Audio", "--compare-full", full, "--godot-path", fake,
             "--out", candidate], fixture.RepoDir, env);
         var calls = fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).ToArray();
         Assert.Equal(scenario == "reordered" ? 0 : 1, result.ExitCode);
@@ -1014,7 +1014,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         if (scenario is "missing-row" or "changed-argument") Assert.Single(diff["missing"]!.AsArray());
         if (scenario == "changed-argument") Assert.Single(diff["unexpected"]!.AsArray());
         if (scenario != "reordered") return;
-        var replay = await PalCliProcessRunner.RunCliAsync(["report", "--from", candidate], fixture.RepoDir);
+        var replay = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", candidate], fixture.RepoDir);
         Assert.True(replay.ExitCode == 0, replay.StdErr);
         Assert.Contains("FILTERED", replay.StdOut);
         Assert.DoesNotContain("private-argument", replay.StdOut);
@@ -1045,7 +1045,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var trx = Path.Combine(fixture.RootDir, "original.trx");
         FakeRepoFixture.WriteFile(trx, AudioTrx("reference").Replace("</ResultSummary>", $"<RunInfos>{notices}</RunInfos></ResultSummary>"));
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "game", "--godot-path", WriteFakeGodot(fixture), "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "game", "--godot-path", WriteFakeGodot(fixture), "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_FAKE_TRX_SRC"] = trx, ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
@@ -1101,7 +1101,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var trx = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(trx, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--filter", "FullyQualifiedName~PassingCase", "--godot-path", WriteFakeGodot(fixture), "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--filter", "FullyQualifiedName~PassingCase", "--godot-path", WriteFakeGodot(fixture), "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_FAKE_TRX_SRC"] = trx,
@@ -1123,7 +1123,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         Assert.Empty(run.GetProperty("unverified").EnumerateArray());
 
         var direct = fixture.CreateArtifactDir("direct");
-        var filtered = await PalCliProcessRunner.RunCliAsync(["test", "game", "--category", "Map", "--category", "Smoke", "--filter", "FullyQualifiedName~PassingCase",
+        var filtered = await PalCliProcessRunner.RunInProcessAsync(["test", "game", "--category", "Map", "--category", "Smoke", "--filter", "FullyQualifiedName~PassingCase",
             "--godot-path", WriteFakeGodot(fixture), "--out", direct], fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
             {
                 ["PAL_FAKE_TRX_SRC"] = trx, ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
@@ -1132,7 +1132,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var subset = Assert.Single(fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).Skip(calls.Length));
         Assert.Contains("TestCategory=Map|TestCategory=Smoke", subset);
         Assert.Contains("FullyQualifiedName~PassingCase", subset);
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", direct], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", direct], fixture.RepoDir);
         Assert.Equal(0, report.ExitCode);
         Assert.Contains("FILTERED", report.StdOut);
         Assert.DoesNotContain("**结论**：PASS", report.StdOut);
@@ -1153,7 +1153,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             .Replace("</ResultSummary>", "<RunInfos><RunInfo outcome=\"Warning\" /></RunInfos></ResultSummary>");
         FakeRepoFixture.WriteFile(source, xml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "check-arch", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "check-arch", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
         Assert.Equal(expected, result.ExitCode);
         Assert.Equal(expected == 0, fixture.ReadCalls().Any(c => c.Contains("GodotPal.sln")));
@@ -1164,14 +1164,14 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         Assert.Equal(expected == 0 ? "passed" : "failed", step["status"]!.GetValue<string>());
         if (expected != 0) return;
 
-        var replay = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var replay = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(0, replay.ExitCode);
         Assert.Contains("PASS", replay.StdOut);
         var trx = Path.Combine(output, step["trx"]!.GetValue<string>());
         File.WriteAllText(trx, xml.Replace(counter, "passedButRunAborted=\"1\""));
         step["trxSha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(trx)));
         File.WriteAllText(Path.Combine(output, "run-summary.json"), summary.ToJsonString());
-        var contradicted = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var contradicted = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(1, contradicted.ExitCode);
         Assert.DoesNotContain("PASS", contradicted.StdOut);
     }
@@ -1206,13 +1206,21 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         FakeRepoFixture.WriteFile(source, xml.Replace("PassingCase", "PassingCase(path: /private/example.txt)"));
         var output = fixture.CreateArtifactDir();
         SeedWarmGodotImportCache(fixture.RepoDir);
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "affected", "--godot-path", WriteFakeGodot(fixture), "--out", output], fixture.RepoDir,
-            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
-            {
-                ["PAL_FAKE_TRX_SRC"] = scenario == "missing" ? null : source,
-                ["PAL_FAKE_TEST_EXIT"] = scenario == "process" ? "7" : "0",
-                ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
-            }));
+        var result = expected == 0
+            ? await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--godot-path", WriteFakeGodot(fixture), "--out", output], fixture.RepoDir,
+                fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+                {
+                    ["PAL_FAKE_TRX_SRC"] = scenario == "missing" ? null : source,
+                    ["PAL_FAKE_TEST_EXIT"] = scenario == "process" ? "7" : "0",
+                    ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+                }))
+            : await PalCliProcessRunner.RunInProcessAsync(["test", "affected", "--godot-path", WriteFakeGodot(fixture), "--out", output], fixture.RepoDir,
+                fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+                {
+                    ["PAL_FAKE_TRX_SRC"] = scenario == "missing" ? null : source,
+                    ["PAL_FAKE_TEST_EXIT"] = scenario == "process" ? "7" : "0",
+                    ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+                }));
         Assert.Equal(expected, result.ExitCode);
         var tests = fixture.ReadCalls().Where(c => c.StartsWith("dotnet test")).ToArray();
         Assert.Equal(expected == 0 ? 13 : 1, tests.Length);
@@ -1254,7 +1262,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             ["PAL_FAKE_COV_SRC"] = covSource,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "core", "--filter", "FullyQualifiedName~Smoke", "--coverage", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -1290,10 +1298,10 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var source = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(source, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "unit", "--project", "core", "--out", output], fixture.RepoDir,
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "unit", "--project", "core", "--out", output], fixture.RepoDir,
             fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
         Assert.True(result.ExitCode == 0, result.StdErr);
-        var valid = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var valid = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(0, valid.ExitCode);
         Assert.Contains("PASS", valid.StdOut);
         Assert.Contains("用例累计 `0.2s`", valid.StdOut);
@@ -1308,7 +1316,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             "invalid" => xml.Replace("failed=\"0\"", "failed=\"invalid\""),
             _ => throw new ArgumentOutOfRangeException(nameof(problem)),
         });
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(1, report.ExitCode);
         Assert.Contains("TRX", report.StdErr);
         Assert.DoesNotContain("PASS", report.StdOut);
@@ -1324,12 +1332,12 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var source = Path.Combine(fixture.RootDir, "pass.trx");
         FakeRepoFixture.WriteFile(source, PassingTrxXml);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", command, "--project", project, "--filter", filter, "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", command, "--project", project, "--filter", filter, "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
         Assert.Equal(0, result.ExitCode);
         Assert.Contains(filter, Assert.Single(fixture.ReadCalls()));
         var json = File.ReadAllText(Path.Combine(output, "run-summary.json"));
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(0, report.ExitCode);
         Assert.DoesNotContain("PASS", report.StdOut);
         Assert.Contains("FILTERED", report.StdOut);
@@ -1360,10 +1368,10 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         var source = Path.Combine(fixture.RootDir, "fail.trx");
         FakeRepoFixture.WriteFile(source, FailingTrxXml.Replace("Boom assertion failed", "PrivateFilterSentinel"));
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "unit", "--project", "core", "--filter", "DisplayName~PrivateFilterSentinel", "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "unit", "--project", "core", "--filter", "DisplayName~PrivateFilterSentinel", "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
         Assert.Equal(1, result.ExitCode);
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", output], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output], fixture.RepoDir);
         Assert.Equal(0, report.ExitCode);
         Assert.Contains("FAIL", report.StdOut);
         Assert.DoesNotContain("PrivateFilterSentinel", report.StdOut);
@@ -1382,7 +1390,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
             </TestRun>
             """);
         var output = fixture.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["test", "unit", "--project", "core", "--filter", "NoCase", "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["test", "unit", "--project", "core", "--filter", "NoCase", "--out", output],
             fixture.RepoDir, fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?> { ["PAL_FAKE_TRX_SRC"] = source }));
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("TRX", result.StdErr);
@@ -1396,7 +1404,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         WriteFakeSmartDotnet(fixture);
         var outDir = fixture.CreateArtifactDir("unit-missing-trx");
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "extract", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -1420,7 +1428,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
             ["PAL_FAKE_TRX_SRC"] = trxSource,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "extract", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -1451,10 +1459,10 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
             ["PAL_ASSETS_PACK_DIR"] = Path.Combine(fixture.RootDir, "should-be-cleared"),
             ["PAL_FAKE_DUMP_ENV"] = "PAL_ASSETS_PACK_DIR",
             ["PAL_GAME_TEST_BUILD_ASSEMBLY"] = Path.Combine(fixture.RootDir, "bin", "Debug", "Pal.Build.dll"),
-            ["PAL_FAKE_EXPECT_BUILD_ASSEMBLY"] = PalCliProcessRunner.CliDllPath,
+            ["PAL_FAKE_EXPECT_BUILD_ASSEMBLY"] = typeof(Pal.Build.Cli.PalCliApp).Assembly.Location,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "game", "--repo-root", fixture.RepoDir, "--category", "Smoke", "--godot-path", godotExe, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -1470,7 +1478,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         Assert.Contains("TestCategory!=E2E", testCall, StringComparison.Ordinal);
         Assert.Contains("ENV:PAL_ASSETS_PACK_DIR=", calls);
         Assert.Contains("ENV:current-build-assembly", calls);
-        var report = await PalCliProcessRunner.RunCliAsync(["report", "--from", outDir], fixture.RepoDir);
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", outDir], fixture.RepoDir);
         Assert.Equal(0, report.ExitCode);
         Assert.Contains("FILTERED", report.StdOut);
         Assert.Contains("Smoke", report.StdOut);
@@ -1480,7 +1488,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         await new CrossProcessLockHolder(lockPath, "other-game-run").RunAsync(async () =>
         {
             var contendedOut = fixture.CreateArtifactDir("game-contended");
-            var contended = await PalCliProcessRunner.RunCliAsync(
+            var contended = await PalCliProcessRunner.RunInProcessAsync(
                 ["test", "game", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", contendedOut],
                 workingDirectory: fixture.RepoDir,
                 environmentOverrides: env);
@@ -1496,7 +1504,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         using var fixture = new FakeRepoFixture();
         var outDir = fixture.CreateArtifactDir("e2e-no-gpu");
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "e2e", "--repo-root", fixture.RepoDir, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -1511,7 +1519,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         using var fixture = new FakeRepoFixture();
         var outDir = fixture.CreateArtifactDir("e2e-filter-scenario");
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "sample", "--filter", "Foo", "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -1579,7 +1587,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
 
         // 1. Happy path: dynamic TestSessionTimeout = max(900000, (120000 + 3600000 + 30000) + 30000 + 180000 + 15000 + 60000) = 4035000
         var passOut = fixture.CreateArtifactDir("e2e-pass");
-        var passRes = await PalCliProcessRunner.RunCliAsync(
+        var passRes = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", passOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedValid));
@@ -1591,7 +1599,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
 
         // 2. L1 anomaly fails closed even on exit 0
         var l1Out = fixture.CreateArtifactDir("e2e-l1");
-        var l1Res = await PalCliProcessRunner.RunCliAsync(
+        var l1Res = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", l1Out],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedValid, "SCRIPT ERROR: NullReferenceException at WorldScene.cs:42"));
@@ -1601,7 +1609,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
 
         // 3. Layer C fail-closed: private path
         var privOut = fixture.CreateArtifactDir("e2e-priv");
-        var privRes = await PalCliProcessRunner.RunCliAsync(
+        var privRes = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", privOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedPrivatePath));
@@ -1610,7 +1618,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
 
         // 4. Layer C fail-closed: bad formatVersion
         var verOut = fixture.CreateArtifactDir("e2e-badver");
-        var verRes = await PalCliProcessRunner.RunCliAsync(
+        var verRes = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", verOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedBadVersion));
@@ -1619,7 +1627,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
 
         // 5. Layer C fail-closed: zero required hit
         var missOut = fixture.CreateArtifactDir("e2e-missing-hit");
-        var missRes = await PalCliProcessRunner.RunCliAsync(
+        var missRes = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", missOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: BuildEnv(consumedMissingHit));
@@ -1630,7 +1638,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         await new CrossProcessLockHolder(goldenLock, "other-golden-run").RunAsync(async () =>
         {
             var goldOut = fixture.CreateArtifactDir("e2e-golden-lock");
-            var goldRes = await PalCliProcessRunner.RunCliAsync(
+            var goldRes = await PalCliProcessRunner.RunInProcessAsync(
                 ["test", "e2e", "--gpu", "--update-golden", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", goldOut],
                 workingDirectory: fixture.RepoDir,
                 environmentOverrides: BuildEnv(consumedValid));
@@ -1659,7 +1667,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
             ["GITHUB_STEP_SUMMARY"] = stepSummaryFile,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["ci", "game", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -1714,7 +1722,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
             ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "gas-godot.lock"),
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "gas-godot", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -1774,7 +1782,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
             ["PAL_ENGINE_LOCK_PATH"] = lockPath,
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "integration", "--repo-root", fixture.RepoDir, "--project", "prepare", "--godot-path", godotExe, "--out", outDir],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: env);
@@ -1789,7 +1797,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         await new CrossProcessLockHolder(lockPath, "other-prepare-run").RunAsync(async () =>
         {
             var contendedOut = fixture.CreateArtifactDir("int-prepare-contended");
-            var contended = await PalCliProcessRunner.RunCliAsync(
+            var contended = await PalCliProcessRunner.RunInProcessAsync(
                 ["test", "integration", "--repo-root", fixture.RepoDir, "--project", "prepare", "--godot-path", godotExe, "--out", contendedOut],
                 workingDirectory: fixture.RepoDir,
                 environmentOverrides: env);
@@ -2048,7 +2056,7 @@ public sealed class TestOrchestrationColdImportTests : TestOrchestrationTestBase
             ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
         });
 
-        var result = await PalCliProcessRunner.RunCliAsync(
+        var result = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "game", "--godot-path", godotExe, "--out", outDir],
             fixture.RepoDir,
             env);

@@ -1,0 +1,363 @@
+{
+  "version": 1,
+  "module": "TableData",
+  "boundary": "LowRisk",
+  "rulesSourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "rulesSourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "ruleTestKeys": [
+    "build-unit/Pal.Build.Tests.AffectedSelectionTests/AffectedSelection_CoreSolverExtractFixturesAndGameCategories_SelectExactTargets/2075647f28f00c3b7137e8c903f1fc1f"
+  ],
+  "historySourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "historySourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "regressionKeys": [
+    "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_CommittedOutputJson_DrivesRealAbilitySystemCastEffectsCooldownAndStepping/76bf95f10a6a57b900717c257350ace7",
+    "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_CommittedOutputJson_ProducesValidImmutableGasCatalogAndPassesOfflineValidation/19ee5ba0be2ee9f114777bd2deec7af2",
+    "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_DomainInvalidInputs_FailClosedWithDiagnostics/3f01b78ff7fce5b346aad938d5b4a4ed",
+    "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_InMemoryDelegate_CoversCompositeTagQueriesOverrideOpAndDrivesAbilitySystem/f5980579202840275761204a7c01b107",
+    "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_UndefinedAbilityFlagsAndSchemaUpperBounds_FailClosed/ba2f2058d2f6c930e259fd23c6ca9d30"
+  ],
+  "filterSourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "filterSourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "filtered": [
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/3ea8c955dd563cf7b711a405a058c072",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000358
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/40696d6aad5c4b6b0836983e6bb77f74",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 1.4e-05
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/419419a5317b76d87733579c828076bd",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 9e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/4200bbfce7d4ec5a3027d543a72b84d7",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 7e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/43d56d8fe87f6e26d4c339d00ddad56e",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 5e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/67696a73b9708012d058981992cbcf64",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 9e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/6c70e49a04d6a86f51b6477e2efdaefd",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 1e-05
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/71adcab8b896e75e8ed3ff3c48b74276",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 6e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/7c80006b91ea71a910ddcbc6c2100c7e",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 9e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/996c81dce7a685200c7857c3b9b7573a",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 2.3e-05
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/a6ff5aae1e8b5a661fa77cca59f67fbe",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 6e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/b065c8a47e36dea27888651e59625e81",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 1.1e-05
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/b83cf4b87e01d1b577c90c4b78354011",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000215
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/bb1bba83a6f5aa9626310945a0fbe195",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 9e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/bfcee6bf3e72191f55071b52ab316d12",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 9e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/db1a7141beb327d86f4194013b67a790",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 5e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/ef9876bcb737c7b4686eeb038b0c8ba8",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.020083
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_InvalidOrTraversalPath_ThrowsArgumentException/f4d8c56bf859dc77dfd4a8d23574e4c0",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 1.6e-05
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_NullPath_ThrowsArgumentException/fd2eec8292c8822efe28b1f5321ec533",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001268
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_ValidRelativePosixPath_ReturnsResPath/7cd5f5d54bc2afb03f8b02fd4e2e90b0",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000886
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_ValidRelativePosixPath_ReturnsResPath/c06fdf54322aaa11d8cfbaa32dd95ec4",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000311
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.AssetPathHelperTests/ToGodotResPath_ValidRelativePosixPath_ReturnsResPath/dbd3ad27cd057a25ae1258c45ff43f66",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 7e-06
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.BattleEncounterSpecTests/ToBattleEncounterCatalog_CommittedOutputJson_ProjectsAllSixHooksLogicVsPresentationAndLootPools/6a0a656e2a18f25b076e40f72e67f913",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.040364
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.BattleEncounterSpecTests/ToBattleEncounterCatalog_DomainInvalidInputs_FailClosedWithDiagnostics/795ff8095ca74fb38b4244eb868525aa",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002641
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.BattleEncounterSpecTests/ToBattleEncounterCatalog_InMemoryDelegate_SortsRulesByPriorityDescendingAndPreservesOrderOnTie/408f2b50636cf4aa93b6041390f415c5",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.064644
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.BattleEncounterSpecTests/ToBattleEncounterCatalog_LootPoolWeightIntOverflowAndSchemaUpperBounds_FailClosed/ff50df3439b8d3f566225b22ebd4cb78",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.078353
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.CharacterGrowthTableTests/GetCharacterGrowth_CommittedOutputJson_ReturnsExactFormulaValuesAndOrderedCurve/f16b5176ab274cdcd9da50469e6c9c3b",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.028769
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.CharacterGrowthTableTests/GetCharacterGrowth_InMemoryDelegate_QueriesCompositeKeyAndFailsClosed/1a58756a0c0c1b2a400b293795e6aecb",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001998
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.CharacterGrowthTableTests/Load_DuplicateCompositeGrowthKeyOrInvalidGrowthRow_FailsClosed/14f96bf4417db667302c6a031dd57c01",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.038271
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_CommittedOutputJson_DrivesRealAbilitySystemCastEffectsCooldownAndStepping/76bf95f10a6a57b900717c257350ace7",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.011017
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_CommittedOutputJson_ProducesValidImmutableGasCatalogAndPassesOfflineValidation/19ee5ba0be2ee9f114777bd2deec7af2",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.048411
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_DomainInvalidInputs_FailClosedWithDiagnostics/3f01b78ff7fce5b346aad938d5b4a4ed",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.106528
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_InMemoryDelegate_CoversCompositeTagQueriesOverrideOpAndDrivesAbilitySystem/f5980579202840275761204a7c01b107",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.073723
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.GasTableSpecTests/ToGasSpec_UndefinedAbilityFlagsAndSchemaUpperBounds_FailClosed/ba2f2058d2f6c930e259fd23c6ca9d30",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.001674
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/LoadFromDirectory_CommittedOutputJson_LoadsAllBaseMasterTablesAndResolvesText/18d18fe55ba251747d2d5535fb605ce8",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.004085
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/LoadFromDirectory_MissingDirectoryMissingTableCorruptJsonOrInvalidRow_FailsClosed/423685bba2be38d040b895e6b63deb80",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002211
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/Load_ConcurrentMultiThreadedIndependentLoads_HaveZeroSharedStateInterference/d1682235041248d4d221ce32c9caa004",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.012923
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/Load_InMemoryDelegateInvalidPayloads_FailsClosed/5529170949bdd7874b55b75d9185eb4f",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002482
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/Load_InMemoryDelegate_ReturnsIndependentImmutableSnapshot/2c46039fefc9af6e411a1a25cc89b497",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.000762
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/Load_RpgEnumFlagsAndSchemaUpperBoundViolations_FailClosed/93ac88f832231e8152e878106e5c4dfa",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.002434
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/ResolveText_UnknownKeyUnsupportedLangOrBlankInput_FailsClosed/6310d45621a74fbd05f22cec3d93299b",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.055557
+    },
+    {
+      "key": "tabledata-unit/Pal.Gameplay.TableData.UnitTests.TableDataLoaderTests/TableDatabase_PublicSurfaceIsTrulyImmutable_DoesNotExposeMutableLubanTablesOrCollections/aaa00d78dc4ccdea46ca102379526db9",
+      "sets": [
+        "tabledata-unit"
+      ],
+      "outcome": "Passed",
+      "durationSec": 0.010507
+    }
+  ],
+  "reviewSourcePath": "docs/research/ci-shadow-evidence-standalone.md",
+  "reviewSourceSha256": "EAD33DDA0CE5A9B99E4BAD3887D462BE2AD97DA038B1378DF47266405C29B2D1",
+  "openMissIssues": [],
+  "moduleExtraWorkSec": 60.0
+}

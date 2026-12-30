@@ -63,8 +63,33 @@ public sealed class RepoHygieneTests : IAsyncLifetime
             args.Add("--all-docs");
         }
 
-        return PalCliProcessRunner.RunCliAsync(args, workingDirectory: Path.GetTempPath(),
+        return PalCliProcessRunner.RunInProcessAsync(args, workingDirectory: repoRoot,
             environmentOverrides: FakeRepoFixture.CreateGitEnvironment(_root));
+    }
+
+    [Fact]
+    public async Task CliCheckHygiene_ProcessBoundaryRoundTrip_EnforcesExitCodeAndStdout()
+    {
+        var okArgs = new[]
+        {
+            "test", "check-hygiene", "--repo-root", _root, "--all-docs",
+            "--out", Path.Combine(_root, ".artifacts", $"hygiene-cli-ok-{Guid.NewGuid():N}"),
+        };
+        var ok = await PalCliProcessRunner.RunCliAsync(okArgs, workingDirectory: Path.GetTempPath(),
+            environmentOverrides: FakeRepoFixture.CreateGitEnvironment(_root));
+        Assert.True(ok.ExitCode == 0, Combined(ok));
+        Assert.Contains("PASS repo-hygiene", ok.StdOut, StringComparison.Ordinal);
+
+        Put("_stray_cli_smoke.py", "# stray\n");
+        var badArgs = new[]
+        {
+            "test", "check-hygiene", "--repo-root", _root, "--all-docs",
+            "--out", Path.Combine(_root, ".artifacts", $"hygiene-cli-bad-{Guid.NewGuid():N}"),
+        };
+        var bad = await PalCliProcessRunner.RunCliAsync(badArgs, workingDirectory: Path.GetTempPath(),
+            environmentOverrides: FakeRepoFixture.CreateGitEnvironment(_root));
+        Assert.NotEqual(0, bad.ExitCode);
+        Assert.Contains("[hygiene:root-entries] Unexpected root file: _stray_cli_smoke.py", Combined(bad), StringComparison.Ordinal);
     }
 
     private static string Combined(ProcessRunResult result) => result.StdOut + "\n" + result.StdErr;

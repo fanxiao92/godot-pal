@@ -1187,6 +1187,27 @@ public sealed class ProjectGuardrailTests : IDisposable
     }
 
     [Theory]
+    [InlineData("tests/Pal.Gameplay.GAS.UnitTests/DynamicTests.cs", "public class DynamicTests { [Theory, MemberData(nameof(Data))] public void Check(int x) {} }")]
+    [InlineData("tests/Pal.Gameplay.Inventory.UnitTests/DynamicTests.cs", "public class DynamicTests { [Theory][Xunit.ClassData(typeof(object))] public void Check(int x) {} }")]
+    [InlineData("tests/Pal.Game.Tests/Tests/DynamicTests.cs", "public class DynamicTests { [TestCase][DataPoint(nameof(Data))] public void Check(int x) {} }")]
+    public void CiTestDeclarationGuardrail_DynamicTestDataAttributes_FailPreflight(string relativePath, string content)
+    {
+        Write(relativePath, content);
+
+        AssertFailsWithCode("ci-test-declaration");
+    }
+
+    [Fact]
+    public void CiTestDeclarationGuardrail_CommentsAndStringLiteralsMentioningAttributes_Pass()
+    {
+        Write(
+            "tests/Pal.Gameplay.GAS.UnitTests/CommentAndLiteralTests.cs",
+            "// Do not use [MemberData] or [ClassData]\npublic sealed class CommentAndLiteralTests { private const string Doc = \"[MemberData(nameof(X))]\"; [Fact] public void Ok() {} }\n");
+
+        ProjectGuardrailChecker.Verify(_root);
+    }
+
+    [Theory]
     [InlineData("../Pal.Core/Pal.Core.csproj")]
     [InlineData("../Pal.Game/Pal.Game.csproj")]
     [InlineData("../Pal.BattleSolver/Pal.BattleSolver.csproj")]
@@ -1265,7 +1286,7 @@ public sealed class ProjectGuardrailTests : IDisposable
         using var processes = new FakeRepoFixture();
         processes.WriteFakeDotnet();
         var output = processes.CreateArtifactDir();
-        var result = await PalCliProcessRunner.RunCliAsync(["ci", "preflight", "--repo-root", _root, "--out", output],
+        var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--repo-root", _root, "--out", output],
             environmentOverrides: processes.CreateIsolatedEnv());
 
         Assert.Equal(1, result.ExitCode);

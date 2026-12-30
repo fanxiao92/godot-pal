@@ -20,7 +20,7 @@ public sealed class CapabilityLedgerAndArchTests
         using var fixture = new FakeRepoFixture(createMinimalRepo: false);
         var syncedOut = fixture.CreateArtifactDir("ledger-smoke-pass");
 
-        var res = await PalCliProcessRunner.RunCliAsync(
+        var res = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "check-ledger", "--repo-root", realRepo, "--out", syncedOut],
             realRepo,
             timeout: TimeSpan.FromSeconds(120));
@@ -147,7 +147,7 @@ public sealed class CapabilityLedgerAndArchTests
         FakeRepoFixture.WriteFile(driftedLedger, "# Drifted Ledger\n");
         var failOut = fixture.CreateArtifactDir("ledger-smoke-fail");
 
-        var res = await PalCliProcessRunner.RunCliAsync(
+        var res = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "check-ledger", "--ledger-path", driftedLedger, "--repo-root", fixture.RepoDir, "--out", failOut],
             workingDirectory: fixture.RepoDir,
             environmentOverrides: fixture.CreateIsolatedEnv());
@@ -184,7 +184,7 @@ public sealed class CapabilityLedgerAndArchTests
         using var fixture = new FakeRepoFixture();
 
         var outDir = fixture.CreateArtifactDir("arch-fail");
-        var res = await PalCliProcessRunner.RunCliAsync(
+        var res = await PalCliProcessRunner.RunInProcessAsync(
             ["test", "check-arch", "--repo-root", fixture.RepoDir, "--out", outDir],
             fixture.RepoDir);
 

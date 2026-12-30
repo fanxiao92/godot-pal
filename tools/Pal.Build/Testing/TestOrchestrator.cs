@@ -752,7 +752,7 @@ public static class TestOrchestrator
         if (!string.IsNullOrWhiteSpace(options.Filter) &&
             (!string.IsNullOrWhiteSpace(options.Scenario) ||
              !string.IsNullOrWhiteSpace(options.Phase) ||
-             !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAL_E2E_SCENARIO_PATH"))))
+             !string.IsNullOrWhiteSpace(PalEnvironment.Get("PAL_E2E_SCENARIO_PATH"))))
         {
             throw new InvalidOperationException(
                 "Filtered tests do not support configured YAML budgets; use --scenario and --phase instead.");

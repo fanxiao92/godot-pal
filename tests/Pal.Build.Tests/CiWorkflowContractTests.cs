@@ -40,21 +40,28 @@ public sealed class CiWorkflowContractTests
             Assert.Matches(@"(?m)^    needs: preflight$", header);
             Assert.Contains($"-- ci {job} ", steps, StringComparison.Ordinal);
             Assert.Contains("actions/upload-artifact@", steps, StringComparison.Ordinal);
+            Assert.Contains("needs.preflight.outputs.ci_fast_path == 'l0'", header, StringComparison.Ordinal);
             if (job == "dotnet")
             {
-                Assert.Contains("if: always()", header, StringComparison.Ordinal);
+                Assert.Contains("if: always() && !(github.event_name == 'pull_request' && needs.preflight.result == 'success' && needs.preflight.outputs.ci_fast_path == 'l0')", header, StringComparison.Ordinal);
                 var guard = steps.Split("name: Checkout")[0];
                 Assert.Contains("needs.preflight.result != 'success'", guard, StringComparison.Ordinal);
                 Assert.Contains("exit 1", guard, StringComparison.Ordinal);
             }
             else
             {
-                Assert.DoesNotContain("if:", header, StringComparison.Ordinal);
+                Assert.Contains("if: needs.preflight.result == 'success' && !(github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path == 'l0')", header, StringComparison.Ordinal);
                 Assert.Contains("-- godot install", steps, StringComparison.Ordinal);
                 Assert.Equal(1, Regex.Count(steps, "-- godot import"));
                 Assert.Matches(@"(?s)-- godot install.*workflow_dispatch.*-- godot import.*-- ci " + job, steps);
             }
         }
+        var fastPathOutput = Assert.Single(preflight.Split('\n'), line => line.TrimStart().StartsWith("ci_fast_path:"));
+        Assert.Contains("steps.verify.outcome == 'success'", fastPathOutput);
+        Assert.Contains("steps.evidence.outcome == 'success'", fastPathOutput);
+        Assert.Contains("steps.upload.outcome == 'success'", fastPathOutput);
+        Assert.Contains("steps.upload.outputs.artifact-id != ''", fastPathOutput);
+        Assert.Contains("steps.verify.outputs.ci_fast_path", fastPathOutput);
     }
 
     [Fact]
@@ -78,7 +85,7 @@ public sealed class CiWorkflowContractTests
             Assert.DoesNotContain("ci-shadow", body);
         }
         var shadow = jobs["ci-shadow"];
-        Assert.Contains("always() && !cancelled() && github.event_name == 'pull_request'", shadow);
+        Assert.Contains("always() && !cancelled() && github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path != 'l0'", shadow);
         Assert.Contains("needs: [preflight, dotnet, prepare, game]", shadow);
         Assert.Contains("merge-multiple: false", shadow);
         Assert.Contains("pattern: ci-*-${{ github.run_id }}-${{ github.run_attempt }}", shadow);
@@ -145,6 +152,7 @@ public sealed class CiWorkflowContractTests
         Assert.Contains("workflow_run:", yaml, StringComparison.Ordinal);
         Assert.Contains("workflows: [\"CI\"]", yaml, StringComparison.Ordinal);
         Assert.Contains("types: [completed]", yaml, StringComparison.Ordinal);
+        Assert.Contains("github.event.workflow_run.conclusion != 'cancelled'", yaml, StringComparison.Ordinal);
         Assert.DoesNotContain("pull_request_target", yaml, StringComparison.Ordinal);
         Assert.DoesNotContain("continue-on-error", yaml, StringComparison.Ordinal);
         Assert.DoesNotContain("write", yaml, StringComparison.Ordinal);

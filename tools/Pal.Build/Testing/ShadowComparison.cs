@@ -52,7 +52,7 @@ internal sealed record ShadowCandidate(VerificationPlan Plan, ShadowGroup Group,
     // Calculate using the same immutable diff as full CI, before reading any results. This plan is never executed.
     internal static ShadowCandidate FromFullPlan(VerificationPlan full)
     {
-        if (full is not { Level: "L3", Changes: { MapVersion: 2 } changes })
+        if (full is not { Level: "L3" or "L0", Changes: { MapVersion: 2 } changes })
             throw new InvalidDataException("Expected the complete CI impact analysis.");
         var level = changes.CandidateLevel;
         var reasons = new List<ShadowReason>();
@@ -81,9 +81,9 @@ internal sealed record ShadowCandidate(VerificationPlan Plan, ShadowGroup Group,
             var decisions = input.ToArray();
             var targets = decisions.SelectMany(d => d.Targets).ToHashSet(StringComparer.Ordinal);
             var game = new SortedSet<string>(StringComparer.Ordinal);
-            if (level != "L0")
+            if (level == "L2")
             {
-                // AffectedRules adds both defaults after combining files. Reapply both for each module too.
+                // AffectedRules adds both defaults for engine-impacting L2 changes. Reapply both for each module too.
                 targets.Add("game:Smoke");
                 var expansion = GameRegressionSets.Expand(decisions.SelectMany(d => d.Sets).Append("Smoke"));
                 targets.UnionWith(expansion.RelatedChecks);
@@ -92,6 +92,16 @@ internal sealed record ShadowCandidate(VerificationPlan Plan, ShadowGroup Group,
                 game.UnionWith(targets.Where(t => t.StartsWith("game:", StringComparison.Ordinal)).Select(t => "Category_" + t[5..]));
                 targets.RemoveWhere(t => t.StartsWith("game:", StringComparison.Ordinal));
                 targets.UnionWith(game.Select(id => "game:" + id));
+            }
+            else if (level == "L1")
+            {
+                // Pure .NET L1 changes never require Godot or game:Smoke.
+                var pureSets = decisions.SelectMany(d => d.Sets).Distinct(StringComparer.Ordinal).ToArray();
+                if (pureSets.Length > 0)
+                {
+                    var expansion = GameRegressionSets.Expand(pureSets);
+                    targets.UnionWith(expansion.RelatedChecks);
+                }
             }
             var candidate = changes with
             {

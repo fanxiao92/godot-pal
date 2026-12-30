@@ -354,7 +354,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
 
     private static string AssertValidOutOfRepoOracleDir(string repoRoot)
     {
-        var oracleDir = Environment.GetEnvironmentVariable("PAL_REFERENCE_RUNNER_DIR");
+        var oracleDir = PalEnvironment.Get("PAL_REFERENCE_RUNNER_DIR");
         if (string.IsNullOrWhiteSpace(oracleDir))
         {
             throw new InvalidOperationException(

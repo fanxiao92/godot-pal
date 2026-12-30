@@ -273,9 +273,132 @@ public static class ProjectGuardrailChecker
             ValidatePackagePolicy(spec, xml);
             ValidateAssemblyAttributes(spec, xml);
             ValidatePureUnitCompileLinks(root, spec, projectPath, xml);
+            if (spec.IsTestProject)
+            {
+                ValidateCiTestDeclarations(root, Path.GetDirectoryName(projectPath)!, spec.IsGodotSdk);
+            }
+        }
+
+        var analyzersTestsDir = Path.GetFullPath(Path.Combine(root, "tests", "Pal.Analyzers.Tests"));
+        if (Directory.Exists(analyzersTestsDir))
+        {
+            ValidateCiTestDeclarations(root, analyzersTestsDir, isGdUnit: false);
         }
 
         writer.WriteLine($"PASS project-guardrails: {GovernedProjects.Length} governed projects verified.");
+    }
+
+    private static readonly Regex ForbiddenXunitDynamicAttrRegex = new(
+        @"(?:\[|,)\s*(?:global::)?(?:Xunit\.)?(MemberData|ClassData)(?:Attribute)?\b",
+        RegexOptions.Compiled | RegexOptions.NonBacktracking);
+
+    private static readonly Regex ForbiddenGdUnitDynamicAttrRegex = new(
+        @"(?:\[|,)\s*(?:global::)?(?:GdUnit4\.)?(DataPoint)(?:Attribute)?\b",
+        RegexOptions.Compiled | RegexOptions.NonBacktracking);
+
+    private static void ValidateCiTestDeclarations(string root, string projectDir, bool isGdUnit)
+    {
+        if (!Directory.Exists(projectDir)) return;
+        var pattern = isGdUnit ? ForbiddenGdUnitDynamicAttrRegex : ForbiddenXunitDynamicAttrRegex;
+        var stack = new Stack<string>();
+        stack.Push(projectDir);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                if (entry is DirectoryInfo)
+                {
+                    if (PrunedDirectoryNames.Contains(entry.Name) ||
+                        string.Equals(entry.Name, "gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(entry.Name, "addons", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    stack.Push(entry.FullName);
+                    continue;
+                }
+                if (!entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) continue;
+                var stripped = StripCommentsAndStrings(File.ReadAllText(entry.FullName, Encoding.UTF8));
+                var match = pattern.Match(stripped);
+                if (match.Success)
+                {
+                    var relPath = Path.GetRelativePath(root, entry.FullName).Replace('\\', '/');
+                    var attr = match.Groups[1].Value;
+                    var replacement = isGdUnit ? "[TestCase]" : "[InlineData] or explicit [Fact]";
+                    throw new ProjectGuardrailException(
+                        "ci-test-declaration",
+                        $"{relPath} uses forbidden dynamic test attribute [{attr}]. Replace with {replacement} so ci-gate static row declaration (CiDeclaredRows) does not fail with MissingCollectionProof.");
+                }
+            }
+        }
+    }
+
+    private static string StripCommentsAndStrings(string source)
+    {
+        var sb = new StringBuilder(source.Length);
+        var i = 0;
+        while (i < source.Length)
+        {
+            var c = source[i];
+            var next = i + 1 < source.Length ? source[i + 1] : '\0';
+            if (c == '/' && next == '/')
+            {
+                i += 2;
+                while (i < source.Length && source[i] is not ('\r' or '\n')) i++;
+                sb.Append(' ');
+                continue;
+            }
+            if (c == '/' && next == '*')
+            {
+                var end = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? source.Length : end + 2;
+                sb.Append(' ');
+                continue;
+            }
+            if (c == '"' && next == '"' && i + 2 < source.Length && source[i + 2] == '"')
+            {
+                var start = i;
+                while (i < source.Length && source[i] == '"') i++;
+                var quotes = source[start..i];
+                var end = source.IndexOf(quotes, i, StringComparison.Ordinal);
+                i = end < 0 ? source.Length : end + quotes.Length;
+                sb.Append(' ');
+                continue;
+            }
+            if (c == '@' && next == '"' || (c == '$' && next == '@' && i + 2 < source.Length && source[i + 2] == '"') ||
+                (c == '@' && next == '$' && i + 2 < source.Length && source[i + 2] == '"'))
+            {
+                i += (c == '@' && next == '"') ? 2 : 3;
+                while (i < source.Length)
+                {
+                    if (source[i] == '"')
+                    {
+                        if (i + 1 < source.Length && source[i + 1] == '"') { i += 2; continue; }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                sb.Append(' ');
+                continue;
+            }
+            if (c is '"' or '\'')
+            {
+                var quote = c;
+                i++;
+                while (i < source.Length)
+                {
+                    if (source[i] == '\\') { i += 2; continue; }
+                    if (source[i] == quote) { i++; break; }
+                    i++;
+                }
+                sb.Append(' ');
+                continue;
+            }
+            sb.Append(c);
+            i++;
+        }
+        return sb.ToString();
     }
 
     private static XmlDocument LoadProjectXml(string relPath, string fullPath)

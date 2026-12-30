@@ -15,13 +15,24 @@ public static class PalCliApp
     public static Task<int> RunAsync(string[] args, PalCliIo? io, CancellationToken cancellationToken = default) =>
         RunAsync(args, io, ledgerExporter: null, cancellationToken);
 
+    public static Task<int> RunAsync(
+        string[] args,
+        PalCliIo? io,
+        ICapabilityLedgerExporter? ledgerExporter,
+        CancellationToken cancellationToken = default) =>
+        RunAsync(args, io, ledgerExporter, environmentOverrides: null, cancellationToken);
+
     public static async Task<int> RunAsync(
         string[] args,
         PalCliIo? io,
         ICapabilityLedgerExporter? ledgerExporter,
+        IEnumerable<KeyValuePair<string, string?>>? environmentOverrides,
         CancellationToken cancellationToken = default)
     {
+        using var envScope = PalEnvironment.Push(environmentOverrides);
+        using var lockScope = environmentOverrides is null ? null : PalLockManager.PushScopedLocks();
         var effectiveIo = io ?? PalCliIo.Null;
+        using var ioScope = environmentOverrides is null ? null : PalEnvironment.PushIo(effectiveIo);
         var globalOptions = new PalGlobalOptions();
         var executor = new PalCommandExecutor(globalOptions, effectiveIo);
         var rootCommand = BuildRootCommand(globalOptions, executor, ledgerExporter);
@@ -34,7 +45,12 @@ public static class PalCliApp
 
         try
         {
-            return await parseResult.InvokeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            var config = new InvocationConfiguration
+            {
+                Output = effectiveIo.StdOut,
+                Error = effectiveIo.StdErr,
+            };
+            return await parseResult.InvokeAsync(config, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

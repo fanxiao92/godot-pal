@@ -174,7 +174,7 @@ public static partial class AndroidToolchain
                 cancellationToken).ConfigureAwait(false);
         }
 
-        var envJavaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+        var envJavaHome = PalEnvironment.Get("JAVA_HOME");
         if (!string.IsNullOrWhiteSpace(envJavaHome))
         {
             return await ValidateSingleJdkCandidateAsync(
@@ -384,14 +384,14 @@ public static partial class AndroidToolchain
             resolvedRoot = Path.GetFullPath(explicitSdkRoot);
             source = "cli:--android-sdk";
         }
-        else if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ANDROID_HOME")))
+        else if (!string.IsNullOrWhiteSpace(PalEnvironment.Get("ANDROID_HOME")))
         {
-            resolvedRoot = Path.GetFullPath(Environment.GetEnvironmentVariable("ANDROID_HOME")!);
+            resolvedRoot = Path.GetFullPath(PalEnvironment.Get("ANDROID_HOME")!);
             source = "env:ANDROID_HOME";
         }
-        else if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT")))
+        else if (!string.IsNullOrWhiteSpace(PalEnvironment.Get("ANDROID_SDK_ROOT")))
         {
-            resolvedRoot = Path.GetFullPath(Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT")!);
+            resolvedRoot = Path.GetFullPath(PalEnvironment.Get("ANDROID_SDK_ROOT")!);
             source = "env:ANDROID_SDK_ROOT";
         }
         else
@@ -554,9 +554,9 @@ public static partial class AndroidToolchain
             resolvedDir = Path.GetFullPath(explicitTemplatesDir);
             source = "cli:--templates-dir";
         }
-        else if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GODOT_TEMPLATES_DIR")))
+        else if (!string.IsNullOrWhiteSpace(PalEnvironment.Get("GODOT_TEMPLATES_DIR")))
         {
-            resolvedDir = Path.GetFullPath(Environment.GetEnvironmentVariable("GODOT_TEMPLATES_DIR")!);
+            resolvedDir = Path.GetFullPath(PalEnvironment.Get("GODOT_TEMPLATES_DIR")!);
             source = "env:GODOT_TEMPLATES_DIR";
         }
         else
@@ -825,7 +825,7 @@ public static partial class AndroidToolchain
     {
         if (OperatingSystem.IsWindows())
         {
-            var appData = Environment.GetEnvironmentVariable("APPDATA");
+            var appData = PalEnvironment.Get("APPDATA");
             if (!string.IsNullOrWhiteSpace(appData))
             {
                 return Path.GetFullPath(Path.Combine(appData, "Godot", "export_templates", PinnedTemplateVersionDirName));
@@ -833,7 +833,7 @@ public static partial class AndroidToolchain
         }
         else if (OperatingSystem.IsLinux())
         {
-            var xdgData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            var xdgData = PalEnvironment.Get("XDG_DATA_HOME");
             if (string.IsNullOrWhiteSpace(xdgData))
             {
                 var home = ResolveUserHomeDirectory();
@@ -863,8 +863,8 @@ public static partial class AndroidToolchain
     private static string? ResolveUserHomeDirectory()
     {
         var envHome = OperatingSystem.IsWindows()
-            ? Environment.GetEnvironmentVariable("USERPROFILE")
-            : Environment.GetEnvironmentVariable("HOME");
+            ? PalEnvironment.Get("USERPROFILE")
+            : PalEnvironment.Get("HOME");
         if (!string.IsNullOrWhiteSpace(envHome))
         {
             return envHome;
@@ -876,7 +876,7 @@ public static partial class AndroidToolchain
 
     private static string? GetEnvOrFallback(string envVar, Func<string> fallback)
     {
-        var value = Environment.GetEnvironmentVariable(envVar);
+        var value = PalEnvironment.Get(envVar);
         if (!string.IsNullOrWhiteSpace(value))
         {
             return value;
