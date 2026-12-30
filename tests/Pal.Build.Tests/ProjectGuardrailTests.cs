@@ -303,42 +303,6 @@ public sealed class ProjectGuardrailTests : IDisposable
             </Project>
             """);
 
-        Write("tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj", """
-            <Project Sdk="Godot.NET.Sdk/4.7.2">
-              <PropertyGroup>
-                <TargetFramework>net10.0</TargetFramework>
-                <EnableDynamicLoading>true</EnableDynamicLoading>
-                <Nullable>enable</Nullable>
-                <IsTestProject>true</IsTestProject>
-                <IsPackable>false</IsPackable>
-                <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-                <NoWarn>$(NoWarn);NU1605</NoWarn>
-                <RunSettingsFilePath>$(MSBuildThisFileDirectory)gas-godot.runsettings</RunSettingsFilePath>
-                <DefaultItemExcludes>$(DefaultItemExcludes);addons\pal_gameplay_gas\**;addons/pal_gameplay_gas/**</DefaultItemExcludes>
-              </PropertyGroup>
-              <ItemGroup>
-                <ProjectReference Include="../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
-                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-                <PackageReference Include="gdUnit4.api" Version="5.1.0-rc7" />
-                <PackageReference Include="gdUnit4.test.adapter" Version="3.2.0" />
-                <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
-              </ItemGroup>
-              <Target Name="SyncStandaloneAddonMirror" BeforeTargets="BeforeBuild;CoreCompile">
-                <ItemGroup>
-                  <_StandaloneAddonSourceFiles Include="../../addons/pal_gameplay_gas/**/*" />
-                </ItemGroup>
-                <RemoveDir Directories="addons/pal_gameplay_gas" />
-                <MakeDir Directories="addons/pal_gameplay_gas" />
-                <Copy SourceFiles="@(_StandaloneAddonSourceFiles)"
-                      DestinationFiles="@(_StandaloneAddonSourceFiles->'addons/pal_gameplay_gas/%(RecursiveDir)%(Filename)%(Extension)')"
-                      SkipUnchangedFiles="false" />
-                <ItemGroup>
-                  <Compile Include="addons/pal_gameplay_gas/**/*.cs" />
-                </ItemGroup>
-              </Target>
-            </Project>
-            """);
-
         Write("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
@@ -1111,70 +1075,6 @@ public sealed class ProjectGuardrailTests : IDisposable
         AssertFailsWithCode("compile-boundary");
     }
 
-    [Theory]
-    [InlineData("../../src/Pal.Game/Pal.Game.csproj")]
-    [InlineData("../../src/Pal.Core/Pal.Core.csproj")]
-    [InlineData("../../src/Pal.BattleSolver/Pal.BattleSolver.csproj")]
-    [InlineData("../../tools/Pal.Extract/Pal.Extract.csproj")]
-    [InlineData("../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
-    public void StandaloneLibraryGodotSmokeTest_ReferencingGameCoreOrSiblingLibrary_Fails(string projectRef)
-    {
-        ReplaceInFile(
-            "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj",
-            "<PackageReference Include=\"gdUnit4.api\"",
-            $"<ProjectReference Include=\"{projectRef}\" />\n    <PackageReference Include=\"gdUnit4.api\"");
-
-        AssertFailsWithCode("project-reference");
-    }
-
-    [Fact]
-    public void StandaloneLibraryGodotSmokeTest_NonGodotSdk_Fails()
-    {
-        ReplaceInFile(
-            "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj",
-            "Sdk=\"Godot.NET.Sdk/4.7.2\"",
-            "Sdk=\"Microsoft.NET.Sdk\"");
-
-        AssertFailsWithCode("project-sdk");
-    }
-
-    [Fact]
-    public void StandaloneLibraryGodotSmokeTest_NonWhitelistedPackage_Fails()
-    {
-        ReplaceInFile(
-            "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj",
-            "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.0.1\" />",
-            "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.0.1\" />\n    <PackageReference Include=\"YamlDotNet\" Version=\"16.3.0\" />");
-
-        AssertFailsWithCode("package-policy");
-    }
-
-    [Theory]
-    [InlineData("Name=\"SyncStandaloneAddonMirror\"", "Name=\"SneakyMirror\"")]
-    [InlineData("Include=\"../../addons/pal_gameplay_gas/**/*\"", "Include=\"../../src/Pal.Game/**/*\"")]
-    [InlineData("<RemoveDir Directories=\"addons/pal_gameplay_gas\" />", "<RemoveDir Directories=\"../outside\" />")]
-    [InlineData("<MakeDir Directories=\"addons/pal_gameplay_gas\" />", "<Exec Command=\"echo pwn\" />")]
-    public void StandaloneLibraryGodotSmokeTest_TamperedMirrorTarget_Fails(string target, string replacement)
-    {
-        ReplaceInFile(
-            "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj",
-            target,
-            replacement);
-
-        AssertFailsWithCode("build-side-effect");
-    }
-
-    [Fact]
-    public void StandaloneLibraryGodotSmokeTest_TopLevelCompileLink_Fails()
-    {
-        ReplaceInFile(
-            "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj",
-            "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.0.1\" />",
-            "<PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"18.0.1\" />\n    <Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" />");
-
-        AssertFailsWithCode("compile-boundary");
-    }
-
     [Fact]
     public void TableDataLibrary_AllowsOneWayReferenceToStandaloneCoreLibrary()
     {
@@ -1267,14 +1167,6 @@ public sealed class ProjectGuardrailTests : IDisposable
             "  <Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" />\n  </ItemGroup>");
 
         AssertFailsWithCode("compile-boundary");
-    }
-
-    [Fact]
-    public void AddonsDirectory_ImplicitMsBuildImportFile_Fails()
-    {
-        Write("addons/pal_gameplay_gas/Directory.Build.props", "<Project />\n");
-
-        AssertFailsWithCode("implicit-import");
     }
 
     [Fact]

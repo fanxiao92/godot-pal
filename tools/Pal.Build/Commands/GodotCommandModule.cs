@@ -181,7 +181,7 @@ public sealed class GodotCommandModule : IPalCommandModule
         }
     }
 
-    internal static async Task WarmGodotProjectImportAsync(
+    private static async Task WarmGodotProjectImportAsync(
         PalCommandContext context,
         string godotExe,
         IReadOnlyDictionary<string, string?> envOverrides,
