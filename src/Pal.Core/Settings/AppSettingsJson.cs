@@ -38,6 +38,7 @@ public static class AppSettingsJson
             writer.WriteStartObject("mobile");
             writer.WriteString("touchHudVisibility", FormatTouchHudVisibility(normalized.Mobile.TouchHudVisibility));
             writer.WriteNumber("touchHudOpacity", normalized.Mobile.TouchHudOpacity);
+            writer.WriteNumber("touchHudScalePercent", normalized.Mobile.TouchHudScalePercent);
             writer.WriteBoolean("hapticsEnabled", normalized.Mobile.HapticsEnabled);
             writer.WriteString("scaleMode", FormatScaleMode(normalized.Mobile.ScaleMode));
             writer.WriteEndObject();
@@ -208,13 +209,14 @@ public static class AppSettingsJson
         mobile = MobileSettings.Default;
         if (!TryReadTouchHudVisibility(obj, "touchHudVisibility", TouchHudVisibility.Auto, out TouchHudVisibility visibility, out reason)
             || !TryReadInt(obj, "touchHudOpacity", 80, out int opacity, out reason)
+            || !TryReadInt(obj, "touchHudScalePercent", MobileSettings.DefaultTouchHudScalePercent, out int hudScalePercent, out reason)
             || !TryReadBool(obj, "hapticsEnabled", true, out bool hapticsEnabled, out reason)
             || !TryReadScaleMode(obj, "scaleMode", MobileScaleMode.Fractional, out MobileScaleMode scaleMode, out reason))
         {
             return false;
         }
 
-        mobile = new MobileSettings(visibility, opacity, hapticsEnabled, scaleMode).Normalize();
+        mobile = new MobileSettings(visibility, opacity, hapticsEnabled, scaleMode, hudScalePercent).Normalize();
         reason = null;
         return true;
     }
