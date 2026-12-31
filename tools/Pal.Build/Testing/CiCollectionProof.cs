@@ -41,11 +41,12 @@ internal sealed record CiCollectionProof(CiCollectionKey Key, IReadOnlyList<CiAc
         var run = document.SelectSingleNode("/t:TestRun", ns) as XmlElement;
         var failed = evidence.GetProperty("completedFailure").GetBoolean();
         var completion = CiDiagnosticBundle.GameBlameCompletion(document, key.Check, projected: true);
+        var game = key.Check.StartsWith("game:", StringComparison.Ordinal);
         if ((completion != null) != (evidence.TryGetProperty("blameCompleted", out var marker) && marker.GetBoolean()) ||
             run == null || !Guid.TryParse(run.GetAttribute("id"), out var publicRunId) || publicRunId != testRunId ||
             run.SelectNodes("t:ResultSummary", ns)!.Count != 1 || run.SelectNodes("t:ResultSummary/t:Counters", ns)!.Count != 1 ||
             failed != (step.GetProperty("status").GetString() == "failed") ||
-            evidence.TryGetProperty("linkedFactFailures", out var linked) && linked.GetBoolean() && (key.Check == "game:*" || !failed))
+            evidence.TryGetProperty("linkedFactFailures", out var linked) && linked.GetBoolean() && (game || !failed))
             throw new CiGateFailure("Row evidence disagrees with the public test run.");
         var results = run.SelectNodes("t:Results", ns)!.OfType<XmlElement>().Single();
         var cases = step.GetProperty("cases");
@@ -69,7 +70,6 @@ internal sealed record CiCollectionProof(CiCollectionKey Key, IReadOnlyList<CiAc
 
         // A test definition may have several parameter executions. Only the execution ID must be unique within the run.
         var executions = new HashSet<Guid>();
-        var game = key.Check == "game:*";
         var definitions = CiDiagnosticBundle.ReadOriginalRows(document, game).Results;
         var linkedSkips = !failed && CiExtractSkips.Bind(key.Check, document, definitions);
         var actual = new List<CiActualRow>(rows.Length);

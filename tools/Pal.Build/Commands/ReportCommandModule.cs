@@ -301,7 +301,7 @@ public sealed class ReportCommandModule : IPalCommandModule
     // Visit a project only after its path, digest, counters and cases match. The batch is not verified until return.
     internal static void ReadBoundResults(string directory, JsonElement summary, JsonElement verification,
         TrxTimingReport? timings, Action<string, JsonElement, XmlDocument>? onCheckedTrx = null, bool expectTestFailure = false,
-        bool allowSupersetScope = false)
+        bool allowSupersetScope = false, VerificationPlan? expectedScope = null)
     {
         var steps = verification.GetProperty("executed").EnumerateArray().ToArray();
         var status = summary.GetProperty("status").GetString();
@@ -323,11 +323,13 @@ public sealed class ReportCommandModule : IPalCommandModule
         if (!ValidDuration(summary) || steps.Any(step => !ValidDuration(step)))
             throw new InvalidOperationException("Missing or invalid verification durationSec.");
         var command = summary.GetProperty("command").GetString() ?? throw new InvalidOperationException("Missing verification command.");
-        var plan = allowSupersetScope
-            ? VerificationPlan.ReadForSupersetReplay(command, verification.GetProperty("plan"))
-            : VerificationPlan.ReadForReplay(command, verification.GetProperty("plan"));
+        var plan = expectedScope != null
+            ? VerificationPlan.ReadForExpectedScope(command, verification.GetProperty("plan"), expectedScope, allowSupersetScope)
+            : allowSupersetScope
+                ? VerificationPlan.ReadForSupersetReplay(command, verification.GetProperty("plan"))
+                : VerificationPlan.ReadForReplay(command, verification.GetProperty("plan"));
         var baselineChecks = allowSupersetScope && command.StartsWith("ci ", StringComparison.Ordinal)
-            ? VerificationPlan.ForScope(command, null).Required.ToHashSet(StringComparer.Ordinal)
+            ? (expectedScope ?? VerificationPlan.ForScope(command, null)).Required.ToHashSet(StringComparer.Ordinal)
             : null;
         // Fixed scopes can run outside Git. A null commit keeps their report UNVERIFIED.
         var commit = verification.GetProperty("testedCommit").GetString();
@@ -493,7 +495,9 @@ public sealed class ReportCommandModule : IPalCommandModule
             "check-map" => exits.Length > 0 && exits.All(p => p == ("msbuild", 0)),
             "check-ledger" => exits is [("export-capability-ledger", 0), ("export-asset-consumption-ledger", 0)],
             "check-tabledata" => exits is [("luban-check-run1", 0), ("luban-check-run2", 0)],
-            "prepare" or "game:*" when boundImport => exits is
+            "prepare" when boundImport => exits is
+                [("godot-import:src/Pal.Game", 0), ("godot-import:tests/Pal.Game.Tests", 0)],
+            _ when boundImport && id.StartsWith("game:", StringComparison.Ordinal) => exits is
                 [("godot-import:src/Pal.Game", 0), ("godot-import:tests/Pal.Game.Tests", 0)],
             _ when id.StartsWith("game:", StringComparison.Ordinal) => exits is [] or
                 [("godot-import:src/Pal.Game", 0)] or [("godot-import:tests/Pal.Game.Tests", 0)] or

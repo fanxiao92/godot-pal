@@ -318,7 +318,7 @@ internal sealed class CiDiagnosticBundle
     // fixed notification; arbitrary text, including our own public marker, is not a source signal.
     internal static XmlElement? GameBlameCompletion(XmlDocument document, string check, bool projected)
     {
-        if (check != "game:*") return null;
+        if (!check.StartsWith("game:", StringComparison.Ordinal)) return null;
         var ns = TestReportEngine.TrxNamespaces(document);
         var summary = document.SelectSingleNode("/t:TestRun/t:ResultSummary", ns) as XmlElement;
         if (summary?.GetAttribute("outcome") != "Completed" ||

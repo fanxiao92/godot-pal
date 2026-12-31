@@ -631,3 +631,589 @@ public sealed class CiPrFailureShadowContractTests
     public Task PrFailure_RequiresIndependentRowsAndBothNotificationLinksEvenWithFreshReceipts() =>
         CiPolicyContractTests.RunPrFailureShadowScenarioAsync();
 }
+
+public sealed class CiGradedPlanAndTargetedProofTests
+{
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+    private static Type BuildType(string name) => typeof(Pal.Build.Arch.AffectedSelector).Assembly.GetType("Pal.Build." + name, throwOnError: true)!;
+
+    [Fact]
+    public async Task PrBatch_AdmittedL1BaseLedger_PassesGateAndBlocksPrSelfAdmission()
+    {
+        // 1. PR touching recovery-ledger.json in its own branch must never self-admit (baseCommit has no admission).
+        using (var selfEdit = new FakeRepoFixture())
+        {
+            await selfEdit.InitializeVerificationRepositoryAsync();
+            async Task<string> GitSelfAsync(params string[] args)
+            {
+                var r = await PalCliProcessRunner.RunProcessAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", .. args], selfEdit.RepoDir);
+                Assert.True(r.ExitCode == 0, r.StdErr);
+                return r.StdOut.Trim();
+            }
+            var baseTip = await GitSelfAsync("rev-parse", "HEAD");
+            await GitSelfAsync("switch", "-c", "self-admit");
+            var ledgerPath = Path.Combine(selfEdit.RepoDir, ".github/ci-governance/recovery-ledger.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(ledgerPath)!);
+            File.WriteAllText(ledgerPath, JsonSerializer.Serialize(new
+            {
+                version = 1, cases = Array.Empty<object>(), latestMain = (object?)null,
+                admissions = new[] { new { module = "GameplayInventory", reviewId = 0L, reviewPullRequest = 875, mergeCommit = new string('7', 40), run = new { commit = new string('7', 40), runId = 1L, attempt = 1 } } },
+                candidateIndependentRuns = Array.Empty<object>(),
+            }, WebJson));
+            var invPath = Path.Combine(selfEdit.RepoDir, "tests/Pal.Gameplay.Inventory.UnitTests/Sample.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(invPath)!);
+            File.AppendAllText(invPath, "\n// change\n");
+            await GitSelfAsync("add", "--", ".github/ci-governance/recovery-ledger.json", "tests/Pal.Gameplay.Inventory.UnitTests/Sample.cs");
+            await GitSelfAsync("commit", "-m", "try self admit");
+            var head = await GitSelfAsync("rev-parse", "HEAD");
+            await GitSelfAsync("switch", "main");
+            await GitSelfAsync("merge", "--no-ff", "-m", "merge", "self-admit");
+            var merge = await GitSelfAsync("rev-parse", "HEAD");
+
+            var env = selfEdit.CreateMainJobEnv("preflight", merge);
+            env["GITHUB_EVENT_NAME"] = "pull_request";
+            env["GITHUB_REF"] = "refs/pull/42/merge";
+            env["GITHUB_WORKFLOW_REF"] = "fixture/project/.github/workflows/ci.yml@refs/pull/42/merge";
+            env["RUNNER_TEMP"] = selfEdit.RootDir;
+            env["PAL_CI_CANCELLED"] = "false";
+            File.WriteAllText(env["GITHUB_EVENT_PATH"]!, JsonSerializer.Serialize(new
+            {
+                action = "synchronize", number = 42, label = new { name = "ci:full" }, repository = new { full_name = "fixture/project" },
+                pull_request = new { @base = new { sha = baseTip }, head = new { sha = head }, labels = Array.Empty<object>() },
+            }));
+            var preOut = selfEdit.CreateArtifactDir("self-admit-pre");
+            var pre = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", preOut], selfEdit.RepoDir, env);
+            Assert.True(pre.ExitCode == 0, pre.StdErr);
+            var outputs = File.ReadAllLines(env["GITHUB_OUTPUT"]!).Select(l => l.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+            Assert.False(outputs.ContainsKey("ci_fast_path"));
+            Assert.Equal("true", outputs["ci_run_prepare"]);
+            Assert.Equal("true", outputs["ci_run_game"]);
+        }
+
+        // 2. When baseCommit already admits GameplayInventory, PR touching only inventory tests gets L1 + passes ci-gate,
+        //    and labeled(ci:full) / unlabeled still escalate back to full L3.
+        using var fixture = new FakeRepoFixture();
+        await fixture.InitializeVerificationRepositoryAsync();
+        async Task<string> GitAsync(params string[] args)
+        {
+            var r = await PalCliProcessRunner.RunProcessAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", .. args], fixture.RepoDir);
+            Assert.True(r.ExitCode == 0, r.StdErr);
+            return r.StdOut.Trim();
+        }
+        var baseLedger = Path.Combine(fixture.RepoDir, ".github/ci-governance/recovery-ledger.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(baseLedger)!);
+        File.WriteAllText(baseLedger, JsonSerializer.Serialize(new
+        {
+            version = 1, cases = Array.Empty<object>(), latestMain = (object?)null,
+            admissions = new[] { new { module = "GameplayInventory", reviewId = 0L, reviewPullRequest = 875, mergeCommit = new string('7', 40), run = new { commit = new string('7', 40), runId = 52785204898L, attempt = 1 } } },
+            candidateIndependentRuns = Array.Empty<object>(),
+        }, WebJson));
+        await GitAsync("add", "--", ".github/ci-governance/recovery-ledger.json");
+        await GitAsync("commit", "-m", "admit GameplayInventory on base");
+        var admittedBase = await GitAsync("rev-parse", "HEAD");
+
+        await GitAsync("switch", "-c", "feat/inv");
+        var changedFile = Path.Combine(fixture.RepoDir, "tests/Pal.Gameplay.Inventory.UnitTests/Sample.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(changedFile)!);
+        File.AppendAllText(changedFile, "\n// inventory test change\n");
+        await GitAsync("add", "--", "tests/Pal.Gameplay.Inventory.UnitTests/Sample.cs");
+        await GitAsync("commit", "-m", "inventory change");
+        var prHead = await GitAsync("rev-parse", "HEAD");
+        await GitAsync("switch", "main");
+        await GitAsync("merge", "--no-ff", "-m", "pr merge", "feat/inv");
+        var prMerge = await GitAsync("rev-parse", "HEAD");
+
+        var envL1 = fixture.CreateMainJobEnv("preflight", prMerge);
+        envL1["GITHUB_EVENT_NAME"] = "pull_request";
+        envL1["GITHUB_REF"] = "refs/pull/42/merge";
+        envL1["GITHUB_WORKFLOW_REF"] = "fixture/project/.github/workflows/ci.yml@refs/pull/42/merge";
+        envL1["RUNNER_TEMP"] = fixture.RootDir;
+        envL1["PAL_CI_CANCELLED"] = "false";
+        File.WriteAllText(envL1["GITHUB_EVENT_PATH"]!, JsonSerializer.Serialize(new
+        {
+            action = "synchronize", number = 42, label = new { name = "ci:full" }, repository = new { full_name = "fixture/project" },
+            pull_request = new { @base = new { sha = admittedBase }, head = new { sha = prHead }, labels = Array.Empty<object>() },
+        }));
+        var preOutL1 = fixture.CreateArtifactDir("l1-pre");
+        var preL1 = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", preOutL1], fixture.RepoDir, envL1);
+        Assert.True(preL1.ExitCode == 0, preL1.StdErr);
+        var preOutputs = File.ReadAllLines(envL1["GITHUB_OUTPUT"]!).Select(l => l.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+        Assert.Equal("l1", preOutputs["ci_fast_path"]);
+        Assert.Equal("true", preOutputs["ci_run_dotnet"]);
+        Assert.Equal("false", preOutputs["ci_run_prepare"]);
+        Assert.Equal("false", preOutputs["ci_run_game"]);
+
+        // Materialize preflight + targeted L1 dotnet artifacts and verify ci-gate passes with prepare & game skipped.
+        var download = Path.Combine(fixture.RootDir, "l1-download");
+        var preDir = Path.Combine(download, "ci-preflight-123-2");
+        Directory.CreateDirectory(preDir);
+        var preSummaryPath = Path.Combine(preDir, "run-summary.json");
+        File.Copy(Path.Combine(preOutL1, "public", "run-summary.json"), preSummaryPath);
+        var preSummaryJson = JsonNode.Parse(File.ReadAllText(preSummaryPath))!;
+        var dotnetZip = CiTrustedL1L2AdmissionTests.BuildTargetedL1DotnetZip(preSummaryJson, prMerge, omitInventoryUnit: false);
+        var dotnetDir = Path.Combine(download, "ci-dotnet-123-2");
+        Directory.CreateDirectory(dotnetDir);
+        using (var zipMs = new MemoryStream(dotnetZip))
+        using (var archive = new System.IO.Compression.ZipArchive(zipMs, System.IO.Compression.ZipArchiveMode.Read))
+        {
+            foreach (var entry in archive.Entries)
+            {
+                var dest = Path.Combine(dotnetDir, entry.FullName);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                using var src = entry.Open();
+                using var dst = File.Create(dest);
+                src.CopyTo(dst);
+            }
+        }
+        var dotnetSummaryBytes = File.ReadAllBytes(Path.Combine(dotnetDir, "run-summary.json"));
+        var dotnetSummaryJson = JsonNode.Parse(dotnetSummaryBytes)!;
+        var dotnetRunId = dotnetSummaryJson["verification"]!["runId"]!.GetValue<string>();
+        var dotnetDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dotnetSummaryBytes));
+
+        envL1["GITHUB_JOB"] = "ci-gate";
+        envL1["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, "l1-gate.outputs");
+        envL1["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, "l1-gate.md");
+        envL1["PAL_CI_NEEDS"] = JsonSerializer.Serialize(new
+        {
+            preflight = new { result = "success", outputs = preOutputs },
+            dotnet = new { result = "success", outputs = new { ci_run_id = dotnetRunId, ci_summary_sha256 = dotnetDigest } },
+            prepare = new { result = "skipped" },
+            game = new { result = "skipped" },
+        });
+        var gateOut = fixture.CreateArtifactDir("l1-gate");
+        var gateRes = await PalCliProcessRunner.RunInProcessAsync(["ci", "gate", "--from", download, "--out", gateOut], fixture.RepoDir, envL1);
+        Assert.True(gateRes.ExitCode == 0, gateRes.StdErr);
+        var gateText = File.ReadAllText(Path.Combine(gateOut, "run-summary.json"));
+        Assert.Contains("prepare: exempt", gateText);
+        Assert.Contains("game: exempt", gateText);
+
+        // Escalation via ci:full or unlabeled must override base admission back to L3.
+        foreach (var escalateAction in new[] { "labeled", "unlabeled" })
+        {
+            var escEnv = fixture.CreateMainJobEnv("preflight", prMerge);
+            escEnv["GITHUB_EVENT_NAME"] = "pull_request";
+            escEnv["GITHUB_REF"] = "refs/pull/42/merge";
+            escEnv["GITHUB_WORKFLOW_REF"] = "fixture/project/.github/workflows/ci.yml@refs/pull/42/merge";
+            escEnv["RUNNER_TEMP"] = fixture.RootDir;
+            escEnv["PAL_CI_CANCELLED"] = "false";
+            escEnv["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, $"l1-esc-{escalateAction}.outputs");
+            escEnv["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, $"l1-esc-{escalateAction}.md");
+            File.WriteAllText(escEnv["GITHUB_EVENT_PATH"]!, JsonSerializer.Serialize(new
+            {
+                action = escalateAction, number = 42, label = new { name = "ci:full" }, repository = new { full_name = "fixture/project" },
+                pull_request = new { @base = new { sha = admittedBase }, head = new { sha = prHead }, labels = Array.Empty<object>() },
+            }));
+            var escOut = fixture.CreateArtifactDir("l1-esc-" + escalateAction);
+            var escRes = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", escOut], fixture.RepoDir, escEnv);
+            Assert.True(escRes.ExitCode == 0, escRes.StdErr);
+            var escOutputs = File.ReadAllLines(escEnv["GITHUB_OUTPUT"]!).Select(l => l.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+            Assert.False(escOutputs.ContainsKey("ci_fast_path"));
+            Assert.Equal("true", escOutputs["ci_run_prepare"]);
+            Assert.Equal("true", escOutputs["ci_run_game"]);
+        }
+    }
+
+    [Fact]
+    public void TargetedGameSet_ExpandFilterAndForCiJob_ProjectL2MenuAndBattleAccurately()
+    {
+        var executorType = BuildType("Testing.VerificationExecutor");
+        var expand = executorType.GetMethod("ExpandGameCheckFilter", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+
+        var menuSmoke = ((string[] Categories, string? Filter))expand.Invoke(null, ["game:Menu|Smoke"])!;
+        Assert.Empty(menuSmoke.Categories);
+        Assert.NotNull(menuSmoke.Filter);
+        Assert.DoesNotContain("TestCategory=Menu", menuSmoke.Filter);
+        Assert.Contains("FullyQualifiedName~Pal.Game.Tests.WorldMenuAndConfirmTests.", menuSmoke.Filter);
+        Assert.Contains("FullyQualifiedName~Pal.Game.Tests.TitleDefaultLaunchAndResetTests.", menuSmoke.Filter);
+        Assert.Contains("FullyQualifiedName~Pal.Game.Tests.Mobile.MobileDirectTouchUiTests.", menuSmoke.Filter);
+
+        var catUnion = ((string[] Categories, string? Filter))expand.Invoke(null, ["game:Category_Rendering|Smoke"])!;
+        Assert.Empty(catUnion.Categories);
+        Assert.Contains("TestCategory=Rendering", catUnion.Filter);
+        Assert.Contains("FullyQualifiedName~Pal.Game.Tests.TitleDefaultLaunchAndResetTests.", catUnion.Filter);
+
+        var planType = BuildType("Testing.VerificationPlan");
+        var fromSelection = planType.GetMethod("FromSelection", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)!;
+        var forCiJob = planType.GetMethod("ForCiJob", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var shadowCandidateType = BuildType("Testing.ShadowCandidate");
+        var fromFullPlan = shadowCandidateType.GetMethod("FromFullPlan", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var optionsType = BuildType("Testing.VerificationOptions");
+        var options = Activator.CreateInstance(optionsType, true, null, false, null)!;
+
+        var repoRoot = PalCliProcessRunner.FindRepositoryRoot();
+        var trustedGit = new Pal.Build.Arch.GitComparison("pull_request", new string('a', 40), new string('a', 40), new string('b', 40), new string('c', 40), []);
+        var selections = Pal.Build.Arch.AffectedSelector.ResolveSelections(
+            repoRoot,
+            [
+                (["src/Pal.Game/Scripts/UI/PalMenuView.cs"], false),
+                (["src/Pal.Game/Scripts/Battle/PalBattleHudRenderer.cs"], false),
+                (["tests/Pal.Gameplay.Inventory.UnitTests/ContainerIdTests.cs"], false),
+            ],
+            trustedGit);
+
+        var menuFull = fromSelection.Invoke(null, [trustedGit.MergeBase, selections[0], options])!;
+        var menuCandidate = fromFullPlan.Invoke(null, [menuFull])!;
+        var menuPlan = shadowCandidateType.GetProperty("Plan")!.GetValue(menuCandidate)!;
+        Assert.Equal("L2", (string)planType.GetProperty("Level")!.GetValue(menuPlan)!);
+        // Pal.Prepare.Tests references Pal.Game.csproj statically, so Pal.Game changes retain prepare.
+        Assert.NotNull(forCiJob.Invoke(null, ["prepare", menuPlan, null]));
+        var menuGameScope = forCiJob.Invoke(null, ["game", menuPlan, null])!;
+        var menuGameReq = (string[])planType.GetProperty("Required")!.GetValue(menuGameScope)!;
+        Assert.Equal(["resource-lint", "game:Category_Smoke|Menu|Smoke"], menuGameReq);
+
+        var battleFull = fromSelection.Invoke(null, [trustedGit.MergeBase, selections[1], options])!;
+        var battleCandidate = fromFullPlan.Invoke(null, [battleFull])!;
+        var battlePlan = shadowCandidateType.GetProperty("Plan")!.GetValue(battleCandidate)!;
+        Assert.Equal("L2", (string)planType.GetProperty("Level")!.GetValue(battlePlan)!);
+        Assert.NotNull(forCiJob.Invoke(null, ["prepare", battlePlan, null]));
+        var battleGameScope = forCiJob.Invoke(null, ["game", battlePlan, null])!;
+        var battleGameReq = (string[])planType.GetProperty("Required")!.GetValue(battleGameScope)!;
+        Assert.Equal(["resource-lint", "game:Battle|Category_Smoke|Smoke"], battleGameReq);
+
+        var invFull = fromSelection.Invoke(null, [trustedGit.MergeBase, selections[2], options])!;
+        var invCandidate = fromFullPlan.Invoke(null, [invFull])!;
+        var invPlan = shadowCandidateType.GetProperty("Plan")!.GetValue(invCandidate)!;
+        Assert.Equal("L1", (string)planType.GetProperty("Level")!.GetValue(invPlan)!);
+        Assert.Null(forCiJob.Invoke(null, ["prepare", invPlan, null]));
+        Assert.Null(forCiJob.Invoke(null, ["game", invPlan, null]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TargetedL2Menu_PerSetCollectionProof_AcceptsFullUnionAndRejectsMissingMenuSuite(bool omitMenuOnlyClass)
+    {
+        using var fixture = new FakeRepoFixture();
+        await fixture.InitializeVerificationRepositoryAsync();
+        async Task<string> GitAsync(params string[] args)
+        {
+            var r = await PalCliProcessRunner.RunProcessAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", .. args], fixture.RepoDir);
+            Assert.True(r.ExitCode == 0, r.StdErr);
+            return r.StdOut.Trim();
+        }
+
+        // Seed base main commit admitting Menu so PR touching MenuFrameInputLatch plans L2 (skip prepare, run game:Menu|Smoke).
+        var baseLedger = Path.Combine(fixture.RepoDir, ".github/ci-governance/recovery-ledger.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(baseLedger)!);
+        File.WriteAllText(baseLedger, JsonSerializer.Serialize(new
+        {
+            version = 1, cases = Array.Empty<object>(), latestMain = (object?)null,
+            admissions = new[] { new { module = "Menu", reviewId = 0L, reviewPullRequest = 875, mergeCommit = new string('7', 40), run = new { commit = new string('7', 40), runId = 52785204898L, attempt = 1 } } },
+            candidateIndependentRuns = Array.Empty<object>(),
+        }, WebJson));
+        await GitAsync("add", "--", ".github/ci-governance/recovery-ledger.json");
+        await GitAsync("commit", "-m", "admit Menu on base");
+        var admittedBase = await GitAsync("rev-parse", "HEAD");
+
+        await GitAsync("switch", "-c", "feat/menu-l2");
+        const string changedRel = "src/Pal.Game/Scripts/UI/PalMenuView.cs";
+        var changedFull = Path.Combine(fixture.RepoDir, changedRel);
+        Directory.CreateDirectory(Path.GetDirectoryName(changedFull)!);
+        File.AppendAllText(changedFull, "\n// L2 menu change\n");
+        await GitAsync("add", "--", changedRel);
+        await GitAsync("commit", "-m", "menu change");
+        var prHead = await GitAsync("rev-parse", "HEAD");
+        await GitAsync("switch", "main");
+        await GitAsync("merge", "--no-ff", "-m", "pr merge", "feat/menu-l2");
+        var prMerge = await GitAsync("rev-parse", "HEAD");
+
+        var env = fixture.CreateMainJobEnv("preflight", prMerge);
+        env["GITHUB_EVENT_NAME"] = "pull_request";
+        env["GITHUB_REF"] = "refs/pull/42/merge";
+        env["GITHUB_WORKFLOW_REF"] = "fixture/project/.github/workflows/ci.yml@refs/pull/42/merge";
+        env["RUNNER_TEMP"] = fixture.RootDir;
+        env["PAL_CI_CANCELLED"] = "false";
+        File.WriteAllText(env["GITHUB_EVENT_PATH"]!, JsonSerializer.Serialize(new
+        {
+            action = "synchronize", number = 42, label = new { name = "ci:full" }, repository = new { full_name = "fixture/project" },
+            pull_request = new { @base = new { sha = admittedBase }, head = new { sha = prHead }, labels = Array.Empty<object>() },
+        }));
+        var preOut = fixture.CreateArtifactDir("l2-pre");
+        var pre = await PalCliProcessRunner.RunInProcessAsync(["ci", "preflight", "--out", preOut], fixture.RepoDir, env);
+        Assert.True(pre.ExitCode == 0, pre.StdErr);
+        var preOutputs = File.ReadAllLines(env["GITHUB_OUTPUT"]!).Select(l => l.Split('=', 2)).ToDictionary(p => p[0], p => p[1]);
+        Assert.Equal("l2", preOutputs["ci_fast_path"]);
+        Assert.Equal("true", preOutputs["ci_run_dotnet"]);
+        Assert.Equal("true", preOutputs["ci_run_prepare"]);
+        Assert.Equal("true", preOutputs["ci_run_game"]);
+
+        // Build targeted L2 dotnet (core-unit, analyzers-unit, build-unit) + targeted game (game:Menu|Smoke).
+        var download = Path.Combine(fixture.RootDir, "l2-download");
+        var preDir = Path.Combine(download, "ci-preflight-123-2");
+        Directory.CreateDirectory(preDir);
+        File.Copy(Path.Combine(preOut, "public", "run-summary.json"), Path.Combine(preDir, "run-summary.json"));
+        var preJson = JsonNode.Parse(File.ReadAllText(Path.Combine(preDir, "run-summary.json")))!;
+
+        var setsType = BuildType("Testing.GameRegressionSets");
+        var expandSets = setsType.GetMethod("Expand", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var declaredCats = setsType.GetMethod("DeclaredCategories", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var unionSelection = expandSets.Invoke(null, [new[] { "Menu", "Smoke" }])!;
+        var unionClasses = (string[])unionSelection.GetType().GetProperty("GameClasses")!.GetValue(unionSelection)!;
+        var allGameRows = unionClasses.Select(cls =>
+        {
+            var cats = ((string[]?)declaredCats.Invoke(null, [fixture.RepoDir, cls]) ?? ["Smoke"]).Order(StringComparer.Ordinal).ToArray();
+            return (ClassName: cls, Categories: cats);
+        }).ToArray();
+
+        static string Sha256(string s) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(s)));
+        static Guid XunitFactId(string asm, string type, string method)
+        {
+            var id = Convert.ToHexStringLower(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes($"{asm}\0{type}\0{method}\0")));
+            return new(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.Unicode.GetBytes("executor://xunit/VsTestRunner3/netcore/" + id)).AsSpan(0, 16));
+        }
+        System.Xml.Linq.XNamespace trxNs = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
+        const string factClass = "Pal.Fixture.Tests.UnitTests";
+
+        (string Check, string Asm)[] allProjects =
+        [
+            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"),
+            ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("interaction-unit", "Pal.Gameplay.Interaction.UnitTests"),
+            ("narrative-unit", "Pal.Gameplay.Narrative.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"),
+            ("rpg-unit", "Pal.Rpg.Tests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
+            ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
+            ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
+            ("prepare", "Pal.Prepare.Tests"), ("game:*", "Pal.Game.Tests"),
+        ];
+        var declarations = JsonSerializer.SerializeToNode(allProjects.Select(p => new
+        {
+            check = p.Check,
+            assemblySha256 = Sha256("asm:" + p.Asm),
+            unresolved = 0,
+            rows = p.Check == "game:*"
+                ? allGameRows.Select(g => (object)new { type = g.ClassName, method = "Plain", parameterized = false, categories = g.Categories, adapterId = (Guid?)null }).ToArray()
+                : [new { type = factClass, method = "Check", parameterized = false, categories = Array.Empty<string>(), adapterId = (Guid?)XunitFactId(p.Asm, factClass, "Check") }],
+        }))!;
+
+        // 1) Targeted L2 dotnet job: Preflight + solution-build + core-unit, analyzers-unit, build-unit
+        var dotnetDir = Path.Combine(download, "ci-dotnet-123-2");
+        Directory.CreateDirectory(Path.Combine(dotnetDir, "trx"));
+        var dotnetGuid = Guid.NewGuid();
+        var dotnetSummary = preJson.DeepClone();
+        dotnetSummary["command"] = "ci dotnet";
+        dotnetSummary["verification"]!.AsObject().Remove("shadowPlan");
+        dotnetSummary["verification"]!["runId"] = dotnetGuid;
+        dotnetSummary["verification"]!["declaredRows"] = declarations;
+        dotnetSummary["verification"]!["plan"]!["scope"] = "ci dotnet";
+        dotnetSummary["verification"]!["plan"]!["options"]!["coverage"] = true;
+        dotnetSummary["steps"]![0]!["ciBinding"]!["job"] = "dotnet";
+        dotnetSummary["steps"]![0]!["ciBinding"]!["runId"] = dotnetGuid;
+        var dnExec = dotnetSummary["verification"]!["executed"]!.AsArray();
+        dnExec.Add(JsonSerializer.SerializeToNode(new
+        {
+            id = "solution-build", durationSec = 1, status = "passed", exitCode = (int?)0,
+            processes = Array.Empty<object>(), trx = (string?)null, trxSha256 = (string?)null,
+            cases = Array.Empty<object>(), error = (string?)null, failedPhase = (string?)null,
+        }));
+        var dnTrxFiles = dotnetSummary["trxFiles"]!.AsArray();
+        var dnSteps = dotnetSummary["steps"]!.AsArray();
+        var dnTotal = 0;
+        foreach (var (chk, asm) in new[] { ("core-unit", "Pal.Core.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests") })
+        {
+            var testRunId = Guid.NewGuid();
+            var tid = XunitFactId(asm, factClass, "Check");
+            var eid = Guid.NewGuid();
+            var doc = new System.Xml.Linq.XDocument(new System.Xml.Linq.XElement(trxNs + "TestRun",
+                new System.Xml.Linq.XAttribute("id", testRunId),
+                new System.Xml.Linq.XElement(trxNs + "Times", new System.Xml.Linq.XAttribute("start", "2026-12-31T10:00:00.0000000+00:00"), new System.Xml.Linq.XAttribute("finish", "2026-12-31T10:00:01.0000000+00:00")),
+                new System.Xml.Linq.XElement(trxNs + "TestDefinitions", new System.Xml.Linq.XElement(trxNs + "UnitTest",
+                    new System.Xml.Linq.XAttribute("name", "Check"), new System.Xml.Linq.XAttribute("id", tid),
+                    new System.Xml.Linq.XElement(trxNs + "Execution", new System.Xml.Linq.XAttribute("id", eid)),
+                    new System.Xml.Linq.XElement(trxNs + "TestMethod", new System.Xml.Linq.XAttribute("codeBase", asm + ".dll"), new System.Xml.Linq.XAttribute("className", factClass), new System.Xml.Linq.XAttribute("name", "Check")))),
+                new System.Xml.Linq.XElement(trxNs + "Results", new System.Xml.Linq.XElement(trxNs + "UnitTestResult",
+                    new System.Xml.Linq.XAttribute("executionId", eid), new System.Xml.Linq.XAttribute("testId", tid),
+                    new System.Xml.Linq.XAttribute("testName", $"{factClass}.Check"), new System.Xml.Linq.XAttribute("outcome", "Passed"), new System.Xml.Linq.XAttribute("duration", "00:00:00.1000000"))),
+                new System.Xml.Linq.XElement(trxNs + "TestEntries", new System.Xml.Linq.XElement(trxNs + "TestEntry", new System.Xml.Linq.XAttribute("testId", tid), new System.Xml.Linq.XAttribute("executionId", eid))),
+                new System.Xml.Linq.XElement(trxNs + "ResultSummary", new System.Xml.Linq.XAttribute("outcome", "Completed"),
+                    new System.Xml.Linq.XElement(trxNs + "Counters", new System.Xml.Linq.XAttribute("total", 1), new System.Xml.Linq.XAttribute("executed", 1), new System.Xml.Linq.XAttribute("passed", 1), new System.Xml.Linq.XAttribute("failed", 0), new System.Xml.Linq.XAttribute("notExecuted", 0)))));
+            var trxPath = Path.Combine(dotnetDir, "trx", asm + ".trx");
+            doc.Save(trxPath);
+            var trxDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(trxPath)));
+            dnTrxFiles.Add($"trx/{asm}.trx");
+            dnTotal++;
+            dnSteps.Add(JsonSerializer.SerializeToNode(new { name = asm, durationSec = 1, total = 1, passed = 1, failed = 0, skipped = 0 }));
+            dnExec.Add(JsonSerializer.SerializeToNode(new
+            {
+                id = chk, status = "passed", durationSec = 1, exitCode = 0,
+                trx = $"trx/{asm}.trx", trxSha256 = trxDigest, originalTrxSha256 = Sha256("orig:" + chk),
+                processes = Array.Empty<object>(), error = (string?)null, failedPhase = (string?)null,
+                cases = new[] { new { name = $"{factClass}.Check", outcome = "Passed", durationSec = 0.1, testId = tid.ToString(), executionId = eid.ToString() } },
+                rowEvidence = new
+                {
+                    runId = dotnetGuid, testedCommit = prMerge, stepId = chk, testRunId = testRunId.ToString(),
+                    originalTrxSha256 = Sha256("orig:" + chk), trxSha256 = trxDigest,
+                    completedFailure = false, linkedFactFailures = false, blameCompleted = false,
+                    results = new[] { new { testId = tid.ToString(), executionId = eid.ToString(), className = factClass, methodName = "Check", methodNameSha256 = Sha256("Check"), assertion = false, categories = (string[]?)null } },
+                },
+            }));
+        }
+        dotnetSummary["verification"]!["plan"]!["required"] = JsonSerializer.SerializeToNode(dnExec.Select(s => s!["id"]!.GetValue<string>()));
+        dotnetSummary["counts"] = JsonSerializer.SerializeToNode(new { total = dnTotal, passed = dnTotal, failed = 0, skipped = 0 });
+        var dnBytes = System.Text.Encoding.UTF8.GetBytes(dotnetSummary.ToJsonString());
+        File.WriteAllBytes(Path.Combine(dotnetDir, "run-summary.json"), dnBytes);
+        var dnDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(dnBytes));
+
+        // 2) Prepare job (required because Pal.Prepare.Tests references Pal.Game.csproj)
+        var prepareDir = Path.Combine(download, "ci-prepare-123-2");
+        Directory.CreateDirectory(Path.Combine(prepareDir, "trx"));
+        var prepareGuid = Guid.NewGuid();
+        var prepareSummary = preJson.DeepClone();
+        prepareSummary["command"] = "ci prepare";
+        prepareSummary["verification"]!.AsObject().Remove("shadowPlan");
+        prepareSummary["verification"]!["runId"] = prepareGuid;
+        prepareSummary["verification"]!["plan"]!["scope"] = "ci prepare";
+        prepareSummary["verification"]!["plan"]!["options"]!["coverage"] = false;
+        prepareSummary["steps"]![0]!["ciBinding"]!["job"] = "prepare";
+        prepareSummary["steps"]![0]!["ciBinding"]!["runId"] = prepareGuid;
+        var pExec = prepareSummary["verification"]!["executed"]!.AsArray();
+        pExec.Clear();
+        pExec.Add(JsonSerializer.SerializeToNode(new
+        {
+            id = "resource-lint", durationSec = 1, status = "passed", exitCode = (int?)0,
+            processes = Array.Empty<object>(), trx = (string?)null, trxSha256 = (string?)null,
+            cases = Array.Empty<object>(), error = (string?)null, failedPhase = (string?)null,
+        }));
+        var prepRunId = Guid.NewGuid();
+        var prepTid = XunitFactId("Pal.Prepare.Tests", factClass, "Check");
+        var prepEid = Guid.NewGuid();
+        var prepTrx = new System.Xml.Linq.XDocument(new System.Xml.Linq.XElement(trxNs + "TestRun",
+            new System.Xml.Linq.XAttribute("id", prepRunId),
+            new System.Xml.Linq.XElement(trxNs + "Times", new System.Xml.Linq.XAttribute("start", "2026-12-31T10:00:00.0000000+00:00"), new System.Xml.Linq.XAttribute("finish", "2026-12-31T10:00:01.0000000+00:00")),
+            new System.Xml.Linq.XElement(trxNs + "TestDefinitions", new System.Xml.Linq.XElement(trxNs + "UnitTest",
+                new System.Xml.Linq.XAttribute("name", "Check"), new System.Xml.Linq.XAttribute("id", prepTid),
+                new System.Xml.Linq.XElement(trxNs + "Execution", new System.Xml.Linq.XAttribute("id", prepEid)),
+                new System.Xml.Linq.XElement(trxNs + "TestMethod", new System.Xml.Linq.XAttribute("codeBase", "Pal.Prepare.Tests.dll"), new System.Xml.Linq.XAttribute("className", factClass), new System.Xml.Linq.XAttribute("name", "Check")))),
+            new System.Xml.Linq.XElement(trxNs + "Results", new System.Xml.Linq.XElement(trxNs + "UnitTestResult",
+                new System.Xml.Linq.XAttribute("executionId", prepEid), new System.Xml.Linq.XAttribute("testId", prepTid),
+                new System.Xml.Linq.XAttribute("testName", $"{factClass}.Check"), new System.Xml.Linq.XAttribute("outcome", "Passed"), new System.Xml.Linq.XAttribute("duration", "00:00:00.1000000"))),
+            new System.Xml.Linq.XElement(trxNs + "TestEntries", new System.Xml.Linq.XElement(trxNs + "TestEntry", new System.Xml.Linq.XAttribute("testId", prepTid), new System.Xml.Linq.XAttribute("executionId", prepEid))),
+            new System.Xml.Linq.XElement(trxNs + "ResultSummary", new System.Xml.Linq.XAttribute("outcome", "Completed"),
+                new System.Xml.Linq.XElement(trxNs + "Counters", new System.Xml.Linq.XAttribute("total", 1), new System.Xml.Linq.XAttribute("executed", 1), new System.Xml.Linq.XAttribute("passed", 1), new System.Xml.Linq.XAttribute("failed", 0), new System.Xml.Linq.XAttribute("notExecuted", 0)))));
+        var prepTrxPath = Path.Combine(prepareDir, "trx", "Pal.Prepare.Tests.trx");
+        prepTrx.Save(prepTrxPath);
+        var prepTrxDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(prepTrxPath)));
+        prepareSummary["trxFiles"] = new JsonArray("trx/Pal.Prepare.Tests.trx");
+        var pSteps = prepareSummary["steps"]!.AsArray();
+        pSteps.Add(JsonSerializer.SerializeToNode(new { name = "Build: resource lint", durationSec = 1 }));
+        pSteps.Add(JsonSerializer.SerializeToNode(new { name = "Pal.Prepare.Tests", durationSec = 1, total = 1, passed = 1, failed = 0, skipped = 0 }));
+        pExec.Add(JsonSerializer.SerializeToNode(new
+        {
+            id = "prepare", status = "passed", durationSec = 1, exitCode = 0,
+            trx = "trx/Pal.Prepare.Tests.trx", trxSha256 = prepTrxDigest, originalTrxSha256 = Sha256("orig:prepare"),
+            processes = new[] { new { phase = "godot-import:src/Pal.Game", exitCode = 0 }, new { phase = "godot-import:tests/Pal.Game.Tests", exitCode = 0 } },
+            error = (string?)null, failedPhase = (string?)null,
+            cases = new[] { new { name = $"{factClass}.Check", outcome = "Passed", durationSec = 0.1, testId = prepTid.ToString(), executionId = prepEid.ToString() } },
+            rowEvidence = new
+            {
+                runId = prepareGuid, testedCommit = prMerge, stepId = "prepare", testRunId = prepRunId.ToString(),
+                originalTrxSha256 = Sha256("orig:prepare"), trxSha256 = prepTrxDigest,
+                completedFailure = false, linkedFactFailures = false, blameCompleted = false,
+                results = new[] { new { testId = prepTid.ToString(), executionId = prepEid.ToString(), className = factClass, methodName = "Check", methodNameSha256 = Sha256("Check"), assertion = false, categories = (string[]?)null } },
+            },
+        }));
+        prepareSummary["verification"]!["plan"]!["required"] = new JsonArray("resource-lint", "prepare");
+        prepareSummary["counts"] = JsonSerializer.SerializeToNode(new { total = 1, passed = 1, failed = 0, skipped = 0 });
+        var pBytes = System.Text.Encoding.UTF8.GetBytes(prepareSummary.ToJsonString());
+        File.WriteAllBytes(Path.Combine(prepareDir, "run-summary.json"), pBytes);
+        var pDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(pBytes));
+
+        // 3) Targeted L2 game job: resource-lint + game:Category_Smoke|Menu|Smoke
+        var gameDir = Path.Combine(download, "ci-game-123-2");
+        Directory.CreateDirectory(Path.Combine(gameDir, "trx"));
+        var gameGuid = Guid.NewGuid();
+        var gameSummary = preJson.DeepClone();
+        gameSummary["command"] = "ci game";
+        gameSummary["verification"]!.AsObject().Remove("shadowPlan");
+        gameSummary["verification"]!["runId"] = gameGuid;
+        gameSummary["verification"]!["plan"]!["scope"] = "ci game";
+        gameSummary["verification"]!["plan"]!["options"]!["coverage"] = false;
+        gameSummary["steps"]![0]!["ciBinding"]!["job"] = "game";
+        gameSummary["steps"]![0]!["ciBinding"]!["runId"] = gameGuid;
+        var gExec = gameSummary["verification"]!["executed"]!.AsArray();
+        gExec.Clear();
+        gExec.Add(JsonSerializer.SerializeToNode(new
+        {
+            id = "resource-lint", durationSec = 1, status = "passed", exitCode = (int?)0,
+            processes = Array.Empty<object>(), trx = (string?)null, trxSha256 = (string?)null,
+            cases = Array.Empty<object>(), error = (string?)null, failedPhase = (string?)null,
+        }));
+        var emittedRows = omitMenuOnlyClass
+            ? allGameRows.Where(g => g.ClassName != "Pal.Game.Tests.DesktopSettingsAndAudioMenuTests").ToArray()
+            : allGameRows;
+        var gameTestRunId = Guid.NewGuid();
+        var defs = new System.Xml.Linq.XElement(trxNs + "TestDefinitions");
+        var results = new System.Xml.Linq.XElement(trxNs + "Results");
+        var entries = new System.Xml.Linq.XElement(trxNs + "TestEntries");
+        var caseArr = new JsonArray();
+        var revArr = new JsonArray();
+        foreach (var (cls, cats) in emittedRows)
+        {
+            var tid = Guid.NewGuid();
+            var eid = Guid.NewGuid();
+            defs.Add(new System.Xml.Linq.XElement(trxNs + "UnitTest",
+                new System.Xml.Linq.XAttribute("name", "Plain"), new System.Xml.Linq.XAttribute("id", tid),
+                new System.Xml.Linq.XElement(trxNs + "Execution", new System.Xml.Linq.XAttribute("id", eid)),
+                new System.Xml.Linq.XElement(trxNs + "TestMethod", new System.Xml.Linq.XAttribute("codeBase", "Pal.Game.Tests.dll"), new System.Xml.Linq.XAttribute("className", cls), new System.Xml.Linq.XAttribute("name", "Plain"))));
+            results.Add(new System.Xml.Linq.XElement(trxNs + "UnitTestResult",
+                new System.Xml.Linq.XAttribute("executionId", eid), new System.Xml.Linq.XAttribute("testId", tid),
+                new System.Xml.Linq.XAttribute("testName", $"{cls}.Plain"), new System.Xml.Linq.XAttribute("outcome", "Passed"), new System.Xml.Linq.XAttribute("duration", "00:00:00.2000000")));
+            entries.Add(new System.Xml.Linq.XElement(trxNs + "TestEntry", new System.Xml.Linq.XAttribute("testId", tid), new System.Xml.Linq.XAttribute("executionId", eid)));
+            caseArr.Add(new JsonObject { ["name"] = $"{cls}.Plain", ["outcome"] = "Passed", ["durationSec"] = 0.2, ["testId"] = tid.ToString(), ["executionId"] = eid.ToString() });
+            revArr.Add(new JsonObject { ["testId"] = tid.ToString(), ["executionId"] = eid.ToString(), ["className"] = cls, ["methodName"] = "Plain", ["methodNameSha256"] = Sha256("Plain"), ["assertion"] = false, ["categories"] = new JsonArray(cats.Select(c => JsonValue.Create(c)).ToArray()) });
+        }
+        var gameTrxDoc = new System.Xml.Linq.XDocument(new System.Xml.Linq.XElement(trxNs + "TestRun",
+            new System.Xml.Linq.XAttribute("id", gameTestRunId),
+            new System.Xml.Linq.XElement(trxNs + "Times", new System.Xml.Linq.XAttribute("start", "2026-12-31T10:00:00.0000000+00:00"), new System.Xml.Linq.XAttribute("finish", "2026-12-31T10:00:02.0000000+00:00")),
+            defs, results, entries,
+            new System.Xml.Linq.XElement(trxNs + "ResultSummary", new System.Xml.Linq.XAttribute("outcome", "Completed"),
+                new System.Xml.Linq.XElement(trxNs + "Counters", new System.Xml.Linq.XAttribute("total", emittedRows.Length), new System.Xml.Linq.XAttribute("executed", emittedRows.Length), new System.Xml.Linq.XAttribute("passed", emittedRows.Length), new System.Xml.Linq.XAttribute("failed", 0), new System.Xml.Linq.XAttribute("notExecuted", 0)))));
+        var gameTrxPath = Path.Combine(gameDir, "trx", "Pal.Game.Tests.trx");
+        gameTrxDoc.Save(gameTrxPath);
+        var gameTrxDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(gameTrxPath)));
+        gameSummary["trxFiles"] = new JsonArray("trx/Pal.Game.Tests.trx");
+        var gSteps = gameSummary["steps"]!.AsArray();
+        gSteps.Add(JsonSerializer.SerializeToNode(new { name = "Build: resource lint", durationSec = 1 }));
+        gSteps.Add(JsonSerializer.SerializeToNode(new { name = "Pal.Game.Tests", durationSec = 2, total = emittedRows.Length, passed = emittedRows.Length, failed = 0, skipped = 0 }));
+        gExec.Add(JsonSerializer.SerializeToNode(new
+        {
+            id = "game:Category_Smoke|Menu|Smoke", status = "passed", durationSec = 2, exitCode = 0,
+            trx = "trx/Pal.Game.Tests.trx", trxSha256 = gameTrxDigest, originalTrxSha256 = Sha256("orig:game"),
+            processes = new[] { new { phase = "godot-import:src/Pal.Game", exitCode = 0 }, new { phase = "godot-import:tests/Pal.Game.Tests", exitCode = 0 } },
+            error = (string?)null, failedPhase = (string?)null, cases = caseArr,
+            rowEvidence = new
+            {
+                runId = gameGuid, testedCommit = prMerge, stepId = "game:Category_Smoke|Menu|Smoke", testRunId = gameTestRunId.ToString(),
+                originalTrxSha256 = Sha256("orig:game"), trxSha256 = gameTrxDigest,
+                completedFailure = false, linkedFactFailures = false, blameCompleted = false, results = revArr,
+            },
+        }));
+        gameSummary["verification"]!["plan"]!["required"] = new JsonArray("resource-lint", "game:Category_Smoke|Menu|Smoke");
+        gameSummary["counts"] = JsonSerializer.SerializeToNode(new { total = emittedRows.Length, passed = emittedRows.Length, failed = 0, skipped = 0 });
+        var gBytes = System.Text.Encoding.UTF8.GetBytes(gameSummary.ToJsonString());
+        File.WriteAllBytes(Path.Combine(gameDir, "run-summary.json"), gBytes);
+        var gDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(gBytes));
+
+        env["GITHUB_JOB"] = "ci-gate";
+        env["GITHUB_OUTPUT"] = Path.Combine(fixture.RootDir, "l2-gate.outputs");
+        env["GITHUB_STEP_SUMMARY"] = Path.Combine(fixture.RootDir, "l2-gate.md");
+        env["PAL_CI_NEEDS"] = JsonSerializer.Serialize(new
+        {
+            preflight = new { result = "success", outputs = preOutputs },
+            dotnet = new { result = "success", outputs = new { ci_run_id = dotnetGuid.ToString("D"), ci_summary_sha256 = dnDigest } },
+            prepare = new { result = "success", outputs = new { ci_run_id = prepareGuid.ToString("D"), ci_summary_sha256 = pDigest } },
+            game = new { result = "success", outputs = new { ci_run_id = gameGuid.ToString("D"), ci_summary_sha256 = gDigest } },
+        });
+        var gateOut = fixture.CreateArtifactDir("l2-gate");
+        var gateRes = await PalCliProcessRunner.RunInProcessAsync(["ci", "gate", "--from", download, "--out", gateOut], fixture.RepoDir, env);
+        var gateText = File.ReadAllText(Path.Combine(gateOut, "run-summary.json"));
+        if (!omitMenuOnlyClass)
+        {
+            Assert.True(gateRes.ExitCode == 0, $"Expected L2 gate pass, stderr: {gateRes.StdErr}, summary: {gateText}");
+            Assert.Contains("game:Category_Smoke|Menu|Smoke", gateText);
+        }
+        else
+        {
+            Assert.Equal(1, gateRes.ExitCode);
+            Assert.Contains("MissingRow", gateText);
+        }
+    }
+}

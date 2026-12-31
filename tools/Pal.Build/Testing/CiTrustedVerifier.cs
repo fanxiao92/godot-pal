@@ -393,7 +393,7 @@ internal sealed class CiTrustedVerifier
             using var doc = JsonDocument.Parse(summaryBytes, StrictJson);
             var summary = doc.RootElement.Clone();
             CiJobBinding.RequirePassed(summary);
-            var recorded = CiJobBinding.ReadRecorded(summary, out var recordedJob, allowSupersetScope: true);
+            var recorded = CiJobBinding.ReadRecorded(summary, out var recordedJob, allowSupersetScope: true, allowReducedPrScope: true);
             if (recorded is not CiIdentity id || recordedJob != job ||
                 id.Repository != repository || id.PullRequest != prNumber ||
                 id.HeadCommit != pr.HeadSha || id.ActionsRunId != remoteRun.Id || id.Attempt != remoteRun.Attempt)
@@ -495,13 +495,32 @@ internal sealed class CiTrustedVerifier
 
         var governance = await loader.LoadRecoveryStateAsync(candidateChange, noImpact, scratchRoot, token).ConfigureAwait(false);
         var decision = CiRecoveryPolicy.Evaluate(affectedModules, [], governance.State, candidateChange);
-        var enforcedPlan = candidatePlan.ApplyRecovery(decision);
+        var verifiedAdmitted = governance.State?.Admissions.Select(a => a.Module).ToHashSet(StringComparer.Ordinal)
+            ?? new HashSet<string>(StringComparer.Ordinal);
+        var resolvedCandidate = !decision.RequireL3 && candidatePlan.Level != "L0"
+            ? VerificationPlan.FromAdmittedCandidate(candidatePlan, verifiedAdmitted)
+            : candidatePlan;
+        var enforcedPlan = resolvedCandidate.ApplyRecovery(decision);
         if (monotoneFull.Required && enforcedPlan.Level != "L3")
         {
             enforcedPlan = fullPlan with
             {
                 EscalationReasons = enforcedPlan.EscalationReasons.Append($"monotone:{monotoneFull.Reason}").Distinct(StringComparer.Ordinal).ToArray(),
             };
+        }
+        if (enforcedPlan.Level is ("L1" or "L2") && affectedModules.Length > 0)
+        {
+            var (missComplete, blockingMissIssues) = await loader.CheckLiveOpenSelectionMissAsync(affectedModules, token).ConfigureAwait(false);
+            if (!missComplete || blockingMissIssues.Length > 0)
+            {
+                var missReason = !missComplete
+                    ? "live-open-miss-incomplete"
+                    : $"live-open-miss:{string.Join(',', blockingMissIssues)}";
+                enforcedPlan = fullPlan with
+                {
+                    EscalationReasons = enforcedPlan.EscalationReasons.Append(missReason).Distinct(StringComparer.Ordinal).ToArray(),
+                };
+            }
         }
 
         record(new
@@ -516,10 +535,10 @@ internal sealed class CiTrustedVerifier
             globalL3 = decision.GlobalL3,
             fusedModules = decision.FusedModules,
             missingAdmission = decision.MissingAdmission,
-            requireL3 = decision.RequireL3,
+            requireL3 = decision.RequireL3 || enforcedPlan.Level == "L3",
             candidateLevel = candidatePlan.Level,
             enforcedLevel = enforcedPlan.Level,
-        }, $"治理核验：合并状态 `{decision.Merge}` · 要求 L3 `{(decision.RequireL3 || monotoneFull.Required ? "是" : "否")}` · 候选 `{candidatePlan.Level}` → 实际要求 `{enforcedPlan.Level}`" +
+        }, $"治理核验：合并状态 `{decision.Merge}` · 要求 L3 `{(decision.RequireL3 || monotoneFull.Required || enforcedPlan.Level == "L3" ? "是" : "否")}` · 候选 `{candidatePlan.Level}` → 实际要求 `{enforcedPlan.Level}`" +
             (governance.LedgerSha256 == null ? "（主干尚无受控治理台账）" : ""));
 
         if (decision.Merge == MergeRestriction.Unknown)
@@ -527,9 +546,10 @@ internal sealed class CiTrustedVerifier
         else if (decision.Merge is not (MergeRestriction.NoHold or MergeRestriction.AuthorizedRecovery))
             reject(CiGateError.RecoveryBlocked, null, null);
 
-        // Replay all downloaded PR job artifacts with full row-level proof.
-        var isVerifiedL0FastPath = enforcedPlan.Level == "L0" && !monotoneFull.Required && !decision.RequireL3;
-        var gatePlan = new CiGatePlan(boundIdentity, isVerifiedL0FastPath ? enforcedPlan : fullPlan);
+        // Replay all downloaded PR job artifacts with full row-level proof against the authoritative enforced plan.
+        var isVerifiedReducedPlan = enforcedPlan.Level is ("L0" or "L1" or "L2") && !monotoneFull.Required && !decision.RequireL3;
+        var authoritativePlan = isVerifiedReducedPlan ? enforcedPlan : fullPlan;
+        var gatePlan = new CiGatePlan(boundIdentity, authoritativePlan);
         var verifyCheckoutSuites = !changedPaths.Any(p => p.StartsWith("tests/Pal.Game.Tests/", StringComparison.Ordinal));
         var evidence = new CiPrEvidence(gatePlan, verifyCheckoutSuites);
         var completedChecks = new HashSet<string>(StringComparer.Ordinal);
@@ -541,10 +561,16 @@ internal sealed class CiTrustedVerifier
             string? currentCheck = null;
             try
             {
-                evidence.Replay(item.Dir, job, item.RunGuid, item.Summary, failed: false, token, allowSupersetScope: true);
+                var expectedJobScope = VerificationPlan.ForCiJob(job, authoritativePlan);
+                var recordedJobScope = VerificationPlan.ReadForExpectedScope(
+                    $"ci {job}",
+                    item.Summary.GetProperty("verification").GetProperty("plan"),
+                    expectedJobScope,
+                    allowSuperset: true);
+                evidence.Replay(item.Dir, job, item.RunGuid, item.Summary, failed: false, token,
+                    allowSupersetScope: true, expectedScope: expectedJobScope);
                 setStage("collection-match");
-                var scope = VerificationPlan.ForScope($"ci {job}", null);
-                foreach (var id in scope.Required.Where(VerificationPlan.RequiresTrx))
+                foreach (var id in recordedJobScope.Required.Where(VerificationPlan.RequiresTrx))
                 {
                     currentCheck = id;
                     evidence.RequireComplete(job, id);
@@ -555,7 +581,7 @@ internal sealed class CiTrustedVerifier
                 var passed = counts.GetProperty("passed").GetInt32();
                 var skipped = counts.GetProperty("skipped").GetInt32();
                 addCounts(passed, skipped);
-                completedChecks.UnionWith(scope.Required);
+                completedChecks.UnionWith(recordedJobScope.Required);
                 record(new { name = $"{job}: verified", runId = item.RunGuid, summarySha256 = item.Digest, passed, skipped },
                     $"`{job}` 已独立核实（`{item.RunGuid:D}`）：通过 {passed}，平台例外 {skipped}");
             }
@@ -569,20 +595,28 @@ internal sealed class CiTrustedVerifier
         setStage("coverage");
         foreach (var job in skippedJobs)
         {
+            var expectedJobScope = VerificationPlan.ForCiJob(job, authoritativePlan);
             var omitted = VerificationPlan.ForScope($"ci {job}", null).Required.Except(completedChecks).ToArray();
-            var exempt = isVerifiedL0FastPath && omitted.Length > 0 && omitted.All(id =>
-                !enforcedPlan.Required.Contains(id) &&
-                enforcedPlan.AllowedSkips.TryGetValue(id, out var reason) && !string.IsNullOrWhiteSpace(reason));
+            var exempt = isVerifiedReducedPlan && expectedJobScope == null && omitted.Length > 0 && omitted.All(id =>
+                !authoritativePlan.Required.Contains(id) &&
+                authoritativePlan.AllowedSkips.TryGetValue(id, out var reason) && !string.IsNullOrWhiteSpace(reason));
             if (exempt)
-                record(new { name = $"{job}: exempt", omitted }, $"`{job}` 计划豁免（L0 纯文档）：`{string.Join(", ", omitted)}`");
+                record(new { name = $"{job}: exempt", omitted }, $"`{job}` 计划豁免（{authoritativePlan.Level}）：`{string.Join(", ", omitted)}`");
             else
                 reject(CiGateError.UnplannedSkip, job, null);
         }
 
+        var missingRequired = authoritativePlan.Required.Where(id => !VerificationPlan.IsSatisfiedBy(id, completedChecks)).ToArray();
+        if (missingRequired.Length > 0)
+        {
+            record(new { name = "Unverified checks", missing = missingRequired }, $"未验证：`{string.Join(", ", missingRequired)}`");
+            reject(CiGateError.MissingChecks, null, null);
+        }
+
         // Produce trusted shadow report with real GitHub Actions timing + main-branch ShadowSourceLookup.
-        // L0 fast-path runs intentionally skip full L3 jobs, so there is no full-run shadow comparison.
+        // Reduced L0/L1/L2 runs intentionally skip full L3 jobs/checks, so full-run shadow comparison runs only for full L3 runs.
         setStage("shadow-sources");
-        if (!(isVerifiedL0FastPath && skippedJobs.Count > 0) &&
+        if (skippedJobs.Count == 0 && VerificationPlan.FullTestChecks.All(completedChecks.Contains) &&
             mergeBase != null && downloaded.TryGetValue("preflight", out var preflightItem) &&
             preflightItem.Summary.GetProperty("verification").TryGetProperty("shadowPlan", out var stampEl) &&
             stampEl.TryGetProperty("candidateSha256", out var candShaEl) && candShaEl.ValueKind == JsonValueKind.String &&

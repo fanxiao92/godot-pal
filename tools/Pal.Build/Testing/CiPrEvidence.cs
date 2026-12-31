@@ -17,7 +17,7 @@ internal class CiBatchReplay(CiBatchIdentity identity, IReadOnlyDictionary<strin
     private protected readonly Dictionary<string, CiReplayedJob> jobs = new(StringComparer.Ordinal);
 
     internal void Replay(string directory, string job, Guid runId, JsonElement summary, bool failed, CancellationToken token,
-        TrxTimingReport? timings = null, bool shadowOnly = false, bool allowSupersetScope = false)
+        TrxTimingReport? timings = null, bool shadowOnly = false, bool allowSupersetScope = false, VerificationPlan? expectedScope = null)
     {
         var verification = summary.GetProperty("verification");
         if (jobs.ContainsKey(job) || !CiJobBinding.Jobs.Contains(job) || summary.GetProperty("command").GetString() != $"ci {job}" ||
@@ -51,7 +51,7 @@ internal class CiBatchReplay(CiBatchIdentity identity, IReadOnlyDictionary<strin
                 // Keep the replayed outcomes, not a partial row mapping. Strict verification rejects this project below.
                 batch.Add(new(key, cases, null, ex is CiGateFailure failure ? failure.Code : CiGateError.AmbiguousRow));
             }
-        }, expectTestFailure: failed, allowSupersetScope: allowSupersetScope);
+        }, expectTestFailure: failed, allowSupersetScope: allowSupersetScope, expectedScope: expectedScope);
 
         // Nothing is committed until the final project, process sequence and job totals agree.
         if (job == "dotnet" && verification.TryGetProperty("declaredRows", out var declarations))
@@ -98,18 +98,81 @@ internal class CiBatchReplay(CiBatchIdentity identity, IReadOnlyDictionary<strin
         if (!projects.TryGetValue(check, out var project) || project.Key.Job != job || project.Key.Identity != identity)
             throw new CiGateFailure("No bound project.", CiGateError.MissingCollectionProof);
         if (project.Error is { } error) throw new CiGateFailure("Invalid project rows.", error);
-        if (!declared.TryGetValue(check, out var inventory) || !inventory.Complete)
+        var isGame = check.StartsWith("game:", StringComparison.Ordinal);
+        var declarationKey = isGame ? "game:*" : check;
+        if (!declared.TryGetValue(declarationKey, out var inventory) || !inventory.Complete)
             throw new CiGateFailure("Missing or unresolved declaration.", CiGateError.MissingCollectionProof);
-        // The authoritative observation plan is always unfiltered L3: one physical root per required project.
-        var expected = new CiExpectedSet(check, inventory.Rows.Select(r => new CiExpectedRow(r.Key(check), r.PlatformException,
-            GameParameters: check == "game:*" ? r.Parameterized : null)).ToArray());
-        CiCollectionProof.RequireComplete(project.Key, project.Cases, new(identity, check, [expected]), project.Proof);
-        if (check == "game:*")
+
+        if (!isGame || check == "game:*")
         {
-            var known = inventory.Rows.ToDictionary(r => r.Key(check), StringComparer.Ordinal);
-            if (project.Proof!.Rows.Any(row => GameLabels(row, known[row.RowKey]) == null))
-                throw new CiGateFailure("Game suite categories disagree with the declaration or checkout.", CiGateError.CollectionMismatch);
+            var expected = new CiExpectedSet(check, inventory.Rows.Select(r => new CiExpectedRow(r.Key(check), r.PlatformException,
+                GameParameters: check == "game:*" ? r.Parameterized : null)).ToArray());
+            CiCollectionProof.RequireComplete(project.Key, project.Cases, new(identity, check, [expected]), project.Proof);
+            if (check == "game:*")
+            {
+                var known = inventory.Rows.ToDictionary(r => r.Key(check), StringComparer.Ordinal);
+                if (project.Proof!.Rows.Any(row => GameLabels(row, known[row.RowKey]) == null))
+                    throw new CiGateFailure("Game suite categories disagree with the declaration or checkout.", CiGateError.CollectionMismatch);
+            }
+            return;
         }
+
+        // Targeted L2 Game execution: prove every requested business set / Category_ set independently,
+        // including deduplicated overlap membership, zero-case rejection, and Game suite label integrity.
+        var tokens = check[5..].Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0)
+            throw new CiGateFailure("Empty targeted Game regression set.", CiGateError.CollectionMismatch);
+
+        var knownDeclarations = inventory.Rows.ToDictionary(r => r.Key(check), StringComparer.Ordinal);
+        var declaredTypes = inventory.Rows.Select(r => r.Type).ToHashSet(StringComparer.Ordinal);
+        var expectedSets = new List<CiExpectedSet>(tokens.Length);
+        var setClassMap = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var categoryTokens = new List<string>();
+
+        foreach (var token in tokens)
+        {
+            IEnumerable<CiDeclaration> matched;
+            if (token.StartsWith("Category_", StringComparison.Ordinal) && token.Length > 9)
+            {
+                var category = token[9..];
+                categoryTokens.Add(token);
+                matched = inventory.Rows.Where(r => r.Categories.Contains(category, StringComparer.OrdinalIgnoreCase));
+            }
+            else if (GameRegressionSets.HasGameClasses(token))
+            {
+                var types = GameRegressionSets.Expand([token]).GameClasses.ToHashSet(StringComparer.Ordinal);
+                if (types.Except(declaredTypes).Any())
+                    throw new CiGateFailure("Missing declared Game suite for targeted regression set.", CiGateError.MissingCollectionProof);
+                setClassMap[token] = types;
+                matched = inventory.Rows.Where(r => types.Contains(r.Type));
+            }
+            else
+            {
+                categoryTokens.Add(token);
+                matched = inventory.Rows.Where(r => r.Categories.Contains(token, StringComparer.OrdinalIgnoreCase));
+            }
+            expectedSets.Add(new CiExpectedSet(token, matched.Select(r =>
+                new CiExpectedRow(r.Key(check), r.PlatformException, GameParameters: r.Parameterized)).ToArray()));
+        }
+
+        var assignedRows = new List<CiActualRow>(project.Proof!.Rows.Count);
+        foreach (var row in project.Proof.Rows)
+        {
+            if (!knownDeclarations.TryGetValue(row.RowKey, out var declaration) || GameLabels(row, declaration) is not { } labels)
+                throw new CiGateFailure("Game suite categories disagree with the declaration or checkout.", CiGateError.CollectionMismatch);
+            var memberships = new List<string>();
+            foreach (var (setId, types) in setClassMap)
+                if (types.Contains(row.Type)) memberships.Add(setId);
+            foreach (var catToken in categoryTokens)
+            {
+                var catName = catToken.StartsWith("Category_", StringComparison.Ordinal) ? catToken[9..] : catToken;
+                if (labels.Contains(catName, StringComparer.OrdinalIgnoreCase)) memberships.Add(catToken);
+            }
+            assignedRows.Add(row with { SetIds = memberships });
+        }
+
+        var targetedProof = project.Proof with { Rows = assignedRows };
+        CiCollectionProof.RequireComplete(project.Key, project.Cases, new(identity, check, expectedSets), targetedProof);
     }
 
     // Offline replay can disprove a label but cannot attest to the checkout. PR aggregation always

@@ -75,35 +75,109 @@ internal sealed record VerificationPlan(
 
     public static VerificationPlan ForScope(string command, string? godotPath) => ForScope(command, godotPath, CurrentVersion);
 
-    internal static VerificationPlan ReadForSupersetReplay(string command, JsonElement recorded)
+    // Project a PR verification plan onto one CI job. Returns null when the job is exempt under L0/L1/L2.
+    internal static VerificationPlan? ForCiJob(string job, VerificationPlan prPlan, string? godotPath = null)
+    {
+        if (job is not ("preflight" or "dotnet" or "prepare" or "game"))
+            throw new InvalidOperationException("Unknown CI job.");
+        var command = $"ci {job}";
+        if (job == "preflight" || prPlan.Level == "L3")
+            return ForScope(command, godotPath, CurrentVersion);
+        if (prPlan.Level == "L0")
+            return null;
+
+        var required = prPlan.Required.ToHashSet(StringComparer.Ordinal);
+        return job switch
+        {
+            "dotnet" => ForScope(command, godotPath, CurrentVersion) with
+            {
+                Required =
+                [
+                    .. Preflight,
+                    .. (required.Contains("check-ledger") ? ["check-ledger"] : Array.Empty<string>()),
+                    .. (required.Contains("check-tabledata") ? ["check-tabledata"] : Array.Empty<string>()),
+                    "solution-build",
+                    .. Dotnet.Where(required.Contains),
+                ],
+            },
+            "prepare" => required.Contains("prepare") ? ForScope(command, godotPath, CurrentVersion) : null,
+            "game" => prPlan.Required.SingleOrDefault(id => id.StartsWith("game:", StringComparison.Ordinal)) is { } gameCheck
+                ? ForScope(command, godotPath, CurrentVersion) with { Required = ["resource-lint", gameCheck] }
+                : null,
+            _ => throw new InvalidOperationException("Unknown CI job."),
+        };
+    }
+
+    internal static bool IsSatisfiedBy(string requiredCheck, IReadOnlySet<string> executedChecks)
+    {
+        if (executedChecks.Contains(requiredCheck)) return true;
+        if (requiredCheck.StartsWith("game:", StringComparison.Ordinal) && executedChecks.Contains("game:*"))
+            return true;
+        if (requiredCheck.StartsWith("game:", StringComparison.Ordinal) && requiredCheck != "game:*")
+        {
+            var needed = requiredCheck[5..].Split('|');
+            foreach (var executed in executedChecks)
+            {
+                if (!executed.StartsWith("game:", StringComparison.Ordinal) || executed == "game:*") continue;
+                var present = executed[5..].Split('|').ToHashSet(StringComparer.Ordinal);
+                if (needed.All(present.Contains)) return true;
+            }
+        }
+        return false;
+    }
+
+    internal static VerificationPlan ReadForExpectedScope(string command, JsonElement recorded, VerificationPlan? expectedScope, bool allowSuperset = false)
     {
         const string mismatch = "Verification plan disagrees with the command or recorded selection.";
         if (command is not ("ci preflight" or "ci dotnet" or "ci prepare" or "ci game"))
             return ReadForReplay(command, recorded);
         var version = recorded.GetProperty("version").GetInt32();
         if (version != CurrentVersion) throw new InvalidOperationException(mismatch);
-        var baseline = ForScope(command, null, version);
+        var baseline = expectedScope ?? ForScope(command, null, version);
+        if (!allowSuperset)
+        {
+            var canonicalExact = JsonSerializer.SerializeToElement(baseline, JsonSerializerOptions.Web);
+            if (!JsonElement.DeepEquals(recorded, canonicalExact))
+                throw new InvalidOperationException(mismatch);
+            return baseline;
+        }
         if (!recorded.TryGetProperty("required", out var reqEl) || reqEl.ValueKind != JsonValueKind.Array)
             throw new InvalidOperationException(mismatch);
         var recordedRequired = reqEl.EnumerateArray().Select(e => e.GetString() ?? "").ToArray();
-        if (recordedRequired.Length < baseline.Required.Length ||
+        if (recordedRequired.Length == 0 ||
             recordedRequired.Distinct(StringComparer.Ordinal).Count() != recordedRequired.Length ||
             recordedRequired.Any(id => !IsSafeCheckId(id)))
             throw new InvalidOperationException(mismatch);
         var recordedSet = recordedRequired.ToHashSet(StringComparer.Ordinal);
-        if (!baseline.Required.All(recordedSet.Contains))
+        if (expectedScope != null && !expectedScope.Required.All(id => IsSatisfiedBy(id, recordedSet)))
             throw new InvalidOperationException(mismatch);
-        var expected = baseline with { Required = recordedRequired };
+        // When a job was optional (expectedScope == null) but ran conservatively anyway, require at least valid job checks.
+        var template = ForScope(command, null, version);
+        var expected = template with { Required = recordedRequired };
         var canonical = JsonSerializer.SerializeToElement(expected, JsonSerializerOptions.Web);
         if (!JsonElement.DeepEquals(recorded, canonical))
             throw new InvalidOperationException(mismatch);
         return expected;
     }
 
-    private static bool IsSafeCheckId(string id) =>
-        id == "game:*" ||
-        (id.Length is >= 2 and <= 64 && char.IsAsciiLetterLower(id[0]) &&
-         id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'));
+    internal static VerificationPlan ReadForSupersetReplay(string command, JsonElement recorded) =>
+        ReadForExpectedScope(command, recorded, expectedScope: ForScope(command, null, CurrentVersion), allowSuperset: true);
+
+    private static bool IsSafeCheckId(string id)
+    {
+        if (id == "game:*") return true;
+        if (id.StartsWith("game:", StringComparison.Ordinal) && id.Length > 5)
+        {
+            var parts = id[5..].Split('|');
+            return parts.Length > 0 && parts.All(part =>
+                part.Length is >= 2 and <= 64 &&
+                !part.Equals("E2E", StringComparison.OrdinalIgnoreCase) &&
+                !part.Equals("RealAssets", StringComparison.OrdinalIgnoreCase) &&
+                part.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'));
+        }
+        return id.Length is >= 2 and <= 64 && char.IsAsciiLetterLower(id[0]) &&
+            id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-');
+    }
 
     private static VerificationPlan ForScope(string command, string? godotPath, int version)
     {
@@ -312,6 +386,23 @@ internal sealed record VerificationPlan(
             Full.Except(required).ToDictionary(id => id, _ => selection.Reason), escalations);
     }
 
+    // Expand a v2 full plan into its exact L1/L2 candidate plan ONLY when every affected module is admitted
+    // and no mandatory risk, trust, or unmatched-file escalation exists. Uses ShadowCandidate.FromFullPlan
+    // as the single source of truth across preflight, ci-gate, ci-shadow, and ci-verify.
+    internal static VerificationPlan FromAdmittedCandidate(VerificationPlan fullPlan, IReadOnlySet<string> admittedModules)
+    {
+        if (fullPlan.Version != CurrentVersion ||
+            fullPlan.Changes is not { MapVersion: 2, CandidateLevel: "L1" or "L2", UnmatchedFiles.Count: 0, Git.Trusted: true } changes ||
+            changes.Modules.Length == 0 ||
+            changes.FileDecisions.Any(d => d.Action == "full") ||
+            changes.MandatoryReasons.Any(r => !r.StartsWith("Not admitted:", StringComparison.Ordinal)) ||
+            !changes.Modules.All(admittedModules.Contains))
+        {
+            return fullPlan;
+        }
+        return ShadowCandidate.FromFullPlan(fullPlan).Plan;
+    }
+
     // Apply recovery restrictions monotonically before execution. Never downgrades an existing higher level.
     internal VerificationPlan ApplyRecovery(Pal.Build.Commands.RecoveryDecision decision)
     {
@@ -365,6 +456,8 @@ internal sealed class VerificationRun(string? testedCommit, VerificationPlan pla
     public Guid RunId { get; } = Guid.NewGuid();
     public string? TestedCommit { get; } = testedCommit;
     public VerificationPlan Plan { get; } = plan;
+    [JsonIgnore]
+    internal VerificationPlan? ActivePrPlan { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ShadowPlanStamp? ShadowPlan { get; internal set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

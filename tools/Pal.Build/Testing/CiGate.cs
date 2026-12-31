@@ -66,7 +66,7 @@ internal sealed class CiGate
 
         void ReportMissingChecks()
         {
-            var missing = required.Except(completed).ToArray();
+            var missing = required.Where(id => !VerificationPlan.IsSatisfiedBy(id, completed)).ToArray();
             if (missing.Length == 0) return;
             stage = "coverage";
             Record(new { name = "Unverified checks", missing }, $"未验证：`{string.Join(", ", missing)}`");
@@ -91,7 +91,7 @@ internal sealed class CiGate
                 required, allowedSkips = plan.Plan.AllowedSkips, independent,
             }, $"PR #{identity.PullRequest} · Actions `{identity.ActionsRunId}/{identity.Attempt}` · `{plan.Plan.Level}`（`{identity.FullReason}`）\n" +
                 $"- Base `{identity.BaseCommit}` · Head `{identity.HeadCommit}` · 受测 `{identity.TestedCommit}`\n" +
-                $"- 比较祖先 `{plan.Plan.BaseCommit ?? "不可用"}` · {(plan.Plan.Level == "L0" ? "L0 纯文档快车道" : "本轮仍全量")}\n" +
+                $"- 比较祖先 `{plan.Plan.BaseCommit ?? "不可用"}` · {(plan.Plan.Level == "L0" ? "L0 纯文档快车道" : plan.Plan.Level is ("L1" or "L2") ? $"{plan.Plan.Level} 准入分级验证（`{identity.FullReason}`）" : "本轮仍全量")}\n" +
                 $"- 计划 `{identity.PlanSha256}` · 必跑：`{string.Join(", ", required)}`\n" +
                 $"- 独立验收（本门禁不证明）：`{string.Join(", ", independent)}`");
             stage = "needs";
@@ -106,7 +106,8 @@ internal sealed class CiGate
                 try
                 {
                     token.ThrowIfCancellationRequested();
-                    var scope = VerificationPlan.ForScope($"ci {job}", null);
+                    var expectedScope = VerificationPlan.ForCiJob(job, plan.Plan);
+                    var scope = expectedScope ?? VerificationPlan.ForScope($"ci {job}", null);
                     var upstream = needs.RootElement.GetProperty(job);
                     var state = upstream.GetProperty("result").GetString();
                     if (state == "skipped" && job != "preflight")
@@ -140,7 +141,7 @@ internal sealed class CiGate
                                 if (failedOutputs.TryGetProperty("ci_summary_sha256", out var success) && !string.IsNullOrEmpty(success.GetString()) ||
                                     failedOutputs.TryGetProperty("ci_run_id", out var successfulRun) && !string.IsNullOrEmpty(successfulRun.GetString()))
                                     throw new CiGateFailure("Conflicting success and failure receipts.");
-                                evidence.Replay(directory, job, failedRun, failed, true, token, shadowOnly: true);
+                                evidence.Replay(directory, job, failedRun, failed, true, token, shadowOnly: true, expectedScope: scope);
                             }
                         }
                         continue;
@@ -153,7 +154,7 @@ internal sealed class CiGate
                         throw new CiGateFailure("Missing or contradictory success receipt.");
                     CiJobBinding.RequirePassed(summary);
                     stage = "bound-replay";
-                    evidence.Replay(directory, job, runId, summary, false, token, shadowOnly: reportOnly);
+                    evidence.Replay(directory, job, runId, summary, false, token, shadowOnly: reportOnly, expectedScope: scope);
                     stage = "collection-match";
                     foreach (var id in scope.Required.Where(VerificationPlan.RequiresTrx))
                     {
@@ -211,8 +212,9 @@ internal sealed class CiGate
             foreach (var job in skipped)
             {
                 // Shared checks (preflight, resource lint) may already have been proved by a different required job.
+                var expectedJobScope = VerificationPlan.ForCiJob(job, plan.Plan);
                 var omitted = VerificationPlan.ForScope($"ci {job}", null).Required.Except(completed).ToArray();
-                var exempt = omitted.Length > 0 && omitted.All(id => !required.Contains(id) &&
+                var exempt = expectedJobScope == null && omitted.Length > 0 && omitted.All(id => !required.Contains(id) &&
                     plan.Plan.AllowedSkips.TryGetValue(id, out var reason) && !string.IsNullOrWhiteSpace(reason));
                 if (!exempt) Reject(CiGateError.UnplannedSkip, job);
                 else Record(new { name = $"{job}: exempt", omitted }, $"`{job}` 计划豁免：`{string.Join(", ", omitted)}`");
