@@ -94,7 +94,25 @@ public enum GameEventOrchestratorPhase
 {
     Idle = 0,
     Running = 1,
+    InterruptPending = 2,
+    ExternalScope = 3,
 }
+
+/// <summary>
+/// Distinguishes an external scope entered via active-event handoff from a direct external lock source.
+/// </summary>
+public enum ExternalScopeKind
+{
+    EventHandoff = 0,
+    DirectLock = 1,
+}
+
+/// <summary>
+/// Immutable snapshot of an active external scope holding <c>Input.Block.Exploration</c>.
+/// </summary>
+public sealed record ActiveExternalScopeSnapshot(
+    GrantSource Source,
+    ExternalScopeKind Kind);
 
 /// <summary>
 /// Outcome of submitting a <see cref="GameEventRequest"/> to <see cref="GameEventOrchestrator"/>.
@@ -104,6 +122,36 @@ public enum GameEventSubmissionOutcome
     Started = 0,
     Enqueued = 1,
     Rejected = 2,
+    InterruptPending = 3,
+}
+
+/// <summary>
+/// Fallback behavior declared by an interrupting event when the currently running event cannot be interrupted.
+/// </summary>
+public enum GameEventInterruptFallbackPolicy
+{
+    Enqueue = 0,
+    Reject = 1,
+}
+
+/// <summary>
+/// Reason why the active exploration event entered the non-interruptible commit window.
+/// </summary>
+public enum GameEventCommitWindowReason
+{
+    StateCommit = 0,
+    CutsceneSkipFinalization = 1,
+}
+
+/// <summary>
+/// Structured reason why a pending interrupt request was cancelled before taking effect.
+/// </summary>
+public enum GameEventInterruptCancelReason
+{
+    ActiveEventEnteredCommitWindow = 1,
+    ActiveEventCompleted = 2,
+    ActiveEventHandedOffToExternal = 3,
+    OrchestratorReset = 4,
 }
 
 /// <summary>
@@ -117,6 +165,13 @@ public enum GameEventRejectionReason
     InvalidInteractionRequestId = 3,
     Deduplicated = 4,
     PreStartValidationFailed = 5,
+    InvalidInterruptFallbackPolicy = 6,
+    ActiveEventNotInterruptible = 7,
+    ActiveEventInCommitWindow = 8,
+    InterruptAlreadyPending = 9,
+    ActiveEventCompletedBeforeInterrupt = 10,
+    ActiveEventHandedOffToExternal = 11,
+    ExternalScopeActive = 12,
 }
 
 /// <summary>
@@ -125,6 +180,7 @@ public enum GameEventRejectionReason
 public enum GameEventDropReason
 {
     PreStartValidationFailed = 1,
+    OrchestratorReset = 2,
 }
 
 /// <summary>
@@ -136,6 +192,12 @@ public enum GameEventOrchestratorError
     NoActiveEvent = 1,
     ActiveEventMismatch = 2,
     InvalidPendingInput = 3,
+    NoPendingInterrupt = 4,
+    ActiveEventInCommitWindow = 5,
+    InvalidCommitWindowReason = 6,
+    InvalidExternalSource = 7,
+    DuplicateExternalSource = 8,
+    ExternalSourceNotActive = 9,
 }
 
 /// <summary>
@@ -183,6 +245,7 @@ public enum PendingInputDiscardReason
     SupersededByEvent = 2,
     InputLocked = 3,
     InputLockReleased = 4,
+    OrchestratorReset = 5,
 }
 
 /// <summary>
@@ -195,13 +258,21 @@ public sealed class GameEventRequest
         GameEventSourceKey sourceKey,
         int priority = 0,
         InteractionRequestId? interactionRequestId = null,
-        Func<bool>? preStartValidator = null)
+        Func<bool>? preStartValidator = null,
+        bool allowInterrupt = false,
+        bool startsAtSafeInterruptPoint = false,
+        bool requestInterrupt = false,
+        GameEventInterruptFallbackPolicy interruptFallbackPolicy = GameEventInterruptFallbackPolicy.Enqueue)
     {
         EventId = eventId;
         SourceKey = sourceKey;
         Priority = priority;
         InteractionRequestId = interactionRequestId;
         PreStartValidator = preStartValidator;
+        AllowInterrupt = allowInterrupt;
+        StartsAtSafeInterruptPoint = startsAtSafeInterruptPoint;
+        RequestInterrupt = requestInterrupt;
+        InterruptFallbackPolicy = interruptFallbackPolicy;
     }
 
     public string EventId { get; }
@@ -213,6 +284,14 @@ public sealed class GameEventRequest
     public InteractionRequestId? InteractionRequestId { get; }
 
     public Func<bool>? PreStartValidator { get; }
+
+    public bool AllowInterrupt { get; }
+
+    public bool StartsAtSafeInterruptPoint { get; }
+
+    public bool RequestInterrupt { get; }
+
+    public GameEventInterruptFallbackPolicy InterruptFallbackPolicy { get; }
 }
 
 /// <summary>
@@ -224,7 +303,23 @@ public sealed record ActiveGameEventSnapshot(
     GameEventSourceKey SourceKey,
     int Priority,
     InteractionRequestId? InteractionRequestId,
-    GrantSource GrantSource);
+    GrantSource GrantSource,
+    bool AllowInterrupt = false,
+    bool IsAtSafeInterruptPoint = false,
+    bool IsInCommitWindow = false,
+    GameEventCommitWindowReason? CommitWindowReason = null,
+    bool IsInterruptPending = false);
+
+/// <summary>
+/// Immutable snapshot of an interrupting event awaiting the active event's next safe interrupt point.
+/// </summary>
+public sealed record PendingInterruptSnapshot(
+    GameEventInstanceId InstanceId,
+    string EventId,
+    GameEventSourceKey SourceKey,
+    int Priority,
+    InteractionRequestId? InteractionRequestId,
+    GameEventInterruptFallbackPolicy FallbackPolicy);
 
 /// <summary>
 /// Immutable snapshot of an event waiting in the orchestrator queue.
