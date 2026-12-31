@@ -44,6 +44,53 @@ public sealed record GameEventCompletedDecision(
     GameEventSourceKey SourceKey,
     InteractionRequestId? InteractionRequestId) : GameEventDecision;
 
+public sealed record GameEventInterruptRequestedDecision(
+    GameEventInstanceId TargetInstanceId,
+    string TargetEventId,
+    GameEventSourceKey TargetSourceKey,
+    GameEventInstanceId InterruptingInstanceId,
+    string InterruptingEventId,
+    GameEventSourceKey InterruptingSourceKey,
+    InteractionRequestId? InterruptingInteractionRequestId,
+    bool CanFinalizeImmediately) : GameEventDecision;
+
+public sealed record GameEventInterruptedDecision(
+    GameEventInstanceId InstanceId,
+    string EventId,
+    GameEventSourceKey SourceKey,
+    InteractionRequestId? InteractionRequestId,
+    GameEventInstanceId InterruptedByInstanceId,
+    string InterruptedByEventId) : GameEventDecision;
+
+public sealed record GameEventInterruptCancelledDecision(
+    GameEventInstanceId TargetInstanceId,
+    GameEventInstanceId InterruptingInstanceId,
+    string InterruptingEventId,
+    GameEventSourceKey InterruptingSourceKey,
+    InteractionRequestId? InterruptingInteractionRequestId,
+    GameEventInterruptCancelReason Reason) : GameEventDecision;
+
+public sealed record GameEventCommitWindowEnteredDecision(
+    GameEventInstanceId InstanceId,
+    string EventId,
+    GameEventSourceKey SourceKey,
+    GameEventCommitWindowReason Reason) : GameEventDecision;
+
+public sealed record GameEventHandedOffToExternalDecision(
+    GameEventInstanceId InstanceId,
+    string EventId,
+    GameEventSourceKey SourceKey,
+    InteractionRequestId? InteractionRequestId,
+    GrantSource ExternalSource) : GameEventDecision;
+
+public sealed record ExternalScopeEnteredDecision(
+    GrantSource ExternalSource,
+    ExternalScopeKind Kind) : GameEventDecision;
+
+public sealed record ExternalScopeCompletedDecision(
+    GrantSource ExternalSource,
+    ExternalScopeKind Kind) : GameEventDecision;
+
 public sealed record PendingInputReleasedDecision(
     PendingExplorationInput Input) : GameEventDecision;
 
@@ -143,5 +190,57 @@ public sealed class GameEventSubmissionResult
 
     public IReadOnlyList<GameEventDecision> Decisions => _decisions;
 
-    public bool IsAccepted => Outcome is GameEventSubmissionOutcome.Started or GameEventSubmissionOutcome.Enqueued;
+    public bool IsAccepted => Outcome is GameEventSubmissionOutcome.Started
+        or GameEventSubmissionOutcome.Enqueued
+        or GameEventSubmissionOutcome.InterruptPending;
+}
+
+/// <summary>
+/// Immutable result of resetting transient orchestration state (e.g. during load-save finalization).
+/// </summary>
+public sealed class GameEventOrchestratorResetResult
+{
+    private readonly IReadOnlyList<InteractionRequestId> _clearedInteractionRequestIds;
+    private readonly IReadOnlyList<GrantSource> _clearedExternalSources;
+    private readonly IReadOnlyList<GameEventDecision> _decisions;
+
+    internal GameEventOrchestratorResetResult(
+        IReadOnlyList<InteractionRequestId> clearedInteractionRequestIds,
+        IReadOnlyList<GrantSource> clearedExternalSources,
+        PendingExplorationInput? clearedPendingInput,
+        IReadOnlyList<GameEventDecision> decisions)
+    {
+        _clearedInteractionRequestIds = clearedInteractionRequestIds.Count == 0
+            ? ReadOnlyCollection<InteractionRequestId>.Empty
+            : Array.AsReadOnly(clearedInteractionRequestIds.ToArray());
+        _clearedExternalSources = clearedExternalSources.Count == 0
+            ? ReadOnlyCollection<GrantSource>.Empty
+            : Array.AsReadOnly(clearedExternalSources.ToArray());
+        ClearedPendingInput = clearedPendingInput;
+        _decisions = decisions.Count == 0
+            ? ReadOnlyCollection<GameEventDecision>.Empty
+            : Array.AsReadOnly(decisions.ToArray());
+
+        bool cleared = false;
+        for (int i = 0; i < _decisions.Count; i++)
+        {
+            if (_decisions[i] is ClearInputBufferDecision)
+            {
+                cleared = true;
+                break;
+            }
+        }
+
+        ClearedInputBuffer = cleared;
+    }
+
+    public IReadOnlyList<InteractionRequestId> ClearedInteractionRequestIds => _clearedInteractionRequestIds;
+
+    public IReadOnlyList<GrantSource> ClearedExternalSources => _clearedExternalSources;
+
+    public PendingExplorationInput? ClearedPendingInput { get; }
+
+    public IReadOnlyList<GameEventDecision> Decisions => _decisions;
+
+    public bool ClearedInputBuffer { get; }
 }

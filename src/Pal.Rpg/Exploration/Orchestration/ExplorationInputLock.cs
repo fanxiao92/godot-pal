@@ -25,7 +25,7 @@ internal sealed class ExplorationInputLock
     public bool HasGrantForSource(GrantSource source)
         => source.IsValid && _tagSet.GetGrantsBySource(source).Count > 0;
 
-    public void Grant(GrantSource source)
+    public bool TryGrantUnique(GrantSource source)
     {
         if (!source.IsValid)
         {
@@ -34,7 +34,7 @@ internal sealed class ExplorationInputLock
 
         if (HasGrantForSource(source))
         {
-            return;
+            return false;
         }
 
         GrantResult result = _tagSet.Grant(ExplorationGameplayTags.InputBlockExploration, source);
@@ -43,6 +43,13 @@ internal sealed class ExplorationInputLock
             throw new InvalidOperationException(
                 $"Failed to grant exploration input lock for source '{source}': {result.FailureReason} ({result.Message}).");
         }
+
+        return true;
+    }
+
+    public void Grant(GrantSource source)
+    {
+        TryGrantUnique(source);
     }
 
     public bool Revoke(GrantSource source, out bool releasedToZero)
