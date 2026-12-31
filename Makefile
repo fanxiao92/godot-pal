@@ -163,6 +163,7 @@ endif
 UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
 UNIT_PROJ_gas := tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj
 UNIT_PROJ_inventory := tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj
+UNIT_PROJ_interaction := tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj
 UNIT_PROJ_narrative := tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj
 UNIT_PROJ_tabledata := tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj
 UNIT_PROJ_rpg := tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj
@@ -183,7 +184,7 @@ help:
 	$(info Targets:)
 	$(info   make help                     Show this task directory)
 	$(info   make lint                     Rebuild Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine))
-	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|gas|inventory|narrative|tabledata|rpg|analyzers|extract|solver|build))
+	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|gas|inventory|interaction|narrative|tabledata|rpg|analyzers|extract|solver|build))
 	$(info   make integration              Run integration tests (PROJECT=extract|solver|build|prepare))
 	$(info   make game                     Run Pal.Game.Tests with lint and engine lock; ARGS=--export-manifest exports a full inventory)
 	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
@@ -380,6 +381,7 @@ unit:
 	$(DOTNET) test $(UNIT_PROJ_core) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_gas) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_inventory) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
+	$(DOTNET) test $(UNIT_PROJ_interaction) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_narrative) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_tabledata) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_rpg) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
@@ -391,7 +393,7 @@ else
 UNIT_SELECTED := $(UNIT_PROJ_$(PROJECT))
 ifeq ($(strip $(UNIT_SELECTED)),)
 unit:
-	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, gas, inventory, narrative, tabledata, rpg, analyzers, extract, solver, build)
+	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, gas, inventory, interaction, narrative, tabledata, rpg, analyzers, extract, solver, build)
 else
 unit:
 	$(DOTNET) test $(UNIT_SELECTED) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)

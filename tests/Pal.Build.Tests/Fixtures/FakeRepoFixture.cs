@@ -312,7 +312,7 @@ public sealed class FakeRepoFixture : IDisposable
             };
             WriteFile(Path.Combine(BinDir, Path.GetFileName(project) + ".items.json"), JsonSerializer.Serialize(new { Items = items }));
         }
-        foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Gameplay.Narrative", "Pal.Gameplay.TableData", "Pal.Extract", "Pal.BattleSolver" })
+        foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Gameplay.Interaction", "Pal.Gameplay.Narrative", "Pal.Gameplay.TableData", "Pal.Extract", "Pal.BattleSolver" })
             WriteFile(Path.Combine(RepoDir, $"tests/{project}.UnitTests/Sample.cs"), "class Sample {}\n");
         WriteFile(Path.Combine(RepoDir, "tests/Pal.Rpg.Tests/Sample.cs"), "class Sample {}\n");
         var map = File.ReadAllText(Path.Combine(repo, "tests/affected-map.json"));
@@ -362,6 +362,7 @@ public sealed class FakeRepoFixture : IDisposable
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.TableData/Generated/Tables.cs"), "\n");
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.GAS/GrantSource.cs"), "\n");
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.Inventory/ItemId.cs"), "\n");
+        WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.Interaction/InteractableId.cs"), "\n");
         WriteFile(Path.Combine(RepoDir, "src/Pal.Rpg/Battle/TurnScheduling/TurnActionScheduler.cs"), "\n");
 
         async Task<string> GitAsync(params string[] args)

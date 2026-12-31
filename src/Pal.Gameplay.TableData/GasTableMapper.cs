@@ -84,9 +84,7 @@ public static class GasTableMapper
             }
 
             string scope = $"gas.TbAttribute['{row.Id}']";
-            TableDataValidation.ValidateDoubleRange(scope, "default_base_value", row.DefaultBaseValue, 0.0, 999999.0);
-            TableDataValidation.ValidateNullableDoubleRange(scope, "min_value", row.MinValue, 0.0, 999999.0);
-            TableDataValidation.ValidateNullableDoubleRange(scope, "max_value", row.MaxValue, 0.0, 999999.0);
+            TableDataValidation.ValidateAttributeBounds(scope, row);
             _ = TableDataValidation.ValidateAssetPath("gas.TbAttribute", row.Id, "icon_path", row.IconPath);
 
             string? maxAttrId = string.IsNullOrEmpty(row.MaxAttributeId) ? null : row.MaxAttributeId;

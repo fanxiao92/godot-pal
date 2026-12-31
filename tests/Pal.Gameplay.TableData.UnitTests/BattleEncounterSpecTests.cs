@@ -2010,6 +2010,226 @@ public sealed class BattleEncounterSpecTests
         Assert.Same(aiPolicy, catalog.GetAiPolicy("ai_mem"));
     }
 
+    [Fact]
+    public void ToBattleEncounterCatalog_CommittedSampleEnemies_ProjectExtendedStatsAndResistancesWithoutBreakingGauntlet()
+    {
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
+        BattleEncounterCatalogSpec catalog = db.ToBattleEncounterCatalog();
+
+        BattleEnemySpec bandit = catalog.GetEnemy("enemy_forest_bandit");
+        Assert.Equal(8, bandit.Mag);
+        Assert.Equal(6, bandit.Flee);
+        Assert.Equal(0, bandit.ResWind);
+        Assert.Equal(0, bandit.ResThunder);
+        Assert.Equal(0, bandit.ResWater);
+        Assert.Equal(10, bandit.ResFire);
+        Assert.Equal(0, bandit.ResEarth);
+        Assert.Equal(0, bandit.ResPoison);
+
+        BattleEnemySpec viper = catalog.GetEnemy("enemy_venom_viper");
+        Assert.Equal(14, viper.Mag);
+        Assert.Equal(12, viper.Flee);
+        Assert.Equal(0, viper.ResWind);
+        Assert.Equal(0, viper.ResThunder);
+        Assert.Equal(10, viper.ResWater);
+        Assert.Equal(0, viper.ResFire);
+        Assert.Equal(0, viper.ResEarth);
+        Assert.Equal(50, viper.ResPoison);
+
+        BattleEnemySpec chief = catalog.GetEnemy("enemy_bandit_chief");
+        Assert.Equal(26, chief.Mag);
+        Assert.Equal(15, chief.Flee);
+        Assert.Equal(10, chief.ResWind);
+        Assert.Equal(10, chief.ResThunder);
+        Assert.Equal(10, chief.ResWater);
+        Assert.Equal(25, chief.ResFire);
+        Assert.Equal(10, chief.ResEarth);
+        Assert.Equal(20, chief.ResPoison);
+
+        BattleEncounterSpec gauntlet = catalog.GetEncounter("encounter_stronghold_gauntlet");
+        Assert.Equal(2, gauntlet.Waves.Count);
+        Assert.Equal(50, gauntlet.Waves[0].Enemies[1].Enemy.ResPoison);
+        Assert.Equal(26, gauntlet.Waves[1].Enemies[1].Enemy.Mag);
+        Assert.Equal(25, gauntlet.Waves[1].Enemies[1].Enemy.ResFire);
+    }
+
+    [Fact]
+    public void ToBattleEncounterCatalog_EnemyExtendedStatsDefaultToZeroWhenOmittedOrNullAndPreserveExplicitValues()
+    {
+        // 1. Omitted in JSON defaults cleanly to 0
+        TableDatabase omittedDb = LoadValidInMemoryBattleTables();
+        BattleEnemySpec omittedEnemy = omittedDb.ToBattleEncounterCatalog().GetEnemy("enemy_a");
+        Assert.Equal(0, omittedEnemy.Mag);
+        Assert.Equal(0, omittedEnemy.Flee);
+        Assert.Equal(0, omittedEnemy.ResWind);
+        Assert.Equal(0, omittedEnemy.ResThunder);
+        Assert.Equal(0, omittedEnemy.ResWater);
+        Assert.Equal(0, omittedEnemy.ResFire);
+        Assert.Equal(0, omittedEnemy.ResEarth);
+        Assert.Equal(0, omittedEnemy.ResPoison);
+
+        // 2. Explicit nulls in JSON default cleanly to 0
+        TableDatabase nullDb = LoadValidInMemoryBattleTables(
+            enemiesJson: """
+            [
+              {
+                "id": "enemy_a",
+                "name_key": "t.enemy",
+                "rank": 1,
+                "level": 2,
+                "attribute_set_id": "default",
+                "max_hp": 100,
+                "max_mp": 20,
+                "atk": 15,
+                "mag": null,
+                "def": 8,
+                "spd": 10,
+                "flee": null,
+                "res_wind": null,
+                "res_thunder": null,
+                "res_water": null,
+                "res_fire": null,
+                "res_earth": null,
+                "res_poison": null,
+                "exp_reward": 20,
+                "gold_reward": 10,
+                "ability_ids": ["ability_a"],
+                "loot_pool_id": "pool_a",
+                "hit_cue_id": "cue.bgm",
+                "sprite_path": "enemies/a.tres",
+                "portrait_path": "portraits/a.tres",
+                "default_ai_policy_id": "ai_a"
+              }
+            ]
+            """);
+        BattleEnemySpec nullEnemy = nullDb.ToBattleEncounterCatalog().GetEnemy("enemy_a");
+        Assert.Equal(0, nullEnemy.Mag);
+        Assert.Equal(0, nullEnemy.Flee);
+        Assert.Equal(0, nullEnemy.ResWind);
+        Assert.Equal(0, nullEnemy.ResThunder);
+        Assert.Equal(0, nullEnemy.ResWater);
+        Assert.Equal(0, nullEnemy.ResFire);
+        Assert.Equal(0, nullEnemy.ResEarth);
+        Assert.Equal(0, nullEnemy.ResPoison);
+
+        // 3. Explicit boundary and non-zero values project faithfully
+        TableDatabase explicitDb = LoadValidInMemoryBattleTables(
+            enemiesJson: """
+            [
+              {
+                "id": "enemy_a",
+                "name_key": "t.enemy",
+                "rank": 1,
+                "level": 2,
+                "attribute_set_id": "default",
+                "max_hp": 100,
+                "max_mp": 20,
+                "atk": 15,
+                "mag": 9999,
+                "def": 8,
+                "spd": 10,
+                "flee": 999,
+                "res_wind": 0,
+                "res_thunder": 15,
+                "res_water": 30,
+                "res_fire": 50,
+                "res_earth": 75,
+                "res_poison": 100,
+                "exp_reward": 20,
+                "gold_reward": 10,
+                "ability_ids": ["ability_a"],
+                "loot_pool_id": "pool_a",
+                "hit_cue_id": "cue.bgm",
+                "sprite_path": "enemies/a.tres",
+                "portrait_path": "portraits/a.tres",
+                "default_ai_policy_id": "ai_a"
+              }
+            ]
+            """);
+        BattleEnemySpec explicitEnemy = explicitDb.ToBattleEncounterCatalog().GetEnemy("enemy_a");
+        Assert.Equal(9999, explicitEnemy.Mag);
+        Assert.Equal(999, explicitEnemy.Flee);
+        Assert.Equal(0, explicitEnemy.ResWind);
+        Assert.Equal(15, explicitEnemy.ResThunder);
+        Assert.Equal(30, explicitEnemy.ResWater);
+        Assert.Equal(50, explicitEnemy.ResFire);
+        Assert.Equal(75, explicitEnemy.ResEarth);
+        Assert.Equal(100, explicitEnemy.ResPoison);
+
+        // 4. Pure-memory constructor preserves default 0 and explicit values
+        var aiPolicy = new AiPolicySpec("ai_mem", "t.ai", AiArchetype.BasicAttackOnly, AiTargetPreference.LowestHp);
+        var defaultCtorEnemy = new BattleEnemySpec(
+            "enemy_default_ctor", "t.enemy", EnemyRank.Normal, 1, "combat_default",
+            100, 20, 10, 5, 8, 10, 5, ["ability_a"], null, null,
+            "res://enemies/a.tres", "res://portraits/a.tres", aiPolicy);
+        Assert.Equal(0, defaultCtorEnemy.Mag);
+        Assert.Equal(0, defaultCtorEnemy.Flee);
+        Assert.Equal(0, defaultCtorEnemy.ResWind);
+        Assert.Equal(0, defaultCtorEnemy.ResPoison);
+
+        var explicitCtorEnemy = new BattleEnemySpec(
+            "enemy_explicit_ctor", "t.enemy", EnemyRank.Normal, 1, "combat_default",
+            100, 20, 10, 5, 8, 10, 5, ["ability_a"], null, null,
+            "res://enemies/a.tres", "res://portraits/a.tres", aiPolicy,
+            mag: 22, flee: 11, resWind: 5, resThunder: 10, resWater: 15, resFire: 20, resEarth: 25, resPoison: 30);
+        Assert.Equal(22, explicitCtorEnemy.Mag);
+        Assert.Equal(11, explicitCtorEnemy.Flee);
+        Assert.Equal(5, explicitCtorEnemy.ResWind);
+        Assert.Equal(10, explicitCtorEnemy.ResThunder);
+        Assert.Equal(15, explicitCtorEnemy.ResWater);
+        Assert.Equal(20, explicitCtorEnemy.ResFire);
+        Assert.Equal(25, explicitCtorEnemy.ResEarth);
+        Assert.Equal(30, explicitCtorEnemy.ResPoison);
+    }
+
+    [Theory]
+    [InlineData("mag", -1)]
+    [InlineData("mag", 10000)]
+    [InlineData("flee", -1)]
+    [InlineData("flee", 1000)]
+    [InlineData("res_wind", -1)]
+    [InlineData("res_wind", 101)]
+    [InlineData("res_thunder", -1)]
+    [InlineData("res_thunder", 101)]
+    [InlineData("res_water", -1)]
+    [InlineData("res_water", 101)]
+    [InlineData("res_fire", -1)]
+    [InlineData("res_fire", 101)]
+    [InlineData("res_earth", -1)]
+    [InlineData("res_earth", 101)]
+    [InlineData("res_poison", -1)]
+    [InlineData("res_poison", 101)]
+    public void ToBattleEncounterCatalog_EnemyExtendedStatsOutOfRange_FailClosedSymmetrically(string fieldName, int invalidValue)
+    {
+        AssertLoadAndMapFail(
+            enemiesJson: $$"""
+            [
+              {
+                "id": "enemy_a",
+                "name_key": "t.enemy",
+                "rank": 1,
+                "level": 2,
+                "attribute_set_id": "default",
+                "max_hp": 100,
+                "max_mp": 20,
+                "atk": 15,
+                "def": 8,
+                "spd": 10,
+                "{{fieldName}}": {{invalidValue}},
+                "exp_reward": 20,
+                "gold_reward": 10,
+                "ability_ids": ["ability_a"],
+                "loot_pool_id": "pool_a",
+                "hit_cue_id": "cue.bgm",
+                "sprite_path": "enemies/a.tres",
+                "portrait_path": "portraits/a.tres",
+                "default_ai_policy_id": "ai_a"
+              }
+            ]
+            """,
+            expectedTokens: [$"battle.TbEnemy['enemy_a'].{fieldName}", invalidValue.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+    }
+
     private static void AssertLoadAndMapFail(
         string[] expectedTokens,
         string? tagsJson = null,

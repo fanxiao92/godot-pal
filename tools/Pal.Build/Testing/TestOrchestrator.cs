@@ -451,6 +451,9 @@ public static class TestOrchestrator
             case "inventory":
                 selected.Add(("Pal.Gameplay.Inventory.UnitTests", "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", "Pal.Gameplay.Inventory"));
                 break;
+            case "interaction":
+                selected.Add(("Pal.Gameplay.Interaction.UnitTests", "tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "Pal.Gameplay.Interaction"));
+                break;
             case "narrative":
                 selected.Add(("Pal.Gameplay.Narrative.UnitTests", "tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "Pal.Gameplay.Narrative"));
                 break;
@@ -476,6 +479,7 @@ public static class TestOrchestrator
                 selected.Add(("Pal.Core.UnitTests", "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "Pal.Core"));
                 selected.Add(("Pal.Gameplay.GAS.UnitTests", "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", "Pal.Gameplay.GAS"));
                 selected.Add(("Pal.Gameplay.Inventory.UnitTests", "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", "Pal.Gameplay.Inventory"));
+                selected.Add(("Pal.Gameplay.Interaction.UnitTests", "tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "Pal.Gameplay.Interaction"));
                 selected.Add(("Pal.Gameplay.Narrative.UnitTests", "tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "Pal.Gameplay.Narrative"));
                 selected.Add(("Pal.Gameplay.TableData.UnitTests", "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", "Pal.Gameplay.TableData"));
                 selected.Add(("Pal.Rpg.Tests", "tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj", "Pal.Rpg"));
@@ -486,7 +490,7 @@ public static class TestOrchestrator
                 break;
             default:
                 throw new InvalidOperationException(
-                    $"Unknown unit project '{projectScope}'. Allowed: core, gas, inventory, narrative, tabledata, rpg, analyzers, extract, solver, build.");
+                    $"Unknown unit project '{projectScope}'. Allowed: core, gas, inventory, interaction, narrative, tabledata, rpg, analyzers, extract, solver, build.");
         }
 
         if (context.Verification == null)

@@ -28,15 +28,107 @@ public sealed class GasTableSpecTests
         Assert.True(spec.TagCatalog.Contains("State.Status.Poison"));
         Assert.True(spec.TagCatalog.Contains("State.Status.Stun"));
         Assert.True(spec.TagCatalog.Contains("State.Buff.Focus"));
+        Assert.True(spec.TagCatalog.Contains("State.Buff.DoubleStrike"));
+        Assert.True(spec.TagCatalog.Contains("State.Buff.Defending"));
         Assert.True(spec.TagCatalog.Contains("Cooldown.Ability.Firebolt"));
 
-        Assert.Equal(9, spec.Attributes.Count);
+        string[] expectedBattleTags =
+        [
+            "State.Buff.DoubleStrike",
+            "State.Buff.Defending",
+            "Ability.Element.Wind",
+            "Ability.Element.Thunder",
+            "Ability.Element.Water",
+            "Ability.Element.Fire",
+            "Ability.Element.Earth",
+            "Ability.Element.Poison",
+            "Battle.Immune.Element.Wind",
+            "Battle.Immune.Element.Thunder",
+            "Battle.Immune.Element.Water",
+            "Battle.Immune.Element.Fire",
+            "Battle.Immune.Element.Earth",
+            "Battle.Immune.Element.Poison",
+            "Battle.Weakness.Element.Wind",
+            "Battle.Weakness.Element.Thunder",
+            "Battle.Weakness.Element.Water",
+            "Battle.Weakness.Element.Fire",
+            "Battle.Weakness.Element.Earth",
+            "Battle.Weakness.Element.Poison",
+            "Battle.Resist.Element.Wind",
+            "Battle.Resist.Element.Thunder",
+            "Battle.Resist.Element.Water",
+            "Battle.Resist.Element.Fire",
+            "Battle.Resist.Element.Earth",
+            "Battle.Resist.Element.Poison",
+        ];
+        foreach (string tagId in expectedBattleTags)
+        {
+            Assert.True(spec.TagCatalog.Contains(tagId), $"Missing battle GameplayTag '{tagId}'.");
+            GameplayTagEntrySpec tagEntry = db.GetGameplayTag(tagId);
+            Assert.False(string.IsNullOrWhiteSpace(db.ResolveText(tagEntry.NameKey, TableDatabase.DefaultLanguage)));
+        }
+
+        string[] expectedCanonicalAttributes =
+        [
+            "MaxHP",
+            "HP",
+            "MaxMP",
+            "MP",
+            "ATK",
+            "MAG",
+            "DEF",
+            "SPD",
+            "FLEE",
+            "RES_WIND",
+            "RES_THUNDER",
+            "RES_WATER",
+            "RES_FIRE",
+            "RES_EARTH",
+            "RES_POISON",
+        ];
+        Assert.Equal(18, spec.Attributes.Count);
         Assert.True(spec.Attributes.Contains("HP"));
         Assert.Equal("MaxHP", spec.Attributes.GetDefinition("HP").MaxAttributeId);
         Assert.True(spec.AttributeSets.ContainsKey("combat_default"));
-        Assert.Equal(6, spec.GetAttributeSet("combat_default").Count);
+        AttributeSetDefinition combatDefault = spec.GetAttributeSet("combat_default");
+        Assert.Equal(15, combatDefault.Count);
+        foreach (string attrId in expectedCanonicalAttributes)
+        {
+            Assert.True(spec.Attributes.Contains(attrId), $"Missing attribute '{attrId}' in gas.TbAttribute.");
+            Assert.True(combatDefault.Contains(attrId), $"Missing attribute '{attrId}' in combat_default.");
+        }
+
         Assert.True(spec.AttributeSets.ContainsKey("rpg_character"));
         Assert.Equal(9, spec.GetAttributeSet("rpg_character").Count);
+
+        string[] resistanceAttributes =
+        [
+            "RES_WIND",
+            "RES_THUNDER",
+            "RES_WATER",
+            "RES_FIRE",
+            "RES_EARTH",
+            "RES_POISON",
+        ];
+        foreach (string resAttrId in resistanceAttributes)
+        {
+            AttributeDefinition def = combatDefault.GetDefinition(resAttrId);
+            Assert.Equal(0.0, def.DefaultBaseValue);
+            Assert.Equal(0.0, def.MinValue);
+            Assert.Equal(100.0, def.MaxValue);
+            Assert.True(def.ClampBaseValue);
+        }
+
+        Assert.Equal(expectedCanonicalAttributes, BattleAttributeIds.CanonicalCombatAttributes);
+        Assert.Equal(resistanceAttributes, BattleAttributeIds.ResistanceAttributes);
+        Assert.False(BattleAttributeIds.CanonicalCombatAttributes is List<string>);
+        Assert.False(BattleAttributeIds.ResistanceAttributes is List<string>);
+        Assert.True(spec.TagCatalog.Contains(BattleTagIds.StateBuffDoubleStrike));
+        Assert.True(spec.TagCatalog.Contains(BattleTagIds.StateBuffDefending));
+        Assert.True(spec.TagCatalog.Contains(BattleTagIds.AbilityElementPoison));
+        Assert.True(spec.TagCatalog.Contains(BattleTagIds.BattleImmuneElementFire));
+        Assert.True(spec.TagCatalog.Contains(BattleTagIds.BattleWeaknessElementWater));
+        Assert.True(spec.TagCatalog.Contains(BattleTagIds.BattleResistElementPoison));
 
         Assert.Equal(15, spec.Registry.EffectCount);
         Assert.Equal(5, spec.Registry.AbilityCount);
@@ -748,6 +840,86 @@ public sealed class GasTableSpecTests
         var passthroughFromMapper = Assert.Throws<TableDataLoadException>(() =>
             GasTableMapper.ToSpec(rawTables, _ => throw mapperLoadEx));
         Assert.Same(mapperLoadEx, passthroughFromMapper);
+    }
+
+    [Theory]
+    [InlineData("RES_WIND")]
+    [InlineData("RES_THUNDER")]
+    [InlineData("RES_WATER")]
+    [InlineData("RES_FIRE")]
+    [InlineData("RES_EARTH")]
+    [InlineData("RES_POISON")]
+    public void ToGasSpec_ResistanceAttributesOutOfRangeOrUnbounded_FailClosedSymmetrically(string resistanceAttrId)
+    {
+        // 1. default_base_value > 100
+        AssertGasAttributeInvalidSymmetrically(
+            $$"""[{"id":"{{resistanceAttrId}}","name_key":"t.attr","default_base_value":101,"min_value":0,"max_value":100,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: [$"gas.TbAttribute['{resistanceAttrId}']", "default_base_value"]);
+
+        // 2. default_base_value < 0
+        AssertGasAttributeInvalidSymmetrically(
+            $$"""[{"id":"{{resistanceAttrId}}","name_key":"t.attr","default_base_value":-1,"min_value":0,"max_value":100,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: [$"gas.TbAttribute['{resistanceAttrId}']", "default_base_value"]);
+
+        // 3. max_value > 100
+        AssertGasAttributeInvalidSymmetrically(
+            $$"""[{"id":"{{resistanceAttrId}}","name_key":"t.attr","default_base_value":0,"min_value":0,"max_value":101,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: [$"gas.TbAttribute['{resistanceAttrId}']", "max_value"]);
+
+        // 4. min_value missing (null)
+        AssertGasAttributeInvalidSymmetrically(
+            $$"""[{"id":"{{resistanceAttrId}}","name_key":"t.attr","default_base_value":0,"min_value":null,"max_value":100,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: [$"gas.TbAttribute['{resistanceAttrId}']", "min_value"]);
+
+        // 5. max_value missing (null)
+        AssertGasAttributeInvalidSymmetrically(
+            $$"""[{"id":"{{resistanceAttrId}}","name_key":"t.attr","default_base_value":0,"min_value":0,"max_value":null,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: [$"gas.TbAttribute['{resistanceAttrId}']", "max_value"]);
+
+        // 6. min_value > max_value
+        AssertGasAttributeInvalidSymmetrically(
+            $$"""[{"id":"{{resistanceAttrId}}","name_key":"t.attr","default_base_value":50,"min_value":60,"max_value":40,"clamp_base_value":true,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: [$"gas.TbAttribute['{resistanceAttrId}']", "min_value", "max_value"]);
+    }
+
+    [Fact]
+    public void ToGasSpec_GeneralAttributeRangeInvariants_FailClosedSymmetrically()
+    {
+        // min_value > max_value
+        AssertGasAttributeInvalidSymmetrically(
+            """[{"id":"MAG","name_key":"t.attr","default_base_value":10,"min_value":50,"max_value":20,"clamp_base_value":false,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: ["gas.TbAttribute['MAG']", "min_value", "max_value"]);
+
+        // default_base_value < min_value
+        AssertGasAttributeInvalidSymmetrically(
+            """[{"id":"SPD","name_key":"t.attr","default_base_value":0,"min_value":1,"max_value":999,"clamp_base_value":false,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: ["gas.TbAttribute['SPD']", "default_base_value"]);
+
+        // default_base_value > max_value
+        AssertGasAttributeInvalidSymmetrically(
+            """[{"id":"FLEE","name_key":"t.attr","default_base_value":1000,"min_value":0,"max_value":999,"clamp_base_value":false,"icon_path":"icons/a.tres"}]""",
+            expectedTokens: ["gas.TbAttribute['FLEE']", "default_base_value"]);
+    }
+
+    private static void AssertGasAttributeInvalidSymmetrically(string attributesJson, string[] expectedTokens)
+    {
+        var loadEx = Assert.Throws<TableDataLoadException>(() =>
+            LoadValidInMemoryGasTables(
+                attributesJson: attributesJson,
+                attributeSetsJson: "[]"));
+        foreach (string token in expectedTokens)
+        {
+            Assert.Contains(token, loadEx.Message, StringComparison.Ordinal);
+        }
+
+        Tables rawTables = BuildRawGasTables(
+            attributesJson: attributesJson,
+            attributeSetsJson: "[]");
+        var mapEx = Assert.Throws<TableDataLoadException>(() => GasTableMapper.ToSpec(rawTables));
+        foreach (string token in expectedTokens)
+        {
+            Assert.Contains(token, mapEx.Message, StringComparison.Ordinal);
+        }
     }
 
     private sealed class RecordingExecutionHandler : IAbilityExecutionHandler

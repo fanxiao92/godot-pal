@@ -74,8 +74,16 @@
     <var name="max_hp" type="int#range=[1,999999]" comment="最大生命值"/>
     <var name="max_mp" type="int#range=[0,99999]" comment="最大真气值"/>
     <var name="atk" type="int#range=[1,9999]" comment="攻击力"/>
+    <var name="mag" type="int?#range=[0,9999]" comment="灵力（可选，缺省默认 0）"/>
     <var name="def" type="int#range=[0,9999]" comment="防御力"/>
     <var name="spd" type="int#range=[1,999]" comment="速度"/>
+    <var name="flee" type="int?#range=[0,999]" comment="吉运/逃跑（可选，缺省默认 0）"/>
+    <var name="res_wind" type="int?#range=[0,100]" comment="风属性抗性（可选，缺省默认 0）"/>
+    <var name="res_thunder" type="int?#range=[0,100]" comment="雷属性抗性（可选，缺省默认 0）"/>
+    <var name="res_water" type="int?#range=[0,100]" comment="水属性抗性（可选，缺省默认 0）"/>
+    <var name="res_fire" type="int?#range=[0,100]" comment="火属性抗性（可选，缺省默认 0）"/>
+    <var name="res_earth" type="int?#range=[0,100]" comment="土属性抗性（可选，缺省默认 0）"/>
+    <var name="res_poison" type="int?#range=[0,100]" comment="毒抗性（可选，缺省默认 0）"/>
     <var name="exp_reward" type="int#range=[0,999999]" comment="击败经验奖励"/>
     <var name="gold_reward" type="int#range=[0,999999]" comment="击败金钱奖励"/>
     <var name="ability_ids" type="(list#sep=;),string#ref=gas.TbAbility" comment="敌人可用技能/能力ID列表"/>

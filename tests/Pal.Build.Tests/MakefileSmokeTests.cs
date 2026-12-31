@@ -201,6 +201,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", allResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
@@ -224,6 +225,11 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, inventoryScopedResult.ExitCode);
         Assert.Contains("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", inventoryScopedResult.StdOut, StringComparison.Ordinal);
         Assert.DoesNotContain("Pal.Core.UnitTests.csproj", inventoryScopedResult.StdOut, StringComparison.Ordinal);
+
+        var interactionScopedResult = await RunMakeAsync("-n", "unit", "PROJECT=interaction");
+        Assert.Equal(0, interactionScopedResult.ExitCode);
+        Assert.Contains("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", interactionScopedResult.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Core.UnitTests.csproj", interactionScopedResult.StdOut, StringComparison.Ordinal);
 
         var narrativeScopedResult = await RunMakeAsync("-n", "unit", "PROJECT=narrative");
         Assert.Equal(0, narrativeScopedResult.ExitCode);
@@ -269,6 +275,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);
         Assert.Contains("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", defaultUnit.StdOut, StringComparison.Ordinal);

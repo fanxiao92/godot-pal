@@ -24,6 +24,20 @@ public sealed class RpgBattleSetup
         AdditionalBattlefieldRuleTags = BattleSetupCollectionHelper.FreezeList(additionalBattlefieldRuleTags);
     }
 
+    private RpgBattleSetup(
+        IReadOnlyList<BattlePartyMemberSetup> partyMembers,
+        IReadOnlyList<BattleItemStockEntry> itemStock,
+        BattleEncounterSpec? encounter,
+        ulong battleSeed,
+        IReadOnlyList<string> additionalBattlefieldRuleTags)
+    {
+        PartyMembers = partyMembers;
+        ItemStock = itemStock;
+        Encounter = encounter;
+        BattleSeed = battleSeed;
+        AdditionalBattlefieldRuleTags = additionalBattlefieldRuleTags;
+    }
+
     public IReadOnlyList<BattlePartyMemberSetup> PartyMembers { get; }
 
     public IReadOnlyList<BattleItemStockEntry> ItemStock { get; }
@@ -33,6 +47,13 @@ public sealed class RpgBattleSetup
     public ulong BattleSeed { get; }
 
     public IReadOnlyList<string> AdditionalBattlefieldRuleTags { get; }
+
+    /// <summary>
+    /// Returns a new immutable <see cref="RpgBattleSetup"/> that shares all already-frozen collections
+    /// and encounter references while replacing only <see cref="BattleSeed"/>.
+    /// </summary>
+    public RpgBattleSetup WithBattleSeed(ulong battleSeed)
+        => new(PartyMembers, ItemStock, Encounter, battleSeed, AdditionalBattlefieldRuleTags);
 
     /// <summary>
     /// Validates the entire frozen battle setup and any referenced battle scripts in a single pass.
