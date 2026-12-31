@@ -1114,7 +1114,7 @@ public static class RepoHygieneChecker
                 failures.Add("[hygiene:reference-readonly] reference/sdlpal must remain strictly unmodified and clean.");
         }
 
-        foreach (var scanDir in new[] { "src", ".github/workflows" })
+        foreach (var scanDir in new[] { "src", "samples", ".github/workflows" })
         {
             var absScan = Path.Combine(root, scanDir.Replace('/', Path.DirectorySeparatorChar));
             if (!IsScanDirectory(root, absScan))
@@ -1413,7 +1413,7 @@ public static class RepoHygieneChecker
             }
         }
 
-        foreach (var scanRootRel in new[] { "src", "tests", "tools", ".agents/skills" })
+        foreach (var scanRootRel in new[] { "src", "samples", "tests", "tools", ".agents/skills" })
         {
             var scanRootAbs = Path.Combine(root, scanRootRel.Replace('/', Path.DirectorySeparatorChar));
             if (!IsScanDirectory(root, scanRootAbs))

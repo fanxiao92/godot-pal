@@ -277,6 +277,10 @@ public static class ProjectGuardrailChecker
             ValidatePackagePolicy(spec, xml);
             ValidateAssemblyAttributes(spec, xml);
             ValidatePureUnitCompileLinks(root, spec, projectPath, xml);
+            if (spec.Tier == ProjectTier.MultiLibrarySample)
+            {
+                ValidateMultiLibrarySampleNoExternalPck(root, spec, Path.GetDirectoryName(projectPath)!);
+            }
             if (spec.IsTestProject)
             {
                 ValidateCiTestDeclarations(root, Path.GetDirectoryName(projectPath)!, spec.IsGodotSdk);
@@ -299,6 +303,62 @@ public static class ProjectGuardrailChecker
     private static readonly Regex ForbiddenGdUnitDynamicAttrRegex = new(
         @"(?:\[|,)\s*(?:global::)?(?:GdUnit4\.)?(DataPoint)(?:Attribute)?\b",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
+
+    private static readonly Regex ForbiddenSampleExternalPckRegex = new(
+        @"\bLoadResourcePack\b|\.pck\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static void ValidateMultiLibrarySampleNoExternalPck(string root, GovernedProjectSpec spec, string sampleDir)
+    {
+        if (!Directory.Exists(sampleDir))
+        {
+            return;
+        }
+
+        var stack = new Stack<string>();
+        stack.Push(sampleDir);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                if (entry is DirectoryInfo)
+                {
+                    if (PrunedDirectoryNames.Contains(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    stack.Push(entry.FullName);
+                    continue;
+                }
+
+                bool isCheckedFile =
+                    entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.EndsWith(".tscn", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.Equals("project.godot", StringComparison.OrdinalIgnoreCase);
+                if (!isCheckedFile)
+                {
+                    continue;
+                }
+
+                var content = File.ReadAllText(entry.FullName, Encoding.UTF8);
+                var match = ForbiddenSampleExternalPckRegex.Match(content);
+                if (match.Success)
+                {
+                    var relPath = Path.GetRelativePath(root, entry.FullName).Replace('\\', '/');
+                    throw new ProjectGuardrailException(
+                        "sample-no-external-pck",
+                        $"{spec.RelativePath} sample file '{relPath}' must not mount or reference external .pck assets (matched '{match.Value}').");
+                }
+            }
+        }
+    }
 
     private static void ValidateCiTestDeclarations(string root, string projectDir, bool isGdUnit)
     {

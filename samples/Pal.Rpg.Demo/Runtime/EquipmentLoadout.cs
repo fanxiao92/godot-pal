@@ -266,44 +266,16 @@ public sealed class EquipmentLoadout
                 slotId);
         }
 
-        if (item is null)
+        EquipmentValidationResult coreValidation = ValidateSlotItemCore(
+            slotDef,
+            item,
+            CatalogBridge,
+            _abilitySystem,
+            out ItemCatalogEntry? catalogEntry,
+            out EquipmentSpec? equipSpec);
+        if (coreValidation.IsFailure || catalogEntry is null || equipSpec is null)
         {
-            return EquipmentValidationResult.Invalid(
-                EquipmentFailureReason.NullItem,
-                slotId);
-        }
-
-        if (!item.ItemId.IsValid || !CatalogBridge.Catalog.TryGetEntry(item.ItemId, out ItemCatalogEntry? catalogEntry))
-        {
-            return EquipmentValidationResult.Invalid(
-                EquipmentFailureReason.UnknownCatalogItem,
-                item.ItemId.ToString());
-        }
-
-        if (item.MaxStack != catalogEntry.MaxStack)
-        {
-            return EquipmentValidationResult.Invalid(
-                EquipmentFailureReason.ItemMaxStackMismatch,
-                $"{item.MaxStack} != {catalogEntry.MaxStack}");
-        }
-
-        if (!CatalogBridge.TryGetEquipmentSpec(item.ItemId, out EquipmentSpec? equipSpec))
-        {
-            string itemLabel = CatalogBridge.TryGetTableItemId(item.ItemId, out string? tableId)
-                ? tableId
-                : item.ItemId.ToString();
-            return EquipmentValidationResult.Invalid(
-                EquipmentFailureReason.NotEquipmentItem,
-                itemLabel);
-        }
-
-        var expectedEquipCategory = new ItemCategory(EquipmentSlotCategoryMap.GetExpectedCategoryId(equipSpec.EquipSlot));
-        if (!slotDef.AllowsAnyCategory(catalogEntry.Categories) || !slotDef.AllowsCategory(expectedEquipCategory))
-        {
-            return EquipmentValidationResult.Invalid(
-                EquipmentFailureReason.SlotCategoryMismatch,
-                $"{equipSpec.ItemId} -> {slotId}",
-                equipSpec);
+            return coreValidation;
         }
 
         if (equipSpec.AllowedCharacterIds.Count > 0 &&
@@ -325,7 +297,7 @@ public sealed class EquipmentLoadout
                 requiredLevel: equipSpec.MinLevel);
         }
 
-        if ((item.MaxStack == 1 || catalogEntry.RequiresUniqueIdentity) &&
+        if ((item!.MaxStack == 1 || catalogEntry.RequiresUniqueIdentity) &&
             TryFindEquippedSlot(item, out string? conflictingSlotId))
         {
             return EquipmentValidationResult.Invalid(
@@ -333,12 +305,6 @@ public sealed class EquipmentLoadout
                 $"{equipSpec.ItemId} already in {conflictingSlotId}",
                 equipSpec,
                 conflictingSlotId: conflictingSlotId);
-        }
-
-        EquipmentValidationResult? registryFailure = ValidateGasDefinitions(_abilitySystem, equipSpec);
-        if (registryFailure is not null)
-        {
-            return registryFailure;
         }
 
         return EquipmentValidationResult.Valid(equipSpec);
@@ -524,43 +490,20 @@ public sealed class EquipmentLoadout
                 continue;
             }
 
-            if (item is null)
+            EquipmentValidationResult coreValidation = ValidateSlotItemCore(
+                slotDef,
+                item,
+                catalogBridge,
+                targetAbilitySystem,
+                out ItemCatalogEntry? catalogEntry,
+                out EquipmentSpec? equipSpec);
+            if (coreValidation.IsFailure || catalogEntry is null || equipSpec is null)
             {
                 resolvedBindings = ReadOnlyCollection<ResolvedEquipmentSlotBinding>.Empty;
-                return EquipmentValidationResult.Invalid(EquipmentFailureReason.NullItem, slotDef.SlotId);
+                return coreValidation;
             }
 
-            if (!item.ItemId.IsValid || !catalogBridge.Catalog.TryGetEntry(item.ItemId, out ItemCatalogEntry? catalogEntry))
-            {
-                resolvedBindings = ReadOnlyCollection<ResolvedEquipmentSlotBinding>.Empty;
-                return EquipmentValidationResult.Invalid(EquipmentFailureReason.UnknownCatalogItem, item.ItemId.ToString());
-            }
-
-            if (item.MaxStack != catalogEntry.MaxStack)
-            {
-                resolvedBindings = ReadOnlyCollection<ResolvedEquipmentSlotBinding>.Empty;
-                return EquipmentValidationResult.Invalid(
-                    EquipmentFailureReason.ItemMaxStackMismatch,
-                    $"{item.MaxStack} != {catalogEntry.MaxStack}");
-            }
-
-            if (!catalogBridge.TryGetEquipmentSpec(item.ItemId, out EquipmentSpec? equipSpec))
-            {
-                resolvedBindings = ReadOnlyCollection<ResolvedEquipmentSlotBinding>.Empty;
-                return EquipmentValidationResult.Invalid(EquipmentFailureReason.NotEquipmentItem, item.ItemId.ToString());
-            }
-
-            var expectedCategory = new ItemCategory(EquipmentSlotCategoryMap.GetExpectedCategoryId(equipSpec.EquipSlot));
-            if (!slotDef.AllowsAnyCategory(catalogEntry.Categories) || !slotDef.AllowsCategory(expectedCategory))
-            {
-                resolvedBindings = ReadOnlyCollection<ResolvedEquipmentSlotBinding>.Empty;
-                return EquipmentValidationResult.Invalid(
-                    EquipmentFailureReason.SlotCategoryMismatch,
-                    $"{equipSpec.ItemId} -> {slotDef.SlotId}",
-                    equipSpec);
-            }
-
-            if (item.MaxStack == 1 || catalogEntry.RequiresUniqueIdentity)
+            if (item!.MaxStack == 1 || catalogEntry.RequiresUniqueIdentity)
             {
                 if (seenNonStackable.TryGetValue(item, out string? previousSlotId))
                 {
@@ -573,13 +516,6 @@ public sealed class EquipmentLoadout
                 }
 
                 seenNonStackable.Add(item, slotDef.SlotId);
-            }
-
-            EquipmentValidationResult? registryFailure = ValidateGasDefinitions(targetAbilitySystem, equipSpec);
-            if (registryFailure is not null)
-            {
-                resolvedBindings = ReadOnlyCollection<ResolvedEquipmentSlotBinding>.Empty;
-                return registryFailure;
             }
 
             bindings.Add(new ResolvedEquipmentSlotBinding(slotDef.SlotId, item, equipSpec));
@@ -648,6 +584,60 @@ public sealed class EquipmentLoadout
                 _equippedSlots.Add(slotId, item);
             }
         }
+    }
+
+    private static EquipmentValidationResult ValidateSlotItemCore(
+        EquipmentSlotDefinition slotDef,
+        IInventoryItem? item,
+        DemoItemCatalogBridge catalogBridge,
+        AbilitySystem targetAbilitySystem,
+        out ItemCatalogEntry? catalogEntry,
+        out EquipmentSpec? equipSpec)
+    {
+        catalogEntry = null;
+        equipSpec = null;
+
+        if (item is null)
+        {
+            return EquipmentValidationResult.Invalid(EquipmentFailureReason.NullItem, slotDef.SlotId);
+        }
+
+        if (!item.ItemId.IsValid || !catalogBridge.Catalog.TryGetEntry(item.ItemId, out catalogEntry))
+        {
+            return EquipmentValidationResult.Invalid(EquipmentFailureReason.UnknownCatalogItem, item.ItemId.ToString());
+        }
+
+        if (item.MaxStack != catalogEntry.MaxStack)
+        {
+            return EquipmentValidationResult.Invalid(
+                EquipmentFailureReason.ItemMaxStackMismatch,
+                $"{item.MaxStack} != {catalogEntry.MaxStack}");
+        }
+
+        if (!catalogBridge.TryGetEquipmentSpec(item.ItemId, out equipSpec))
+        {
+            string itemLabel = catalogBridge.TryGetTableItemId(item.ItemId, out string? tableId)
+                ? tableId
+                : item.ItemId.ToString();
+            return EquipmentValidationResult.Invalid(EquipmentFailureReason.NotEquipmentItem, itemLabel);
+        }
+
+        var expectedCategory = new ItemCategory(EquipmentSlotCategoryMap.GetExpectedCategoryId(equipSpec.EquipSlot));
+        if (!slotDef.AllowsAnyCategory(catalogEntry.Categories) || !slotDef.AllowsCategory(expectedCategory))
+        {
+            return EquipmentValidationResult.Invalid(
+                EquipmentFailureReason.SlotCategoryMismatch,
+                $"{equipSpec.ItemId} -> {slotDef.SlotId}",
+                equipSpec);
+        }
+
+        EquipmentValidationResult? registryFailure = ValidateGasDefinitions(targetAbilitySystem, equipSpec);
+        if (registryFailure is not null)
+        {
+            return registryFailure;
+        }
+
+        return EquipmentValidationResult.Valid(equipSpec);
     }
 
     private static EquipmentValidationResult? ValidateGasDefinitions(AbilitySystem abilitySystem, EquipmentSpec spec)

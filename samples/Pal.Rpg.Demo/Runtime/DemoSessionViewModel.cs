@@ -39,7 +39,6 @@ public sealed record DemoUiTexts(
     string NoAbilitiesLabel,
     string ColBase,
     string ColFinal,
-    string ColRaw,
     string ColAdd,
     string ColMul,
     string ColOverride,
@@ -119,7 +118,6 @@ public sealed record DemoUiTexts(
             NoAbilitiesLabel: T("demo.attributes.no_abilities"),
             ColBase: T("demo.attributes.col_base"),
             ColFinal: T("demo.attributes.col_final"),
-            ColRaw: T("demo.attributes.col_raw"),
             ColAdd: T("demo.attributes.col_add"),
             ColMul: T("demo.attributes.col_mul"),
             ColOverride: T("demo.attributes.col_override"),
@@ -275,7 +273,6 @@ public sealed record DemoSessionViewModel(
     bool IsBagFull,
     string BagHeaderLine,
     IReadOnlyList<DemoBagSlotViewModel> BagSlots,
-    string EquipmentCatalogSummaryText,
     DemoSnapshotSummaryViewModel Snapshot,
     DemoActionResult LastFeedback,
     IReadOnlyList<string> OperationLog);

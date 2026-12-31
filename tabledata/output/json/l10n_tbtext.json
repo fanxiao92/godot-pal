@@ -492,14 +492,6 @@
     "zh_cn": "Pal.Rpg.Demo — 角色成长与装备配表集成验收"
   },
   {
-    "key": "demo.section.characters",
-    "zh_cn": "角色与成长曲线摘要"
-  },
-  {
-    "key": "demo.section.equipments",
-    "zh_cn": "装备目录摘要（6 槽覆盖）"
-  },
-  {
     "key": "demo.status.loaded",
     "zh_cn": "已通过 Pal.Gameplay.TableData 只读委托成功加载仓内导出 JSON"
   },
@@ -632,10 +624,6 @@
     "zh_cn": "终值"
   },
   {
-    "key": "demo.attributes.col_raw",
-    "zh_cn": "裁剪前"
-  },
-  {
     "key": "demo.attributes.col_add",
     "zh_cn": "加算"
   },
@@ -650,14 +638,6 @@
   {
     "key": "demo.attributes.col_source",
     "zh_cn": "来源"
-  },
-  {
-    "key": "demo.placeholder.equipment_note",
-    "zh_cn": "此区域为 #869 预留（固定 6 槽装备配置与背包原子换装）。当前已加载的 6 槽装备目录只读摘要："
-  },
-  {
-    "key": "demo.placeholder.snapshot_note",
-    "zh_cn": "此区域为 #870 预留（全量原子存读档快照）。当前展示实时操作与拒绝反馈日志："
   },
   {
     "key": "demo.log.header",
@@ -1022,5 +1002,25 @@
   {
     "key": "demo.msg.snapshot_restore_failed",
     "zh_cn": "拒绝恢复（{0}）：{1}（成长、装备槽、背包与 GAS 均保持零污染回滚）。"
+  },
+  {
+    "key": "demo.status.loaded_summary",
+    "zh_cn": "{0} — 角色 {1} 名，装备 {2} 件，效果 {3} 项，能力 {4} 项"
+  },
+  {
+    "key": "demo.progression.curve_row",
+    "zh_cn": "{0}Lv.{1} | 升级经验={2} | 最大生命={3} 最大真气={4} 攻击={5} 灵力={6} 防御={7} 身法={8} 吉运={9} | +[{10}]"
+  },
+  {
+    "key": "demo.attributes.modifier_line",
+    "zh_cn": "  • {0}: {1} | {2} {3}（句柄 #{4}）"
+  },
+  {
+    "key": "demo.attributes.ability_grant_line",
+    "zh_cn": "  • {0}: {1} / {2}（句柄 #{3}）"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_no_change",
+    "zh_cn": "拒绝换装：背包格状态未发生变化（背包、装备槽与 GAS 保持零改动）。"
   }
 ]

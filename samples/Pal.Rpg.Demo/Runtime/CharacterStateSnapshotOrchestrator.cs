@@ -104,63 +104,30 @@ public sealed class CharacterStateSnapshot
 
     public int CountGasGrantsInCategory(string category)
     {
-        if (GasSnapshot is null || string.IsNullOrWhiteSpace(category))
+        if (string.IsNullOrWhiteSpace(category))
         {
             return 0;
         }
 
         string normalized = category.Trim();
-        int count = 0;
-
-        for (int i = 0; i < GasSnapshot.DirectTagGrants.Count; i++)
-        {
-            if (MatchesCategory(GasSnapshot.DirectTagGrants[i].Source.Category, normalized))
-            {
-                count++;
-            }
-        }
-
-        for (int i = 0; i < GasSnapshot.DirectAttributeModifiers.Count; i++)
-        {
-            if (MatchesCategory(GasSnapshot.DirectAttributeModifiers[i].Source.Category, normalized))
-            {
-                count++;
-            }
-        }
-
-        for (int i = 0; i < GasSnapshot.ActiveEffects.Count; i++)
-        {
-            ActiveEffectInstanceSnapshot? effect = GasSnapshot.ActiveEffects[i];
-            if (effect is not null && MatchesCategory(effect.Source.Category, normalized))
-            {
-                count++;
-            }
-        }
-
-        for (int i = 0; i < GasSnapshot.AbilityGrants.Count; i++)
-        {
-            if (MatchesCategory(GasSnapshot.AbilityGrants[i].Source.Category, normalized))
-            {
-                count++;
-            }
-        }
-
-        return count;
+        return CountGasGrants(actual => MatchesCategory(actual, normalized));
     }
 
-    public int CountExcludedDerivedGasGrants()
+    public int CountExcludedDerivedGasGrants() =>
+        CountGasGrants(CharacterStateSnapshotOrchestrator.DefaultGasExportOptions.IsCategoryExcluded);
+
+    private int CountGasGrants(Func<string?, bool> categoryPredicate)
     {
         if (GasSnapshot is null)
         {
             return 0;
         }
 
-        GasStateExportOptions options = CharacterStateSnapshotOrchestrator.DefaultGasExportOptions;
         int count = 0;
 
         for (int i = 0; i < GasSnapshot.DirectTagGrants.Count; i++)
         {
-            if (options.IsCategoryExcluded(GasSnapshot.DirectTagGrants[i].Source.Category))
+            if (categoryPredicate(GasSnapshot.DirectTagGrants[i].Source.Category))
             {
                 count++;
             }
@@ -168,7 +135,7 @@ public sealed class CharacterStateSnapshot
 
         for (int i = 0; i < GasSnapshot.DirectAttributeModifiers.Count; i++)
         {
-            if (options.IsCategoryExcluded(GasSnapshot.DirectAttributeModifiers[i].Source.Category))
+            if (categoryPredicate(GasSnapshot.DirectAttributeModifiers[i].Source.Category))
             {
                 count++;
             }
@@ -177,7 +144,7 @@ public sealed class CharacterStateSnapshot
         for (int i = 0; i < GasSnapshot.ActiveEffects.Count; i++)
         {
             ActiveEffectInstanceSnapshot? effect = GasSnapshot.ActiveEffects[i];
-            if (effect is not null && options.IsCategoryExcluded(effect.Source.Category))
+            if (effect is not null && categoryPredicate(effect.Source.Category))
             {
                 count++;
             }
@@ -185,7 +152,7 @@ public sealed class CharacterStateSnapshot
 
         for (int i = 0; i < GasSnapshot.AbilityGrants.Count; i++)
         {
-            if (options.IsCategoryExcluded(GasSnapshot.AbilityGrants[i].Source.Category))
+            if (categoryPredicate(GasSnapshot.AbilityGrants[i].Source.Category))
             {
                 count++;
             }
@@ -320,14 +287,31 @@ public static class CharacterStateSnapshotOrchestrator
         CharacterProgressionController progression,
         EquipmentLoadout loadout,
         AbilitySystem abilitySystem,
-        ItemContainer? bag = null,
-        Action<AbilitySystem>? afterDerivedRebuild = null)
+        ItemContainer? bag = null) =>
+        RestoreCore(snapshot, progression, loadout, abilitySystem, bag, afterDerivedRebuild: null);
+
+    internal static SnapshotRestoreResult RestoreWithCallbackHook(
+        CharacterStateSnapshot? snapshot,
+        CharacterProgressionController progression,
+        EquipmentLoadout loadout,
+        AbilitySystem abilitySystem,
+        ItemContainer? bag,
+        Action<AbilitySystem>? afterDerivedRebuild) =>
+        RestoreCore(snapshot, progression, loadout, abilitySystem, bag, afterDerivedRebuild);
+
+    private static SnapshotRestoreResult RestoreCore(
+        CharacterStateSnapshot? snapshot,
+        CharacterProgressionController progression,
+        EquipmentLoadout loadout,
+        AbilitySystem abilitySystem,
+        ItemContainer? bag,
+        Action<AbilitySystem>? afterDerivedRebuild)
     {
         ArgumentNullException.ThrowIfNull(progression);
         ArgumentNullException.ThrowIfNull(loadout);
         ArgumentNullException.ThrowIfNull(abilitySystem);
 
-        // Phase 1: Full preflight validation with strictly zero mutations.
+        // Phase 1: Full preflight validation across all four subsystems with strictly zero mutations.
         if (snapshot is null)
         {
             return SnapshotRestoreResult.Failure(
@@ -350,6 +334,14 @@ public static class CharacterStateSnapshotOrchestrator
                 SnapshotRestoreFailureReason.DerivedGasGrantsPresent,
                 $"GasSnapshot must exclude derived Equipment/Progression grants (found {derivedGrantCount}).",
                 gasFailureReason: GasFailureReason.InvalidSnapshot);
+        }
+
+        if (!TryValidateGasSnapshotPreflight(
+                snapshot.GasSnapshot,
+                abilitySystem,
+                out SnapshotRestoreResult? gasPreflightFailure))
+        {
+            return gasPreflightFailure!;
         }
 
         ProgressionOperationResult progValidation = CharacterProgressionController.ValidateStateForRestore(
@@ -433,12 +425,25 @@ public static class CharacterStateSnapshotOrchestrator
             }
         }
 
-        // Phase 2: Capture rollback points, restore bag silently, rebuild GAS inside deferred recalculation window,
-        // and commit in-memory controllers only when every step succeeds.
+        // Phase 2: Capture complete rollback points for all four subsystems before any mutation.
+        ProgressionStateSnapshot prevProgression = progression.CaptureState();
+        CharacterProgressionProfileSpec prevProfile = progression.Profile;
+        var prevEquippedMap = new Dictionary<string, IInventoryItem>(StringComparer.Ordinal);
+        IReadOnlyList<KeyValuePair<string, IInventoryItem>> prevEquippedOrdered = loadout.GetOrderedEquippedSlots();
+        for (int i = 0; i < prevEquippedOrdered.Count; i++)
+        {
+            prevEquippedMap.Add(prevEquippedOrdered[i].Key, prevEquippedOrdered[i].Value);
+        }
+
         InventoryContainerSnapshot? prevBagSnapshot = snapshot.BagSnapshot is not null && bag is not null
             ? bag.ExportState()
             : null;
+        GasRuntimeStateSnapshot prevGasSnapshot = abilitySystem.ExportState();
+
         bool bagRestored = false;
+        bool gasRestored = false;
+        bool progressionCommitted = false;
+        bool loadoutCommitted = false;
         bool committed = false;
 
         try
@@ -456,30 +461,19 @@ public static class CharacterStateSnapshotOrchestrator
                 bagRestored = true;
             }
 
-            GasResult gasResult;
-            try
-            {
-                gasResult = abilitySystem.RestoreState(
-                    snapshot.GasSnapshot,
-                    rebuildExternalGrants: gas =>
-                    {
-                        CharacterProgressionController.ApplyRestoredProgressionInGasCallback(
-                            targetProfile,
-                            snapshot.Level,
-                            gas);
-                        EquipmentLoadout.ApplyRestoredEquipmentInGasCallback(
-                            resolvedBindings,
-                            gas);
-                        afterDerivedRebuild?.Invoke(gas);
-                    });
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException)
-            {
-                return SnapshotRestoreResult.Failure(
-                    SnapshotRestoreFailureReason.RebuildCallbackFailed,
-                    ex.Message,
-                    gasFailureReason: GasFailureReason.InvalidSnapshot);
-            }
+            GasResult gasResult = abilitySystem.RestoreState(
+                snapshot.GasSnapshot,
+                rebuildExternalGrants: gas =>
+                {
+                    CharacterProgressionController.ApplyRestoredProgressionInGasCallback(
+                        targetProfile,
+                        snapshot.Level,
+                        gas);
+                    EquipmentLoadout.ApplyRestoredEquipmentInGasCallback(
+                        resolvedBindings,
+                        gas);
+                    afterDerivedRebuild?.Invoke(gas);
+                });
 
             if (gasResult.IsFailure)
             {
@@ -489,8 +483,14 @@ public static class CharacterStateSnapshotOrchestrator
                     gasFailureReason: gasResult.FailureReason);
             }
 
+            gasRestored = true;
+
             progression.CommitRestoredState(targetProfile, snapshot.Level, snapshot.CurrentExp);
+            progressionCommitted = true;
+
             loadout.CommitRestoredState(targetSlotMap);
+            loadoutCommitted = true;
+
             committed = true;
 
             return SnapshotRestoreResult.Success(
@@ -500,11 +500,36 @@ public static class CharacterStateSnapshotOrchestrator
                 equippedCount: resolvedBindings.Count,
                 restoredBag: bagRestored);
         }
+        catch (Exception ex)
+        {
+            return SnapshotRestoreResult.Failure(
+                SnapshotRestoreFailureReason.RebuildCallbackFailed,
+                ex.Message,
+                gasFailureReason: GasFailureReason.InvalidSnapshot);
+        }
         finally
         {
-            if (!committed && bagRestored && prevBagSnapshot is not null && bag is not null)
+            if (!committed)
             {
-                _ = bag.TryRestoreState(prevBagSnapshot, out _);
+                if (loadoutCommitted)
+                {
+                    loadout.CommitRestoredState(prevEquippedMap);
+                }
+
+                if (progressionCommitted)
+                {
+                    progression.CommitRestoredState(prevProfile, prevProgression.Level, prevProgression.CurrentExp);
+                }
+
+                if (gasRestored)
+                {
+                    _ = abilitySystem.RestoreState(prevGasSnapshot);
+                }
+
+                if (bagRestored && prevBagSnapshot is not null && bag is not null)
+                {
+                    _ = bag.TryRestoreState(prevBagSnapshot, out _);
+                }
             }
         }
     }
@@ -639,6 +664,24 @@ public static class CharacterStateSnapshotOrchestrator
                 return false;
             }
 
+            if (!catalog.TryGetEntry(item.ItemId, out ItemCatalogEntry? catalogEntry))
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.BagSnapshotMismatch,
+                    $"BagSnapshot Slots[{i}] references unknown catalog item {item.ItemId}.",
+                    inventoryFailureReason: InventoryFailureReason.InvalidItem);
+                return false;
+            }
+
+            if (item.MaxStack != catalogEntry.MaxStack)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.BagSnapshotMismatch,
+                    $"BagSnapshot Slots[{i}] item {item.ItemId} MaxStack ({item.MaxStack}) does not match catalog MaxStack ({catalogEntry.MaxStack}).",
+                    inventoryFailureReason: InventoryFailureReason.InvalidItem);
+                return false;
+            }
+
             if (entry.Count <= 0 || entry.Count > item.MaxStack)
             {
                 failure = SnapshotRestoreResult.Failure(
@@ -648,7 +691,7 @@ public static class CharacterStateSnapshotOrchestrator
                 return false;
             }
 
-            if (IsNonStackableItem(item, catalog))
+            if (item.MaxStack == 1 || catalogEntry.RequiresUniqueIdentity)
             {
                 if (!seenBagNonStackable.Add(item))
                 {
@@ -682,6 +725,233 @@ public static class CharacterStateSnapshotOrchestrator
             }
 
             totalByItemId[item.ItemId] = (int)nextTotal;
+        }
+
+        failure = null;
+        return true;
+    }
+
+    private static bool TryValidateGasSnapshotPreflight(
+        GasRuntimeStateSnapshot gasSnapshot,
+        AbilitySystem targetAbilitySystem,
+        out SnapshotRestoreResult? failure)
+    {
+        AttributeSetDefinition attrDef = targetAbilitySystem.Attributes.Definition;
+
+        var seenAttributes = new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlyList<AttributeBaseValueSnapshot> baseValues = gasSnapshot.AttributeBaseValues;
+        for (int i = 0; i < baseValues.Count; i++)
+        {
+            AttributeBaseValueSnapshot entry = baseValues[i];
+            if (string.IsNullOrWhiteSpace(entry.AttributeId)
+                || !attrDef.TryGetDefinition(entry.AttributeId, out AttributeDefinition? def)
+                || def is null)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot AttributeBaseValues[{i}] references unknown attribute '{entry.AttributeId}'.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            if (!seenAttributes.Add(def.AttributeId))
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot AttributeBaseValues[{i}] contains duplicate attribute '{entry.AttributeId}'.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            if (!double.IsFinite(entry.BaseValue))
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot AttributeBaseValues[{i}] for '{entry.AttributeId}' must be finite.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+        }
+
+        IReadOnlyList<DirectTagGrantSnapshot> tagGrants = gasSnapshot.DirectTagGrants;
+        for (int i = 0; i < tagGrants.Count; i++)
+        {
+            DirectTagGrantSnapshot entry = tagGrants[i];
+            if (!entry.Tag.IsValid || !entry.Source.IsValid)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot DirectTagGrants[{i}] contains an invalid tag or GrantSource.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+        }
+
+        IReadOnlyList<DirectAttributeModifierSnapshot> directModifiers = gasSnapshot.DirectAttributeModifiers;
+        for (int i = 0; i < directModifiers.Count; i++)
+        {
+            DirectAttributeModifierSnapshot entry = directModifiers[i];
+            if (!entry.Source.IsValid
+                || string.IsNullOrWhiteSpace(entry.AttributeId)
+                || !attrDef.Contains(entry.AttributeId)
+                || !Enum.IsDefined(entry.Operation)
+                || !double.IsFinite(entry.Magnitude))
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot DirectAttributeModifiers[{i}] is invalid or references an unknown attribute '{entry.AttributeId}'.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+        }
+
+        IReadOnlyList<ActiveEffectInstanceSnapshot> activeEffects = gasSnapshot.ActiveEffects;
+        for (int i = 0; i < activeEffects.Count; i++)
+        {
+            ActiveEffectInstanceSnapshot? entry = activeEffects[i];
+            if (entry is null || !entry.Source.IsValid)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot ActiveEffects[{i}] is null or has an invalid GrantSource.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.EffectId)
+                || !targetAbilitySystem.Registry.TryGetEffect(entry.EffectId, out EffectDefinition? effectDef)
+                || effectDef is null)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot ActiveEffects[{i}] references unknown effect '{entry.EffectId}'.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            if (effectDef.DurationType == EffectDurationType.Instant)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot ActiveEffects[{i}] cannot contain Instant effect '{effectDef.EffectId}'.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            if (effectDef.MaxStacks.HasValue && effectDef.MaxStacks.Value <= 0)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot ActiveEffects[{i}] references effect '{effectDef.EffectId}' with invalid MaxStacks.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            for (int t = 0; t < effectDef.GrantedTags.Count; t++)
+            {
+                if (!effectDef.GrantedTags[t].IsValid)
+                {
+                    failure = SnapshotRestoreResult.Failure(
+                        SnapshotRestoreFailureReason.GasRestoreFailed,
+                        $"GasSnapshot ActiveEffects[{i}] references effect '{effectDef.EffectId}' with an invalid GrantedTag.",
+                        gasFailureReason: GasFailureReason.InvalidSnapshot);
+                    return false;
+                }
+            }
+
+            if (entry.IsInfinite)
+            {
+                if (entry.RemainingSteps.HasValue)
+                {
+                    failure = SnapshotRestoreResult.Failure(
+                        SnapshotRestoreFailureReason.GasRestoreFailed,
+                        $"GasSnapshot ActiveEffects[{i}] for infinite effect '{effectDef.EffectId}' cannot specify RemainingSteps.",
+                        gasFailureReason: GasFailureReason.InvalidSnapshot);
+                    return false;
+                }
+            }
+            else if (!entry.RemainingSteps.HasValue || entry.RemainingSteps.Value <= 0)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot ActiveEffects[{i}] for finite effect '{effectDef.EffectId}' must specify positive RemainingSteps.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            if (entry.PeriodElapsedSteps < 0)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot ActiveEffects[{i}] PeriodElapsedSteps cannot be negative.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            if (effectDef.Periodic is null)
+            {
+                if (entry.PeriodElapsedSteps != 0 || entry.ResolvedPeriodicChanges.Count > 0)
+                {
+                    failure = SnapshotRestoreResult.Failure(
+                        SnapshotRestoreFailureReason.GasRestoreFailed,
+                        $"GasSnapshot ActiveEffects[{i}] for non-periodic effect '{effectDef.EffectId}' has invalid periodic state.",
+                        gasFailureReason: GasFailureReason.InvalidSnapshot);
+                    return false;
+                }
+            }
+            else if (effectDef.Periodic.PeriodSteps <= 0
+                || effectDef.Periodic.Changes.Count == 0
+                || entry.PeriodElapsedSteps >= effectDef.Periodic.PeriodSteps
+                || entry.ResolvedPeriodicChanges.Count == 0)
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot ActiveEffects[{i}] for periodic effect '{effectDef.EffectId}' has invalid periodic state.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
+
+            for (int m = 0; m < entry.ResolvedModifiers.Count; m++)
+            {
+                AttributeModifier mod = entry.ResolvedModifiers[m];
+                if (!mod.IsValid || !attrDef.Contains(mod.AttributeId))
+                {
+                    failure = SnapshotRestoreResult.Failure(
+                        SnapshotRestoreFailureReason.GasRestoreFailed,
+                        $"GasSnapshot ActiveEffects[{i}].ResolvedModifiers[{m}] is invalid or references an unknown attribute.",
+                        gasFailureReason: GasFailureReason.InvalidSnapshot);
+                    return false;
+                }
+            }
+
+            for (int p = 0; p < entry.ResolvedPeriodicChanges.Count; p++)
+            {
+                ResolvedBaseValueChange change = entry.ResolvedPeriodicChanges[p];
+                if (!change.IsValid || !attrDef.Contains(change.AttributeId))
+                {
+                    failure = SnapshotRestoreResult.Failure(
+                        SnapshotRestoreFailureReason.GasRestoreFailed,
+                        $"GasSnapshot ActiveEffects[{i}].ResolvedPeriodicChanges[{p}] is invalid or references an unknown attribute.",
+                        gasFailureReason: GasFailureReason.InvalidSnapshot);
+                    return false;
+                }
+            }
+        }
+
+        IReadOnlyList<AbilityGrantSnapshot> abilityGrants = gasSnapshot.AbilityGrants;
+        for (int i = 0; i < abilityGrants.Count; i++)
+        {
+            AbilityGrantSnapshot entry = abilityGrants[i];
+            if (!entry.Source.IsValid
+                || string.IsNullOrWhiteSpace(entry.AbilityId)
+                || !targetAbilitySystem.Registry.ContainsAbility(entry.AbilityId))
+            {
+                failure = SnapshotRestoreResult.Failure(
+                    SnapshotRestoreFailureReason.GasRestoreFailed,
+                    $"GasSnapshot AbilityGrants[{i}] has invalid GrantSource or unknown ability '{entry.AbilityId}'.",
+                    gasFailureReason: GasFailureReason.InvalidSnapshot);
+                return false;
+            }
         }
 
         failure = null;

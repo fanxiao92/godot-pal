@@ -21,7 +21,14 @@ public sealed class EquipmentTableTests
       {"key":"eff.inst.name","zh_cn":"瞬时效果"},
       {"key":"eff.dur.name","zh_cn":"持续效果"},
       {"key":"ab.x.name","zh_cn":"测试能力"},
-      {"key":"ab.x.desc","zh_cn":"测试能力描述"}
+      {"key":"ab.x.desc","zh_cn":"测试能力描述"},
+      {"key":"char.hero_a.name","zh_cn":"测试主角"}
+    ]
+    """;
+
+    private const string CharacterGrowthJson = """
+    [
+      {"character_id":"hero_a","character_name_key":"char.hero_a.name","level":1,"exp_to_next":0,"max_hp":100,"max_mp":50,"attack":10,"magic_power":10,"defense":10,"dexterity":10,"flee_rate":10,"unlock_ability_ids":[]}
     ]
     """;
 
@@ -241,5 +248,55 @@ public sealed class EquipmentTableTests
             effectsJson: EffectsJson,
             abilitiesJson: AbilitiesJson,
             equipmentsJson: """[{"item_id":"item_test_sword","equip_slot":4,"effect_ids":["eff_infinite"],"ability_ids":[],"allowed_character_ids":[],"min_level":0}]"""));
+    }
+
+    [Fact]
+    public void Load_EquipmentWithUnresolvedAllowedCharacterId_FailsClosed()
+    {
+        // Valid allowed_character_ids referencing an existing TbCharacterGrowth character succeeds.
+        TableDatabase validDb = TableDataTestFixtures.LoadInMemory(
+            textsJson: TextsJson,
+            attributesJson: AttributesJson,
+            itemCategoriesJson: ItemCategoriesJson,
+            itemsJson: ItemsJson,
+            effectsJson: EffectsJson,
+            abilitiesJson: AbilitiesJson,
+            characterGrowthJson: CharacterGrowthJson,
+            equipmentsJson: """[{"item_id":"item_test_sword","equip_slot":4,"effect_ids":["eff_infinite"],"ability_ids":[],"allowed_character_ids":["hero_a"],"min_level":1}]""");
+        Assert.Equal(["hero_a"], validDb.GetEquipment("item_test_sword").AllowedCharacterIds.ToArray());
+
+        // Unresolved allowed_character_ids fails closed against rpg.TbCharacterGrowth.
+        var unresolvedEx = Assert.Throws<TableDataLoadException>(() => TableDataTestFixtures.LoadInMemory(
+            textsJson: TextsJson,
+            attributesJson: AttributesJson,
+            itemCategoriesJson: ItemCategoriesJson,
+            itemsJson: ItemsJson,
+            effectsJson: EffectsJson,
+            abilitiesJson: AbilitiesJson,
+            characterGrowthJson: CharacterGrowthJson,
+            equipmentsJson: """[{"item_id":"item_test_sword","equip_slot":4,"effect_ids":["eff_infinite"],"ability_ids":[],"allowed_character_ids":["hero_ghost"],"min_level":1}]"""));
+        Assert.Contains("allowed_character_ids", unresolvedEx.Message, StringComparison.Ordinal);
+        Assert.Contains("TbCharacterGrowth", unresolvedEx.Message, StringComparison.Ordinal);
+
+        // Unresolved allowed_character_ids also fails closed when TbCharacterGrowth is empty.
+        Assert.Throws<TableDataLoadException>(() => TableDataTestFixtures.LoadInMemory(
+            textsJson: TextsJson,
+            attributesJson: AttributesJson,
+            itemCategoriesJson: ItemCategoriesJson,
+            itemsJson: ItemsJson,
+            effectsJson: EffectsJson,
+            abilitiesJson: AbilitiesJson,
+            equipmentsJson: """[{"item_id":"item_test_sword","equip_slot":4,"effect_ids":["eff_infinite"],"ability_ids":[],"allowed_character_ids":["hero_a"],"min_level":1}]"""));
+
+        // Duplicate allowed_character_ids fails closed.
+        Assert.Throws<TableDataLoadException>(() => TableDataTestFixtures.LoadInMemory(
+            textsJson: TextsJson,
+            attributesJson: AttributesJson,
+            itemCategoriesJson: ItemCategoriesJson,
+            itemsJson: ItemsJson,
+            effectsJson: EffectsJson,
+            abilitiesJson: AbilitiesJson,
+            characterGrowthJson: CharacterGrowthJson,
+            equipmentsJson: """[{"item_id":"item_test_sword","equip_slot":4,"effect_ids":["eff_infinite"],"ability_ids":[],"allowed_character_ids":["hero_a","hero_a"],"min_level":1}]"""));
     }
 }

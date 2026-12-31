@@ -1420,6 +1420,18 @@ public sealed class ProjectGuardrailTests : IDisposable
         AssertFailsWithCode("assembly-attribute");
     }
 
+    [Theory]
+    [InlineData("samples/Pal.Rpg.Demo/Scripts/BadLoader.cs", "namespace Pal.Rpg.Demo; class BadLoader { void M() { Godot.ProjectSettings.LoadResourcePack(\"x\"); } }\n")]
+    [InlineData("samples/Pal.Rpg.Demo/Scripts/BadPath.cs", "namespace Pal.Rpg.Demo; class BadPath { const string Pack = \"res://external_assets.pck\"; }\n")]
+    [InlineData("samples/Pal.Rpg.Demo/Scenes/BadScene.tscn", "[gd_scene format=3]\n[node name=\"Root\" type=\"Node\"]\npack_path = \"user://retail.pck\"\n")]
+    [InlineData("samples/Pal.Rpg.Demo/project.godot", "[application]\nconfig/name=\"Pal.Rpg.Demo\"\nconfig/pack=\"pal.pck\"\n")]
+    public void MultiLibrarySample_MountingExternalPck_Fails(string relativePath, string content)
+    {
+        Write(relativePath, content);
+
+        AssertFailsWithCode("sample-no-external-pck");
+    }
+
     [Fact]
     public async Task CiPreflight_ReportsForbiddenDependencyBeforeAnyTestOrBuild()
     {

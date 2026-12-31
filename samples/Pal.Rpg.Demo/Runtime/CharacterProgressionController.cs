@@ -185,47 +185,22 @@ public sealed class CharacterProgressionController
         }
 
         CharacterGrowthSpec initialGrowth = profile.GetLevel(initialLevel);
-        var grantedAbilities = new List<string>();
-        var grantedHandles = new List<GrantHandle>();
-        Dictionary<string, double> previousBaseValues = CaptureGrowthBaseValues(abilitySystem, initialGrowth);
-
-        using (abilitySystem.BeginBatch())
+        if (!TrySyncGrowthAndGrantLevels(
+                abilitySystem,
+                profile,
+                initialGrowth,
+                fromLevelExclusive: 0,
+                toLevelInclusive: initialLevel,
+                out List<string> grantedAbilities,
+                out string? syncError))
         {
-            if (!TryWriteGrowthBaseAttributes(abilitySystem, initialGrowth, out string? attrError))
-            {
-                RestoreGrowthBaseValues(abilitySystem, previousBaseValues);
-                controller = null;
-                result = ProgressionOperationResult.Failure(
-                    ProgressionFailureReason.GasSyncFailed,
-                    attrError,
-                    currentLevel: 0,
-                    currentExp: 0);
-                return false;
-            }
-
-            for (int lv = 1; lv <= initialLevel; lv++)
-            {
-                GrantSource source = CreateLevelGrantSource(lv);
-                foreach (string abilityId in profile.GetLevel(lv).UnlockAbilityIds)
-                {
-                    GrantResult grantResult = abilitySystem.Abilities.GrantAbility(abilityId, source);
-                    if (grantResult.IsFailure)
-                    {
-                        RollbackGrantedHandles(abilitySystem, grantedHandles);
-                        RestoreGrowthBaseValues(abilitySystem, previousBaseValues);
-                        controller = null;
-                        result = ProgressionOperationResult.Failure(
-                            ProgressionFailureReason.GasSyncFailed,
-                            grantResult.Message,
-                            currentLevel: 0,
-                            currentExp: 0);
-                        return false;
-                    }
-
-                    grantedHandles.Add(grantResult.Handle);
-                    grantedAbilities.Add(abilityId);
-                }
-            }
+            controller = null;
+            result = ProgressionOperationResult.Failure(
+                ProgressionFailureReason.GasSyncFailed,
+                syncError,
+                currentLevel: 0,
+                currentExp: 0);
+            return false;
         }
 
         controller = new CharacterProgressionController(catalog, abilitySystem, profile, initialLevel, initialExp);
@@ -335,45 +310,21 @@ public sealed class CharacterProgressionController
             return preflightFailure;
         }
 
-        var grantedAbilities = new List<string>();
-        var grantedHandles = new List<GrantHandle>();
-        Dictionary<string, double> previousBaseValues = CaptureGrowthBaseValues(_abilitySystem, targetGrowth);
-
-        using (_abilitySystem.BeginBatch())
+        if (!TrySyncGrowthAndGrantLevels(
+                _abilitySystem,
+                _profile,
+                targetGrowth,
+                fromLevelExclusive: previousLevel,
+                toLevelInclusive: simulatedLevel,
+                out List<string> grantedAbilities,
+                out string? syncError))
         {
-            if (!TryWriteGrowthBaseAttributes(_abilitySystem, targetGrowth, out string? attrError))
-            {
-                RestoreGrowthBaseValues(_abilitySystem, previousBaseValues);
-                return ProgressionOperationResult.Failure(
-                    ProgressionFailureReason.GasSyncFailed,
-                    attrError,
-                    previousLevel,
-                    previousExp,
-                    experienceDelta: delta);
-            }
-
-            for (int lv = previousLevel + 1; lv <= simulatedLevel; lv++)
-            {
-                GrantSource source = CreateLevelGrantSource(lv);
-                foreach (string abilityId in _profile.GetLevel(lv).UnlockAbilityIds)
-                {
-                    GrantResult grantResult = _abilitySystem.Abilities.GrantAbility(abilityId, source);
-                    if (grantResult.IsFailure)
-                    {
-                        RollbackGrantedHandles(_abilitySystem, grantedHandles);
-                        RestoreGrowthBaseValues(_abilitySystem, previousBaseValues);
-                        return ProgressionOperationResult.Failure(
-                            ProgressionFailureReason.GasSyncFailed,
-                            grantResult.Message,
-                            previousLevel,
-                            previousExp,
-                            experienceDelta: delta);
-                    }
-
-                    grantedHandles.Add(grantResult.Handle);
-                    grantedAbilities.Add(abilityId);
-                }
-            }
+            return ProgressionOperationResult.Failure(
+                ProgressionFailureReason.GasSyncFailed,
+                syncError,
+                previousLevel,
+                previousExp,
+                experienceDelta: delta);
         }
 
         _level = simulatedLevel;
@@ -423,69 +374,43 @@ public sealed class CharacterProgressionController
             return preflightFailure;
         }
 
-        var grantedAbilities = new List<string>();
+        List<string> grantedAbilities;
         var revokedAbilities = new List<string>();
-        var grantedHandles = new List<GrantHandle>();
-        Dictionary<string, double> previousBaseValues = CaptureGrowthBaseValues(_abilitySystem, targetGrowth);
 
-        using (_abilitySystem.BeginBatch())
+        if (targetLevel >= previousLevel)
         {
-            if (!TryWriteGrowthBaseAttributes(_abilitySystem, targetGrowth, out string? attrError))
+            if (!TrySyncGrowthAndGrantLevels(
+                    _abilitySystem,
+                    _profile,
+                    targetGrowth,
+                    fromLevelExclusive: previousLevel,
+                    toLevelInclusive: targetLevel,
+                    out grantedAbilities,
+                    out string? syncError))
             {
-                RestoreGrowthBaseValues(_abilitySystem, previousBaseValues);
                 return ProgressionOperationResult.Failure(
                     ProgressionFailureReason.GasSyncFailed,
-                    attrError,
+                    syncError,
                     previousLevel,
                     previousExp);
             }
-
-            if (targetLevel > previousLevel)
+        }
+        else
+        {
+            grantedAbilities = [];
+            if (!TrySyncGrowthAndRevokeLevels(
+                    _abilitySystem,
+                    targetGrowth,
+                    fromLevelExclusive: targetLevel,
+                    toLevelInclusive: previousLevel,
+                    out revokedAbilities,
+                    out string? revokeError))
             {
-                for (int lv = previousLevel + 1; lv <= targetLevel; lv++)
-                {
-                    GrantSource source = CreateLevelGrantSource(lv);
-                    foreach (string abilityId in _profile.GetLevel(lv).UnlockAbilityIds)
-                    {
-                        GrantResult grantResult = _abilitySystem.Abilities.GrantAbility(abilityId, source);
-                        if (grantResult.IsFailure)
-                        {
-                            RollbackGrantedHandles(_abilitySystem, grantedHandles);
-                            RestoreGrowthBaseValues(_abilitySystem, previousBaseValues);
-                            return ProgressionOperationResult.Failure(
-                                ProgressionFailureReason.GasSyncFailed,
-                                grantResult.Message,
-                                previousLevel,
-                                previousExp);
-                        }
-
-                        grantedHandles.Add(grantResult.Handle);
-                        grantedAbilities.Add(abilityId);
-                    }
-                }
-            }
-            else if (targetLevel < previousLevel)
-            {
-                for (int lv = targetLevel + 1; lv <= previousLevel; lv++)
-                {
-                    GrantSource source = CreateLevelGrantSource(lv);
-                    IReadOnlyList<AbilityGrantRecord> existingGrants = _abilitySystem.Abilities.GetGrantsBySource(source);
-                    foreach (AbilityGrantRecord grant in existingGrants)
-                    {
-                        revokedAbilities.Add(grant.AbilityId);
-                    }
-
-                    AbilitySystemRevocationResult revokeResult = _abilitySystem.RevokeBySource(source);
-                    if (revokeResult.IsFailure)
-                    {
-                        RestoreGrowthBaseValues(_abilitySystem, previousBaseValues);
-                        return ProgressionOperationResult.Failure(
-                            ProgressionFailureReason.GasSyncFailed,
-                            revokeResult.Message,
-                            previousLevel,
-                            previousExp);
-                    }
-                }
+                return ProgressionOperationResult.Failure(
+                    ProgressionFailureReason.GasSyncFailed,
+                    revokeError,
+                    previousLevel,
+                    previousExp);
             }
         }
 
@@ -735,6 +660,111 @@ public sealed class CharacterProgressionController
         {
             _ = abilitySystem.Attributes.SetBaseValue(pair.Key, pair.Value);
         }
+    }
+
+    private static bool TrySyncGrowthAndGrantLevels(
+        AbilitySystem abilitySystem,
+        CharacterProgressionProfileSpec profile,
+        CharacterGrowthSpec targetGrowth,
+        int fromLevelExclusive,
+        int toLevelInclusive,
+        out List<string> grantedAbilities,
+        out string? errorMessage)
+    {
+        grantedAbilities = [];
+        var grantedHandles = new List<GrantHandle>();
+        Dictionary<string, double> previousBaseValues = CaptureGrowthBaseValues(abilitySystem, targetGrowth);
+
+        using (abilitySystem.BeginBatch())
+        {
+            if (!TryWriteGrowthBaseAttributes(abilitySystem, targetGrowth, out string? attrError))
+            {
+                RestoreGrowthBaseValues(abilitySystem, previousBaseValues);
+                errorMessage = attrError;
+                return false;
+            }
+
+            for (int lv = fromLevelExclusive + 1; lv <= toLevelInclusive; lv++)
+            {
+                GrantSource source = CreateLevelGrantSource(lv);
+                foreach (string abilityId in profile.GetLevel(lv).UnlockAbilityIds)
+                {
+                    GrantResult grantResult = abilitySystem.Abilities.GrantAbility(abilityId, source);
+                    if (grantResult.IsFailure)
+                    {
+                        RollbackGrantedHandles(abilitySystem, grantedHandles);
+                        RestoreGrowthBaseValues(abilitySystem, previousBaseValues);
+                        grantedAbilities.Clear();
+                        errorMessage = grantResult.Message;
+                        return false;
+                    }
+
+                    grantedHandles.Add(grantResult.Handle);
+                    grantedAbilities.Add(abilityId);
+                }
+            }
+        }
+
+        errorMessage = null;
+        return true;
+    }
+
+    private static bool TrySyncGrowthAndRevokeLevels(
+        AbilitySystem abilitySystem,
+        CharacterGrowthSpec targetGrowth,
+        int fromLevelExclusive,
+        int toLevelInclusive,
+        out List<string> revokedAbilities,
+        out string? errorMessage)
+    {
+        revokedAbilities = [];
+        var revokedByLevel = new List<(GrantSource Source, List<string> AbilityIds)>();
+        Dictionary<string, double> previousBaseValues = CaptureGrowthBaseValues(abilitySystem, targetGrowth);
+
+        using (abilitySystem.BeginBatch())
+        {
+            if (!TryWriteGrowthBaseAttributes(abilitySystem, targetGrowth, out string? attrError))
+            {
+                RestoreGrowthBaseValues(abilitySystem, previousBaseValues);
+                errorMessage = attrError;
+                return false;
+            }
+
+            for (int lv = fromLevelExclusive + 1; lv <= toLevelInclusive; lv++)
+            {
+                GrantSource source = CreateLevelGrantSource(lv);
+                IReadOnlyList<AbilityGrantRecord> existingGrants = abilitySystem.Abilities.GetGrantsBySource(source);
+                var levelAbilityIds = new List<string>(existingGrants.Count);
+                foreach (AbilityGrantRecord grant in existingGrants)
+                {
+                    levelAbilityIds.Add(grant.AbilityId);
+                }
+
+                AbilitySystemRevocationResult revokeResult = abilitySystem.RevokeBySource(source);
+                if (revokeResult.IsFailure)
+                {
+                    for (int r = revokedByLevel.Count - 1; r >= 0; r--)
+                    {
+                        (GrantSource prevSource, List<string> prevAbilityIds) = revokedByLevel[r];
+                        foreach (string abilityId in prevAbilityIds)
+                        {
+                            _ = abilitySystem.Abilities.GrantAbility(abilityId, prevSource);
+                        }
+                    }
+
+                    RestoreGrowthBaseValues(abilitySystem, previousBaseValues);
+                    revokedAbilities.Clear();
+                    errorMessage = revokeResult.Message;
+                    return false;
+                }
+
+                revokedByLevel.Add((source, levelAbilityIds));
+                revokedAbilities.AddRange(levelAbilityIds);
+            }
+        }
+
+        errorMessage = null;
+        return true;
     }
 
     private static void RollbackGrantedHandles(

@@ -442,6 +442,15 @@ public sealed class RepoHygieneTests : IAsyncLifetime
         await ResetFixtureAsync();
         Put("docs/design/guide.md", "# Guide\n\n## Section One\n\nLegacy root `" + "res://Assets/" + "Pal`.\n");
         Assert.Contains("[hygiene:retired-literal]", Combined(await RunHygieneAsync()), StringComparison.Ordinal);
+
+        await ResetFixtureAsync();
+        Put("samples/Pal.Rpg.Demo/Scripts/Leak.cs", "namespace Pal.Rpg.Demo; class Leak { const string X = \"" + "Assets/" + "T3Real\"; }\n");
+        Put("samples/Pal.Rpg.Demo/Scripts/Leak.cs.uid", "uid://demo9999\n");
+        Assert.Contains("[hygiene:retired-literal]", Combined(await RunHygieneAsync()), StringComparison.Ordinal);
+
+        await ResetFixtureAsync();
+        Put("samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj", "<Project Sdk=\"Godot.NET.Sdk/4.7.2\"><ItemGroup><None Include=\"../../reference/sdlpal/main.c\" /></ItemGroup></Project>\n");
+        Assert.Contains("[hygiene:reference-readonly]", Combined(await RunHygieneAsync()), StringComparison.Ordinal);
     }
 
     [Fact]

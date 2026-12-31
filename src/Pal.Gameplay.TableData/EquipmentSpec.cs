@@ -96,19 +96,14 @@ public sealed class EquipmentCatalogSpec
 
 internal static class EquipmentTableMapper
 {
-    public static void Validate(Tables tables)
-    {
-        ArgumentNullException.ThrowIfNull(tables);
-        foreach (EquipmentRow row in tables.TbEquipment.DataList)
-        {
-            ValidateRow(tables, row);
-        }
-    }
-
-    public static EquipmentCatalogSpec ToSpec(Tables tables, IReadOnlyDictionary<string, ItemSpec> items)
+    public static EquipmentCatalogSpec ToSpec(
+        Tables tables,
+        IReadOnlyDictionary<string, ItemSpec> items,
+        CharacterProgressionCatalogSpec progressionCatalog)
     {
         ArgumentNullException.ThrowIfNull(tables);
         ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(progressionCatalog);
 
         var equipments = new Dictionary<string, EquipmentSpec>(tables.TbEquipment.DataList.Count, StringComparer.Ordinal);
         var bySlotRaw = new Dictionary<EquipSlot, List<EquipmentSpec>>();
@@ -119,7 +114,7 @@ internal static class EquipmentTableMapper
 
         foreach (EquipmentRow row in tables.TbEquipment.DataList)
         {
-            ValidateRow(tables, row);
+            ValidateRow(tables, row, progressionCatalog);
             if (!items.TryGetValue(row.ItemId, out ItemSpec? itemSpec))
             {
                 throw new TableDataLoadException(
@@ -161,7 +156,10 @@ internal static class EquipmentTableMapper
             new ReadOnlyDictionary<EquipSlot, IReadOnlyList<EquipmentSpec>>(bySlot));
     }
 
-    private static void ValidateRow(Tables tables, EquipmentRow row)
+    private static void ValidateRow(
+        Tables tables,
+        EquipmentRow row,
+        CharacterProgressionCatalogSpec progressionCatalog)
     {
         if (string.IsNullOrWhiteSpace(row.ItemId))
         {
@@ -248,6 +246,12 @@ internal static class EquipmentTableMapper
             {
                 throw new TableDataLoadException(
                     $"{scope}.allowed_character_ids contains duplicate character id '{characterId}'.");
+            }
+
+            if (!progressionCatalog.TryGetProfile(characterId, out _))
+            {
+                throw new TableDataLoadException(
+                    $"{scope}.allowed_character_ids contains unresolved character '{characterId}' in rpg.TbCharacterGrowth.");
             }
         }
     }

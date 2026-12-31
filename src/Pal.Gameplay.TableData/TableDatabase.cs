@@ -17,7 +17,7 @@ public sealed class TableDatabase : ITextResolver
     private readonly CharacterProgressionCatalogSpec _characterProgressionCatalog;
     private readonly EquipmentCatalogSpec _equipmentCatalog;
 
-    internal TableDatabase(Tables tables)
+    internal TableDatabase(Tables tables, CharacterProgressionMapper.BuiltProgressionData progression)
     {
         Tables = tables ?? throw new ArgumentNullException(nameof(tables));
 
@@ -93,14 +93,13 @@ public sealed class TableDatabase : ITextResolver
 
         Shops = new ReadOnlyDictionary<string, ShopSpec>(shops);
 
-        CharacterProgressionMapper.BuiltProgressionData progression = CharacterProgressionMapper.ValidateAndBuild(tables);
         CharacterGrowth = progression.AllRows;
         _characterGrowthByKey = progression.ByKey;
         _characterGrowthCurves = progression.Curves;
         _characterProgressionCatalog = progression.Catalog;
         CharacterProgressionProfiles = progression.Catalog.Profiles;
 
-        _equipmentCatalog = EquipmentTableMapper.ToSpec(tables, Items);
+        _equipmentCatalog = EquipmentTableMapper.ToSpec(tables, Items, progression.Catalog);
         Equipments = _equipmentCatalog.Equipments;
     }
 

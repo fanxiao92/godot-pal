@@ -206,7 +206,12 @@ public sealed class InventoryEquipmentCoordinator
             : bagItem;
 
         bool isSwap = Loadout.TryGetEquipped(targetSlotId, out IInventoryItem? oldEquipped) && oldEquipped is not null;
-        InventoryContainerSnapshot bagBackup = Bag.ExportState();
+        bool isSameStackableItemSwap = isSwap
+            && bagItem.MaxStack > 1
+            && oldEquipped!.MaxStack > 1
+            && oldEquipped.ItemId == bagItem.ItemId;
+
+        InventoryContainerSnapshot? bagBackup = isSameStackableItemSwap ? null : Bag.ExportState();
 
         if (!isSwap)
         {
@@ -220,7 +225,7 @@ public sealed class InventoryEquipmentCoordinator
                     wasSwap: false);
             }
         }
-        else
+        else if (!isSameStackableItemSwap)
         {
             if (!Bag.TryExchange(
                     sourceSlotIndex: bagSlotIndex,
@@ -243,7 +248,11 @@ public sealed class InventoryEquipmentCoordinator
         if (equipResult.IsFailure)
         {
             // Defensive atomic rollback of bag state if GAS sync unexpectedly fails.
-            _ = Bag.TryRestoreState(bagBackup, out _);
+            if (bagBackup is not null)
+            {
+                _ = Bag.TryRestoreState(bagBackup, out _);
+            }
+
             return BagEquipOperationResult.EquipmentFailure(
                 equipResult.FailureReason,
                 targetSlotId,

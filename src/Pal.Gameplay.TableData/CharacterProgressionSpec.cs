@@ -86,20 +86,9 @@ internal static class CharacterProgressionMapper
         ReadOnlyDictionary<string, IReadOnlyList<CharacterGrowthSpec>> Curves,
         CharacterProgressionCatalogSpec Catalog);
 
-    public static void Validate(Tables tables)
-    {
-        ArgumentNullException.ThrowIfNull(tables);
-        _ = ValidateAndBuild(tables);
-    }
-
-    public static CharacterProgressionCatalogSpec ToSpec(Tables tables)
-    {
-        ArgumentNullException.ThrowIfNull(tables);
-        return ValidateAndBuild(tables).Catalog;
-    }
-
     public static BuiltProgressionData ValidateAndBuild(Tables tables)
     {
+        ArgumentNullException.ThrowIfNull(tables);
         var allGrowth = new List<CharacterGrowthSpec>(tables.TbCharacterGrowth.DataList.Count);
         var growthByKey = new Dictionary<(string CharacterId, int Level), CharacterGrowthSpec>(tables.TbCharacterGrowth.DataList.Count);
         var curvesRaw = new Dictionary<string, List<CharacterGrowthSpec>>(StringComparer.Ordinal);

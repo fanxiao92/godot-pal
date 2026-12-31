@@ -50,7 +50,8 @@ public static class TableDataLoader
         }
 
         ValidateLoadedTables(tables);
-        return new TableDatabase(tables);
+        CharacterProgressionMapper.BuiltProgressionData progression = CharacterProgressionMapper.ValidateAndBuild(tables);
+        return new TableDatabase(tables, progression);
     }
 
     public static TableDatabase LoadFromDirectory(string jsonDirectory)
@@ -343,9 +344,6 @@ public static class TableDataLoader
 
             _ = TableDataValidation.ValidateAssetPath("rpg.TbItem", row.Id, "icon_path", row.IconPath);
         }
-
-        CharacterProgressionMapper.Validate(tables);
-        EquipmentTableMapper.Validate(tables);
 
         foreach (var row in tables.TbShop.DataList)
         {
