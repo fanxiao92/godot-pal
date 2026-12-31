@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Pal.Build.Commands;
+using Pal.Build.Core;
 
 namespace Pal.Build.Testing;
 
@@ -155,6 +156,7 @@ internal sealed class RecoveryLedgerReadmission
     public string Module { get; init; } = "";
     public long ReviewId { get; init; }
     public int ReviewPullRequest { get; init; }
+    public string? MergeCommit { get; init; }
     public RecoveryLedgerRun Run { get; init; } = new();
 }
 
@@ -329,7 +331,9 @@ internal sealed class CiTrustedGovernanceLoader(IGitHubTrustedApi api, string re
         var admissions = new List<ShadowReadmission>();
         foreach (var rawAdmission in doc.Admissions)
         {
-            if (!CiRecoveryPolicy.IsModule(rawAdmission.Module) || rawAdmission.ReviewId <= 0)
+            var hasReviewApproval = rawAdmission.ReviewId > 0;
+            var hasMaintainerMerge = rawAdmission.ReviewId == 0 && rawAdmission.ReviewPullRequest > 0;
+            if (!CiRecoveryPolicy.IsModule(rawAdmission.Module) || (!hasReviewApproval && !hasMaintainerMerge))
             {
                 diagnostics.Add("admission-invalid");
                 continue;
@@ -340,9 +344,19 @@ internal sealed class CiTrustedGovernanceLoader(IGitHubTrustedApi api, string re
                 diagnostics.Add($"admission-run-invalid:{rawAdmission.Module}");
                 continue;
             }
-            var reviewOk = await VerifyMaintainerApprovalAsync(rawAdmission.ReviewPullRequest, rawAdmission.ReviewId, null, token).ConfigureAwait(false);
-            var runOk = reviewOk && await VerifyCompletedSuccessRunAsync(run, expectedWorkflow: CiWorkflowPath, expectedEvent: null, token).ConfigureAwait(false);
-            if (!reviewOk || !runOk)
+            bool approvalOk;
+            string? verifiedMergeCommit = null;
+            if (hasReviewApproval)
+            {
+                approvalOk = await VerifyMaintainerApprovalAsync(rawAdmission.ReviewPullRequest, rawAdmission.ReviewId, null, token).ConfigureAwait(false);
+            }
+            else
+            {
+                verifiedMergeCommit = await VerifyMaintainerMergedPrAsync(rawAdmission.ReviewPullRequest, rawAdmission.MergeCommit, mainHead, token).ConfigureAwait(false);
+                approvalOk = verifiedMergeCommit != null;
+            }
+            var runOk = approvalOk && await VerifyCompletedSuccessRunAsync(run, expectedWorkflow: CiWorkflowPath, expectedEvent: null, token).ConfigureAwait(false);
+            if (!approvalOk || !runOk)
             {
                 diagnostics.Add($"admission-unverified:{rawAdmission.Module}");
                 continue;
@@ -355,7 +369,7 @@ internal sealed class CiTrustedGovernanceLoader(IGitHubTrustedApi api, string re
                     await IsAncestorAsync(rep.Regression, run.Commit, token).ConfigureAwait(false))
                     coveredRepairs.Add(rep);
             }
-            admissions.Add(new ShadowReadmission(rawAdmission.Module, run, rawAdmission.ReviewId, coveredRepairs));
+            admissions.Add(new ShadowReadmission(rawAdmission.Module, run, rawAdmission.ReviewId, coveredRepairs, verifiedMergeCommit));
         }
 
         IndependentCandidateL3? candidateFull = null;
@@ -525,6 +539,101 @@ internal sealed class CiTrustedGovernanceLoader(IGitHubTrustedApi api, string re
         catch (CiGateFailure)
         {
             return false;
+        }
+    }
+
+    internal async Task<(bool Complete, int[] BlockingIssues)> CheckLiveOpenSelectionMissAsync(
+        IReadOnlyList<string> modules,
+        CancellationToken token)
+    {
+        var openMissResult = await api.ListOpenIssuesByLabelAsync(repository, SelectionMissLabel, token).ConfigureAwait(false);
+        if (!openMissResult.Complete) return (false, []);
+        var moduleSet = modules.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var blocking = openMissResult.Items
+            .Where(issue => issue.State == "open" &&
+                (issue.Labels.Any(l => l.StartsWith("ci:module:", StringComparison.OrdinalIgnoreCase) && moduleSet.Contains(l["ci:module:".Length..])) ||
+                 !issue.Labels.Any(l => l.StartsWith("ci:module:", StringComparison.OrdinalIgnoreCase))))
+            .Select(i => i.Number)
+            .Order()
+            .ToArray();
+        return (true, blocking);
+    }
+
+    // Read-only PR-side scheduling hint from the PR base commit tree only (never from PR working tree files).
+    // Authoritative enforcement always happens in default-branch ci-verify against live GitHub API state.
+    internal static async Task<IReadOnlySet<string>> TryReadBaseAdmittedModulesAsync(
+        string repoRoot,
+        string baseCommit,
+        CancellationToken token)
+    {
+        var empty = new HashSet<string>(StringComparer.Ordinal);
+        if (!CiRecoveryPolicy.IsCommit(baseCommit)) return empty;
+        try
+        {
+            var show = await ProcessRunner.RunCaptureAsync("git", ["show", $"{baseCommit}:{RecoveryLedgerPath}"], repoRoot, token).ConfigureAwait(false);
+            if (show.ExitCode != 0 || string.IsNullOrWhiteSpace(show.StdOut)) return empty;
+            var doc = JsonSerializer.Deserialize<RecoveryLedgerDocument>(show.StdOut, StrictLedgerJson);
+            if (doc == null || doc.Version != 1) return empty;
+
+            var fused = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in doc.Cases)
+            {
+                var incident = ParseIncident(item);
+                if (incident.Cause == IncidentCause.SharedMechanism) return empty;
+                if (incident.Origin == IncidentOrigin.Main && item.Closure == null) return empty;
+                if (incident.Cause == IncidentCause.SelectionMiss)
+                {
+                    foreach (var m in incident.Modules) fused.Add(m);
+                }
+            }
+
+            var grouped = doc.Admissions
+                .Where(a => CiRecoveryPolicy.IsModule(a.Module) &&
+                    a.ReviewPullRequest > 0 &&
+                    (a.ReviewId > 0 || (a.ReviewId == 0 && a.MergeCommit is { } mc && CiRecoveryPolicy.IsCommit(mc))) &&
+                    new CiRun(a.Run.Commit, a.Run.RunId, a.Run.Attempt).Valid)
+                .GroupBy(a => a.Module, StringComparer.Ordinal);
+
+            var admitted = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var group in grouped)
+            {
+                if (group.Count() != 1) continue;
+                if (fused.Contains(group.Key)) continue;
+                admitted.Add(group.Key);
+            }
+            return admitted;
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            return empty;
+        }
+    }
+
+    private async Task<string?> VerifyMaintainerMergedPrAsync(
+        long pullRequest,
+        string? expectedMergeCommit,
+        string mainHead,
+        CancellationToken token)
+    {
+        if (pullRequest <= 0) return null;
+        try
+        {
+            var pr = await api.GetPullRequestAsync(repository, pullRequest, token).ConfigureAwait(false);
+            if (!pr.Merged || pr.BaseRef != "main" || string.IsNullOrWhiteSpace(pr.MergedByLogin) ||
+                string.IsNullOrWhiteSpace(pr.MergeCommitSha) || !CiRecoveryPolicy.IsCommit(pr.MergeCommitSha))
+                return null;
+            if (!string.IsNullOrWhiteSpace(expectedMergeCommit) &&
+                !string.Equals(pr.MergeCommitSha, expectedMergeCommit, StringComparison.Ordinal))
+                return null;
+
+            var permission = await api.GetCollaboratorPermissionAsync(repository, pr.MergedByLogin, token).ConfigureAwait(false);
+            if (permission is not ("admin" or "maintain")) return null;
+            if (!await IsAncestorAsync(pr.MergeCommitSha, mainHead, token).ConfigureAwait(false)) return null;
+            return pr.MergeCommitSha;
+        }
+        catch (CiGateFailure)
+        {
+            return null;
         }
     }
 

@@ -26,7 +26,8 @@ internal sealed record SelectionRepair(CauseResolution? Resolution, string Busin
 // Covered entries assert inclusion/ordering checked by the issuer, not merely the presence of commit strings.
 internal sealed record VerifiedMainL3(CiRun Run, FullProofSource Source, IReadOnlyList<CauseResolution> Covered);
 internal sealed record IndependentCandidateL3(RecoveryChange Change, CiRun Run);
-internal sealed record ShadowReadmission(string Module, CiRun Run, long ReviewId, IReadOnlyList<SelectionRepair> Covered);
+internal sealed record ShadowReadmission(string Module, CiRun Run, long ReviewId, IReadOnlyList<SelectionRepair> Covered,
+    string? MaintainerMergeCommit = null);
 internal sealed record RecordedClosure(long ReviewId, string MainAtReview, VerifiedMainL3 Green);
 internal sealed record RecoveryCase(CiIncident Incident, RecoveryAuthorization? Authorization = null,
     CauseResolution? Resolution = null, SelectionRepair? Repair = null, RecordedClosure? Closure = null);
@@ -163,7 +164,9 @@ internal static class CiRecoveryPolicy
     private static ShadowReadmission? Admission(string module, IReadOnlyList<ShadowReadmission> admissions)
     {
         var matches = admissions.Where(a => a.Module == module).Take(2).ToArray();
-        return matches.Length == 1 && matches[0].ReviewId > 0 && matches[0].Run.Valid ? matches[0] : null;
+        return matches.Length == 1 &&
+            (matches[0].ReviewId > 0 || (matches[0].MaintainerMergeCommit is { } commit && IsCommit(commit))) &&
+            matches[0].Run.Valid ? matches[0] : null;
     }
 
     private static bool Readmitted(string module, RecoveryCase item, IReadOnlyList<ShadowReadmission> admissions) =>

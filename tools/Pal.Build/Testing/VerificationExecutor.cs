@@ -44,11 +44,14 @@ internal sealed class VerificationStep(string id)
 
 internal static class VerificationExecutor
 {
-    internal static async Task<VerificationRun> StartScopeAsync(PalCommandContext ctx, string? godotPath, CancellationToken token)
+    internal static async Task<VerificationRun> StartScopeAsync(PalCommandContext ctx, string? godotPath, CancellationToken token) =>
+        await StartScopeAsync(ctx, VerificationPlan.ForScope(ctx.CommandLabel, godotPath), token).ConfigureAwait(false);
+
+    internal static async Task<VerificationRun> StartScopeAsync(PalCommandContext ctx, VerificationPlan scopePlan, CancellationToken token)
     {
         var commit = Path.Exists(Path.Combine(ctx.RepoRoot, ".git"))
             ? await VerificationRun.ReadHeadAsync(ctx.RepoRoot, token).ConfigureAwait(false) : null;
-        ctx.Verification = new VerificationRun(commit, VerificationPlan.ForScope(ctx.CommandLabel, godotPath));
+        ctx.Verification = new VerificationRun(commit, scopePlan);
         return ctx.Verification;
     }
 
@@ -176,12 +179,44 @@ internal static class VerificationExecutor
                     emitJunit: ci, cancellationToken: token, noBuild: solutionBuilt && id != "prepare").ConfigureAwait(false);
                 break;
             case var game when game.StartsWith("game:", StringComparison.Ordinal):
-                var categories = game == "game:*" ? Array.Empty<string>() : game[5..].Split('|');
-                await TestOrchestrator.RunGameTargetAsync(ctx, categories, options.Filter, options.GodotPath, options.IncludeRealAssets,
+                var (categories, setFilter) = ExpandGameCheckFilter(game);
+                var combinedFilter = string.IsNullOrWhiteSpace(setFilter)
+                    ? options.Filter
+                    : string.IsNullOrWhiteSpace(options.Filter)
+                        ? setFilter
+                        : $"({setFilter})&({options.Filter})";
+                await TestOrchestrator.RunGameTargetAsync(ctx, categories, combinedFilter, options.GodotPath, options.IncludeRealAssets,
                     emitJunit: ci, blameHang: ci, lockOwner: ci ? "ci-game" : "test-game", cancellationToken: token).ConfigureAwait(false);
                 break;
             default:
                 throw new InvalidOperationException($"Unknown verification check: {id}.");
         }
+    }
+
+    internal static (string[] Categories, string? Filter) ExpandGameCheckFilter(string gameCheck)
+    {
+        if (gameCheck == "game:*") return ([], null);
+        var tokens = gameCheck[5..].Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var categories = new List<string>();
+        var setIds = new List<string>();
+        foreach (var token in tokens)
+        {
+            if (token.StartsWith("Category_", StringComparison.Ordinal) && token.Length > 9)
+                categories.Add(token[9..]);
+            else if (GameRegressionSets.HasGameClasses(token))
+                setIds.Add(token);
+            else
+                categories.Add(token);
+        }
+
+        if (setIds.Count == 0)
+            return ([.. categories.Distinct(StringComparer.Ordinal)], null);
+
+        var selection = GameRegressionSets.Expand(setIds);
+        var unionParts = selection.GameClasses
+            .Select(type => $"FullyQualifiedName~{type}.")
+            .Concat(categories.Distinct(StringComparer.Ordinal).Select(cat => $"TestCategory={cat}"))
+            .ToArray();
+        return ([], string.Join('|', unionParts));
     }
 }

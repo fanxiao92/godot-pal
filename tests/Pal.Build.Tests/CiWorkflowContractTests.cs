@@ -50,18 +50,22 @@ public sealed class CiWorkflowContractTests
             }
             else
             {
-                Assert.Contains("if: needs.preflight.result == 'success' && !(github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path == 'l0')", header, StringComparison.Ordinal);
+                var runFlag = job == "prepare" ? "ci_run_prepare" : "ci_run_game";
+                Assert.Contains($"if: needs.preflight.result == 'success' && !(github.event_name == 'pull_request' && (needs.preflight.outputs.ci_fast_path == 'l0' || needs.preflight.outputs.{runFlag} == 'false'))", header, StringComparison.Ordinal);
                 Assert.Contains("-- godot install", steps, StringComparison.Ordinal);
                 Assert.Equal(1, Regex.Count(steps, "-- godot import"));
                 Assert.Matches(@"(?s)-- godot install.*workflow_dispatch.*-- godot import.*-- ci " + job, steps);
             }
         }
-        var fastPathOutput = Assert.Single(preflight.Split('\n'), line => line.TrimStart().StartsWith("ci_fast_path:"));
-        Assert.Contains("steps.verify.outcome == 'success'", fastPathOutput);
-        Assert.Contains("steps.evidence.outcome == 'success'", fastPathOutput);
-        Assert.Contains("steps.upload.outcome == 'success'", fastPathOutput);
-        Assert.Contains("steps.upload.outputs.artifact-id != ''", fastPathOutput);
-        Assert.Contains("steps.verify.outputs.ci_fast_path", fastPathOutput);
+        foreach (var outKey in new[] { "ci_fast_path", "ci_run_dotnet", "ci_run_prepare", "ci_run_game" })
+        {
+            var outputLine = Assert.Single(preflight.Split('\n'), line => line.TrimStart().StartsWith(outKey + ":"));
+            Assert.Contains("steps.verify.outcome == 'success'", outputLine);
+            Assert.Contains("steps.evidence.outcome == 'success'", outputLine);
+            Assert.Contains("steps.upload.outcome == 'success'", outputLine);
+            Assert.Contains("steps.upload.outputs.artifact-id != ''", outputLine);
+            Assert.Contains("steps.verify.outputs." + outKey, outputLine);
+        }
     }
 
     [Fact]
@@ -85,7 +89,7 @@ public sealed class CiWorkflowContractTests
             Assert.DoesNotContain("ci-shadow", body);
         }
         var shadow = jobs["ci-shadow"];
-        Assert.Contains("always() && !cancelled() && github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path != 'l0'", shadow);
+        Assert.Contains("always() && !cancelled() && github.event_name == 'pull_request' && needs.preflight.outputs.ci_fast_path == ''", shadow);
         Assert.Contains("needs: [preflight, dotnet, prepare, game]", shadow);
         Assert.Contains("merge-multiple: false", shadow);
         Assert.Contains("pattern: ci-*-${{ github.run_id }}-${{ github.run_attempt }}", shadow);

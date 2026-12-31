@@ -2,6 +2,29 @@
   "version": 1,
   "cases": [],
   "latestMain": null,
-  "admissions": [],
+  "admissions": [
+    {
+      "module": "GameplayInventory",
+      "reviewId": 0,
+      "reviewPullRequest": 875,
+      "mergeCommit": "a003417dc813f57430cc5f0e8860a90e7c54457a",
+      "run": {
+        "commit": "a003417dc813f57430cc5f0e8860a90e7c54457a",
+        "runId": 52785204898,
+        "attempt": 1
+      }
+    },
+    {
+      "module": "TableData",
+      "reviewId": 0,
+      "reviewPullRequest": 875,
+      "mergeCommit": "a003417dc813f57430cc5f0e8860a90e7c54457a",
+      "run": {
+        "commit": "a003417dc813f57430cc5f0e8860a90e7c54457a",
+        "runId": 52785204898,
+        "attempt": 1
+      }
+    }
+  ],
   "candidateIndependentRuns": []
 }

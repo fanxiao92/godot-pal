@@ -16,7 +16,9 @@ internal sealed record GitHubPullRequest(
     string HeadSha,
     string? MergeCommitSha,
     string[] Labels,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    bool Merged = false,
+    string? MergedByLogin = null);
 
 internal sealed record GitHubWorkflowRun(
     long Id,
@@ -174,6 +176,11 @@ internal sealed class GitHubTrustedClient : IGitHubTrustedApi
             .Where(name => name.Length > 0)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
+        var merged = root.TryGetProperty("merged", out var mergedEl) && mergedEl.ValueKind == JsonValueKind.True;
+        var mergedByLogin = root.TryGetProperty("merged_by", out var mergedByEl) && mergedByEl.ValueKind == JsonValueKind.Object &&
+            mergedByEl.TryGetProperty("login", out var loginEl) && loginEl.ValueKind == JsonValueKind.String
+            ? loginEl.GetString()
+            : null;
         return new GitHubPullRequest(
             root.GetProperty("number").GetInt64(),
             root.GetProperty("state").GetString() ?? "",
@@ -182,7 +189,9 @@ internal sealed class GitHubTrustedClient : IGitHubTrustedApi
             RequireCommit(root.GetProperty("head").GetProperty("sha").GetString()),
             root.TryGetProperty("merge_commit_sha", out var merge) && merge.ValueKind == JsonValueKind.String ? merge.GetString() : null,
             labels,
-            root.GetProperty("created_at").GetDateTimeOffset());
+            root.GetProperty("created_at").GetDateTimeOffset(),
+            merged,
+            mergedByLogin);
     }
 
     public async Task<GitHubWorkflowRun> GetWorkflowRunAttemptAsync(string repository, long runId, int attempt, CancellationToken token)
