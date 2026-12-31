@@ -69,7 +69,7 @@
     <var name="allowed_character_ids" type="(list#sep=;),string" comment="允许穿戴的角色ID列表（空表示不限角色）"/>
     <var name="min_level" type="int#range=[1,99]" comment="最低穿戴等级要求"/>
   </bean>
-  <table name="TbEquipment" value="EquipmentRow" input="rpg/equipments.csv" comment="装备定义表"/>
+  <table name="TbEquipment" value="EquipmentRow" input="rpg/equipments.xlsx" comment="装备定义表"/>
 
   <bean name="ShopRow" comment="商店主表条目">
     <var name="id" type="string" comment="商店ID"/>
