@@ -472,6 +472,24 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         "NarrativeDiagnostic_PreservesSeverity",
         "severity",
         0, 1, 2)]
+    [InlineData(
+        "tabledata-unit",
+        "Pal.Gameplay.TableData",
+        "Pal.Gameplay.TableData.AiArchetype",
+        "Pal.Gameplay.TableData.UnitTests",
+        "Pal.Gameplay.TableData.UnitTests.BattleEncounterSpecTests",
+        "AiArchetype_PreservesEnumValue",
+        "archetype",
+        0, 1, 2)]
+    [InlineData(
+        "rpg-unit",
+        "Pal.Gameplay.TableData",
+        "Pal.Gameplay.TableData.AiArchetype",
+        "Pal.Rpg.Tests",
+        "Pal.Rpg.Tests.Battle.AI.BattleAiArchetypesAndTargetsTests",
+        "AllArchetypes_ProduceValidCommands",
+        "archetype",
+        0, 1, 2)]
     public async Task CiDotnet_DeclaresStandaloneUnitFixedDependencyEnumInlineRows(
         string checkName,
         string libraryAssemblyName,
