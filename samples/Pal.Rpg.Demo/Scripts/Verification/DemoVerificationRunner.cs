@@ -65,15 +65,7 @@ public sealed class DemoVerificationRunner
             }
             finally
             {
-                if (GodotObject.IsInstanceValid(scenarioContainer))
-                {
-                    if (scenarioContainer.GetParent() == hostRoot)
-                    {
-                        hostRoot.RemoveChild(scenarioContainer);
-                    }
-
-                    scenarioContainer.QueueFree();
-                }
+                DemoNodeCleanup.DetachAndQueueFree(scenarioContainer, hostRoot);
 
                 await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }

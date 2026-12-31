@@ -105,15 +105,7 @@ public partial class DemoShellController : Control
         }
         finally
         {
-            if (verificationHost is not null && GodotObject.IsInstanceValid(verificationHost))
-            {
-                if (verificationHost.GetParent() == this)
-                {
-                    RemoveChild(verificationHost);
-                }
-
-                verificationHost.QueueFree();
-            }
+            DemoNodeCleanup.DetachAndQueueFree(verificationHost, this);
 
             if (IsInsideTree())
             {

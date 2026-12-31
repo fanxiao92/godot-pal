@@ -137,10 +137,11 @@ public partial class InteractionDemoTabController
         {
             Text = "重建时出生在踏板(验不误触)",
             ButtonPressed = _rebuildSpawnOnFloorPlate,
+            FocusMode = FocusModeEnum.None,
         };
         _rebuildOnPlateCheckBox.Toggled += pressed => _rebuildSpawnOnFloorPlate = pressed;
         rebuildRow.AddChild(_rebuildOnPlateCheckBox);
-        AddButton(rebuildRow, "卸载并重建舞台", () => _ = RebuildStageAsync());
+        AddButton(rebuildRow, "卸载并重建舞台", OnRebuildStageButtonPressed);
 
         parent.AddChild(new HSeparator());
 
@@ -165,18 +166,11 @@ public partial class InteractionDemoTabController
     private void ClearEventLog()
     {
         _eventLog.Clear();
-        RenderPanel();
+        RequestRenderPanel();
     }
 
-    private void RenderPanel()
+    private void RenderStageSummaryOnly()
     {
-        if (_feedbackLabel is not null)
-        {
-            string prefix = _lastFeedbackSuccess ? "[OK]" : "[ERR]";
-            _feedbackLabel.Text = $"{prefix} {_lastFeedback}";
-            _feedbackLabel.AddThemeColorOverride("font_color", _lastFeedbackSuccess ? SuccessColor : ErrorColor);
-        }
-
         InteractionStageController? stage = Stage;
         int registeredCount = stage?.Host.RegisteredNodeCount ?? 0;
         string modeText = _isExternalCandidateMode ? "外部直投" : "2D双区拉取";
@@ -189,6 +183,19 @@ public partial class InteractionDemoTabController
         SetText(
             _stageSummaryLabel,
             $"舞台代数: #{_stageGeneration} | 已注册对象: {registeredCount} | 模式: {modeText} | 位置: {posText} | 原始重叠(M/C): {rawManual}/{rawContact}");
+    }
+
+    private void RenderPanel()
+    {
+        if (_feedbackLabel is not null)
+        {
+            string prefix = _lastFeedbackSuccess ? "[OK]" : "[ERR]";
+            _feedbackLabel.Text = $"{prefix} {_lastFeedback}";
+            _feedbackLabel.AddThemeColorOverride("font_color", _lastFeedbackSuccess ? SuccessColor : ErrorColor);
+        }
+
+        InteractionStageController? stage = Stage;
+        RenderStageSummaryOnly();
 
         InteractionSelectionSnapshot manual = _interactionSystem.GetSelection(PlayerInteractorId, InteractionSource.Manual);
         InteractionSelectionSnapshot contact = _interactionSystem.GetSelection(PlayerInteractorId, InteractionSource.Contact);
@@ -317,6 +324,7 @@ public partial class InteractionDemoTabController
         {
             Text = text,
             SizeFlagsHorizontal = expand ? SizeFlags.ExpandFill : SizeFlags.ShrinkEnd,
+            FocusMode = FocusModeEnum.None,
         };
         button.Pressed += onPressed;
         row.AddChild(button);

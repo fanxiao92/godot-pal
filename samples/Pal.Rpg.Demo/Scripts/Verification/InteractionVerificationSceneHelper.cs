@@ -9,6 +9,31 @@ namespace Pal.Rpg.Demo.Verification;
 /// </summary>
 internal static class InteractionVerificationSceneHelper
 {
+    public static SceneInteractableNode CreateInteractableNode(
+        string nodeName,
+        string interactableId,
+        string defaultOptionId,
+        int candidatePriority,
+        SceneInteractionOptionConfig[] options,
+        InteractionOptionProvider? dynamicOptionProvider = null)
+    {
+        var optionArray = new Godot.Collections.Array<SceneInteractionOptionConfig>();
+        foreach (SceneInteractionOptionConfig option in options)
+        {
+            optionArray.Add(option);
+        }
+
+        return new SceneInteractableNode
+        {
+            Name = nodeName,
+            InteractableId = interactableId,
+            DefaultOptionId = defaultOptionId,
+            CandidatePriority = candidatePriority,
+            Options = optionArray,
+            DynamicOptionProvider = dynamicOptionProvider,
+        };
+    }
+
     public static SceneInteractableNode CreateInteractableWithTrigger(
         string nodeName,
         string interactableId,
@@ -20,22 +45,14 @@ internal static class InteractionVerificationSceneHelper
         InteractionOptionProvider? dynamicOptionProvider = null,
         uint? customCollisionLayer = null)
     {
-        var optionArray = new Godot.Collections.Array<SceneInteractionOptionConfig>();
-        foreach (SceneInteractionOptionConfig option in options)
-        {
-            optionArray.Add(option);
-        }
-
-        var node = new SceneInteractableNode
-        {
-            Name = nodeName,
-            InteractableId = interactableId,
-            DefaultOptionId = defaultOptionId,
-            CandidatePriority = candidatePriority,
-            Position = position,
-            Options = optionArray,
-            DynamicOptionProvider = dynamicOptionProvider,
-        };
+        SceneInteractableNode node = CreateInteractableNode(
+            nodeName,
+            interactableId,
+            defaultOptionId,
+            candidatePriority,
+            options,
+            dynamicOptionProvider);
+        node.Position = position;
 
         var triggerArea = new Area2D
         {
