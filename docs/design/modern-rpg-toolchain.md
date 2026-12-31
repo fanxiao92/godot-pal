@@ -27,8 +27,8 @@
             ▼
 [Godot 运行时与开发期提效插件]
   ├── 运行时：场景舞台、UI 壳（局部强类型 event）、ICueSink、AnimationPlayer
-  └── 插件：Narrative 只读流程图与试跑、GAS/Inventory/Battle 沙盒、Cue 舞台预览、
-            Scene 拓扑叠加层、#if DEBUG 章节书签与实时状态检查器
+  └── 项目侧工具与合集示例：唯一综合示例 samples/Pal.Rpg.Demo/、配装预览、战斗回放、
+            Cue 舞台预览、Scene 拓扑叠加层、#if DEBUG 章节书签与实时状态检查器
 ```
 
 核心不变量：
@@ -42,14 +42,14 @@
 
 ### 2.1 四个独立纯 .NET 子系统库（`Pal.Gameplay.*`）
 
-遵循 [ADR-0023](../adr/0023-standalone-gameplay-library-layout-and-guardrails.md) 与 [ADR-0028](../adr/0028-standalone-library-delivery-and-unified-sample-demo.md)，彼此零依赖、零引用游戏业务、纯核零 `GodotSharp`；现阶段自 `Inventory` 起统一以纯 .NET Library 交付、由 `samples/Pal.Rpg.Demo/` 统一承担多组件整合交互验收，暂不逐库新增 `addons/` 插件或单库空白 Godot 冒烟工程（已合入的 `addons/pal_gameplay_gas/` 原地保留）：
+遵循 [ADR-0023](../adr/0023-standalone-gameplay-library-layout-and-guardrails.md) 与 [ADR-0028](../adr/0028-standalone-library-delivery-and-unified-sample-demo.md)，全仓统一纯 .NET Library 交付，彼此零依赖、零引用游戏业务、纯核零 `GodotSharp`：
 
-| 独立库 | 核心职责 | 配置数据来源 | Godot 侧配套与验收载体 |
+| 独立库 | 核心职责 | 配置数据来源 | 集成验收与项目侧配套工具 |
 | :--- | :--- | :--- | :--- |
-| `Pal.Gameplay.GAS` | 标签、属性集、效果实例与压制、能力、多来源输入锁 Tag | Luban 生成数据 → 显式 `ToSpec()` | 既有 `addons/pal_gameplay_gas/` 历史样板原地保留；综合交互验收统一汇入 `samples/Pal.Rpg.Demo/` |
-| `Pal.Gameplay.Inventory` | 物品目录、稳定槽位容器、原子复合操作（含 `TryExchange`）与静默快照 | Luban 生成数据 → 显式 `ToSpec()`（离线外键与静态校验归 Luban 工具侧） | 不单建 `addons/` 或独立诊断面板；统一在 `samples/Pal.Rpg.Demo/` 中与 Luban/GAS 整合完成 F5 交互验收 |
-| `Pal.Gameplay.Interaction` | 主动调查与接触候选过滤、排序、`Request / Session` | 场景注册 + 轻量配置 | 以纯 .NET Library 交付，随消费工程 / `samples/Pal.Rpg.Demo/` 整合验收 |
-| `Pal.Gameplay.Narrative` | 纯文本剧本 DSL 编译器、不可变 IR、双层校验、`parallel`、步进 VM、`#line:id` | 纯文本 `.story` + 游戏注册 Schema + Scene Index | 以纯 .NET Library 交付；只读流程图预览、试跑与 `AnimationPlayer` 过场衔接按需挂载于消费工程 |
+| `Pal.Gameplay.GAS` | 标签、属性集、效果实例与压制、能力、多来源输入锁 Tag | Luban 生成数据 → 显式 `ToSpec(executorResolver)`（支持按 `abilityId` 绑定游戏侧 C# 执行器） | 集成验收收口至综合示例 `Pal.Rpg.Demo` 与项目侧 DevTools / 战斗回放 |
+| `Pal.Gameplay.Inventory` | 物品目录、稳定槽位容器、原子复合操作（含 `TryExchange`）、装备槽与静默快照 | Luban 生成数据 → 显式 `ToSpec()`（离线外键与静态校验归 Luban 工具侧） | 集成验收收口至综合示例 `Pal.Rpg.Demo` 与项目侧配装预览 / DevTools |
+| `Pal.Gameplay.Interaction` | 主动调查与接触候选过滤、排序、`Request / Session` | 场景注册 + 轻量配置 | 场景检测接入与配置静态校验 |
+| `Pal.Gameplay.Narrative` | 纯文本剧本 DSL 编译器、不可变 IR、双层校验、`parallel`、步进 VM、`#line:id` | 纯文本 `.story` + 游戏注册 Schema + Scene Index | 只读流程图预览、无头剧本试跑/回放、诊断行号跳转、`AnimationPlayer` 过场衔接 |
 
 ### 2.2 四块高 ROI 开发期提效工具
 

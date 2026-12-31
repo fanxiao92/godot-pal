@@ -1,7 +1,0 @@
-[gd_resource type="Resource" script_class="GasAbilityResource" load_steps=2 format=3]
-
-[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAbilityResource.cs" id="1_ability"]
-
-[resource]
-script = ExtResource("1_ability")
-AbilityId = "ABILITY.FIRE"

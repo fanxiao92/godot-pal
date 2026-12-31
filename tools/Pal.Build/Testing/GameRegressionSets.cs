@@ -73,10 +73,11 @@ internal static class GameRegressionSets
             "WorldLostReloadTests", "WorldMenuInputOwnershipTests", "WorldBattleVictoryHandoffTests", "WorldSceneRevisitTests"),
         new("Extract", ["extract-unit", "extract-integration"], []),
         new("BattleSolver", ["solver-unit", "solver-integration"], []),
-        new("GAS", ["gas-unit", "gas-godot"], []),
+        new("GAS", ["gas-unit"], []),
         new("GameplayInventory", ["inventory-unit"], []),
         new("Narrative", ["narrative-unit"], []),
         new("TableData", ["tabledata-unit"], []),
+        new("Rpg", ["rpg-unit"], []),
     ];
 
     // Some adapters omit TestCategory in TRX. Only accept the repository's unambiguous single-suite
@@ -116,7 +117,7 @@ internal static class GameRegressionSets
         var related = checks.Where(c => !c.StartsWith("game:", StringComparison.Ordinal)).ToHashSet(StringComparer.Ordinal);
         return ids.Count == Catalog.Length && ids.SetEquals(required) && Catalog.All(set =>
             set.RelatedChecks.Length > 0 && set.RelatedChecks.Distinct().Count() == set.RelatedChecks.Length &&
-            set.RelatedChecks.All(related.Contains) && (set.Id is "Extract" or "BattleSolver" or "GAS" or "GameplayInventory" or "Narrative" or "TableData") == (set.GameClasses.Length == 0) &&
+            set.RelatedChecks.All(related.Contains) && (set.Id is "Extract" or "BattleSolver" or "GAS" or "GameplayInventory" or "Narrative" or "TableData" or "Rpg") == (set.GameClasses.Length == 0) &&
             set.GameClasses.Distinct().Count() == set.GameClasses.Length &&
             set.GameClasses.All(type => publicSuites.TryGetValue(type, out var labels) && labels is { Length: > 0 }));
     }

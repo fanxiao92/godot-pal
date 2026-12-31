@@ -287,9 +287,9 @@ public sealed class ReportCommandModule : IPalCommandModule
         // TestOrchestrator runs Solver before Extract for integration all; Build uses the unit project.
         return (command, scope.Project) switch
         {
-            ("test unit", "all") => ["core-unit", "gas-unit", "inventory-unit", "narrative-unit", "tabledata-unit", "analyzers-unit", "extract-unit", "solver-unit", "build-unit"],
+            ("test unit", "all") => ["core-unit", "gas-unit", "inventory-unit", "narrative-unit", "tabledata-unit", "rpg-unit", "analyzers-unit", "extract-unit", "solver-unit", "build-unit"],
             ("test unit", "core") when !scope.Filtered => ["core-unit", "analyzers-unit"],
-            ("test unit", "core" or "gas" or "inventory" or "narrative" or "tabledata" or "analyzers" or "extract" or "solver" or "build") => [$"{scope.Project}-unit"],
+            ("test unit", "core" or "gas" or "inventory" or "narrative" or "tabledata" or "rpg" or "analyzers" or "extract" or "solver" or "build") => [$"{scope.Project}-unit"],
             ("test integration", "all") => ["solver-integration", "extract-integration", "prepare"],
             ("test integration", "extract" or "solver") => [$"{scope.Project}-integration"],
             ("test integration", "prepare") => ["prepare"],
@@ -495,8 +495,6 @@ public sealed class ReportCommandModule : IPalCommandModule
             "check-tabledata" => exits is [("luban-check-run1", 0), ("luban-check-run2", 0)],
             "prepare" or "game:*" when boundImport => exits is
                 [("godot-import:src/Pal.Game", 0), ("godot-import:tests/Pal.Game.Tests", 0)],
-            "gas-godot" when boundImport => exits is [("godot-import:tests/Pal.Gameplay.GAS.GodotTests", 0)],
-            "gas-godot" => exits is [] or [("godot-import:tests/Pal.Gameplay.GAS.GodotTests", 0)],
             _ when id.StartsWith("game:", StringComparison.Ordinal) => exits is [] or
                 [("godot-import:src/Pal.Game", 0)] or [("godot-import:tests/Pal.Game.Tests", 0)] or
                 [("godot-import:src/Pal.Game", 0), ("godot-import:tests/Pal.Game.Tests", 0)],

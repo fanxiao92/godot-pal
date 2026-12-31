@@ -32,6 +32,7 @@ public abstract partial class EncounterCondition : Luban.BeanBase
             case "AliveEnemyCountAtMostCondition": return new battle.AliveEnemyCountAtMostCondition(_buf);
             case "TargetEnemyDefeatedCondition": return new battle.TargetEnemyDefeatedCondition(_buf);
             case "ActionUsesAbilityCondition": return new battle.ActionUsesAbilityCondition(_buf);
+            case "WaveIndexIsCondition": return new battle.WaveIndexIsCondition(_buf);
             default: throw new SerializationException();
         }
     }

@@ -1,9 +1,0 @@
-[gd_resource type="Resource" script_class="GasAbilityResource" load_steps=3 format=3]
-
-[ext_resource type="Script" path="res://addons/pal_gameplay_gas/Resources/GasAbilityResource.cs" id="1_ability"]
-[ext_resource type="Resource" path="res://Fixtures/ValidConfig/effects/buffs/aura_focus.tres" id="2_aura"]
-
-[resource]
-script = ExtResource("1_ability")
-AbilityId = "ability.aura_toggle"
-SelfEffects = Array[Resource]([ExtResource("2_aura")])

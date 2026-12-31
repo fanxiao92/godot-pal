@@ -47,6 +47,7 @@ internal static class TableDataTestFixtures
         string? itemsJson = null,
         string? characterGrowthJson = null,
         string? shopsJson = null,
+        string? aiPoliciesJson = null,
         string? lootPoolsJson = null,
         string? enemiesJson = null,
         string? encountersJson = null) =>
@@ -62,6 +63,7 @@ internal static class TableDataTestFixtures
             itemsJson,
             characterGrowthJson,
             shopsJson,
+            aiPoliciesJson,
             lootPoolsJson,
             enemiesJson,
             encountersJson));
@@ -78,6 +80,7 @@ internal static class TableDataTestFixtures
         string? itemsJson = null,
         string? characterGrowthJson = null,
         string? shopsJson = null,
+        string? aiPoliciesJson = null,
         string? lootPoolsJson = null,
         string? enemiesJson = null,
         string? encountersJson = null) =>
@@ -93,6 +96,7 @@ internal static class TableDataTestFixtures
             itemsJson,
             characterGrowthJson,
             shopsJson,
+            aiPoliciesJson,
             lootPoolsJson,
             enemiesJson,
             encountersJson));
@@ -109,6 +113,7 @@ internal static class TableDataTestFixtures
         string? itemsJson,
         string? characterGrowthJson,
         string? shopsJson,
+        string? aiPoliciesJson,
         string? lootPoolsJson,
         string? enemiesJson,
         string? encountersJson) =>
@@ -125,6 +130,7 @@ internal static class TableDataTestFixtures
             "rpg_tbitem" => ParseJson(itemsJson ?? "[]"),
             "rpg_tbcharactergrowth" => ParseJson(characterGrowthJson ?? "[]"),
             "rpg_tbshop" => ParseJson(shopsJson ?? "[]"),
+            "battle_tbaipolicy" => ParseJson(aiPoliciesJson ?? "[]"),
             "battle_tblootpool" => ParseJson(lootPoolsJson ?? "[]"),
             "battle_tbenemy" => ParseJson(enemiesJson ?? "[]"),
             "battle_tbencounter" => ParseJson(encountersJson ?? "[]"),

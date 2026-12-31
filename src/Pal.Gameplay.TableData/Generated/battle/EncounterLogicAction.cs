@@ -27,11 +27,15 @@ public abstract partial class EncounterLogicAction : battle.EncounterAction
         switch (_buf.GetProperty("$type").GetString())
         {
             case "ApplyEffectAction": return new battle.ApplyEffectAction(_buf);
+            case "RemoveEffectAction": return new battle.RemoveEffectAction(_buf);
             case "GrantTagAction": return new battle.GrantTagAction(_buf);
+            case "RemoveTagAction": return new battle.RemoveTagAction(_buf);
             case "QueueAbilityAction": return new battle.QueueAbilityAction(_buf);
             case "SpawnReinforcementAction": return new battle.SpawnReinforcementAction(_buf);
             case "GrantBonusItemAction": return new battle.GrantBonusItemAction(_buf);
             case "SwapBonusLootPoolAction": return new battle.SwapBonusLootPoolAction(_buf);
+            case "SwitchAiPolicyAction": return new battle.SwitchAiPolicyAction(_buf);
+            case "ForceBattleOutcomeAction": return new battle.ForceBattleOutcomeAction(_buf);
             default: throw new SerializationException();
         }
     }

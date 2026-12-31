@@ -8,10 +8,10 @@
   "testProjects": {
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
     "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
-    "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj": "gas-godot",
     "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj": "inventory-unit",
     "tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj": "narrative-unit",
     "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj": "tabledata-unit",
+    "tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj": "rpg-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
     "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj": "extract-integration",
     "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj": "prepare",
@@ -238,34 +238,6 @@
       ]
     },
     {
-      "name": "addons-pal-gameplay-gas",
-      "paths": [
-        "addons/pal_gameplay_gas/**/*.cs",
-        "addons/pal_gameplay_gas/**/*.cs.uid",
-        "addons/pal_gameplay_gas/**/*.cfg",
-        "addons/pal_gameplay_gas/**/*.tres",
-        "addons/pal_gameplay_gas/**/*.tscn"
-      ],
-      "modules": ["GAS"],
-      "sets": ["GAS"],
-      "targets": [
-        "gas-godot"
-      ]
-    },
-    {
-      "name": "tests-gas-godot",
-      "paths": [
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.cs",
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.cs.uid",
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.tres",
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.tscn"
-      ],
-      "modules": ["GAS"],
-      "targets": [
-        "gas-godot"
-      ]
-    },
-    {
       "name": "project-pal-gameplay-inventory",
       "paths": ["src/Pal.Gameplay.Inventory/**/*.cs"],
       "project": "src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", "modules": ["GameplayInventory"], "sets": ["GameplayInventory"]
@@ -293,6 +265,21 @@
       "modules": ["Narrative"],
       "targets": [
         "narrative-unit"
+      ]
+    },
+    {
+      "name": "project-pal-rpg",
+      "paths": ["src/Pal.Rpg/**/*.cs"],
+      "project": "src/Pal.Rpg/Pal.Rpg.csproj", "modules": ["Rpg"], "sets": ["Rpg"]
+    },
+    {
+      "name": "tests-rpg-unit",
+      "paths": [
+        "tests/Pal.Rpg.Tests/**/*.cs"
+      ],
+      "modules": ["Rpg"],
+      "targets": [
+        "rpg-unit"
       ]
     },
     {

@@ -166,7 +166,7 @@ internal static class VerificationExecutor
             case "resource-lint":
                 await TestOrchestrator.EnsureLintOnceAsync(ctx, cancellationToken: token).ConfigureAwait(false);
                 break;
-            case "core-unit" or "gas-unit" or "inventory-unit" or "narrative-unit" or "tabledata-unit" or "analyzers-unit" or "build-unit" or "solver-unit" or "extract-unit":
+            case "core-unit" or "gas-unit" or "inventory-unit" or "narrative-unit" or "tabledata-unit" or "rpg-unit" or "analyzers-unit" or "build-unit" or "solver-unit" or "extract-unit":
                 if (arch) output.WriteLine("==> [check-arch 5/5] Compile-time guardrails tests & build");
                 await TestOrchestrator.RunUnitTargetAsync(ctx, id[..^5], options.Filter, options.Coverage,
                     emitJunit: ci, cancellationToken: token, includeCoreAnalyzers: false, noBuild: solutionBuilt).ConfigureAwait(false);
@@ -174,11 +174,6 @@ internal static class VerificationExecutor
             case "prepare" or "extract-integration" or "solver-integration":
                 await TestOrchestrator.RunIntegrationTargetAsync(ctx, id.Split('-')[0], options.Filter, options.GodotPath,
                     emitJunit: ci, cancellationToken: token, noBuild: solutionBuilt && id != "prepare").ConfigureAwait(false);
-                break;
-            case "gas-godot":
-                await TestOrchestrator.RunGasGodotTargetAsync(ctx, options.Filter, options.GodotPath,
-                    emitJunit: ci, blameHang: ci, lockOwner: ci ? "ci-game" : "test-gas-godot",
-                    forceImportWarmup: boundJob, cancellationToken: token).ConfigureAwait(false);
                 break;
             case var game when game.StartsWith("game:", StringComparison.Ordinal):
                 var categories = game == "game:*" ? Array.Empty<string>() : game[5..].Split('|');

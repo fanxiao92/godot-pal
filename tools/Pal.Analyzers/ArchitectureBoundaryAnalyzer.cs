@@ -107,14 +107,14 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
                     "Pal.Core 友元白名单仅允许离线工具 Pal.Extract，禁止向测试或引擎层开放内部实现。",
                     "请移除该 InternalsVisibleTo 声明，或将需要被测试/引擎消费的契约提升为显式 public API。"));
             }
-            else if (IsStandaloneGameplayProductionAssembly(assemblyName))
+            else if (IsStandaloneGameplayProductionAssembly(assemblyName) || IsConsumerCoreProductionAssembly(assemblyName))
             {
                 context.ReportDiagnostic(Diagnostic.Create(
                     FriendAssemblyViolationRule,
                     location,
                     assemblyName,
                     friend,
-                    "独立游戏子系统库（Pal.Gameplay.*）遵循公开契约黑盒边界（ADR-0023），禁止通过 InternalsVisibleTo 向测试或其他程序集暴露内部实现。",
+                    "独立游戏子系统库（Pal.Gameplay.*）与 2.0 消费核心库（Pal.Rpg）遵循公开契约黑盒边界（ADR-0023），禁止通过 InternalsVisibleTo 向测试或其他程序集暴露内部实现。",
                     "请移除该 InternalsVisibleTo 声明，仅通过显式 public API 暴露契约并开展测试。"));
             }
         }
@@ -319,9 +319,13 @@ public sealed class ArchitectureBoundaryAnalyzer : DiagnosticAnalyzer
         && !assemblyName.EndsWith(".UnitTests", StringComparison.Ordinal)
         && !assemblyName.EndsWith(".Tests", StringComparison.Ordinal);
 
+    private static bool IsConsumerCoreProductionAssembly(string assemblyName) =>
+        string.Equals(assemblyName, "Pal.Rpg", StringComparison.Ordinal);
+
     private static bool IsGuardedProductionAssembly(string assemblyName) =>
         assemblyName is "Pal.Core" or "Pal.Game"
-        || IsStandaloneGameplayProductionAssembly(assemblyName);
+        || IsStandaloneGameplayProductionAssembly(assemblyName)
+        || IsConsumerCoreProductionAssembly(assemblyName);
 
     private static bool IsUpperCoreNamespace(string ns, bool allowState) =>
         (ns == "Pal.Core" || AnalyzerSymbolHelpers.IsInNamespace(ns, "Pal.Core"))

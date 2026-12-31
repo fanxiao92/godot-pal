@@ -301,7 +301,6 @@ public sealed class FakeRepoFixture : IDisposable
             WriteFile(project, File.ReadAllText(CheckedInput(repo, repo, relative, ".csproj")));
             var xml = XDocument.Load(project);
             string[] Includes(string name) => xml.Descendants(name)
-                .Where(n => n.Ancestors().All(a => a.Name.LocalName != "Target"))
                 .Attributes("Include").Select(a => a.Value).Distinct().ToArray();
             var links = Includes("Compile");
             foreach (var link in links)
@@ -315,11 +314,7 @@ public sealed class FakeRepoFixture : IDisposable
         }
         foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Gameplay.Narrative", "Pal.Gameplay.TableData", "Pal.Extract", "Pal.BattleSolver" })
             WriteFile(Path.Combine(RepoDir, $"tests/{project}.UnitTests/Sample.cs"), "class Sample {}\n");
-        var gasGodotSample = Path.Combine(RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/Tests/SampleTests.cs");
-        WriteFile(gasGodotSample, "namespace Pal.Gameplay.GAS.GodotTests;\npublic sealed class SampleTests {}\n");
-        WriteFile(gasGodotSample + ".uid", "uid://gas-godot-sample\n");
-        WriteFile(Path.Combine(RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings"),
-            File.ReadAllText(Path.Combine(repo, "tests/Pal.Gameplay.GAS.GodotTests/gas-godot.runsettings")));
+        WriteFile(Path.Combine(RepoDir, "tests/Pal.Rpg.Tests/Sample.cs"), "class Sample {}\n");
         var map = File.ReadAllText(Path.Combine(repo, "tests/affected-map.json"));
         WriteFile(Path.Combine(RepoDir, "tests/affected-map.json"), map);
         using var doc = JsonDocument.Parse(map);
@@ -367,6 +362,7 @@ public sealed class FakeRepoFixture : IDisposable
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.TableData/Generated/Tables.cs"), "\n");
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.GAS/GrantSource.cs"), "\n");
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.Inventory/ItemId.cs"), "\n");
+        WriteFile(Path.Combine(RepoDir, "src/Pal.Rpg/Battle/TurnScheduling/TurnActionScheduler.cs"), "\n");
 
         async Task<string> GitAsync(params string[] args)
         {

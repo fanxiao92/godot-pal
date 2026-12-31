@@ -253,4 +253,35 @@ public sealed class ArchitectureBoundaryAnalyzerTests
             """);
         Assert.Equal(2, pal3.Count(d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId));
     }
+
+    [Fact]
+    public async Task PAL0002_and_PAL0003_enforce_rules_on_Pal_Rpg_production_assembly()
+    {
+        var pal2 = await AnalyzeAsync("Pal.Rpg",
+            """
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal.Rpg.Tests")]
+            """);
+        Assert.Single(pal2, d => d.Id == ArchitectureBoundaryAnalyzer.FriendAssemblyViolationId);
+
+        var pal3 = await AnalyzeAsync("Pal.Rpg",
+            """
+            namespace Pal.Rpg.Battle.TurnScheduling;
+            public sealed class Scheduler
+            {
+                public void ResetForTest() { }
+                public string? ReadHook() => System.Environment.GetEnvironmentVariable("PAL_E2E_RPG");
+            }
+            """);
+        Assert.Equal(2, pal3.Count(d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId));
+
+        var testsAllowed = await AnalyzeAsync("Pal.Rpg.Tests",
+            """
+            namespace Pal.Rpg.Tests;
+            public sealed class Helper
+            {
+                public void ResetForTest() { }
+            }
+            """);
+        Assert.DoesNotContain(testsAllowed, d => d.Id == ArchitectureBoundaryAnalyzer.ProductionTestHookId);
+    }
 }

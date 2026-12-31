@@ -14,7 +14,7 @@ public abstract partial class TestOrchestrationTestBase
 {
     protected const string PinnedGodotVersion = "4.7.2.stable.mono.official.ed1daf0bf";
 
-    protected const string PassingTrxXml = """
+    protected internal const string PassingTrxXml = """
         <?xml version="1.0" encoding="utf-8"?>
         <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
           <Results>
@@ -138,7 +138,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         Assert.Single(calls, c => c.Contains("export-asset-consumption-ledger"));
         Assert.Single(calls, c => c.StartsWith("dotnet build") && c.Contains("GodotPal.sln"));
         Assert.Single(calls, c => c.StartsWith("dotnet build") && c.Contains("WarningsAsErrors=PAL0007") && c.Contains("Lint.targets"));
-        var suites = new[] { "Pal.Analyzers.Tests", "Pal.Core.UnitTests", "Pal.Gameplay.GAS.UnitTests", "Pal.Gameplay.Inventory.UnitTests", "Pal.Gameplay.Narrative.UnitTests", "Pal.Gameplay.TableData.UnitTests", "Pal.Gameplay.GAS.GodotTests", "Pal.Extract.UnitTests", "Pal.BattleSolver.UnitTests", "Pal.Build.Tests", "Pal.Extract.IntegrationTests", "Pal.BattleSolver.IntegrationTests", "Pal.Prepare.Tests", "Pal.Game.Tests" };
+        var suites = new[] { "Pal.Analyzers.Tests", "Pal.Core.UnitTests", "Pal.Gameplay.GAS.UnitTests", "Pal.Gameplay.Inventory.UnitTests", "Pal.Gameplay.Narrative.UnitTests", "Pal.Gameplay.TableData.UnitTests", "Pal.Rpg.Tests", "Pal.Extract.UnitTests", "Pal.BattleSolver.UnitTests", "Pal.Build.Tests", "Pal.Extract.IntegrationTests", "Pal.BattleSolver.IntegrationTests", "Pal.Prepare.Tests", "Pal.Game.Tests" };
         foreach (var suite in suites)
             Assert.Single(calls, c => c.StartsWith("dotnet test") && c.Contains(suite + ".csproj"));
         var game = Assert.Single(calls, c => c.StartsWith("dotnet test") && c.Contains("Pal.Game.Tests.csproj"));
@@ -160,9 +160,9 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
 
     [Theory]
     [InlineData("test", "check-arch", 1)]
-    [InlineData("ci", "dotnet", 11)]
+    [InlineData("ci", "dotnet", 12)]
     [InlineData("ci", "prepare", 1)]
-    [InlineData("ci", "game", 2)]
+    [InlineData("ci", "game", 1)]
     public async Task VerificationProfiles_KeepScopedResponsibilitiesAndNeverReuseOtherJobs(string group, string command, int suites)
     {
         using var fixture = new FakeRepoFixture();
@@ -193,15 +193,15 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         Assert.Equal(sha, run.GetProperty("testedCommit").GetString());
         Assert.Equal($"{group} {command}", run.GetProperty("plan").GetProperty("scope").GetString());
         Assert.Empty(run.GetProperty("unverified").EnumerateArray());
-        Assert.Equal(command == "dotnet" ? 8 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
+        Assert.Equal(command == "dotnet" ? 9 : 0, calls.Count(c => c.Contains("--collect:XPlat Code Coverage")));
         Assert.DoesNotContain(calls, c => c.Contains("Pal.Build.Tests") && c.Contains("--collect:XPlat Code Coverage"));
         Assert.Equal(command is "check-arch" or "dotnet" ? 1 : 0, calls.Count(c => c.StartsWith("dotnet build") && c.Contains("GodotPal.sln")));
         if (command == "dotnet")
         {
             var dotnetTests = calls.Where(c => c.StartsWith("dotnet test")).ToArray();
-            Assert.Equal(11, dotnetTests.Length);
+            Assert.Equal(12, dotnetTests.Length);
             Assert.All(dotnetTests, c => Assert.Contains("--no-build", c, StringComparison.Ordinal));
-            Assert.Equal(8, dotnetTests.Count(c => c.Contains("DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Include=[", StringComparison.Ordinal)));
+            Assert.Equal(9, dotnetTests.Count(c => c.Contains("DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Include=[", StringComparison.Ordinal)));
         }
         Assert.Equal(command is "game" or "prepare", calls.Any(c => c.Contains("Lint.targets")));
         if (command is "game" or "prepare")
@@ -218,11 +218,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
             Assert.All(exports, x => Assert.Equal(0, x.GetProperty("exitCode").GetInt32()));
         }
         if (command == "game")
-        {
-            var gameTests = calls.Where(c => c.StartsWith("dotnet test")).ToArray();
-            Assert.Equal(2, gameTests.Length);
-            Assert.All(gameTests, c => Assert.Contains("--blame-hang-timeout 2m", c));
-        }
+            Assert.Contains("--blame-hang-timeout 2m", Assert.Single(calls, c => c.StartsWith("dotnet test")));
         if (command == "check-arch")
         {
             for (var stage = 1; stage <= 5; stage++) Assert.Contains($"[check-arch {stage}/5]", result.StdOut);
@@ -608,7 +604,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         var summary = doc.RootElement;
         Assert.Equal("error", summary.GetProperty("status").GetString());
         Assert.Equal(1, summary.GetProperty("exitCode").GetInt32());
-        Assert.Equal(11, summary.GetProperty("trxFiles").GetArrayLength());
+        Assert.Equal(12, summary.GetProperty("trxFiles").GetArrayLength());
         Assert.Contains("summary", summary.GetProperty("errorMsg").GetString());
         Assert.Contains($"PAL_SUMMARY_JSON={path}", result.StdOut);
         Assert.DoesNotContain(fixture.RootDir, result.StdErr + summary.GetProperty("errorMsg").GetString());
@@ -624,7 +620,6 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         using var fixture = new FakeRepoFixture();
         await fixture.InitializeVerificationRepositoryAsync();
         FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "src/Pal.Game/project.godot"), "config_version=5\n");
-        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests/Pal.Gameplay.GAS.GodotTests/project.godot"), "config_version=5\n");
         WriteFakeSmartDotnet(fixture);
         var output = fixture.CreateArtifactDir();
         var result = await PalCliProcessRunner.RunInProcessAsync(["ci", "game", "--godot-path", WriteFakeGodot(fixture, 23), "--out", output],
@@ -637,7 +632,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         Assert.DoesNotContain(fixture.ReadCalls(), c => c.StartsWith("dotnet test"));
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
         var step = doc.RootElement.GetProperty("verification").GetProperty("executed").EnumerateArray().Last();
-        Assert.Equal("godot-import:tests/Pal.Gameplay.GAS.GodotTests", step.GetProperty("failedPhase").GetString());
+        Assert.Equal("godot-import:src/Pal.Game", step.GetProperty("failedPhase").GetString());
         Assert.Equal(23, step.GetProperty("exitCode").GetInt32());
         Assert.Contains("exit 23", File.ReadAllText(Path.Combine(output, "summary.md")));
     }
@@ -928,7 +923,7 @@ public sealed class TestOrchestrationTests : TestOrchestrationTestBase
         Assert.Equal(passing ? 0 : 1, ci.ExitCode);
         var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", output, "--format", "summary"], fixture.RepoDir, env);
         Assert.Equal(0, report.ExitCode);
-        Assert.Contains(passing ? "用例累计 `1.1s`" : "用例累计 `0.2s`", report.StdOut);
+        Assert.Contains(passing ? "用例累计 `1.2s`" : "用例累计 `0.2s`", report.StdOut);
         Assert.DoesNotContain("Boom assertion failed", report.StdOut);
         Assert.Equal(File.ReadAllText(Path.Combine(output, "summary.md")).ReplaceLineEndings(), report.StdOut.ReplaceLineEndings());
     }
@@ -1704,8 +1699,6 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
         Assert.True(result.ExitCode == 0, $"stderr: {result.StdErr}\nstdout: {result.StdOut}");
         var junitPath = Path.Combine(outDir, "junit", "Pal.Game.Tests.xml");
         Assert.True(File.Exists(junitPath), $"Expected JUnit XML at {junitPath}");
-        var gasGodotJunitPath = Path.Combine(outDir, "junit", "Pal.Gameplay.GAS.GodotTests.xml");
-        Assert.True(File.Exists(gasGodotJunitPath), $"Expected JUnit XML at {gasGodotJunitPath}");
         var junitDoc = new XmlDocument();
         junitDoc.Load(junitPath);
         Assert.Equal("1", junitDoc.SelectSingleNode("/testsuites/testsuite")?.Attributes?["tests"]?.Value);
@@ -1720,56 +1713,9 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
             step => step.GetProperty("name").GetString() == "Build: resource lint");
         Assert.True(build.GetProperty("durationSec").GetDouble() >= 0);
         Assert.Contains("Build: resource lint", markdown, StringComparison.Ordinal);
-        Assert.Contains("用例累计 `0.2s`", markdown, StringComparison.Ordinal);
+        Assert.Contains("用例累计 `0.1s`", markdown, StringComparison.Ordinal);
         Assert.Contains("TRX 会话累计 `不完整`", markdown, StringComparison.Ordinal);
-        Assert.Contains("| 模块 | `未归属` | 0.2 |", markdown, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task TestGasGodot_RunsStandaloneSmokeSuiteUnderEngineLockWithoutTouchingPalGame()
-    {
-        using var fixture = new FakeRepoFixture();
-        WriteFakeSmartDotnet(fixture);
-        var godotExe = WriteFakeGodot(fixture);
-        FakeRepoFixture.WriteFile(
-            Path.Combine(fixture.RepoDir, "tests", "Pal.Gameplay.GAS.GodotTests", "project.godot"),
-            "config_version=5\n");
-        FakeRepoFixture.WriteFile(
-            Path.Combine(fixture.RepoDir, "tests", "Pal.Gameplay.GAS.GodotTests", "Pal.Gameplay.GAS.GodotTests.csproj"),
-            "<Project />\n");
-        FakeRepoFixture.WriteFile(
-            Path.Combine(fixture.RepoDir, "tests", "Pal.Gameplay.GAS.GodotTests", "gas-godot.runsettings"),
-            "<RunSettings />\n");
-
-        var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
-        FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
-
-        var outDir = fixture.CreateArtifactDir("gas-godot");
-        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
-        {
-            ["PAL_FAKE_TRX_SRC"] = trxSource,
-            ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "gas-godot.lock"),
-        });
-
-        var result = await PalCliProcessRunner.RunInProcessAsync(
-            ["test", "gas-godot", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", outDir],
-            workingDirectory: fixture.RepoDir,
-            environmentOverrides: env);
-
-        Assert.True(result.ExitCode == 0, $"stderr: {result.StdErr}\nstdout: {result.StdOut}");
-        var calls = fixture.ReadCalls();
-        Assert.Contains(calls, c => c.StartsWith("dotnet build") && c.Contains("Pal.Gameplay.GAS.GodotTests.csproj"));
-        Assert.Contains(calls, c => c.StartsWith("godot --headless") && c.Contains("Pal.Gameplay.GAS.GodotTests") && c.Contains("--import"));
-        Assert.DoesNotContain(calls, c => c.Contains("Pal.Game.Tests"));
-        Assert.DoesNotContain(calls, c => c.Contains("Pal.Game.csproj"));
-        var testCall = Assert.Single(calls, c => c.StartsWith("dotnet test") && c.Contains("Pal.Gameplay.GAS.GodotTests.csproj"));
-        Assert.Contains("gas-godot.runsettings", testCall, StringComparison.Ordinal);
-
-        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "run-summary.json")));
-        Assert.Equal("test gas-godot", summary.RootElement.GetProperty("command").GetString());
-        Assert.Equal("passed", summary.RootElement.GetProperty("status").GetString());
-        Assert.Equal("gas-godot", summary.RootElement.GetProperty("testScope").GetProperty("project").GetString());
-        Assert.Single(summary.RootElement.GetProperty("trxFiles").EnumerateArray());
+        Assert.Contains("| 模块 | `未归属` | 0.1 |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1839,7 +1785,7 @@ public sealed class TestOrchestrationDirectAndGameTests : TestOrchestrationTestB
 
 public abstract partial class TestOrchestrationTestBase
 {
-    protected static string WriteFakeGodot(FakeRepoFixture fixture, int exitCode = 0)
+    protected internal static string WriteFakeGodot(FakeRepoFixture fixture, int exitCode = 0)
     {
         fixture.WriteFakeExecutable(
             "godot-mono",
@@ -2036,9 +1982,9 @@ public abstract partial class TestOrchestrationTestBase
         fixture.WriteFakeExecutable("dotnet", winScript.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixScript + "\n");
     }
 
-    protected static void SeedWarmGodotImportCache(string repoDir)
+    protected internal static void SeedWarmGodotImportCache(string repoDir)
     {
-        foreach (var project in new[] { Path.Combine("src", "Pal.Game"), Path.Combine("tests", "Pal.Game.Tests"), Path.Combine("tests", "Pal.Gameplay.GAS.GodotTests") })
+        foreach (var project in new[] { Path.Combine("src", "Pal.Game"), Path.Combine("tests", "Pal.Game.Tests") })
         {
             var godotDir = Path.Combine(repoDir, project, ".godot");
             Directory.CreateDirectory(Path.Combine(godotDir, "imported"));
