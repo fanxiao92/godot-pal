@@ -14,6 +14,7 @@ public sealed class TurnSchedulingBoundaryTests
     private static readonly HashSet<string> AllowedPalRpgAssemblyReferences = new(StringComparer.Ordinal)
     {
         "Pal.Gameplay.GAS",
+        "Pal.Gameplay.Interaction",
         "Pal.Gameplay.Inventory",
         "Pal.Gameplay.TableData",
     };
