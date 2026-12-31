@@ -11,4 +11,14 @@ internal static class InteractionEnumGuards
                 nameof(reason));
         }
     }
+
+    public static void ThrowIfInvalidSource(InteractionSource source)
+    {
+        if (!Enum.IsDefined(source))
+        {
+            throw new ArgumentException(
+                $"Undefined InteractionSource value: {(int)source}.",
+                nameof(source));
+        }
+    }
 }
