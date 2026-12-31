@@ -1,12 +1,11 @@
 using Godot;
 using Pal.Gameplay.TableData;
 using Pal.Rpg.Demo.Runtime;
-using Pal.Rpg.Demo.Verification;
 
 namespace Pal.Rpg.Demo.UI;
 
 /// <summary>
-/// Thin native Godot <see cref="Control"/> binding layer for <c>Pal.Rpg.Demo</c>.
+/// Thin native Godot <see cref="Control"/> binding layer for <c>Pal.Rpg.Demo</c> Tab 1.
 /// Delegates all progression, GAS synchronization, equipment/bag coordination, and atomic save/restore
 /// logic to pure C# <see cref="RpgDemoSession"/> and renders its read-only view model.
 /// Panel layout and rendering are split across partial files by panel responsibility.
@@ -29,62 +28,19 @@ public partial class DemoMainController : Control
     private Label? _statusLabel;
     private Label? _feedbackLabel;
 
+    public bool HasInitializedSession => _session is not null;
+
+    public RpgDemoSession? Session => _session;
+
     public override void _Ready()
     {
-        if (DemoLaunchArguments.ShouldRunInteractionVerification(OS.GetCmdlineUserArgs()))
+        if (DemoShellController.IsInsideBootstrapVerificationHost(this))
         {
-            CallDeferred(MethodName.BeginHeadlessVerification);
             return;
         }
 
         BindSceneNodes();
         InitializeSession();
-    }
-
-    private void BeginHeadlessVerification()
-    {
-        _ = RunHeadlessVerificationAndQuitAsync();
-    }
-
-    private async Task RunHeadlessVerificationAndQuitAsync()
-    {
-        int exitCode = 1;
-        Node? verificationHost = null;
-        try
-        {
-            SceneTree tree = GetTree();
-            verificationHost = new Node { Name = "VerificationHost" };
-            AddChild(verificationHost);
-
-            var runner = new DemoVerificationRunner(DemoVerificationRegistry.CreateDefaultScenarios());
-            exitCode = await runner.RunAsync(tree, verificationHost);
-        }
-        catch (Exception ex)
-        {
-            DemoVerificationRunner.EmitFatalFailure(ex);
-            exitCode = 1;
-        }
-        finally
-        {
-            if (verificationHost is not null && GodotObject.IsInstanceValid(verificationHost))
-            {
-                if (verificationHost.GetParent() == this)
-                {
-                    RemoveChild(verificationHost);
-                }
-
-                verificationHost.QueueFree();
-            }
-
-            if (IsInsideTree())
-            {
-                SceneTree tree = GetTree();
-                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                tree.Quit(exitCode);
-            }
-        }
     }
 
     private void BindSceneNodes()

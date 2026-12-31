@@ -1,0 +1,281 @@
+[gd_scene load_steps=22 format=3 uid="uid://c9m5stg6n4y9p"]
+
+[ext_resource type="Script" path="res://Scripts/InteractionStageController.cs" id="1_stage_ctrl"]
+[ext_resource type="Script" path="res://Interaction/SceneInteractionHost.cs" id="2_host"]
+[ext_resource type="Script" path="res://Interaction/SceneInteractableNode.cs" id="3_interactable"]
+[ext_resource type="Script" path="res://Interaction/SceneInteractionOptionConfig.cs" id="4_option"]
+[ext_resource type="Script" path="res://Interaction/DualZoneInteractionSensor2D.cs" id="5_sensor"]
+
+[sub_resource type="Resource" id="Resource_npc_talk"]
+script = ExtResource("4_option")
+OptionId = "talk"
+AllowedSources = 1
+Priority = 20
+CompletionMode = 0
+
+[sub_resource type="Resource" id="Resource_npc_inspect"]
+script = ExtResource("4_option")
+OptionId = "inspect"
+AllowedSources = 1
+Priority = 5
+CompletionMode = 1
+
+[sub_resource type="Resource" id="Resource_chest_open"]
+script = ExtResource("4_option")
+OptionId = "open"
+AllowedSources = 1
+Priority = 20
+CompletionMode = 0
+
+[sub_resource type="Resource" id="Resource_chest_inspect"]
+script = ExtResource("4_option")
+OptionId = "inspect"
+AllowedSources = 1
+Priority = 5
+CompletionMode = 1
+
+[sub_resource type="Resource" id="Resource_door_enter"]
+script = ExtResource("4_option")
+OptionId = "enter"
+AllowedSources = 1
+Priority = 20
+CompletionMode = 0
+
+[sub_resource type="Resource" id="Resource_door_inspect_lock"]
+script = ExtResource("4_option")
+OptionId = "inspect_lock"
+AllowedSources = 1
+Priority = 10
+CompletionMode = 1
+
+[sub_resource type="Resource" id="Resource_plate_step"]
+script = ExtResource("4_option")
+OptionId = "step_activate"
+AllowedSources = 2
+Priority = 20
+CompletionMode = 0
+
+[sub_resource type="Resource" id="Resource_signpost_read"]
+script = ExtResource("4_option")
+OptionId = "read"
+AllowedSources = 1
+Priority = 15
+CompletionMode = 1
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_npc"]
+radius = 28.0
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_chest"]
+radius = 26.0
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_door"]
+radius = 28.0
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_plate"]
+radius = 30.0
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_signpost"]
+radius = 26.0
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_obstacle"]
+size = Vector2(64, 40)
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_contact"]
+radius = 20.0
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_manual"]
+radius = 28.0
+
+[node name="InteractionStage2D" type="Node2D"]
+script = ExtResource("1_stage_ctrl")
+
+[node name="InteractionHost" type="Node" parent="."]
+script = ExtResource("2_host")
+AutoScanOnReady = true
+
+[node name="VillageNpc" type="Node2D" parent="InteractionHost"]
+position = Vector2(150, 170)
+script = ExtResource("3_interactable")
+InteractableId = "demo.npc.elder"
+Options = [SubResource("Resource_npc_talk"), SubResource("Resource_npc_inspect")]
+DefaultOptionId = "talk"
+CandidatePriority = 20
+
+[node name="TriggerArea" type="Area2D" parent="InteractionHost/VillageNpc"]
+collision_layer = 128
+collision_mask = 0
+monitoring = false
+monitorable = true
+
+[node name="TriggerShape" type="CollisionShape2D" parent="InteractionHost/VillageNpc/TriggerArea"]
+shape = SubResource("CircleShape2D_npc")
+
+[node name="TagLabel" type="Label" parent="InteractionHost/VillageNpc"]
+offset_left = -64.0
+offset_top = -50.0
+offset_right = 64.0
+offset_bottom = -30.0
+theme_override_font_sizes/font_size = 12
+text = "NPC (elder)"
+horizontal_alignment = 1
+
+[node name="TreasureChest" type="Node2D" parent="InteractionHost"]
+position = Vector2(410, 160)
+script = ExtResource("3_interactable")
+InteractableId = "demo.chest.iron"
+Options = [SubResource("Resource_chest_open"), SubResource("Resource_chest_inspect")]
+DefaultOptionId = "open"
+CandidatePriority = 15
+
+[node name="TriggerArea" type="Area2D" parent="InteractionHost/TreasureChest"]
+collision_layer = 128
+collision_mask = 0
+monitoring = false
+monitorable = true
+
+[node name="TriggerShape" type="CollisionShape2D" parent="InteractionHost/TreasureChest/TriggerArea"]
+shape = SubResource("CircleShape2D_chest")
+
+[node name="TagLabel" type="Label" parent="InteractionHost/TreasureChest"]
+offset_left = -70.0
+offset_top = -48.0
+offset_right = 70.0
+offset_bottom = -28.0
+theme_override_font_sizes/font_size = 12
+text = "宝箱 [未开]"
+horizontal_alignment = 1
+
+[node name="LockedDoor" type="Node2D" parent="InteractionHost"]
+position = Vector2(420, 350)
+script = ExtResource("3_interactable")
+InteractableId = "demo.door.north"
+Options = [SubResource("Resource_door_enter"), SubResource("Resource_door_inspect_lock")]
+DefaultOptionId = "enter"
+CandidatePriority = 10
+
+[node name="TriggerArea" type="Area2D" parent="InteractionHost/LockedDoor"]
+collision_layer = 128
+collision_mask = 0
+monitoring = false
+monitorable = true
+
+[node name="TriggerShape" type="CollisionShape2D" parent="InteractionHost/LockedDoor/TriggerArea"]
+shape = SubResource("CircleShape2D_door")
+
+[node name="TagLabel" type="Label" parent="InteractionHost/LockedDoor"]
+offset_left = -70.0
+offset_top = -50.0
+offset_right = 70.0
+offset_bottom = -30.0
+theme_override_font_sizes/font_size = 12
+text = "锁着的门 [上锁]"
+horizontal_alignment = 1
+
+[node name="FloorPlate" type="Node2D" parent="InteractionHost"]
+position = Vector2(160, 360)
+script = ExtResource("3_interactable")
+InteractableId = "demo.plate.rune"
+Options = [SubResource("Resource_plate_step")]
+DefaultOptionId = "step_activate"
+CandidatePriority = 18
+
+[node name="TriggerArea" type="Area2D" parent="InteractionHost/FloorPlate"]
+collision_layer = 128
+collision_mask = 0
+monitoring = false
+monitorable = true
+
+[node name="TriggerShape" type="CollisionShape2D" parent="InteractionHost/FloorPlate/TriggerArea"]
+shape = SubResource("CircleShape2D_plate")
+
+[node name="TagLabel" type="Label" parent="InteractionHost/FloorPlate"]
+offset_left = -70.0
+offset_top = -52.0
+offset_right = 70.0
+offset_bottom = -32.0
+theme_override_font_sizes/font_size = 12
+text = "踏板机关 [未激活]"
+horizontal_alignment = 1
+
+[node name="BrokenSignpost" type="Node2D" parent="InteractionHost"]
+position = Vector2(285, 430)
+script = ExtResource("3_interactable")
+InteractableId = "demo.signpost.broken"
+Options = [SubResource("Resource_signpost_read")]
+DefaultOptionId = "missing_option"
+CandidatePriority = 25
+
+[node name="TriggerArea" type="Area2D" parent="InteractionHost/BrokenSignpost"]
+collision_layer = 128
+collision_mask = 0
+monitoring = false
+monitorable = true
+
+[node name="TriggerShape" type="CollisionShape2D" parent="InteractionHost/BrokenSignpost/TriggerArea"]
+shape = SubResource("CircleShape2D_signpost")
+
+[node name="TagLabel" type="Label" parent="InteractionHost/BrokenSignpost"]
+offset_left = -78.0
+offset_top = -48.0
+offset_right = 78.0
+offset_bottom = -28.0
+theme_override_font_sizes/font_size = 12
+text = "路牌 [坏配置]"
+horizontal_alignment = 1
+
+[node name="NonInteractableObstacle" type="Area2D" parent="."]
+position = Vector2(285, 195)
+collision_layer = 1
+collision_mask = 0
+monitoring = false
+monitorable = true
+
+[node name="ObstacleShape" type="CollisionShape2D" parent="NonInteractableObstacle"]
+shape = SubResource("RectangleShape2D_obstacle")
+
+[node name="TagLabel" type="Label" parent="NonInteractableObstacle"]
+offset_left = -64.0
+offset_top = -38.0
+offset_right = 64.0
+offset_bottom = -18.0
+theme_override_font_sizes/font_size = 11
+text = "非交互障碍 (Layer 1)"
+horizontal_alignment = 1
+
+[node name="PlayerAvatar" type="Node2D" parent="."]
+position = Vector2(285, 290)
+
+[node name="DualSensor" type="Node2D" parent="PlayerAvatar"]
+script = ExtResource("5_sensor")
+ContactRadius = 20.0
+ManualRadius = 28.0
+ManualOffsetDistance = 38.0
+FacingDirection = Vector2(0, -1)
+
+[node name="ContactArea" type="Area2D" parent="PlayerAvatar/DualSensor"]
+collision_layer = 0
+collision_mask = 128
+monitoring = true
+monitorable = false
+
+[node name="ContactShape" type="CollisionShape2D" parent="PlayerAvatar/DualSensor/ContactArea"]
+shape = SubResource("CircleShape2D_contact")
+
+[node name="ManualArea" type="Area2D" parent="PlayerAvatar/DualSensor"]
+position = Vector2(0, -38)
+collision_layer = 0
+collision_mask = 128
+monitoring = true
+monitorable = false
+
+[node name="ManualShape" type="CollisionShape2D" parent="PlayerAvatar/DualSensor/ManualArea"]
+shape = SubResource("CircleShape2D_manual")
+
+[node name="TagLabel" type="Label" parent="PlayerAvatar"]
+offset_left = -40.0
+offset_top = 22.0
+offset_right = 40.0
+offset_bottom = 42.0
+theme_override_font_sizes/font_size = 11
+text = "Player"
+horizontal_alignment = 1
