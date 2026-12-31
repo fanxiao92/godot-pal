@@ -76,6 +76,7 @@ UI 截图只保存在本机。采集成功不代表验收通过；[人工确认�
 | `src/Pal.Gameplay.GAS` | 独立纯 .NET 游戏能力子系统库（标签、属性、`AbilitySystem`），零 Godot 与业务工程依赖 |
 | `src/Pal.Gameplay.Inventory` | 独立纯 .NET 库存子系统库（纯依赖反转物品契约、物品目录、稳定槽位容器与复合操作），零 Godot 与业务工程依赖 |
 | `src/Pal.Gameplay.Interaction` | 独立纯 .NET 交互子系统库（交互标识、静态规格校验、双来源目标选择、请求复验与受管会话），零 Godot 与业务工程依赖 |
+| `src/Pal.Gameplay.Narrative` | 独立纯 .NET 剧情脚本内核库（基于 Yarn Spinner 3 的纯内存合批编译、节点元数据导出、行键打标、游戏无关 Schema 注册、两层静态校验、拉取式 `NarrativeStepper`、三态 Skip 与动态绑定失败策略），零 Godot 与业务工程依赖 |
 | `src/Pal.BattleSolver` | 纯 .NET 离线战斗求解库（束搜索、近失轨迹诊断、装备换装推演），零 Godot 依赖 |
 | `src/Pal.Game` | Godot .NET 运行时客户端（320×200 索引调色板分层渲染、UI、音频输出与场景宿主） |
 | `tools/Pal.Build` | 跨平台统一前端 CLI（测试编排、并发护栏锁、架构/卫生检查、Godot 管理、打包与巡检） |

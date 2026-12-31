@@ -169,6 +169,12 @@ public static class ProjectGuardrailChecker
         NonPureTest,
     }
 
+    private static readonly Dictionary<string, string> NarrativePinnedPackages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["YarnSpinner"] = "3.3.2",
+        ["YarnSpinner.Compiler"] = "3.3.2",
+    };
+
     private sealed record GovernedProjectSpec(
         string RelativePath,
         ProjectTier Tier,
@@ -178,7 +184,8 @@ public static class ProjectGuardrailChecker
         bool IsTestProject = false,
         bool AllowsCliStagingTarget = false,
         bool AllowsConditionalRuntimeRefs = false,
-        bool AllowsOptionalStandaloneCoreRefs = false);
+        bool AllowsOptionalStandaloneCoreRefs = false,
+        IReadOnlyDictionary<string, string>? PinnedAllowedPackages = null);
 
     private static readonly GovernedProjectSpec[] GovernedProjects =
     [
@@ -186,10 +193,11 @@ public static class ProjectGuardrailChecker
         new("src/Pal.Core/Pal.Core.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, []),
         new("src/Pal.BattleSolver/Pal.BattleSolver.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
 
-        // 3 standalone gameplay subsystem libraries (ADR-0023)
+        // 4 standalone gameplay subsystem libraries (ADR-0023)
         new("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
         new("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
         new("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
+        new("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, [], PinnedAllowedPackages: NarrativePinnedPackages),
 
         // 1 table-driven config library (ADR-0023 TableData tier):
         // ExpectedRuntimeProjectRefs lists mandatory refs (none); optional one-way references to any registered
@@ -197,7 +205,7 @@ public static class ProjectGuardrailChecker
         new("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", ProjectTier.TableDataLibrary, TableDataSymbolsFile, [], AllowsOptionalStandaloneCoreRefs: true),
 
         // 1 Release 2.0 consumer-project pure .NET core library:
-        // Only one-way references to registered StandaloneLibraryCore & TableDataLibrary (GAS, Inventory, Interaction, TableData) are permitted;
+        // Only one-way references to registered StandaloneLibraryCore & TableDataLibrary (GAS, Inventory, Interaction, Narrative, TableData) are permitted;
         // Release 1.0 business projects (Pal.Core, Pal.Game, Pal.BattleSolver, Pal.Extract) and GodotSharp are forbidden.
         new("src/Pal.Rpg/Pal.Rpg.csproj", ProjectTier.ConsumerCoreLibrary, PureDotNetSymbolsFile, []),
 
@@ -206,10 +214,11 @@ public static class ProjectGuardrailChecker
         new("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"], IsTestProject: true),
         new("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"], IsTestProject: true),
 
-        // 3 standalone gameplay subsystem unit test projects (ADR-0023)
+        // 4 standalone gameplay subsystem unit test projects (ADR-0023)
         new("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"], IsTestProject: true),
         new("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj"], IsTestProject: true),
         new("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj"], IsTestProject: true),
+        new("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj"], IsTestProject: true),
 
         // 1 table-driven config unit test project (ADR-0023 TableData tier)
         new("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", ProjectTier.TableDataUnitTest, TableDataSymbolsFile, ["src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj"], IsTestProject: true),
@@ -1200,6 +1209,19 @@ public static class ProjectGuardrailChecker
                 case ProjectTier.ConsumerCoreLibrary:
                     if (!AllowedPureLibraryPackages.Contains(include))
                     {
+                        if (spec.PinnedAllowedPackages is not null &&
+                            spec.PinnedAllowedPackages.TryGetValue(include, out var pinnedVersion))
+                        {
+                            if (!string.Equals(version, pinnedVersion, StringComparison.Ordinal))
+                            {
+                                throw new ProjectGuardrailException(
+                                    "package-policy",
+                                    $"{spec.RelativePath} pinned package dependency '{include}' must use exact version '{pinnedVersion}' (found '{version}')");
+                            }
+
+                            break;
+                        }
+
                         throw new ProjectGuardrailException(
                             "package-policy",
                             $"{spec.RelativePath} unapproved pure library package dependency: {include}");

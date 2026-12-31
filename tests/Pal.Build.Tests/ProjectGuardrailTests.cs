@@ -172,6 +172,26 @@ public sealed class ProjectGuardrailTests : IDisposable
             </Project>
             """);
 
+        Write("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="YarnSpinner" Version="3.3.2" />
+                <PackageReference Include="YarnSpinner.Compiler" Version="3.3.2" />
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
         Write("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
@@ -409,6 +429,31 @@ public sealed class ProjectGuardrailTests : IDisposable
                 </PackageReference>
                 <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
                 <ProjectReference Include="../../src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        Write("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <IsPackable>false</IsPackable>
+                <IsTestProject>true</IsTestProject>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+                <PackageReference Include="xunit" Version="2.9.3" />
+                <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+                <PackageReference Include="coverlet.collector" Version="6.0.4" />
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
+                <ProjectReference Include="../../src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj" />
                 <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
               </ItemGroup>
             </Project>
@@ -1073,7 +1118,16 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "../../tools/Pal.Extract/Pal.Extract.csproj")]
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "../Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "../Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj")]
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "../Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../Pal.Core/Pal.Core.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../Pal.Game/Pal.Game.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../Pal.BattleSolver/Pal.BattleSolver.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../../tools/Pal.Extract/Pal.Extract.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "../Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj")]
     public void StandaloneLibrary_ReferencingGameBusinessOrSiblingLibrary_Fails(string projectPath, string projectRef)
     {
         ReplaceInFile(
@@ -1091,6 +1145,8 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj")]
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj")]
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj")]
     public void StandaloneLibraryAndUnitTest_UsingGodotSdk_Fails(string projectPath)
     {
         ReplaceInFile(projectPath, "Sdk=\"Microsoft.NET.Sdk\"", "Sdk=\"Godot.NET.Sdk/4.7.2\"");
@@ -1112,8 +1168,23 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "GodotSharp", "4.7.2")]
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "Serilog", "4.4.2")]
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "xunit", "2.9.3")]
+    [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "YarnSpinner", "3.3.2")]
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "GodotSharp", "4.7.2")]
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "Serilog", "4.4.2")]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "YarnSpinner", "3.3.2")]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "YarnSpinner.Compiler", "3.3.2")]
+    [InlineData("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", "YarnSpinner", "3.3.2")]
+    [InlineData("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", "YarnSpinner.Compiler", "3.3.2")]
+    [InlineData("src/Pal.Core/Pal.Core.csproj", "YarnSpinner", "3.3.2")]
+    [InlineData("src/Pal.Core/Pal.Core.csproj", "YarnSpinner.Compiler", "3.3.2")]
+    [InlineData("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", "YarnSpinner", "3.3.2")]
+    [InlineData("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", "YarnSpinner.Compiler", "3.3.2")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "GodotSharp", "4.7.2")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "Serilog", "4.4.2")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "xunit", "2.9.3")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "GodotSharp", "4.7.2")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "Serilog", "4.4.2")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "YarnSpinner", "3.3.2")]
     public void StandaloneLibraryAndUnitTest_NonWhitelistedPackage_Fails(string projectPath, string packageId, string version)
     {
         ReplaceInFile(
@@ -1125,9 +1196,28 @@ public sealed class ProjectGuardrailTests : IDisposable
     }
 
     [Theory]
+    [InlineData("YarnSpinner", "3.3.1")]
+    [InlineData("YarnSpinner", "3.4.0")]
+    [InlineData("YarnSpinner", "3.*")]
+    [InlineData("YarnSpinner", "$(YarnVersion)")]
+    [InlineData("YarnSpinner.Compiler", "3.3.1")]
+    [InlineData("YarnSpinner.Compiler", "3.3.2-preview.1")]
+    [InlineData("YarnSpinner.Compiler", "[3.3.2]")]
+    public void NarrativeLibrary_UnpinnedOrDriftedYarnPackageVersion_Fails(string packageId, string invalidVersion)
+    {
+        ReplaceInFile(
+            "src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj",
+            $"<PackageReference Include=\"{packageId}\" Version=\"3.3.2\" />",
+            $"<PackageReference Include=\"{packageId}\" Version=\"{invalidVersion}\" />");
+
+        AssertFailsWithCode("package-policy");
+    }
+
+    [Theory]
     [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", "Pal.Gameplay.GAS.UnitTests")]
     [InlineData("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", "Pal.Gameplay.Inventory.UnitTests")]
     [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "Pal.Gameplay.Interaction.UnitTests")]
+    [InlineData("src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "Pal.Gameplay.Narrative.UnitTests")]
     public void StandaloneLibrary_WithInternalsVisibleTo_Fails(string projectPath, string friendAssembly)
     {
         ReplaceInFile(
@@ -1147,6 +1237,7 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj")]
     [InlineData("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj")]
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj")]
     public void StandaloneLibraryUnitTest_MissingIsTestProject_Fails(string projectPath)
     {
         ReplaceInFile(
@@ -1164,6 +1255,11 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "../../src/Pal.Core/Pal.Core.csproj")]
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", "../../src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "../../src/Pal.Core/Pal.Core.csproj")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj", "../../src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj")]
     public void StandaloneLibraryUnitTest_ReferencingUnauthorizedProject_Fails(string projectPath, string unauthorizedRef)
     {
         ReplaceInFile(
@@ -1178,6 +1274,7 @@ public sealed class ProjectGuardrailTests : IDisposable
     [InlineData("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj")]
     [InlineData("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj")]
     [InlineData("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj")]
+    [InlineData("tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj")]
     public void StandaloneLibraryUnitTest_ExplicitCompileLinkToSharedFixtures_Fails(string projectPath)
     {
         ReplaceInFile(

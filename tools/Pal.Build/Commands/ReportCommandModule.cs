@@ -287,9 +287,9 @@ public sealed class ReportCommandModule : IPalCommandModule
         // TestOrchestrator runs Solver before Extract for integration all; Build uses the unit project.
         return (command, scope.Project) switch
         {
-            ("test unit", "all") => ["core-unit", "gas-unit", "inventory-unit", "interaction-unit", "tabledata-unit", "rpg-unit", "analyzers-unit", "extract-unit", "solver-unit", "build-unit"],
+            ("test unit", "all") => ["core-unit", "gas-unit", "inventory-unit", "interaction-unit", "narrative-unit", "tabledata-unit", "rpg-unit", "analyzers-unit", "extract-unit", "solver-unit", "build-unit"],
             ("test unit", "core") when !scope.Filtered => ["core-unit", "analyzers-unit"],
-            ("test unit", "core" or "gas" or "inventory" or "interaction" or "tabledata" or "rpg" or "analyzers" or "extract" or "solver" or "build") => [$"{scope.Project}-unit"],
+            ("test unit", "core" or "gas" or "inventory" or "interaction" or "narrative" or "tabledata" or "rpg" or "analyzers" or "extract" or "solver" or "build") => [$"{scope.Project}-unit"],
             ("test integration", "all") => ["solver-integration", "extract-integration", "prepare"],
             ("test integration", "extract" or "solver") => [$"{scope.Project}-integration"],
             ("test integration", "prepare") => ["prepare"],
