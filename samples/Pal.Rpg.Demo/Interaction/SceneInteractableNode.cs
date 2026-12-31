@@ -86,6 +86,30 @@ public partial class SceneInteractableNode : Node2D
         _attachedHost = FindOwningHost();
         RebindOptionChangeSignals();
         NotifyConfigurationChanged(notifyHostPeers: true);
+
+        if (!Engine.IsEditorHint()
+            && IsNodeReady()
+            && _attachedHost is not null
+            && GodotObject.IsInstanceValid(_attachedHost))
+        {
+            _attachedHost.HandleNodeReady(this);
+        }
+    }
+
+    public override void _Ready()
+    {
+        base._Ready();
+        if (Engine.IsEditorHint())
+        {
+            return;
+        }
+
+        SceneInteractionHost? host = _attachedHost ?? FindOwningHost();
+        _attachedHost = host;
+        if (host is not null && GodotObject.IsInstanceValid(host))
+        {
+            host.HandleNodeReady(this);
+        }
     }
 
     public override void _ExitTree()

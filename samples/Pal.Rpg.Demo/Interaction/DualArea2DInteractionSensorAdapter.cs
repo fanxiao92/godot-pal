@@ -62,6 +62,8 @@ public sealed class DualArea2DInteractionSensorAdapter : IInteractionSensorAdapt
     /// </summary>
     public Func<SceneInteractableNode, InteractionSource, int>? PriorityOverride { get; set; }
 
+    public bool IsDisposed => _disposed;
+
     public int RawManualOverlapCount
     {
         get
