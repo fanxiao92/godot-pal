@@ -11,7 +11,9 @@ namespace Pal.Gameplay.TableData;
 /// </summary>
 public static class GasTableMapper
 {
-    public static GasCatalogSpec ToSpec(Tables tables)
+    public static GasCatalogSpec ToSpec(
+        Tables tables,
+        Func<string, AbilityExecutionCallback?>? executorResolver = null)
     {
         ArgumentNullException.ThrowIfNull(tables);
 
@@ -19,7 +21,7 @@ public static class GasTableMapper
         AttributeSetDefinition allAttributes = BuildAllAttributes(tables);
         Dictionary<string, AttributeSetDefinition> attributeSets = BuildAttributeSets(tables, allAttributes);
         (List<EffectDefinition> effects, Dictionary<string, GasEffectMetadata> effectMetadata) = BuildEffects(tables);
-        (List<AbilityDefinition> abilities, Dictionary<string, GasAbilityMetadata> abilityMetadata) = BuildAbilities(tables);
+        (List<AbilityDefinition> abilities, Dictionary<string, GasAbilityMetadata> abilityMetadata) = BuildAbilities(tables, executorResolver);
 
         if (!GasDefinitionRegistry.TryCreate(effects, abilities, out GasDefinitionRegistry? registry, out GasResult registryResult) ||
             registry is null)
@@ -251,7 +253,9 @@ public static class GasTableMapper
         return (effects, metadata);
     }
 
-    private static (List<AbilityDefinition> Abilities, Dictionary<string, GasAbilityMetadata> Metadata) BuildAbilities(Tables tables)
+    private static (List<AbilityDefinition> Abilities, Dictionary<string, GasAbilityMetadata> Metadata) BuildAbilities(
+        Tables tables,
+        Func<string, AbilityExecutionCallback?>? executorResolver)
     {
         var abilities = new List<AbilityDefinition>(tables.TbAbility.DataList.Count);
         var metadata = new Dictionary<string, GasAbilityMetadata>(StringComparer.OrdinalIgnoreCase);
@@ -297,6 +301,25 @@ public static class GasTableMapper
             AbilityCost[] costs = MapAbilityCosts(row);
             string? cooldownEffectId = string.IsNullOrEmpty(row.CooldownEffectId) ? null : row.CooldownEffectId;
 
+            AbilityExecutionCallback? customExecution = null;
+            if (executorResolver is not null)
+            {
+                try
+                {
+                    customExecution = executorResolver(row.Id);
+                }
+                catch (TableDataLoadException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    throw new TableDataLoadException(
+                        $"Failed to resolve custom execution callback for gas.TbAbility['{row.Id}']: {ex.Message}",
+                        ex);
+                }
+            }
+
             AbilityDefinition ability;
             try
             {
@@ -306,7 +329,8 @@ public static class GasTableMapper
                     costs: costs,
                     cooldownEffectId: cooldownEffectId,
                     selfEffects: row.SelfEffectIds,
-                    targetEffects: row.TargetEffectIds);
+                    targetEffects: row.TargetEffectIds,
+                    customExecution: customExecution);
             }
             catch (ArgumentException ex)
             {

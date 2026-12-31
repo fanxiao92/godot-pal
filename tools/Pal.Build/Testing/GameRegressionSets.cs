@@ -73,7 +73,7 @@ internal static class GameRegressionSets
             "WorldLostReloadTests", "WorldMenuInputOwnershipTests", "WorldBattleVictoryHandoffTests", "WorldSceneRevisitTests"),
         new("Extract", ["extract-unit", "extract-integration"], []),
         new("BattleSolver", ["solver-unit", "solver-integration"], []),
-        new("GAS", ["gas-unit", "gas-godot"], []),
+        new("GAS", ["gas-unit"], []),
         new("GameplayInventory", ["inventory-unit"], []),
         new("TableData", ["tabledata-unit"], []),
     ];

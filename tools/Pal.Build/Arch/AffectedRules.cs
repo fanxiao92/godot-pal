@@ -16,7 +16,6 @@ internal sealed class AffectedRules
     {
         ["tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj"] = "core-unit",
         ["tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj"] = "gas-unit",
-        ["tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj"] = "gas-godot",
         ["tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj"] = "inventory-unit",
         ["tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj"] = "tabledata-unit",
         ["tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj"] = "analyzers-unit",
@@ -97,8 +96,7 @@ internal sealed class AffectedRules
             {
                 if (entry.Name is "bin" or "obj" or ".godot" or "TestResults" or ".git" or ".artifacts" ||
                     path is "tests/Pal.Game.Tests/Fixtures/DotnetBoundary" or "tests/Pal.Game.Tests/gdunit4_testadapter_v5" or
-                        "tests/Pal.Game.Tests/Assets" or "tests/Pal.Game.Tests/T3Real" or "tests/Pal.Game/Assets" or
-                        "tests/Pal.Gameplay.GAS.GodotTests/gdunit4_testadapter_v5" or "tests/Pal.Gameplay.GAS.GodotTests/addons") continue;
+                        "tests/Pal.Game.Tests/Assets" or "tests/Pal.Game.Tests/T3Real" or "tests/Pal.Game/Assets") continue;
                 foreach (var file in TestSources(root, path + "/")) yield return file;
             }
             else if (entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) yield return path;
@@ -114,8 +112,6 @@ internal sealed class AffectedRules
     {
         if (!ProjectBindings.TryGetValue(project, out var target) ||
             file.StartsWith("tests/Pal.Game.Tests/gdunit4_testadapter_v5/", StringComparison.Ordinal) ||
-            file.StartsWith("tests/Pal.Gameplay.GAS.GodotTests/gdunit4_testadapter_v5/", StringComparison.Ordinal) ||
-            file.StartsWith("tests/Pal.Gameplay.GAS.GodotTests/addons/", StringComparison.Ordinal) ||
             file.StartsWith(ProjectDirectory(project) + "TestResults/", StringComparison.Ordinal)) return;
         var matches = Matches(file);
         // Only a whole-project full rule (Build/Analyzers) may omit its own target. A full fallback
@@ -401,16 +397,13 @@ internal sealed class AffectedRules
                     glob.StartsWith("tests/", StringComparison.Ordinal)) && rule.Action != "none" &&
                     glob.IndexOfAny(['*', '?']) < 0 && !MappedFileExists(root, glob))
                     missingSources.Add((glob, index + 1));
-                var isStandaloneAddonGlob = glob.StartsWith("addons/", StringComparison.Ordinal) &&
-                    rule.Project == null && rule.Modules.Count > 0 && targets.Count > 0 &&
-                    targets.All(t => !t.StartsWith("game:", StringComparison.Ordinal));
                 var isStandalonePureLibraryGlob = rule.Action == null && rule.Project != null &&
                     rule.Project.StartsWith("src/Pal.Gameplay.", StringComparison.Ordinal) &&
                     rule.Modules.Count == 1 &&
                     projectTargets.TryGetValue(rule.Project, out var libConsumers) &&
                     !libConsumers.Contains("game:*") &&
                     glob == ProjectDirectory(rule.Project) + "**/*.cs";
-                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) && !isStandaloneAddonGlob && !isStandalonePureLibraryGlob &&
+                if (rule.Action == null && !glob.StartsWith("tests/", StringComparison.Ordinal) && !isStandalonePureLibraryGlob &&
                     (rule.Project == null || rule.Modules.Count == 0 || glob.Contains('*') || glob.Contains('?')))
                     InvalidRule("Production targeting requires explicit owned files, not a catch-all.", "affected.rule-conflict");
                 if (rule.Action == null && glob.StartsWith("tests/", StringComparison.Ordinal) &&
@@ -505,7 +498,7 @@ internal sealed class AffectedRules
     public AffectedSelectionResult Select(IReadOnlyList<string> files, GitComparison? git, bool forceAll)
     {
         var changed = Sorted(files);
-        return Combine(map.Version, changed, changed.Select(Decide).ToArray(), git, forceAll) with
+        return Combine(map.Version, changed, changed.Select(file => Decide(file, git)).ToArray(), git, forceAll) with
         {
             PublicSuiteCategories = publicSuites,
         };
@@ -531,7 +524,7 @@ internal sealed class AffectedRules
             var file = files[i];
             var decision = decisions[i];
             if (string.IsNullOrEmpty(file) || file.Split('/').Any(part => part is "" or "." or "..") ||
-                decision == null || decision.File != file || !ValidDecision(decision))
+                decision == null || decision.File != file || !ValidDecision(decision, git.RemovedPaths))
                 throw new InvalidDataException("Invalid affected file decision.");
         }
         return Combine(recorded.MapVersion, files, decisions, git, forceAll || recorded.MandatoryReasons.Contains(ExplicitFull));
@@ -543,7 +536,7 @@ internal sealed class AffectedRules
         (path.StartsWith(".agents/", StringComparison.Ordinal) && path.EndsWith(".md", StringComparison.Ordinal)) ||
         path == "tools/Pal.BattleSolver.Cli/README.md";
 
-    private static bool ValidDecision(AffectedFileDecision d)
+    private static bool ValidDecision(AffectedFileDecision d, IReadOnlyList<string> removedPaths)
     {
         if (d.Rules == null || d.Modules == null || d.Sets == null || d.Targets == null ||
             !d.Rules.SequenceEqual(Sorted(d.Rules)) || d.Rules.Any(r => r == null || !Identifier.IsMatch(r)) ||
@@ -555,7 +548,8 @@ internal sealed class AffectedRules
         var targeted = d.Targets.Count != 0 || d.Sets.Length != 0;
         if (d.Rules.Count == 0)
             return d.Action == "full" && d.Reason == Unmatched && !targeted && d.Modules.Length == 0 &&
-                !(d.File.StartsWith("tests/", StringComparison.Ordinal) && d.File.EndsWith(".cs", StringComparison.OrdinalIgnoreCase));
+                (!(d.File.StartsWith("tests/", StringComparison.Ordinal) && d.File.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)) ||
+                 removedPaths.Contains(d.File, StringComparer.Ordinal));
         return d.Action switch
         {
             "full" => d.Reason == FullReason(d.Rules, false) || d.Reason == FullReason(d.Rules, true),
@@ -580,7 +574,7 @@ internal sealed class AffectedRules
         var sets = Sorted(decisions.SelectMany(d => d.Sets));
         var targets = Sorted(decisions.SelectMany(d => d.Targets));
         var requiresEngine = sets.Any(GameRegressionSets.HasGameClasses) ||
-            targets.Any(t => t is "gas-godot" or "prepare" ||
+            targets.Any(t => t == "prepare" ||
                 (t.StartsWith("game:", StringComparison.Ordinal) && t != "game:Smoke"));
         var level = reasons.Count != 0 ? "L3" :
             requiresEngine ? "L2" :
@@ -608,12 +602,14 @@ internal sealed class AffectedRules
         ? $"Shared test infrastructure ({string.Join(", ", names)}) requires full verification."
         : $"Mandatory full verification ({string.Join(", ", names)}).";
 
-    private AffectedFileDecision Decide(string file)
+    private AffectedFileDecision Decide(string file, GitComparison? git)
     {
         var rules = Matches(file);
         if (rules.Length == 0)
         {
-            if (file.StartsWith("tests/", StringComparison.Ordinal) && file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            if (file.StartsWith("tests/", StringComparison.Ordinal) &&
+                file.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) &&
+                git?.RemovedPaths.Contains(file, StringComparer.Ordinal) != true)
                 throw Unowned(file);
             return new(file, [], "full", [], Unmatched);
         }

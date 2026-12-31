@@ -59,8 +59,7 @@ make unit          # 运行全部纯 .NET 单元测试
 make unit PROJECT=build FILTER=AffectedSelectionTests  # 最小复现：指定类或方法
 make affected ARGS=--explain  # 只预览计划，未执行检查
 make affected      # 先预检，再执行命中项；纯文档不跑测试
-make gas-godot     # 运行独立 Pal.Gameplay.GAS.GodotTests 无版权 Godot 插件测试（支持 FILTER=...）
-make full          # L3：架构检查、解决方案构建、资源 Lint、.NET、Prepare、gas-godot、无版权 Game
+make full          # L3：架构检查、解决方案构建、资源 Lint、.NET、Prepare、无版权 Game
 make ui-qa PANEL=status ASSETS_PCK_DIR=<双包目录>  # 本机 GPU，移除 PANEL 跑全部 UI 状态
 make ui-qa-report FROM=.artifacts/ui-qa/<运行目录名>  # 只重建本机 HTML 和 JSON
 ```
@@ -75,7 +74,6 @@ UI 截图只保存在本机。采集成功不代表验收通过；[人工确认�
 | --- | --- |
 | `src/Pal.Core` | 纯 .NET 游戏核心逻辑（场景、事件 VM、战斗、存档、音频合成、日志脱敏），零 Godot 依赖 |
 | `src/Pal.Gameplay.GAS` | 独立纯 .NET 游戏能力子系统库（标签、属性、`AbilitySystem`），零 Godot 与业务工程依赖 |
-| `addons/` | 独立 Godot 插件（如 `addons/pal_gameplay_gas/`：GAS 自定义资源、静态校验器、免启试跑器与编辑器底部面板） |
 | `src/Pal.Gameplay.Inventory` | 独立纯 .NET 库存子系统库（纯依赖反转物品契约、物品目录、稳定槽位容器与复合操作），零 Godot 与业务工程依赖 |
 | `src/Pal.BattleSolver` | 纯 .NET 离线战斗求解库（束搜索、近失轨迹诊断、装备换装推演），零 Godot 依赖 |
 | `src/Pal.Game` | Godot .NET 运行时客户端（320×200 索引调色板分层渲染、UI、音频输出与场景宿主） |
@@ -83,7 +81,7 @@ UI 截图只保存在本机。采集成功不代表验收通过；[人工确认�
 | `tools/Pal.Extract` | 纯 .NET 离线 MKF 解析、数据/事件转写、资产审计与能力/消费账本导出工具 |
 | `tools/Pal.BattleSolver.Cli` | 离线战斗求解命令行入口（详见 [tools/Pal.BattleSolver.Cli/README.md](tools/Pal.BattleSolver.Cli/README.md)） |
 | `tools/Pal.Analyzers` | Roslyn 编译期架构与日志护栏分析器（`PAL0001`–`PAL0017`） |
-| `tests/` | 分层测试工程（纯 .NET 单元/集成测试、离线准备测试、独立 GAS 插件测试 `Pal.Gameplay.GAS.GodotTests` 与独立 GdUnit4 游戏测试 `Pal.Game.Tests`） |
+| `tests/` | 分层测试工程（纯 .NET 单元/集成测试、离线准备测试与独立 GdUnit4 游戏测试 `Pal.Game.Tests`） |
 | `docs/` | 面向维护者的文档目录、验证指南、核心子系统设计与架构决策记录（ADR） |
 
 ## 5. 深入阅读

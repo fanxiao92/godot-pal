@@ -97,8 +97,7 @@ internal sealed class CiDiagnosticBundle
                     if (!completedFailure) notices.Clear();
                     var linkedFactFailures = notices.Count != 0;
                     var game = step.Id.StartsWith("game:", StringComparison.Ordinal);
-                    var gdunit = game || step.Id == "gas-godot";
-                    var rows = ReadOriginalRows(original, gdunit, completedFailure);
+                    var rows = ReadOriginalRows(original, game, completedFailure);
                     if (game) BindGameRows(GameRegressionEvidence.ReadInventory(original, counts, originalDigest), rows.Results);
                     if (VerificationStep.Digest(source) != originalDigest || rows.Results.Length != step.Cases.Count ||
                         !step.Cases.SequenceEqual(recorded.Cases))
@@ -319,7 +318,7 @@ internal sealed class CiDiagnosticBundle
     // fixed notification; arbitrary text, including our own public marker, is not a source signal.
     internal static XmlElement? GameBlameCompletion(XmlDocument document, string check, bool projected)
     {
-        if (!CiDeclaredRows.IsGdUnitCheck(check)) return null;
+        if (check != "game:*") return null;
         var ns = TestReportEngine.TrxNamespaces(document);
         var summary = document.SelectSingleNode("/t:TestRun/t:ResultSummary", ns) as XmlElement;
         if (summary?.GetAttribute("outcome") != "Completed" ||
