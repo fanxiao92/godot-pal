@@ -9,6 +9,7 @@
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
     "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
     "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj": "inventory-unit",
+    "tests/Pal.Gameplay.Narrative.UnitTests/Pal.Gameplay.Narrative.UnitTests.csproj": "narrative-unit",
     "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj": "tabledata-unit",
     "tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj": "rpg-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
@@ -249,6 +250,21 @@
       "modules": ["GameplayInventory"],
       "targets": [
         "inventory-unit"
+      ]
+    },
+    {
+      "name": "project-pal-gameplay-narrative",
+      "paths": ["src/Pal.Gameplay.Narrative/**/*.cs"],
+      "project": "src/Pal.Gameplay.Narrative/Pal.Gameplay.Narrative.csproj", "modules": ["Narrative"], "sets": ["Narrative"]
+    },
+    {
+      "name": "tests-narrative-unit",
+      "paths": [
+        "tests/Pal.Gameplay.Narrative.UnitTests/**/*.cs"
+      ],
+      "modules": ["Narrative"],
+      "targets": [
+        "narrative-unit"
       ]
     },
     {
