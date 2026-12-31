@@ -16,3 +16,6 @@
 ,RES_FIRE,attr.res_fire.name,0,0,100,null,true,icons/placeholder_attr.tres
 ,RES_EARTH,attr.res_earth.name,0,0,100,null,true,icons/placeholder_attr.tres
 ,RES_POISON,attr.res_poison.name,0,0,100,null,true,icons/placeholder_attr.tres
+,MagicPower,attr.magic_power.name,15,0,9999,null,false,icons/placeholder_attr.tres
+,Dexterity,attr.dexterity.name,12,0,9999,null,false,icons/placeholder_attr.tres
+,FleeRate,attr.flee_rate.name,10,0,9999,null,false,icons/placeholder_attr.tres

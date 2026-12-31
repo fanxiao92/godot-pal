@@ -544,6 +544,28 @@ public sealed class ProjectGuardrailTests : IDisposable
             </Project>
             """);
 
+        Write("samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj", """
+            <Project Sdk="Godot.NET.Sdk/4.7.2">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <EnableDynamicLoading>true</EnableDynamicLoading>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+                  <PrivateAssets>all</PrivateAssets>
+                  <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+                </PackageReference>
+                <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.Game.txt" Link="BannedSymbols.Game.txt" />
+                <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+                <ProjectReference Include="../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
+                <ProjectReference Include="../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj" />
+                <ProjectReference Include="../../src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+
         Write("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", """
             <Project Sdk="Microsoft.NET.Sdk">
               <PropertyGroup>
@@ -1098,6 +1120,16 @@ public sealed class ProjectGuardrailTests : IDisposable
         var gasCsproj = File.ReadAllText(Path.Combine(realRepo, "src", "Pal.Gameplay.GAS", "Pal.Gameplay.GAS.csproj"), Utf8NoBom);
         Assert.Contains("../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", tableDataCsproj, StringComparison.Ordinal);
         Assert.DoesNotContain("Pal.Gameplay.TableData", gasCsproj, StringComparison.Ordinal);
+
+        // Explicitly confirm Pal.Rpg.Demo references GAS/Inventory/TableData and zero Release 1.0 projects
+        var demoCsproj = File.ReadAllText(Path.Combine(realRepo, "samples", "Pal.Rpg.Demo", "Pal.Rpg.Demo.csproj"), Utf8NoBom);
+        Assert.Contains("../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", demoCsproj, StringComparison.Ordinal);
+        Assert.Contains("../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", demoCsproj, StringComparison.Ordinal);
+        Assert.Contains("../../src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", demoCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Core.csproj", demoCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Game.csproj", demoCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.BattleSolver.csproj", demoCsproj, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Extract.csproj", demoCsproj, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1473,6 +1505,101 @@ public sealed class ProjectGuardrailTests : IDisposable
             "  <AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Rpg.Tests</_Parameter1></AssemblyAttribute>\n  </ItemGroup>");
 
         AssertFailsWithCode("assembly-attribute");
+    }
+
+    [Fact]
+    public void MultiLibrarySample_AllowsOneWayReferencesToStandaloneCoreAndTableData()
+    {
+        ProjectGuardrailChecker.Verify(_root);
+    }
+
+    [Theory]
+    [InlineData("../../src/Pal.Core/Pal.Core.csproj")]
+    [InlineData("../../src/Pal.Game/Pal.Game.csproj")]
+    [InlineData("../../src/Pal.BattleSolver/Pal.BattleSolver.csproj")]
+    [InlineData("../../tools/Pal.Extract/Pal.Extract.csproj")]
+    [InlineData("../../src/Pal.Rpg/Pal.Rpg.csproj")]
+    public void MultiLibrarySample_ReferencingRelease1OrConsumerProject_Fails(string refPath)
+    {
+        ReplaceInFile(
+            "samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj",
+            "</ItemGroup>",
+            $"  <ProjectReference Include=\"{refPath}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Theory]
+    [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
+    [InlineData("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    [InlineData("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj")]
+    public void StandaloneCoreAndTableData_ReverseReferencingMultiLibrarySample_Fails(string libraryPath)
+    {
+        ReplaceInFile(
+            libraryPath,
+            "</ItemGroup>",
+            "  <ProjectReference Include=\"../../samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("project-reference");
+    }
+
+    [Fact]
+    public void MultiLibrarySample_NonGodotSdk_Fails()
+    {
+        ReplaceInFile(
+            "samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj",
+            "Sdk=\"Godot.NET.Sdk/4.7.2\"",
+            "Sdk=\"Microsoft.NET.Sdk\"");
+
+        AssertFailsWithCode("project-sdk");
+    }
+
+    [Theory]
+    [InlineData("xunit", "2.9.3")]
+    [InlineData("gdUnit4.api", "5.0.0")]
+    [InlineData("Microsoft.NET.Test.Sdk", "17.14.1")]
+    public void MultiLibrarySample_ForbiddenTestPackage_Fails(string packageId, string version)
+    {
+        ReplaceInFile(
+            "samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj",
+            "</ItemGroup>",
+            $"  <PackageReference Include=\"{packageId}\" Version=\"{version}\" />\n  </ItemGroup>");
+
+        AssertFailsWithCode("package-policy");
+    }
+
+    [Fact]
+    public void MultiLibrarySample_UsingWrongBannedSymbols_Fails()
+    {
+        ReplaceInFile(
+            "samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj",
+            "BannedSymbols.Game.txt",
+            "BannedSymbols.PureDotNet.txt");
+
+        AssertFailsWithCode("analyzer-wiring");
+    }
+
+    [Fact]
+    public void MultiLibrarySample_InternalsVisibleTo_Fails()
+    {
+        ReplaceInFile(
+            "samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj",
+            "</ItemGroup>",
+            "  <AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Build.Tests</_Parameter1></AssemblyAttribute>\n  </ItemGroup>");
+
+        AssertFailsWithCode("assembly-attribute");
+    }
+
+    [Theory]
+    [InlineData("samples/Pal.Rpg.Demo/Scripts/BadLoader.cs", "namespace Pal.Rpg.Demo; class BadLoader { void M() { Godot.ProjectSettings.LoadResourcePack(\"x\"); } }\n")]
+    [InlineData("samples/Pal.Rpg.Demo/Scripts/BadPath.cs", "namespace Pal.Rpg.Demo; class BadPath { const string Pack = \"res://external_assets.pck\"; }\n")]
+    [InlineData("samples/Pal.Rpg.Demo/Scenes/BadScene.tscn", "[gd_scene format=3]\n[node name=\"Root\" type=\"Node\"]\npack_path = \"user://retail.pck\"\n")]
+    [InlineData("samples/Pal.Rpg.Demo/project.godot", "[application]\nconfig/name=\"Pal.Rpg.Demo\"\nconfig/pack=\"pal.pck\"\n")]
+    public void MultiLibrarySample_MountingExternalPck_Fails(string relativePath, string content)
+    {
+        Write(relativePath, content);
+
+        AssertFailsWithCode("sample-no-external-pck");
     }
 
     [Fact]

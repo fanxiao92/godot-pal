@@ -133,5 +133,32 @@
     "max_value": 100,
     "clamp_base_value": true,
     "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "MagicPower",
+    "name_key": "attr.magic_power.name",
+    "default_base_value": 15,
+    "min_value": 0,
+    "max_value": 9999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "Dexterity",
+    "name_key": "attr.dexterity.name",
+    "default_base_value": 12,
+    "min_value": 0,
+    "max_value": 9999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "FleeRate",
+    "name_key": "attr.flee_rate.name",
+    "default_base_value": 10,
+    "min_value": 0,
+    "max_value": 9999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
   }
 ]

@@ -50,7 +50,8 @@ public static class TableDataLoader
         }
 
         ValidateLoadedTables(tables);
-        return new TableDatabase(tables);
+        CharacterProgressionMapper.BuiltProgressionData progression = CharacterProgressionMapper.ValidateAndBuild(tables);
+        return new TableDatabase(tables, progression);
     }
 
     public static TableDatabase LoadFromDirectory(string jsonDirectory)
@@ -340,23 +341,6 @@ public static class TableDataLoader
             }
 
             _ = TableDataValidation.ValidateAssetPath("rpg.TbItem", row.Id, "icon_path", row.IconPath);
-        }
-
-        foreach (var row in tables.TbCharacterGrowth.DataList)
-        {
-            if (string.IsNullOrWhiteSpace(row.CharacterId))
-            {
-                throw new TableDataLoadException("rpg.TbCharacterGrowth contains a row with an empty or whitespace character_id.");
-            }
-
-            string scope = $"rpg.TbCharacterGrowth['{row.CharacterId}', {row.Level}]";
-            TableDataValidation.ValidateIntRange(scope, "level", row.Level, 1, 99);
-            TableDataValidation.ValidateIntRange(scope, "exp_required", row.ExpRequired, 0, 9999999);
-            TableDataValidation.ValidateIntRange(scope, "max_hp", row.MaxHp, 1, 99999);
-            TableDataValidation.ValidateIntRange(scope, "max_mp", row.MaxMp, 0, 99999);
-            TableDataValidation.ValidateIntRange(scope, "atk", row.Atk, 1, 9999);
-            TableDataValidation.ValidateIntRange(scope, "def", row.Def, 0, 9999);
-            TableDataValidation.ValidateIntRange(scope, "spd", row.Spd, 1, 999);
         }
 
         foreach (var row in tables.TbShop.DataList)

@@ -19,5 +19,20 @@
       "RES_EARTH",
       "RES_POISON"
     ]
+  },
+  {
+    "id": "rpg_character",
+    "name_key": "attr_set.rpg_character.name",
+    "attribute_ids": [
+      "MaxHP",
+      "HP",
+      "MaxMP",
+      "MP",
+      "ATK",
+      "MagicPower",
+      "DEF",
+      "Dexterity",
+      "FleeRate"
+    ]
   }
 ]

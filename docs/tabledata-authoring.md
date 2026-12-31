@@ -1,6 +1,6 @@
 # 配表实操约定（TableData Authoring Guide）
 
-> **受众**：人类维护者与数值策划 · **真源入口**：[tabledata/luban.conf](../tabledata/luban.conf)、[tabledata/defines/](../tabledata/defines/base.xml)、[src/Pal.Gameplay.TableData/](../src/Pal.Gameplay.TableData/TableDataLoader.cs)。
+> **受众**：人类维护者与数值策划 · **真源入口**：[tabledata/AGENTS.md](../tabledata/AGENTS.md)、[tabledata/luban.conf](../tabledata/luban.conf)、[tabledata/defines/](../tabledata/defines/base.xml)、[src/Pal.Gameplay.TableData/](../src/Pal.Gameplay.TableData/TableDataLoader.cs)。
 
 本指南仅记录仓内已落地并经自动化测试验证的**表驱动配置管线（TableData Pipeline）**实操约定，所有示例均可直接在仓内对应文件查证。
 
@@ -18,15 +18,15 @@ make tabledata-setup-git-diff  # 一键配置本机仓库 .xlsx 文本化 git di
 make unit PROJECT=tabledata    # 运行 Pal.Gameplay.TableData 纯 .NET 单元测试
 ```
 
-## 2. `.xlsx` / CSV 与 JSON 源表分工
+## 2. `.xlsx` 与 JSON 源表分工（默认优先 Excel，不再新增 CSV）
 
-按数据形态混用三种格式，避免强行把多态嵌套塞进表格或把大段数值表拆成碎 JSON：
+按数据形态选择源表格式，**所有新增二维表格型源表一律使用 `.xlsx`（Excel）而非 `.csv`**，仅复杂多态或深层嵌套结构使用 `.json` 目录（代理约束见 [tabledata/AGENTS.md](../tabledata/AGENTS.md)）：
 
 | 源表格式 | 适用形态 | 仓内真实示例 |
 | --- | --- | --- |
-| **`.xlsx`** | 数值密集、含电子表格公式推演、需要 `#comment` 策划备注列的表 | [l10n/texts.xlsx](../tabledata/data/l10n/texts.xlsx)、[gas/abilities.xlsx](../tabledata/data/gas/abilities.xlsx)、[rpg/items.xlsx](../tabledata/data/rpg/items.xlsx)、[rpg/character_growth.xlsx](../tabledata/data/rpg/character_growth.xlsx)、[rpg/shops.xlsx](../tabledata/data/rpg/shops.xlsx)、[battle/enemies.xlsx](../tabledata/data/battle/enemies.xlsx) |
-| **CSV** | 轻量扁平注册表 / 少量列的字典主表 | [gameplay_tags.csv](../tabledata/data/gameplay_tags.csv)、[cue_refs.csv](../tabledata/data/cue_refs.csv)、[gas/attributes.csv](../tabledata/data/gas/attributes.csv)、[rpg/item_categories.csv](../tabledata/data/rpg/item_categories.csv) |
+| **`.xlsx`（默认 / 预期）** | 所有新增二维表格型源表：主表、装备/物品/成长/数值表、文案表、公式推演表与含 `#comment` 备注的字典表 | [l10n/texts.xlsx](../tabledata/data/l10n/texts.xlsx)、[gas/abilities.xlsx](../tabledata/data/gas/abilities.xlsx)、[rpg/items.xlsx](../tabledata/data/rpg/items.xlsx)、[rpg/equipments.xlsx](../tabledata/data/rpg/equipments.xlsx)、[rpg/character_growth.xlsx](../tabledata/data/rpg/character_growth.xlsx)、[rpg/shops.xlsx](../tabledata/data/rpg/shops.xlsx)、[battle/enemies.xlsx](../tabledata/data/battle/enemies.xlsx) |
 | **JSON 目录** | 嵌套对象、多态条件/动作树（`$type`）、规则列表 | [gas/effects/](../tabledata/data/gas/effects/effect_poison_dot.json)、[battle/loot_pools/](../tabledata/data/battle/loot_pools/loot_bandit_chief.json)、[battle/encounters/](../tabledata/data/battle/encounters/encounter_bandit_chief_boss.json) |
+| **历史存量 CSV（仅兼容保留，禁止新增）** | 早期创建的少量扁平字典主表，后续新增表格统一用 `.xlsx` | [gameplay_tags.csv](../tabledata/data/gameplay_tags.csv)、[cue_refs.csv](../tabledata/data/cue_refs.csv)、[gas/attributes.csv](../tabledata/data/gas/attributes.csv)、[gas/attribute_sets.csv](../tabledata/data/gas/attribute_sets.csv)、[rpg/item_categories.csv](../tabledata/data/rpg/item_categories.csv)、[battle/ai_policies.csv](../tabledata/data/battle/ai_policies.csv) |
 
 **`.xlsx` 公式约定**：Luban 读取单元格的缓存计算值 `<v>`，本地 `textconv` 同时展示公式 `<f>` 与 `[cached=...]`；任何手工或脚本生成的 `.xlsx` 公式单元格须同时写入公式与缓存值，策划在表格软件中保存时会自动更新缓存值。
 

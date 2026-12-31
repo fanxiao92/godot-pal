@@ -5,3 +5,9 @@
 ,consumable_tonic,item_cat.consumable_tonic.name,50
 ,material_monster,item_cat.material_monster.name,99
 ,quest_token,item_cat.quest_token.name,1
+,equip_head,item_cat.equip_head.name,1
+,equip_body,item_cat.equip_body.name,1
+,equip_shoulder,item_cat.equip_shoulder.name,1
+,equip_hand,item_cat.equip_hand.name,1
+,equip_feet,item_cat.equip_feet.name,1
+,equip_wear,item_cat.equip_wear.name,1

@@ -1,62 +1,156 @@
 [
   {
     "character_id": "hero_xiaoyao",
+    "character_name_key": "char.hero_xiaoyao.name",
     "level": 1,
-    "exp_required": 0,
-    "max_hp": 100,
-    "max_mp": 50,
-    "atk": 18,
-    "def": 10,
-    "spd": 14
+    "exp_to_next": 100,
+    "max_hp": 120,
+    "max_mp": 40,
+    "attack": 22,
+    "magic_power": 10,
+    "defense": 14,
+    "dexterity": 16,
+    "flee_rate": 12,
+    "unlock_ability_ids": [
+      "ability_sword_slash"
+    ]
   },
   {
     "character_id": "hero_xiaoyao",
+    "character_name_key": "char.hero_xiaoyao.name",
     "level": 2,
-    "exp_required": 100,
-    "max_hp": 125,
-    "max_mp": 62,
-    "atk": 22,
-    "def": 13,
-    "spd": 16
+    "exp_to_next": 150,
+    "max_hp": 148,
+    "max_mp": 48,
+    "attack": 27,
+    "magic_power": 12,
+    "defense": 17,
+    "dexterity": 19,
+    "flee_rate": 14,
+    "unlock_ability_ids": []
   },
   {
     "character_id": "hero_xiaoyao",
+    "character_name_key": "char.hero_xiaoyao.name",
     "level": 3,
-    "exp_required": 300,
-    "max_hp": 150,
-    "max_mp": 74,
-    "atk": 26,
-    "def": 16,
-    "spd": 18
+    "exp_to_next": 220,
+    "max_hp": 178,
+    "max_mp": 58,
+    "attack": 33,
+    "magic_power": 15,
+    "defense": 21,
+    "dexterity": 22,
+    "flee_rate": 16,
+    "unlock_ability_ids": [
+      "ability_poison_strike"
+    ]
   },
   {
-    "character_id": "hero_linger",
-    "level": 1,
-    "exp_required": 0,
-    "max_hp": 85,
+    "character_id": "hero_xiaoyao",
+    "character_name_key": "char.hero_xiaoyao.name",
+    "level": 4,
+    "exp_to_next": 300,
+    "max_hp": 210,
+    "max_mp": 68,
+    "attack": 39,
+    "magic_power": 18,
+    "defense": 25,
+    "dexterity": 26,
+    "flee_rate": 19,
+    "unlock_ability_ids": []
+  },
+  {
+    "character_id": "hero_xiaoyao",
+    "character_name_key": "char.hero_xiaoyao.name",
+    "level": 5,
+    "exp_to_next": 0,
+    "max_hp": 245,
     "max_mp": 80,
-    "atk": 15,
-    "def": 9,
-    "spd": 13
+    "attack": 46,
+    "magic_power": 22,
+    "defense": 30,
+    "dexterity": 30,
+    "flee_rate": 22,
+    "unlock_ability_ids": [
+      "ability_firebolt"
+    ]
   },
   {
     "character_id": "hero_linger",
+    "character_name_key": "char.hero_linger.name",
+    "level": 1,
+    "exp_to_next": 100,
+    "max_hp": 90,
+    "max_mp": 80,
+    "attack": 14,
+    "magic_power": 24,
+    "defense": 10,
+    "dexterity": 14,
+    "flee_rate": 13,
+    "unlock_ability_ids": [
+      "ability_heal_pulse"
+    ]
+  },
+  {
+    "character_id": "hero_linger",
+    "character_name_key": "char.hero_linger.name",
     "level": 2,
-    "exp_required": 100,
-    "max_hp": 103,
-    "max_mp": 100,
-    "atk": 18,
-    "def": 11,
-    "spd": 15
+    "exp_to_next": 150,
+    "max_hp": 108,
+    "max_mp": 102,
+    "attack": 17,
+    "magic_power": 30,
+    "defense": 12,
+    "dexterity": 16,
+    "flee_rate": 15,
+    "unlock_ability_ids": [
+      "ability_firebolt"
+    ]
   },
   {
     "character_id": "hero_linger",
+    "character_name_key": "char.hero_linger.name",
     "level": 3,
-    "exp_required": 300,
-    "max_hp": 121,
-    "max_mp": 120,
-    "atk": 21,
-    "def": 13,
-    "spd": 17
+    "exp_to_next": 220,
+    "max_hp": 128,
+    "max_mp": 126,
+    "attack": 20,
+    "magic_power": 37,
+    "defense": 15,
+    "dexterity": 19,
+    "flee_rate": 17,
+    "unlock_ability_ids": []
+  },
+  {
+    "character_id": "hero_linger",
+    "character_name_key": "char.hero_linger.name",
+    "level": 4,
+    "exp_to_next": 300,
+    "max_hp": 150,
+    "max_mp": 152,
+    "attack": 24,
+    "magic_power": 44,
+    "defense": 18,
+    "dexterity": 22,
+    "flee_rate": 20,
+    "unlock_ability_ids": [
+      "ability_ward_aura"
+    ]
+  },
+  {
+    "character_id": "hero_linger",
+    "character_name_key": "char.hero_linger.name",
+    "level": 5,
+    "exp_to_next": 0,
+    "max_hp": 175,
+    "max_mp": 180,
+    "attack": 28,
+    "magic_power": 52,
+    "defense": 21,
+    "dexterity": 25,
+    "flee_rate": 23,
+    "unlock_ability_ids": [
+      "ability_poison_strike"
+    ]
   }
 ]

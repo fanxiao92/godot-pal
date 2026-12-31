@@ -71,6 +71,10 @@ public partial class Tables
     /// </summary>
     public rpg.TbCharacterGrowth TbCharacterGrowth {get; }
     /// <summary>
+    /// 装备定义表
+    /// </summary>
+    public rpg.TbEquipment TbEquipment {get; }
+    /// <summary>
     /// 商店主表
     /// </summary>
     public rpg.TbShop TbShop {get; }
@@ -91,6 +95,7 @@ public partial class Tables
         TbItemCategory = new rpg.TbItemCategory(loader("rpg_tbitemcategory"));
         TbItem = new rpg.TbItem(loader("rpg_tbitem"));
         TbCharacterGrowth = new rpg.TbCharacterGrowth(loader("rpg_tbcharactergrowth"));
+        TbEquipment = new rpg.TbEquipment(loader("rpg_tbequipment"));
         TbShop = new rpg.TbShop(loader("rpg_tbshop"));
         ResolveRef();
     }
@@ -111,6 +116,7 @@ public partial class Tables
         TbItemCategory.ResolveRef(this);
         TbItem.ResolveRef(this);
         TbCharacterGrowth.ResolveRef(this);
+        TbEquipment.ResolveRef(this);
         TbShop.ResolveRef(this);
     }
 }

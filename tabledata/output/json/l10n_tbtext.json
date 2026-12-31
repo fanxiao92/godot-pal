@@ -438,5 +438,725 @@
   {
     "key": "tag.battle.resist.element.poison.name",
     "zh_cn": "毒系抗性"
+  },
+  {
+    "key": "attr.magic_power.name",
+    "zh_cn": "灵力"
+  },
+  {
+    "key": "attr.dexterity.name",
+    "zh_cn": "身法"
+  },
+  {
+    "key": "attr.flee_rate.name",
+    "zh_cn": "吉运"
+  },
+  {
+    "key": "attr_set.rpg_character.name",
+    "zh_cn": "角色养成属性集"
+  },
+  {
+    "key": "char.hero_xiaoyao.name",
+    "zh_cn": "青衫剑客"
+  },
+  {
+    "key": "char.hero_linger.name",
+    "zh_cn": "灵泉术士"
+  },
+  {
+    "key": "equip_slot.head.name",
+    "zh_cn": "头戴"
+  },
+  {
+    "key": "equip_slot.body.name",
+    "zh_cn": "身穿"
+  },
+  {
+    "key": "equip_slot.shoulder.name",
+    "zh_cn": "披挂"
+  },
+  {
+    "key": "equip_slot.hand.name",
+    "zh_cn": "手持"
+  },
+  {
+    "key": "equip_slot.feet.name",
+    "zh_cn": "脚穿"
+  },
+  {
+    "key": "equip_slot.wear.name",
+    "zh_cn": "佩戴"
+  },
+  {
+    "key": "item_cat.equip_head.name",
+    "zh_cn": "头戴装备"
+  },
+  {
+    "key": "item_cat.equip_body.name",
+    "zh_cn": "身穿装备"
+  },
+  {
+    "key": "item_cat.equip_shoulder.name",
+    "zh_cn": "披挂装备"
+  },
+  {
+    "key": "item_cat.equip_hand.name",
+    "zh_cn": "手持装备"
+  },
+  {
+    "key": "item_cat.equip_feet.name",
+    "zh_cn": "脚穿装备"
+  },
+  {
+    "key": "item_cat.equip_wear.name",
+    "zh_cn": "佩戴装备"
+  },
+  {
+    "key": "ability.sword_slash.name",
+    "zh_cn": "御风剑诀"
+  },
+  {
+    "key": "ability.sword_slash.desc",
+    "zh_cn": "凝气挥剑对单体目标造成稳定斩击伤害"
+  },
+  {
+    "key": "ability.ward_aura.name",
+    "zh_cn": "灵护真诀"
+  },
+  {
+    "key": "ability.ward_aura.desc",
+    "zh_cn": "施展护体灵光恢复自身生命并驱散异常"
+  },
+  {
+    "key": "effect.equip_head_circlet.name",
+    "zh_cn": "青玉头冠加持"
+  },
+  {
+    "key": "effect.equip_body_vital_armor.name",
+    "zh_cn": "生机皮甲加持"
+  },
+  {
+    "key": "effect.equip_shoulder_cloak.name",
+    "zh_cn": "流云披风加持"
+  },
+  {
+    "key": "effect.equip_hand_iron_sword.name",
+    "zh_cn": "精铁长剑加持"
+  },
+  {
+    "key": "effect.equip_hand_spirit_staff.name",
+    "zh_cn": "灵木法杖加持"
+  },
+  {
+    "key": "effect.equip_feet_wind_boots.name",
+    "zh_cn": "疾风布靴加持"
+  },
+  {
+    "key": "effect.equip_wear_ward_pendant.name",
+    "zh_cn": "护心玉佩加持"
+  },
+  {
+    "key": "effect.equip_wear_lucky_charm.name",
+    "zh_cn": "平安符箓加持"
+  },
+  {
+    "key": "item.equip_head_circlet.name",
+    "zh_cn": "青玉头冠"
+  },
+  {
+    "key": "item.equip_head_circlet.desc",
+    "zh_cn": "温润青玉雕琢的头冠，提升真气上限与灵力"
+  },
+  {
+    "key": "item.equip_body_vital_armor.name",
+    "zh_cn": "生机皮甲"
+  },
+  {
+    "key": "item.equip_body_vital_armor.desc",
+    "zh_cn": "注入生机灵纹的护甲，大幅提升最大生命值与防御力"
+  },
+  {
+    "key": "item.equip_shoulder_cloak.name",
+    "zh_cn": "流云披风"
+  },
+  {
+    "key": "item.equip_shoulder_cloak.desc",
+    "zh_cn": "轻盈耐磨的云纹披风，提升防御与吉运"
+  },
+  {
+    "key": "item.equip_hand_iron_sword.name",
+    "zh_cn": "精铁长剑"
+  },
+  {
+    "key": "item.equip_hand_iron_sword.desc",
+    "zh_cn": "百炼精铁所铸长剑，提升攻击与身法并附带灵护真诀"
+  },
+  {
+    "key": "item.equip_hand_spirit_staff.name",
+    "zh_cn": "灵木法杖"
+  },
+  {
+    "key": "item.equip_hand_spirit_staff.desc",
+    "zh_cn": "古木凝灵制成的法杖，仅限灵泉术士且达到3级后佩用"
+  },
+  {
+    "key": "item.equip_feet_wind_boots.name",
+    "zh_cn": "疾风布靴"
+  },
+  {
+    "key": "item.equip_feet_wind_boots.desc",
+    "zh_cn": "轻捷贴足的布靴，需达到2级方可驾驭，提升身法与吉运"
+  },
+  {
+    "key": "item.equip_wear_ward_pendant.name",
+    "zh_cn": "护心玉佩"
+  },
+  {
+    "key": "item.equip_wear_ward_pendant.desc",
+    "zh_cn": "温润护心佩饰，提升最大生命与防御并附带灵护真诀"
+  },
+  {
+    "key": "item.equip_wear_lucky_charm.name",
+    "zh_cn": "平安符箓"
+  },
+  {
+    "key": "item.equip_wear_lucky_charm.desc",
+    "zh_cn": "可叠放携带的随身符箓，穿戴时小幅提升攻击与吉运"
+  },
+  {
+    "key": "demo.title",
+    "zh_cn": "Pal.Rpg.Demo — 角色成长与装备配表集成验收"
+  },
+  {
+    "key": "demo.status.loaded",
+    "zh_cn": "已通过 Pal.Gameplay.TableData 只读委托成功加载仓内导出 JSON"
+  },
+  {
+    "key": "demo.status.load_failed",
+    "zh_cn": "加载 TableData 导出 JSON 失败"
+  },
+  {
+    "key": "demo.label.universal",
+    "zh_cn": "通用"
+  },
+  {
+    "key": "demo.label.none",
+    "zh_cn": "无"
+  },
+  {
+    "key": "demo.panel.progression.title",
+    "zh_cn": "1. 角色与成长档案"
+  },
+  {
+    "key": "demo.panel.attributes.title",
+    "zh_cn": "2. 属性拆解与已授予能力"
+  },
+  {
+    "key": "demo.panel.equipment.title",
+    "zh_cn": "3. 装备配置与背包"
+  },
+  {
+    "key": "demo.panel.snapshot.title",
+    "zh_cn": "4. 快照存读档与操作日志"
+  },
+  {
+    "key": "demo.progression.character_label",
+    "zh_cn": "当前角色"
+  },
+  {
+    "key": "demo.progression.level_label",
+    "zh_cn": "等级"
+  },
+  {
+    "key": "demo.progression.exp_label",
+    "zh_cn": "当前经验 / 升级所需"
+  },
+  {
+    "key": "demo.progression.max_level_badge",
+    "zh_cn": "已满级"
+  },
+  {
+    "key": "demo.progression.add_exp_small",
+    "zh_cn": "+50 经验"
+  },
+  {
+    "key": "demo.progression.add_exp_large",
+    "zh_cn": "+400 经验（连升）"
+  },
+  {
+    "key": "demo.progression.add_exp_max",
+    "zh_cn": "+2000 经验（满级）"
+  },
+  {
+    "key": "demo.progression.custom_exp_label",
+    "zh_cn": "自定义经验增量"
+  },
+  {
+    "key": "demo.progression.custom_exp_apply",
+    "zh_cn": "应用经验"
+  },
+  {
+    "key": "demo.progression.test_negative_exp",
+    "zh_cn": "测试负经验 (-50)"
+  },
+  {
+    "key": "demo.progression.set_level_label",
+    "zh_cn": "定级目标 (SetLevel)"
+  },
+  {
+    "key": "demo.progression.set_level_apply",
+    "zh_cn": "执行定级"
+  },
+  {
+    "key": "demo.progression.test_invalid_level",
+    "zh_cn": "测试越界等级 (99)"
+  },
+  {
+    "key": "demo.progression.curve_header",
+    "zh_cn": "当前角色成长曲线（只读表真源）"
+  },
+  {
+    "key": "demo.attributes.vitals_header",
+    "zh_cn": "当前生命 / 真气（升级不自动回满，降级由上限裁剪）"
+  },
+  {
+    "key": "demo.attributes.damage_hp_btn",
+    "zh_cn": "模拟扣血 (-35 HP)"
+  },
+  {
+    "key": "demo.attributes.restore_vitals_btn",
+    "zh_cn": "回满生命/真气"
+  },
+  {
+    "key": "demo.attributes.external_buff_toggle",
+    "zh_cn": "外部增益修饰器 (ExternalBuff: ATK+10/+20%, DEF+6, 灵力+8)"
+  },
+  {
+    "key": "demo.attributes.breakdown_header",
+    "zh_cn": "成长属性拆解（基础 / 加算 / 乘算 -> 终值与修饰器来源）"
+  },
+  {
+    "key": "demo.attributes.abilities_header",
+    "zh_cn": "已授予能力（去重列表，点击展开全部 GrantSource）"
+  },
+  {
+    "key": "demo.attributes.ability_grants_count",
+    "zh_cn": "来源数"
+  },
+  {
+    "key": "demo.attributes.no_modifiers",
+    "zh_cn": "无修饰器"
+  },
+  {
+    "key": "demo.attributes.no_abilities",
+    "zh_cn": "当前无已授予能力"
+  },
+  {
+    "key": "demo.attributes.col_base",
+    "zh_cn": "基础"
+  },
+  {
+    "key": "demo.attributes.col_final",
+    "zh_cn": "终值"
+  },
+  {
+    "key": "demo.attributes.col_add",
+    "zh_cn": "加算"
+  },
+  {
+    "key": "demo.attributes.col_mul",
+    "zh_cn": "乘算"
+  },
+  {
+    "key": "demo.attributes.col_override",
+    "zh_cn": "覆写"
+  },
+  {
+    "key": "demo.attributes.col_source",
+    "zh_cn": "来源"
+  },
+  {
+    "key": "demo.log.header",
+    "zh_cn": "操作与拒绝反馈日志"
+  },
+  {
+    "key": "demo.log.clear_btn",
+    "zh_cn": "清空日志"
+  },
+  {
+    "key": "demo.feedback.ready",
+    "zh_cn": "就绪：可切换角色、成长升级/定级、6 槽装备与满包原子换装、开关外部 Buff，并体验单真源快照导出/打乱/原子恢复。"
+  },
+  {
+    "key": "demo.msg.ok_prefix",
+    "zh_cn": "[成功]"
+  },
+  {
+    "key": "demo.msg.err_prefix",
+    "zh_cn": "[拒绝]"
+  },
+  {
+    "key": "demo.msg.character_switched",
+    "zh_cn": "已切换角色为 {0}（Lv.{1}/{2}，HP {3}/{4}，MP {5}/{6}）。"
+  },
+  {
+    "key": "demo.msg.character_unknown",
+    "zh_cn": "未知角色 ID '{0}'：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.exp_added",
+    "zh_cn": "获得经验 +{0}：Lv.{1} (Exp {2}) -> Lv.{3} (Exp {4}/{5})，解锁能力 {6} 项。"
+  },
+  {
+    "key": "demo.msg.exp_added_max_capped",
+    "zh_cn": "获得经验 +{0}：Lv.{1} -> 已达满级 Lv.{2}，当前经验封顶清零 (0/0)，解锁能力 {3} 项。"
+  },
+  {
+    "key": "demo.msg.exp_zero_noop",
+    "zh_cn": "经验增量为 0，状态无变化（Lv.{0}，Exp {1}/{2}）。"
+  },
+  {
+    "key": "demo.msg.exp_already_max",
+    "zh_cn": "当前已满级 Lv.{0}，获得 +{1} 经验无副作用且当前经验保持 0。"
+  },
+  {
+    "key": "demo.msg.exp_negative_rejected",
+    "zh_cn": "拒绝负经验增量 ({0})：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.exp_invalid_input",
+    "zh_cn": "经验输入 '{0}' 不是有效整数：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.level_set",
+    "zh_cn": "已定级至 Lv.{0}（原 Lv.{1}），当前经验清零；授予能力 {2} 项，撤销能力 {3} 项。"
+  },
+  {
+    "key": "demo.msg.level_out_of_range",
+    "zh_cn": "目标等级 {0} 超出合法区间 [1, {1}]：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.level_invalid_input",
+    "zh_cn": "目标等级输入 '{0}' 不是有效整数：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.missing_ability_rejected",
+    "zh_cn": "GAS 注册表缺失解锁能力 '{0}'：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.missing_attribute_rejected",
+    "zh_cn": "GAS 属性集缺失成长属性 '{0}'：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.hp_damaged",
+    "zh_cn": "模拟扣血 -{0}：HP {1} -> {2} / {3}。"
+  },
+  {
+    "key": "demo.msg.hp_damage_invalid",
+    "zh_cn": "扣血数值 {0} 无效（须大于 0）：状态保持零改动。"
+  },
+  {
+    "key": "demo.msg.vitals_restored",
+    "zh_cn": "已回满生命与真气：HP {0}/{1}，MP {2}/{3}。"
+  },
+  {
+    "key": "demo.msg.external_buff_on",
+    "zh_cn": "已开启外部增益修饰器（ExternalBuff:buff:demo_focus）。"
+  },
+  {
+    "key": "demo.msg.external_buff_off",
+    "zh_cn": "已关闭外部增益修饰器（ExternalBuff:buff:demo_focus）。"
+  },
+  {
+    "key": "demo.msg.gas_operation_failed",
+    "zh_cn": "GAS 同步失败（{0}）：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.equipment.slots_header",
+    "zh_cn": "已穿戴装备槽（6 槽）"
+  },
+  {
+    "key": "demo.equipment.empty_slot",
+    "zh_cn": "空槽"
+  },
+  {
+    "key": "demo.equipment.unequip_btn",
+    "zh_cn": "卸下"
+  },
+  {
+    "key": "demo.equipment.ineligible_badge",
+    "zh_cn": "资格不符"
+  },
+  {
+    "key": "demo.equipment.ineligible_level",
+    "zh_cn": "需 Lv.{0}"
+  },
+  {
+    "key": "demo.equipment.ineligible_char",
+    "zh_cn": "限 {0}"
+  },
+  {
+    "key": "demo.equipment.target_slot_label",
+    "zh_cn": "目标槽位"
+  },
+  {
+    "key": "demo.equipment.target_slot_auto",
+    "zh_cn": "自动匹配槽位"
+  },
+  {
+    "key": "demo.bag.header",
+    "zh_cn": "有限容量背包 ({0}/{1})"
+  },
+  {
+    "key": "demo.bag.full_badge",
+    "zh_cn": "已满"
+  },
+  {
+    "key": "demo.bag.empty_cell",
+    "zh_cn": "空"
+  },
+  {
+    "key": "demo.bag.equip_btn",
+    "zh_cn": "穿戴"
+  },
+  {
+    "key": "demo.bag.swap_btn",
+    "zh_cn": "替换"
+  },
+  {
+    "key": "demo.bag.stackable_tag",
+    "zh_cn": "可堆叠 Max{0}"
+  },
+  {
+    "key": "demo.bag.unique_tag",
+    "zh_cn": "唯一"
+  },
+  {
+    "key": "demo.bag.non_equip_tag",
+    "zh_cn": "非装备"
+  },
+  {
+    "key": "demo.presets.header",
+    "zh_cn": "一键验收预设"
+  },
+  {
+    "key": "demo.presets.dual_ability",
+    "zh_cn": "预设1: 双装备同能力"
+  },
+  {
+    "key": "demo.presets.full_bag_swap",
+    "zh_cn": "预设2: 满包换装"
+  },
+  {
+    "key": "demo.presets.stackable",
+    "zh_cn": "预设3: 可堆叠拆1"
+  },
+  {
+    "key": "demo.presets.stackable_full",
+    "zh_cn": "预设3b: 满包堆叠拒换"
+  },
+  {
+    "key": "demo.presets.eligibility",
+    "zh_cn": "预设4: 角色/等级与降级"
+  },
+  {
+    "key": "demo.presets.dup_ref_probe",
+    "zh_cn": "测同引用跨槽拒绝"
+  },
+  {
+    "key": "demo.msg.equip_success",
+    "zh_cn": "已穿戴 {0} 至 [{1}] 槽（生效效果 {2} 项，授予能力 {3} 项）。"
+  },
+  {
+    "key": "demo.msg.equip_swap_success",
+    "zh_cn": "已原子替换 [{1}] 槽：{0} 换下 {2} 并回包（生效效果 {3} 项，授予能力 {4} 项）。"
+  },
+  {
+    "key": "demo.msg.unequip_success",
+    "zh_cn": "已从 [{1}] 槽卸下 {0} 并收入背包，该槽 GAS 授予已撤销。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_unknown_slot",
+    "zh_cn": "拒绝穿戴：未知装备槽 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_slot_empty",
+    "zh_cn": "拒绝操作：槽位 [{0}] 为空（零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_not_equipment",
+    "zh_cn": "拒绝穿戴：'{0}' 不是有效装备（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_category_mismatch",
+    "zh_cn": "拒绝穿戴：'{0}' 分类不匹配目标槽位 [{1}]（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_char_not_allowed",
+    "zh_cn": "拒绝穿戴：'{0}' 仅限角色 [{1}]，当前角色不符（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_level_too_low",
+    "zh_cn": "拒绝穿戴：'{0}' 需要 Lv.{1}，当前 Lv.{2} 不足（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_dup_ref",
+    "zh_cn": "拒绝穿戴：非堆叠物品 '{0}' 同一对象引用已穿戴于 [{1}] 槽，禁止跨槽重复穿戴（GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_missing_effect",
+    "zh_cn": "拒绝穿戴：GAS 注册表缺失装备效果 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_non_infinite_effect",
+    "zh_cn": "拒绝穿戴：装备效果 '{0}' 不是 Infinite 永久效果（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_missing_ability",
+    "zh_cn": "拒绝穿戴：GAS 注册表缺失装备能力 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_full_swap",
+    "zh_cn": "拒绝换装：背包已满且源堆叠未腾空，无法原子放回旧装备 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.unequip_rejected_bag_full",
+    "zh_cn": "拒绝卸装：背包已满无法容纳 '{0}'，装备保留在 [{1}] 槽且 GAS 零改动。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_slot_empty",
+    "zh_cn": "拒绝穿戴：背包格 #{0} 为空（零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_generic",
+    "zh_cn": "拒绝换装：背包操作失败（{0}），背包、装备槽与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_gas_failed",
+    "zh_cn": "拒绝换装：GAS 槽位同步失败（{0}），背包、装备槽与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.level_set_with_ineligible",
+    "zh_cn": "已定级至 Lv.{0}（原 Lv.{1}），当前经验清零；授予能力 {2} 项，撤销能力 {3} 项；保留 {4} 件资格不符装备在槽并已高亮提示。"
+  },
+  {
+    "key": "demo.msg.preset_dual_ability_applied",
+    "zh_cn": "已加载【预设1：双装备同能力】：Hand 精铁长剑 + Wear 护心玉佩均授灵护真诀（去重 1 份，展开可见双 slot:* 来源；逐一卸装验证留存与移除）。"
+  },
+  {
+    "key": "demo.msg.preset_full_bag_swap_applied",
+    "zh_cn": "已加载【预设2：100% 满包换装】（6/6 满）：点 Wear 卸下验满包拒绝；点 #0 平安符箓(x1) 替换验满包原格互换。"
+  },
+  {
+    "key": "demo.msg.preset_stackable_applied",
+    "zh_cn": "已加载【预设3：可堆叠装备拆1】（5/6 有空位）：点 #0 平安符箓(x3) 替换 Wear 护心玉佩，验拆 1 换装成功。"
+  },
+  {
+    "key": "demo.msg.preset_stackable_full_applied",
+    "zh_cn": "已加载【预设3b：满包可堆叠拆1拒绝】（6/6 满）：点 #0 平安符箓(x3) 替换 Wear 护心玉佩，验满包无法放回旧装备原子拒绝且 GAS 零变动。"
+  },
+  {
+    "key": "demo.msg.preset_eligibility_applied",
+    "zh_cn": "已加载【预设4：角色/等级不符与降级】：当前青衫剑客 Lv.1 可直接测角色/等级拒绝；切灵泉术士升 Lv.3 穿戴后再定级 Lv.1 验降级留槽高亮。"
+  },
+  {
+    "key": "demo.msg.dup_ref_probe_passed",
+    "zh_cn": "同引用跨槽自检通过：自定义双饰品槽 [WearA/WearB] 中，同一非堆叠引用 '{0}' 穿戴至 [WearA] 后再次穿戴至 [WearB] 被精确拒绝（{1}），GAS 授予数前后均为 {2}（零改动）。"
+  },
+  {
+    "key": "demo.snapshot.setup_high_hp_btn",
+    "zh_cn": "预设5: 高血量动态MaxHP"
+  },
+  {
+    "key": "demo.snapshot.export_btn",
+    "zh_cn": "导出快照 (Export)"
+  },
+  {
+    "key": "demo.snapshot.scramble_btn",
+    "zh_cn": "打乱状态 (Scramble)"
+  },
+  {
+    "key": "demo.snapshot.restore_btn",
+    "zh_cn": "原子恢复 (Restore)"
+  },
+  {
+    "key": "demo.snapshot.summary_header",
+    "zh_cn": "已导出内存快照摘要"
+  },
+  {
+    "key": "demo.snapshot.empty_summary",
+    "zh_cn": "尚未导出快照：可点击「预设5」或手动配装后点击「导出快照」。"
+  },
+  {
+    "key": "demo.snapshot.summary_line1",
+    "zh_cn": "角色 {0} Lv.{1} (EXP {2}) | 装备 {3}/{4} | 背包 {5}/{6}"
+  },
+  {
+    "key": "demo.snapshot.summary_line2",
+    "zh_cn": "持久化 HP={0} / MP={1} | 外部Buff: {2} | GAS派生授予(Equipment/Progression): {3}"
+  },
+  {
+    "key": "demo.snapshot.buff_on",
+    "zh_cn": "开"
+  },
+  {
+    "key": "demo.snapshot.buff_off",
+    "zh_cn": "关"
+  },
+  {
+    "key": "demo.snapshot.compare_header",
+    "zh_cn": "最近一次恢复前后对比"
+  },
+  {
+    "key": "demo.snapshot.compare_none",
+    "zh_cn": "尚未执行原子恢复。"
+  },
+  {
+    "key": "demo.snapshot.compare_line",
+    "zh_cn": "{0} Lv.{1}→{2} Lv.{3} | HP {4}/{5}→{6}/{7} | MP {8}/{9}→{10}/{11} | 装备 {12}→{13} | 背包 {14}→{15} | Buff {16}→{17}"
+  },
+  {
+    "key": "demo.msg.preset_high_hp_applied",
+    "zh_cn": "已加载【预设5：高血量动态MaxHP】：{0} Lv.{1} (EXP {2}) + 生机皮甲/精铁长剑/护心玉佩，当前 HP={3}（高于裸装 MaxHP={4} 且低于穿装 MaxHP={5}），外部 Buff 已开启，稀疏背包 {6}/{7}；可依次点导出→打乱→恢复验收。"
+  },
+  {
+    "key": "demo.msg.snapshot_exported",
+    "zh_cn": "已导出不可变内存快照：{0} Lv.{1} (EXP {2})，已穿 {3} 件，背包 {4}/{5}，持久化 HP={6} / MP={7}，外部Buff={8}，GAS 派生授予(Equipment/Progression)={9}。"
+  },
+  {
+    "key": "demo.msg.snapshot_scrambled",
+    "zh_cn": "已一键打乱实时状态：{0} Lv.{1}→Lv.{2}，装备 {3}→{4} 件，背包 {5}→{6} 格，HP {7}→{8} / MP {9}→{10}，外部Buff {11}→{12}。"
+  },
+  {
+    "key": "demo.msg.snapshot_restored",
+    "zh_cn": "原子恢复成功（背包静默零增量事件）：{0} Lv.{1}→{2} Lv.{3} (EXP {4})，HP {5}/{6}→{7}/{8}，MP {9}/{10}→{11}/{12}，装备 {13}→{14} 件，背包 {15}→{16} 格，外部Buff {17}→{18}。"
+  },
+  {
+    "key": "demo.msg.snapshot_restore_no_snapshot",
+    "zh_cn": "拒绝恢复：尚未导出任何内存快照（成长、装备槽、背包与 GAS 保持零改动）。"
+  },
+  {
+    "key": "demo.msg.snapshot_restore_failed",
+    "zh_cn": "拒绝恢复（{0}）：{1}（成长、装备槽、背包与 GAS 均保持零污染回滚）。"
+  },
+  {
+    "key": "demo.status.loaded_summary",
+    "zh_cn": "{0} — 角色 {1} 名，装备 {2} 件，效果 {3} 项，能力 {4} 项"
+  },
+  {
+    "key": "demo.progression.curve_row",
+    "zh_cn": "{0}Lv.{1} | 升级经验={2} | 最大生命={3} 最大真气={4} 攻击={5} 灵力={6} 防御={7} 身法={8} 吉运={9} | +[{10}]"
+  },
+  {
+    "key": "demo.attributes.modifier_line",
+    "zh_cn": "  • {0}: {1} | {2} {3}（句柄 #{4}）"
+  },
+  {
+    "key": "demo.attributes.ability_grant_line",
+    "zh_cn": "  • {0}: {1} / {2}（句柄 #{3}）"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_no_change",
+    "zh_cn": "拒绝换装：背包格状态未发生变化（背包、装备槽与 GAS 保持零改动）。"
   }
 ]

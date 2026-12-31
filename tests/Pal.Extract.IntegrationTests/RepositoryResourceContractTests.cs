@@ -57,6 +57,7 @@ public sealed class RepositoryResourceContractTests
         Assert.False(Directory.Exists(Path.Combine(root, "tests", "Pal.Game.Tests", "Tests", "Fixtures")));
         Assert.False(Directory.Exists(Path.Combine(root, "src", "Pal.Game", "Samples")));
         Assert.False(Directory.Exists(Path.Combine(root, "src", "Pal.Core", "Legacy")));
-        Assert.False(Directory.Exists(Path.Combine(root, "samples")));
+        // Top-level samples/ hosts Release 2.0 multi-library samples (e.g. Pal.Rpg.Demo, #866)
+        // and is governed by ProjectGuardrailChecker + RepoHygieneChecker.
     }
 }

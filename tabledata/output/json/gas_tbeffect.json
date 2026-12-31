@@ -75,6 +75,246 @@
     "icon_path": "icons/placeholder_cooldown.tres"
   },
   {
+    "id": "effect_equip_body_vital_armor",
+    "name_key": "effect.equip_body_vital_armor.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "MaxHP",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 80
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "DEF",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 12
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_equip_feet_wind_boots",
+    "name_key": "effect.equip_feet_wind_boots.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "Dexterity",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 12
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "FleeRate",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 6
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_equip_hand_iron_sword",
+    "name_key": "effect.equip_hand_iron_sword.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "ATK",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 18
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "Dexterity",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 4
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_equip_hand_spirit_staff",
+    "name_key": "effect.equip_hand_spirit_staff.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "MagicPower",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 22
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "MaxMP",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 30
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_equip_head_circlet",
+    "name_key": "effect.equip_head_circlet.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "MaxMP",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 20
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "MagicPower",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 6
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_equip_shoulder_cloak",
+    "name_key": "effect.equip_shoulder_cloak.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "DEF",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 6
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "FleeRate",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 8
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_equip_wear_lucky_charm",
+    "name_key": "effect.equip_wear_lucky_charm.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "FleeRate",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 5
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "ATK",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 4
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "effect_equip_wear_ward_pendant",
+    "name_key": "effect.equip_wear_ward_pendant.name",
+    "duration_policy": 2,
+    "effect_tags": [],
+    "instant_changes": [],
+    "modifiers": [
+      {
+        "attribute_id": "DEF",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 5
+        },
+        "priority": 0
+      },
+      {
+        "attribute_id": "MaxHP",
+        "operation": 0,
+        "magnitude": {
+          "$type": "ConstantMagnitude",
+          "value": 25
+        },
+        "priority": 0
+      }
+    ],
+    "granted_tags": [],
+    "stacking_policy": 0,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
     "id": "effect_firebolt_damage",
     "name_key": "effect.firebolt_damage.name",
     "duration_policy": 0,

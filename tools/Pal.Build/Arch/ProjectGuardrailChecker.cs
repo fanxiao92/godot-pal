@@ -135,6 +135,7 @@ public static class ProjectGuardrailChecker
 
     private static readonly string[] GovernedRootSubdirectories =
     [
+        "samples",
         "src",
         "tools",
         "tests",
@@ -164,6 +165,7 @@ public static class ProjectGuardrailChecker
         TableDataUnitTest,
         ConsumerCoreLibrary,
         ConsumerCoreUnitTest,
+        MultiLibrarySample,
         CliProduction,
         GameProduction,
         NonPureTest,
@@ -234,6 +236,11 @@ public static class ProjectGuardrailChecker
         // 1 game production project
         new("src/Pal.Game/Pal.Game.csproj", ProjectTier.GameProduction, GameSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"], IsGodotSdk: true, AllowsConditionalRuntimeRefs: true),
 
+        // 1 Release 2.0 multi-library integration sample project (samples/ domain):
+        // Only one-way references to registered StandaloneLibraryCore & TableDataLibrary (GAS, Inventory, TableData) are permitted;
+        // Release 1.0 business projects (Pal.Core, Pal.Game, Pal.BattleSolver, Pal.Extract), ConsumerCoreLibrary, and test packages are forbidden.
+        new("samples/Pal.Rpg.Demo/Pal.Rpg.Demo.csproj", ProjectTier.MultiLibrarySample, GameSymbolsFile, [], IsGodotSdk: true),
+
         // 5 non-pure test projects (integration / build / prepare / game)
         new("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
         new("tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj", ProjectTier.NonPureTest, null, [], IsTestProject: true, AllowsCliStagingTarget: true),
@@ -281,6 +288,10 @@ public static class ProjectGuardrailChecker
             ValidatePackagePolicy(spec, xml);
             ValidateAssemblyAttributes(spec, xml);
             ValidatePureUnitCompileLinks(root, spec, projectPath, xml);
+            if (spec.Tier == ProjectTier.MultiLibrarySample)
+            {
+                ValidateMultiLibrarySampleNoExternalPck(root, spec, Path.GetDirectoryName(projectPath)!);
+            }
             if (spec.IsTestProject)
             {
                 ValidateCiTestDeclarations(root, Path.GetDirectoryName(projectPath)!, spec.IsGodotSdk);
@@ -303,6 +314,62 @@ public static class ProjectGuardrailChecker
     private static readonly Regex ForbiddenGdUnitDynamicAttrRegex = new(
         @"(?:\[|,)\s*(?:global::)?(?:GdUnit4\.)?(DataPoint)(?:Attribute)?\b",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
+
+    private static readonly Regex ForbiddenSampleExternalPckRegex = new(
+        @"\bLoadResourcePack\b|\.pck\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static void ValidateMultiLibrarySampleNoExternalPck(string root, GovernedProjectSpec spec, string sampleDir)
+    {
+        if (!Directory.Exists(sampleDir))
+        {
+            return;
+        }
+
+        var stack = new Stack<string>();
+        stack.Push(sampleDir);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            foreach (var entry in new DirectoryInfo(current).EnumerateFileSystemInfos().OrderBy(e => e.Name, StringComparer.Ordinal))
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                if (entry is DirectoryInfo)
+                {
+                    if (PrunedDirectoryNames.Contains(entry.Name))
+                    {
+                        continue;
+                    }
+
+                    stack.Push(entry.FullName);
+                    continue;
+                }
+
+                bool isCheckedFile =
+                    entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.EndsWith(".tscn", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.Equals("project.godot", StringComparison.OrdinalIgnoreCase);
+                if (!isCheckedFile)
+                {
+                    continue;
+                }
+
+                var content = File.ReadAllText(entry.FullName, Encoding.UTF8);
+                var match = ForbiddenSampleExternalPckRegex.Match(content);
+                if (match.Success)
+                {
+                    var relPath = Path.GetRelativePath(root, entry.FullName).Replace('\\', '/');
+                    throw new ProjectGuardrailException(
+                        "sample-no-external-pck",
+                        $"{spec.RelativePath} sample file '{relPath}' must not mount or reference external .pck assets (matched '{match.Value}').");
+                }
+            }
+        }
+    }
 
     private static void ValidateCiTestDeclarations(string root, string projectDir, bool isGdUnit)
     {
@@ -1109,6 +1176,18 @@ public static class ProjectGuardrailChecker
             return;
         }
 
+        if (spec.Tier == ProjectTier.MultiLibrarySample)
+        {
+            ValidateOneWayOptionalRefs(
+                root,
+                spec,
+                runtimeRefs,
+                static tier => tier is ProjectTier.StandaloneLibraryCore or ProjectTier.TableDataLibrary,
+                "multi-library sample projects may only reference standalone Pal.Gameplay.* core and TableData libraries one-way",
+                pathComparer);
+            return;
+        }
+
         var expectedFullPaths = spec.ExpectedRuntimeProjectRefs
             .Select(r => Path.GetFullPath(Path.Combine(root, r.Replace('/', Path.DirectorySeparatorChar))))
             .ToArray();
@@ -1253,11 +1332,12 @@ public static class ProjectGuardrailChecker
                     break;
 
                 case ProjectTier.GameProduction:
+                case ProjectTier.MultiLibrarySample:
                     if (MatchesAnyForbiddenPackage(include, ForbiddenGameProductionPackageRules))
                     {
                         throw new ProjectGuardrailException(
                             "package-policy",
-                            $"{spec.RelativePath} forbidden test package dependency in game production project: {include}");
+                            $"{spec.RelativePath} forbidden test package dependency in game/sample project: {include}");
                     }
 
                     break;
@@ -1384,6 +1464,23 @@ public static class ProjectGuardrailChecker
                 throw new ProjectGuardrailException(
                     "project-reference",
                     $"{spec.RelativePath} violates Release 2.0 consumer core unit test invariants (must target a registered consumer core library with PureDotNet banned symbols).");
+            }
+        }
+        else if (spec.Tier == ProjectTier.MultiLibrarySample)
+        {
+            var allowedSampleDeps = GovernedProjects
+                .Where(p => p.Tier is ProjectTier.StandaloneLibraryCore or ProjectTier.TableDataLibrary)
+                .Select(p => p.RelativePath)
+                .ToHashSet(StringComparer.Ordinal);
+            if (!spec.IsGodotSdk ||
+                spec.IsTestProject ||
+                !spec.RelativePath.StartsWith("samples/", StringComparison.Ordinal) ||
+                spec.ExpectedRuntimeProjectRefs.Any(r => !allowedSampleDeps.Contains(r)) ||
+                !string.Equals(spec.ExpectedBannedSymbolsFile, GameSymbolsFile, StringComparison.Ordinal))
+            {
+                throw new ProjectGuardrailException(
+                    "project-reference",
+                    $"{spec.RelativePath} violates multi-library sample invariants (must live under samples/, use Godot.NET.Sdk, mount Game banned symbols, and only reference standalone Pal.Gameplay.* core/TableData libraries one-way).");
             }
         }
     }

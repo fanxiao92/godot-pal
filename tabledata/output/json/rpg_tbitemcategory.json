@@ -18,5 +18,35 @@
     "id": "quest_token",
     "name_key": "item_cat.quest_token.name",
     "default_max_stack": 1
+  },
+  {
+    "id": "equip_head",
+    "name_key": "item_cat.equip_head.name",
+    "default_max_stack": 1
+  },
+  {
+    "id": "equip_body",
+    "name_key": "item_cat.equip_body.name",
+    "default_max_stack": 1
+  },
+  {
+    "id": "equip_shoulder",
+    "name_key": "item_cat.equip_shoulder.name",
+    "default_max_stack": 1
+  },
+  {
+    "id": "equip_hand",
+    "name_key": "item_cat.equip_hand.name",
+    "default_max_stack": 1
+  },
+  {
+    "id": "equip_feet",
+    "name_key": "item_cat.equip_feet.name",
+    "default_max_stack": 1
+  },
+  {
+    "id": "equip_wear",
+    "name_key": "item_cat.equip_wear.name",
+    "default_max_stack": 1
   }
 ]

@@ -299,6 +299,20 @@
       ]
     },
     {
+      "name": "sample-pal-rpg-demo",
+      "paths": [
+        "samples/Pal.Rpg.Demo/**"
+      ],
+      "action": "full",
+      "modules": ["GAS", "GameplayInventory", "TableData"],
+      "targets": [
+        "gas-unit",
+        "inventory-unit",
+        "tabledata-unit",
+        "build-unit"
+      ]
+    },
+    {
       "name": "project-pal-extract",
       "paths": [
         "tools/Pal.Extract/Program.cs", "tools/Pal.Extract/ArchiveInspector.cs", "tools/Pal.Extract/ApkPackageAuditor.cs",
