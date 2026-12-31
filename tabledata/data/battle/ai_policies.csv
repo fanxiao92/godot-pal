@@ -1,0 +1,7 @@
+##var,id,name_key,archetype,target_preference
+##type,string,string,AiArchetype,AiTargetPreference
+##,AI策略ID,显示名称文本键,AI原型,默认目标偏好
+,ai_basic_raider,ai.basic_raider.name,仅普攻,随机存活
+,ai_weighted_striker,ai.weighted_striker.name,加权技能,最低生命
+,ai_priority_tactician,ai.priority_tactician.name,优先规则,最高威胁
+,ai_boss_chieftain,ai.boss_chieftain.name,首领脚本,最高威胁

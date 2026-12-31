@@ -674,7 +674,7 @@ public sealed class CiTrustedVerificationTests(CiTrustedVerifyRepoFixture shared
         const string suite = "Pal.Game.Tests.WorldMenuAndConfirmTests";
         (string Check, string Assembly)[] projects =
         [
-            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
+            ("core-unit", "Pal.Core.UnitTests"), ("gas-unit", "Pal.Gameplay.GAS.UnitTests"), ("inventory-unit", "Pal.Gameplay.Inventory.UnitTests"), ("tabledata-unit", "Pal.Gameplay.TableData.UnitTests"), ("rpg-unit", "Pal.Rpg.Tests"), ("analyzers-unit", "Pal.Analyzers.Tests"), ("build-unit", "Pal.Build.Tests"),
             ("extract-unit", "Pal.Extract.UnitTests"), ("solver-unit", "Pal.BattleSolver.UnitTests"),
             ("extract-integration", "Pal.Extract.IntegrationTests"), ("solver-integration", "Pal.BattleSolver.IntegrationTests"),
             ("prepare", "Pal.Prepare.Tests"), ("game:*", "Pal.Game.Tests"),

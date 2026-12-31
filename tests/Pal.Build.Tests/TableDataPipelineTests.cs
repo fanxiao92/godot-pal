@@ -39,10 +39,12 @@ public sealed class TableDataPipelineTests
         Assert.True(File.Exists(Path.Combine(jsonDir, "rpg_tbitem.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "rpg_tbcharactergrowth.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "rpg_tbshop.json")));
+        Assert.True(File.Exists(Path.Combine(jsonDir, "battle_tbaipolicy.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "battle_tblootpool.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "battle_tbenemy.json")));
         Assert.True(File.Exists(Path.Combine(jsonDir, "battle_tbencounter.json")));
         Assert.True(File.Exists(Path.Combine(codeDir, "rpg", "TbCharacterGrowth.cs")));
+        Assert.True(File.Exists(Path.Combine(codeDir, "battle", "TbAiPolicy.cs")));
         Assert.True(File.Exists(Path.Combine(codeDir, "battle", "TbEncounter.cs")));
 
         foreach (var file in Directory.EnumerateFiles(codeDir, "*", SearchOption.AllDirectories)
@@ -345,6 +347,39 @@ public sealed class TableDataPipelineTests
             oldToken: "\"cue_id\": \"cue.combat.hit\"",
             newToken: "\"cue_id\": \"cue.combat.missing_action_cue\"",
             expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "director_rules", "cue_id", "cue.combat.missing_action_cue"]);
+
+        // 11. Broken default_ai_policy_id in battle/enemies.xlsx
+        await AssertXlsxSheetBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-enemy-default-ai-policy",
+            relativeXlsxFile: "tabledata/data/battle/enemies.xlsx",
+            oldToken: "<t>ai_basic_raider</t>",
+            newToken: "<t>ai_missing_policy</t>",
+            expectedDiagnosticTokens: ["battle.TbEnemy", "enemy_forest_bandit", "default_ai_policy_id", "ai_missing_policy"]);
+
+        // 12. Broken ai_policy_override_id in encounter wave slot
+        await AssertTextSourceBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-wave-ai-policy-override",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_bandit_chief_boss.json",
+            oldToken: "\"ai_policy_override_id\": \"ai_priority_tactician\"",
+            newToken: "\"ai_policy_override_id\": \"ai_missing_override\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "ai_policy_override_id", "ai_missing_override"]);
+
+        // 13. Broken battlefield_rule_tags reference in encounter
+        await AssertTextSourceBadMutationFailsAsync(
+            fixture,
+            encounterJsonPath,
+            committedBefore,
+            caseName: "bad-battlefield-rule-tag",
+            relativeDataFile: "tabledata/data/battle/encounters/encounter_bandit_chief_boss.json",
+            oldToken: "\"Battle.Rule.BossEncounter\"",
+            newToken: "\"Battle.Rule.MissingRule\"",
+            expectedDiagnosticTokens: ["battle.TbEncounter", "encounter_bandit_chief_boss", "battlefield_rule_tags", "Battle.Rule.MissingRule"]);
     }
 
     private static async Task AssertXlsxSheetBadMutationFailsAsync(

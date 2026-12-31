@@ -402,6 +402,8 @@ public static class TableDataLoader
 
     private static void ValidateBattleTables(Tables tables)
     {
+        _ = BattleEncounterMapper.BuildAiPolicies(tables);
+
         foreach (var row in tables.TbLootPool.DataList)
         {
             if (string.IsNullOrWhiteSpace(row.Id))
@@ -494,6 +496,12 @@ public static class TableDataLoader
 
             _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "sprite_path", row.SpritePath);
             _ = TableDataValidation.ValidateAssetPath("battle.TbEnemy", row.Id, "portrait_path", row.PortraitPath);
+
+            if (string.IsNullOrWhiteSpace(row.DefaultAiPolicyId) || row.DefaultAiPolicyId_Ref is null)
+            {
+                throw new TableDataLoadException(
+                    $"battle.TbEnemy['{row.Id}'].default_ai_policy_id '{row.DefaultAiPolicyId}' does not resolve in battle.TbAiPolicy.");
+            }
         }
 
         foreach (var row in tables.TbEncounter.DataList)
@@ -530,70 +538,9 @@ public static class TableDataLoader
                     $"battle.TbEncounter['{row.Id}'].bonus_loot_pool_id '{row.BonusLootPoolId}' does not resolve in battle.TbLootPool.");
             }
 
-            if (row.Enemies is not null)
-            {
-                for (int i = 0; i < row.Enemies.Count; i++)
-                {
-                    EncounterEnemySlot? slot = row.Enemies[i];
-                    if (slot is not null)
-                    {
-                        TableDataValidation.ValidateIntRange($"{scope}.enemies[{i}]", "slot_index", slot.SlotIndex, 0, 5);
-                        TableDataValidation.ValidateNullableIntRange($"{scope}.enemies[{i}]", "level_override", slot.LevelOverride, 1, 99);
-                    }
-                }
-            }
-
-            if (row.DirectorRules is not null)
-            {
-                for (int i = 0; i < row.DirectorRules.Count; i++)
-                {
-                    EncounterDirectorRule? rule = row.DirectorRules[i];
-                    if (rule is null)
-                    {
-                        continue;
-                    }
-
-                    string ruleScope = $"{scope}.director_rules[{i}]";
-                    TableDataValidation.ValidateIntRange(ruleScope, "priority", rule.Priority, -100, 100);
-
-                    if (rule.Conditions is not null)
-                    {
-                        for (int c = 0; c < rule.Conditions.Count; c++)
-                        {
-                            string condScope = $"{ruleScope}.conditions[{c}]";
-                            switch (rule.Conditions[c])
-                            {
-                                case RoundAtLeastCondition round:
-                                    TableDataValidation.ValidateIntRange(condScope, "min_round", round.MinRound, 1, 999);
-                                    break;
-                                case HpRatioBelowCondition hp:
-                                    TableDataValidation.ValidateIntRange(condScope, "threshold_percent", hp.ThresholdPercent, 1, 99);
-                                    break;
-                                case AliveEnemyCountAtMostCondition alive:
-                                    TableDataValidation.ValidateIntRange(condScope, "max_alive_enemies", alive.MaxAliveEnemies, 0, 16);
-                                    break;
-                            }
-                        }
-                    }
-
-                    if (rule.Actions is not null)
-                    {
-                        for (int a = 0; a < rule.Actions.Count; a++)
-                        {
-                            string actScope = $"{ruleScope}.actions[{a}]";
-                            switch (rule.Actions[a])
-                            {
-                                case SpawnReinforcementAction spawn:
-                                    TableDataValidation.ValidateIntRange(actScope, "formation_slot", spawn.FormationSlot, 0, 5);
-                                    break;
-                                case GrantBonusItemAction grant:
-                                    TableDataValidation.ValidateIntRange(actScope, "quantity", grant.Quantity, 1, 99);
-                                    break;
-                            }
-                        }
-                    }
-                }
-            }
+            _ = BattleEncounterMapper.BuildBattlefieldRuleTags(tables, row);
+            BattleEncounterMapper.ValidateEncounterWaves(tables, row);
+            BattleEncounterMapper.ValidateDirectorRules(tables, row);
 
             _ = TableDataValidation.ValidateAssetPath("battle.TbEncounter", row.Id, "backdrop_path", row.BackdropPath);
         }

@@ -619,5 +619,9 @@ public sealed class MakefileSmokeTests
         var unitRes = await RunMakeAsync("-n", "unit", "PROJECT=tabledata");
         Assert.Equal(0, unitRes.ExitCode);
         Assert.Contains("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", unitRes.StdOut, StringComparison.Ordinal);
+
+        var rpgUnitRes = await RunMakeAsync("-n", "unit", "PROJECT=rpg");
+        Assert.Equal(0, rpgUnitRes.ExitCode);
+        Assert.Contains("tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj", rpgUnitRes.StdOut, StringComparison.Ordinal);
     }
 }

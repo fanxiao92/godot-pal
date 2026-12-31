@@ -20,6 +20,36 @@ public sealed record LootDropEntrySpec(
 /// <summary>Immutable, read-only loot pool projection.</summary>
 public sealed class LootPoolSpec
 {
+    public LootPoolSpec(
+        string lootPoolId,
+        string nameKey,
+        int rollCount,
+        int guaranteedGold,
+        IEnumerable<LootDropEntrySpec>? entries)
+    {
+        LootPoolId = lootPoolId ?? string.Empty;
+        NameKey = nameKey ?? string.Empty;
+        RollCount = rollCount;
+        GuaranteedGold = guaranteedGold;
+        var frozen = BattleEncounterSpecHelpers.FreezeList(entries);
+        int totalWeight = 0;
+        for (int i = 0; i < frozen.Count; i++)
+        {
+            if (frozen[i] is null)
+            {
+                continue;
+            }
+
+            checked
+            {
+                totalWeight += frozen[i].Weight;
+            }
+        }
+
+        Entries = frozen;
+        TotalWeight = totalWeight;
+    }
+
     internal LootPoolSpec(
         string lootPoolId,
         string nameKey,
@@ -49,9 +79,57 @@ public sealed class LootPoolSpec
     public int TotalWeight { get; }
 }
 
+/// <summary>Immutable declarative enemy AI policy projection.</summary>
+public sealed record AiPolicySpec(
+    string PolicyId,
+    string NameKey,
+    AiArchetype Archetype,
+    AiTargetPreference TargetPreference);
+
 /// <summary>Immutable, read-only enemy specification projected for Battle Setup.</summary>
 public sealed class BattleEnemySpec
 {
+    public BattleEnemySpec(
+        string enemyId,
+        string nameKey,
+        EnemyRank rank,
+        int level,
+        string attributeSetId,
+        int maxHp,
+        int maxMp,
+        int atk,
+        int def,
+        int spd,
+        int expReward,
+        int goldReward,
+        IEnumerable<string>? abilityIds,
+        LootPoolSpec? lootPool,
+        string? hitCueId,
+        string spriteResPath,
+        string portraitResPath,
+        AiPolicySpec defaultAiPolicy)
+        : this(
+            enemyId ?? string.Empty,
+            nameKey ?? string.Empty,
+            rank,
+            level,
+            attributeSetId ?? string.Empty,
+            maxHp,
+            maxMp,
+            atk,
+            def,
+            spd,
+            expReward,
+            goldReward,
+            BattleEncounterSpecHelpers.FreezeList(abilityIds),
+            lootPool,
+            hitCueId,
+            spriteResPath ?? string.Empty,
+            portraitResPath ?? string.Empty,
+            defaultAiPolicy ?? throw new ArgumentNullException(nameof(defaultAiPolicy)))
+    {
+    }
+
     internal BattleEnemySpec(
         string enemyId,
         string nameKey,
@@ -69,7 +147,8 @@ public sealed class BattleEnemySpec
         LootPoolSpec? lootPool,
         string? hitCueId,
         string spriteResPath,
-        string portraitResPath)
+        string portraitResPath,
+        AiPolicySpec defaultAiPolicy)
     {
         EnemyId = enemyId;
         NameKey = nameKey;
@@ -88,6 +167,7 @@ public sealed class BattleEnemySpec
         HitCueId = hitCueId;
         SpriteResPath = spriteResPath;
         PortraitResPath = portraitResPath;
+        DefaultAiPolicy = defaultAiPolicy;
     }
 
     public string EnemyId { get; }
@@ -123,13 +203,53 @@ public sealed class BattleEnemySpec
     public string SpriteResPath { get; }
 
     public string PortraitResPath { get; }
+
+    public AiPolicySpec DefaultAiPolicy { get; }
 }
 
-/// <summary>Immutable enemy slot placement inside a <see cref="BattleEncounterSpec"/>.</summary>
+/// <summary>Immutable enemy slot placement inside an <see cref="EncounterWaveSpec"/>.</summary>
 public sealed record EncounterEnemyPlacementSpec(
     int SlotIndex,
     BattleEnemySpec Enemy,
-    int EffectiveLevel);
+    int EffectiveLevel,
+    AiPolicySpec EffectiveAiPolicy);
+
+/// <summary>Immutable ordered encounter wave projection inside a <see cref="BattleEncounterSpec"/>.</summary>
+public sealed class EncounterWaveSpec
+{
+    public EncounterWaveSpec(
+        int waveIndex,
+        IEnumerable<EncounterEnemyPlacementSpec>? enemies,
+        string? introBannerTextKey = null,
+        string? introCueId = null)
+        : this(
+            waveIndex,
+            BattleEncounterSpecHelpers.FreezeList(enemies),
+            introBannerTextKey,
+            introCueId)
+    {
+    }
+
+    internal EncounterWaveSpec(
+        int waveIndex,
+        IReadOnlyList<EncounterEnemyPlacementSpec> enemies,
+        string? introBannerTextKey,
+        string? introCueId)
+    {
+        WaveIndex = waveIndex;
+        Enemies = enemies;
+        IntroBannerTextKey = introBannerTextKey;
+        IntroCueId = introCueId;
+    }
+
+    public int WaveIndex { get; }
+
+    public IReadOnlyList<EncounterEnemyPlacementSpec> Enemies { get; }
+
+    public string? IntroBannerTextKey { get; }
+
+    public string? IntroCueId { get; }
+}
 
 /// <summary>Immutable pure-state condition evaluated by an EncounterDirector hook rule.</summary>
 public abstract record EncounterConditionSpec;
@@ -145,6 +265,8 @@ public sealed record AliveEnemyCountAtMostConditionSpec(int MaxAliveEnemies) : E
 public sealed record TargetEnemyDefeatedConditionSpec(string EnemyId) : EncounterConditionSpec;
 
 public sealed record ActionUsesAbilityConditionSpec(string AbilityId) : EncounterConditionSpec;
+
+public sealed record WaveIndexIsConditionSpec(int WaveIndex) : EncounterConditionSpec;
 
 /// <summary>Immutable EncounterDirector rule action with explicit logic-vs-presentation discrimination.</summary>
 public abstract record EncounterActionSpec
@@ -162,7 +284,15 @@ public sealed record ApplyEffectActionSpec(
     EncounterTargetScope TargetScope,
     string EffectId) : EncounterLogicActionSpec;
 
+public sealed record RemoveEffectActionSpec(
+    EncounterTargetScope TargetScope,
+    string EffectId) : EncounterLogicActionSpec;
+
 public sealed record GrantTagActionSpec(
+    EncounterTargetScope TargetScope,
+    string TagId) : EncounterLogicActionSpec;
+
+public sealed record RemoveTagActionSpec(
     EncounterTargetScope TargetScope,
     string TagId) : EncounterLogicActionSpec;
 
@@ -182,6 +312,14 @@ public sealed record GrantBonusItemActionSpec(
 public sealed record SwapBonusLootPoolActionSpec(
     string LootPoolId) : EncounterLogicActionSpec;
 
+public sealed record SwitchAiPolicyActionSpec(
+    EncounterTargetScope TargetScope,
+    string? EnemyId,
+    string AiPolicyId) : EncounterLogicActionSpec;
+
+public sealed record ForceBattleOutcomeActionSpec(
+    EncounterForcedOutcome Outcome) : EncounterLogicActionSpec;
+
 /// <summary>Base record for pure audiovisual presentation actions that do not alter battle state.</summary>
 public abstract record EncounterPresentationActionSpec : EncounterActionSpec
 {
@@ -195,9 +333,55 @@ public sealed record PlayCueActionSpec(
 public sealed record ShowBannerTextActionSpec(
     string TextKey) : EncounterPresentationActionSpec;
 
+public sealed record ChangeBgmActionSpec(
+    string BgmCueId) : EncounterPresentationActionSpec;
+
+public sealed record PlayBattleScriptActionSpec(
+    string ScriptId,
+    string? EntryNode) : EncounterPresentationActionSpec;
+
 /// <summary>Immutable EncounterDirector rule projected for one deterministic battle hook.</summary>
 public sealed class EncounterDirectorRuleSpec
 {
+    public EncounterDirectorRuleSpec(
+        string ruleId,
+        EncounterHook hook,
+        int priority,
+        bool once,
+        IEnumerable<EncounterConditionSpec>? conditions,
+        IEnumerable<EncounterActionSpec>? actions)
+    {
+        RuleId = ruleId ?? string.Empty;
+        Hook = hook;
+        Priority = priority;
+        Once = once;
+        Conditions = BattleEncounterSpecHelpers.FreezeList(conditions);
+        IReadOnlyList<EncounterActionSpec> frozenActions = BattleEncounterSpecHelpers.FreezeList(actions);
+        Actions = frozenActions;
+
+        var logic = new List<EncounterLogicActionSpec>();
+        var presentation = new List<EncounterPresentationActionSpec>();
+        for (int i = 0; i < frozenActions.Count; i++)
+        {
+            switch (frozenActions[i])
+            {
+                case EncounterLogicActionSpec logicAction:
+                    logic.Add(logicAction);
+                    break;
+                case EncounterPresentationActionSpec presentationAction:
+                    presentation.Add(presentationAction);
+                    break;
+            }
+        }
+
+        LogicActions = logic.Count == 0
+            ? ReadOnlyCollection<EncounterLogicActionSpec>.Empty
+            : Array.AsReadOnly(logic.ToArray());
+        PresentationActions = presentation.Count == 0
+            ? ReadOnlyCollection<EncounterPresentationActionSpec>.Empty
+            : Array.AsReadOnly(presentation.ToArray());
+    }
+
     internal EncounterDirectorRuleSpec(
         string ruleId,
         EncounterHook hook,
@@ -241,10 +425,46 @@ public sealed class EncounterDirectorRuleSpec
 /// </summary>
 public sealed class BattleEncounterSpec
 {
+    public const int MinWaveCount = 1;
+    public const int MaxWaveCount = 10;
+    public const int MinEnemySlotIndex = 0;
+    public const int MaxEnemySlotIndex = 5;
+    public const string BattlefieldRuleTagPrefix = "Battle.Rule.";
+    public const string NoEscapeRuleTag = "Battle.Rule.NoEscape";
+
     private static readonly IReadOnlyList<EncounterDirectorRuleSpec> EmptyRules =
         new ReadOnlyCollection<EncounterDirectorRuleSpec>(Array.Empty<EncounterDirectorRuleSpec>());
 
     private readonly IReadOnlyDictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>> _rulesByHook;
+
+    public BattleEncounterSpec(
+        string encounterId,
+        string nameKey,
+        string descKey,
+        bool canEscape,
+        int recommendedLevel,
+        string backdropResPath,
+        string? bgmCueId,
+        LootPoolSpec? bonusLootPool,
+        IEnumerable<string>? battlefieldRuleTags,
+        IEnumerable<EncounterWaveSpec>? waves,
+        IEnumerable<EncounterDirectorRuleSpec>? directorRules = null)
+    {
+        EncounterId = encounterId ?? string.Empty;
+        NameKey = nameKey ?? string.Empty;
+        DescKey = descKey ?? string.Empty;
+        CanEscape = canEscape;
+        RecommendedLevel = recommendedLevel;
+        BackdropResPath = backdropResPath ?? string.Empty;
+        BgmCueId = bgmCueId;
+        BonusLootPool = bonusLootPool;
+        BattlefieldRuleTags = BattleEncounterSpecHelpers.FreezeList(battlefieldRuleTags);
+        Waves = BattleEncounterSpecHelpers.FreezeList(waves);
+        IReadOnlyList<EncounterDirectorRuleSpec> frozenRules = BattleEncounterSpecHelpers.FreezeList(directorRules);
+        DirectorRules = frozenRules;
+        _rulesByHook = new ReadOnlyDictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>>(
+            BattleEncounterSpecHelpers.GroupRulesByHook(frozenRules));
+    }
 
     internal BattleEncounterSpec(
         string encounterId,
@@ -255,7 +475,8 @@ public sealed class BattleEncounterSpec
         string backdropResPath,
         string? bgmCueId,
         LootPoolSpec? bonusLootPool,
-        IReadOnlyList<EncounterEnemyPlacementSpec> enemies,
+        IReadOnlyList<string> battlefieldRuleTags,
+        IReadOnlyList<EncounterWaveSpec> waves,
         IReadOnlyList<EncounterDirectorRuleSpec> directorRules,
         Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>> rulesByHook)
     {
@@ -267,7 +488,8 @@ public sealed class BattleEncounterSpec
         BackdropResPath = backdropResPath;
         BgmCueId = bgmCueId;
         BonusLootPool = bonusLootPool;
-        Enemies = enemies;
+        BattlefieldRuleTags = battlefieldRuleTags;
+        Waves = waves;
         DirectorRules = directorRules;
         _rulesByHook = new ReadOnlyDictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>>(rulesByHook);
     }
@@ -288,7 +510,9 @@ public sealed class BattleEncounterSpec
 
     public LootPoolSpec? BonusLootPool { get; }
 
-    public IReadOnlyList<EncounterEnemyPlacementSpec> Enemies { get; }
+    public IReadOnlyList<string> BattlefieldRuleTags { get; }
+
+    public IReadOnlyList<EncounterWaveSpec> Waves { get; }
 
     public IReadOnlyList<EncounterDirectorRuleSpec> DirectorRules { get; }
 
@@ -305,32 +529,63 @@ public sealed class BattleEncounterSpec
     }
 }
 
-/// <summary>Immutable, offline-validated catalog of projected enemies, loot pools, and battle encounters.</summary>
+/// <summary>Immutable, offline-validated catalog of projected AI policies, enemies, loot pools, and battle encounters.</summary>
 public sealed class BattleEncounterCatalogSpec
 {
+    private readonly IReadOnlyDictionary<string, AiPolicySpec> _aiPolicies;
     private readonly IReadOnlyDictionary<string, LootPoolSpec> _lootPools;
     private readonly IReadOnlyDictionary<string, BattleEnemySpec> _enemies;
     private readonly IReadOnlyDictionary<string, BattleEncounterSpec> _encounters;
 
+    public BattleEncounterCatalogSpec(
+        IEnumerable<AiPolicySpec>? aiPolicies = null,
+        IEnumerable<LootPoolSpec>? lootPools = null,
+        IEnumerable<BattleEnemySpec>? enemies = null,
+        IEnumerable<BattleEncounterSpec>? encounters = null)
+        : this(
+            BattleEncounterSpecHelpers.ToOrdinalDictionary(aiPolicies, static x => x.PolicyId),
+            BattleEncounterSpecHelpers.ToOrdinalDictionary(lootPools, static x => x.LootPoolId),
+            BattleEncounterSpecHelpers.ToOrdinalDictionary(enemies, static x => x.EnemyId),
+            BattleEncounterSpecHelpers.ToOrdinalDictionary(encounters, static x => x.EncounterId))
+    {
+    }
+
     internal BattleEncounterCatalogSpec(
+        Dictionary<string, AiPolicySpec> aiPolicies,
         Dictionary<string, LootPoolSpec> lootPools,
         Dictionary<string, BattleEnemySpec> enemies,
         Dictionary<string, BattleEncounterSpec> encounters)
     {
+        _aiPolicies = new ReadOnlyDictionary<string, AiPolicySpec>(aiPolicies);
         _lootPools = new ReadOnlyDictionary<string, LootPoolSpec>(lootPools);
         _enemies = new ReadOnlyDictionary<string, BattleEnemySpec>(enemies);
         _encounters = new ReadOnlyDictionary<string, BattleEncounterSpec>(encounters);
 
+        AiPolicies = _aiPolicies;
         LootPools = _lootPools;
         Enemies = _enemies;
         Encounters = _encounters;
     }
+
+    public IReadOnlyDictionary<string, AiPolicySpec> AiPolicies { get; }
 
     public IReadOnlyDictionary<string, LootPoolSpec> LootPools { get; }
 
     public IReadOnlyDictionary<string, BattleEnemySpec> Enemies { get; }
 
     public IReadOnlyDictionary<string, BattleEncounterSpec> Encounters { get; }
+
+    public AiPolicySpec GetAiPolicy(string policyId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(policyId);
+
+        if (_aiPolicies.TryGetValue(policyId, out AiPolicySpec? policy))
+        {
+            return policy;
+        }
+
+        throw new KeyNotFoundException($"AI policy '{policyId}' does not exist in battle.TbAiPolicy.");
+    }
 
     public LootPoolSpec GetLootPool(string lootPoolId)
     {
@@ -366,5 +621,87 @@ public sealed class BattleEncounterCatalogSpec
         }
 
         throw new KeyNotFoundException($"Encounter '{encounterId}' does not exist in battle.TbEncounter.");
+    }
+}
+
+internal static class BattleEncounterSpecHelpers
+{
+    internal static IReadOnlyList<T> FreezeList<T>(IEnumerable<T>? source)
+    {
+        if (source is null)
+        {
+            return ReadOnlyCollection<T>.Empty;
+        }
+
+        var copy = source.ToArray();
+        return copy.Length == 0
+            ? ReadOnlyCollection<T>.Empty
+            : Array.AsReadOnly(copy);
+    }
+
+    internal static Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>> GroupRulesByHook(
+        IReadOnlyList<EncounterDirectorRuleSpec> rules)
+    {
+        var groupedRaw = new Dictionary<EncounterHook, List<(EncounterDirectorRuleSpec Rule, int Order)>>();
+        for (int i = 0; i < rules.Count; i++)
+        {
+            EncounterDirectorRuleSpec rule = rules[i];
+            if (rule is null || !Enum.IsDefined(rule.Hook))
+            {
+                continue;
+            }
+
+            if (!groupedRaw.TryGetValue(rule.Hook, out var list))
+            {
+                list = [];
+                groupedRaw[rule.Hook] = list;
+            }
+
+            list.Add((rule, i));
+        }
+
+        var result = new Dictionary<EncounterHook, IReadOnlyList<EncounterDirectorRuleSpec>>(groupedRaw.Count);
+        foreach ((EncounterHook hook, var list) in groupedRaw)
+        {
+            list.Sort(static (left, right) =>
+            {
+                int cmp = right.Rule.Priority.CompareTo(left.Rule.Priority);
+                return cmp != 0 ? cmp : left.Order.CompareTo(right.Order);
+            });
+
+            var ordered = new EncounterDirectorRuleSpec[list.Count];
+            for (int i = 0; i < list.Count; i++)
+            {
+                ordered[i] = list[i].Rule;
+            }
+
+            result[hook] = Array.AsReadOnly(ordered);
+        }
+
+        return result;
+    }
+
+    internal static Dictionary<string, T> ToOrdinalDictionary<T>(
+        IEnumerable<T>? items,
+        Func<T, string> keySelector)
+    {
+        var result = new Dictionary<string, T>(StringComparer.Ordinal);
+        if (items is null)
+        {
+            return result;
+        }
+
+        foreach (T item in items)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            string key = keySelector(item);
+            ArgumentException.ThrowIfNullOrWhiteSpace(key);
+            if (!result.TryAdd(key, item))
+            {
+                throw new ArgumentException($"Duplicate key '{key}' in BattleEncounterCatalogSpec.", nameof(items));
+            }
+        }
+
+        return result;
     }
 }

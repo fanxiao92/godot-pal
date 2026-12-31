@@ -9,7 +9,7 @@ internal sealed class AffectedRules
 {
     private static readonly string[] BusinessIds =
     [
-        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver", "GAS", "GameplayInventory", "TableData",
+        "Menu", "Inventory", "Shop", "Dialogue", "Exploration", "Battle", "Mobile", "Audio", "SaveLoad", "Extract", "BattleSolver", "GAS", "GameplayInventory", "TableData", "Rpg",
     ];
     // These are the executable bindings in TestOrchestrator, not interchangeable target labels.
     private static readonly Dictionary<string, string> ProjectBindings = new(StringComparer.Ordinal)
@@ -18,6 +18,7 @@ internal sealed class AffectedRules
         ["tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj"] = "gas-unit",
         ["tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj"] = "inventory-unit",
         ["tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj"] = "tabledata-unit",
+        ["tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj"] = "rpg-unit",
         ["tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj"] = "analyzers-unit",
         ["tests/Pal.Build.Tests/Pal.Build.Tests.csproj"] = "build-unit",
         ["tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj"] = "extract-unit",
@@ -398,7 +399,8 @@ internal sealed class AffectedRules
                     glob.IndexOfAny(['*', '?']) < 0 && !MappedFileExists(root, glob))
                     missingSources.Add((glob, index + 1));
                 var isStandalonePureLibraryGlob = rule.Action == null && rule.Project != null &&
-                    rule.Project.StartsWith("src/Pal.Gameplay.", StringComparison.Ordinal) &&
+                    (rule.Project.StartsWith("src/Pal.Gameplay.", StringComparison.Ordinal) ||
+                     string.Equals(rule.Project, "src/Pal.Rpg/Pal.Rpg.csproj", StringComparison.Ordinal)) &&
                     rule.Modules.Count == 1 &&
                     projectTargets.TryGetValue(rule.Project, out var libConsumers) &&
                     !libConsumers.Contains("game:*") &&

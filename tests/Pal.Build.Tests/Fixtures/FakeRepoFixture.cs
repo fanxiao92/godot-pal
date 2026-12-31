@@ -314,6 +314,7 @@ public sealed class FakeRepoFixture : IDisposable
         }
         foreach (var project in new[] { "Pal.Core", "Pal.Gameplay.GAS", "Pal.Gameplay.Inventory", "Pal.Gameplay.TableData", "Pal.Extract", "Pal.BattleSolver" })
             WriteFile(Path.Combine(RepoDir, $"tests/{project}.UnitTests/Sample.cs"), "class Sample {}\n");
+        WriteFile(Path.Combine(RepoDir, "tests/Pal.Rpg.Tests/Sample.cs"), "class Sample {}\n");
         var map = File.ReadAllText(Path.Combine(repo, "tests/affected-map.json"));
         WriteFile(Path.Combine(RepoDir, "tests/affected-map.json"), map);
         using var doc = JsonDocument.Parse(map);
@@ -361,6 +362,7 @@ public sealed class FakeRepoFixture : IDisposable
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.TableData/Generated/Tables.cs"), "\n");
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.GAS/GrantSource.cs"), "\n");
         WriteFile(Path.Combine(RepoDir, "src/Pal.Gameplay.Inventory/ItemId.cs"), "\n");
+        WriteFile(Path.Combine(RepoDir, "src/Pal.Rpg/Battle/TurnScheduling/TurnActionScheduler.cs"), "\n");
 
         async Task<string> GitAsync(params string[] args)
         {

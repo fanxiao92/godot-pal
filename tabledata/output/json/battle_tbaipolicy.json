@@ -1,0 +1,26 @@
+[
+  {
+    "id": "ai_basic_raider",
+    "name_key": "ai.basic_raider.name",
+    "archetype": 0,
+    "target_preference": 2
+  },
+  {
+    "id": "ai_weighted_striker",
+    "name_key": "ai.weighted_striker.name",
+    "archetype": 1,
+    "target_preference": 0
+  },
+  {
+    "id": "ai_priority_tactician",
+    "name_key": "ai.priority_tactician.name",
+    "archetype": 2,
+    "target_preference": 1
+  },
+  {
+    "id": "ai_boss_chieftain",
+    "name_key": "ai.boss_chieftain.name",
+    "archetype": 3,
+    "target_preference": 1
+  }
+]
