@@ -5,6 +5,7 @@ using Pal.Gameplay.TableData.Generated.battle;
 using Pal.Gameplay.TableData.Generated.gas;
 using Pal.Rpg.Battle.AI;
 using Pal.Rpg.Battle.Director;
+using Pal.Rpg.Battle.Replay;
 using Pal.Rpg.Battle.Setup;
 using Pal.Rpg.Battle.TurnScheduling;
 
@@ -52,6 +53,11 @@ public sealed class BattleSession
     private readonly Dictionary<string, BattleUnit> _unitsById = new(StringComparer.Ordinal);
     private readonly HashSet<string> _battlefieldRuleTags = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BattleCommand> _plannedPartyCommands = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _externalPlannedPartyUnitIds = new(StringComparer.Ordinal);
+    private readonly List<BattleReplayRoundPlan> _recordedExternalRoundPlans = [];
+    private readonly List<BattleReplayExternalDecisionEntry> _recordedExternalTargetDecisions = [];
+    private readonly List<BattleRoundChecksum> _recordedLogicChecksums = [];
+    private int _lastChecksumLogicEventCount;
     private readonly Dictionary<string, int> _extraActionsThisRoundByActor = new(StringComparer.Ordinal);
 
     private readonly List<BattleEvent> _allEvents = [];
@@ -175,6 +181,32 @@ public sealed class BattleSession
     public EncounterDirectorRuntime Director => _director;
 
     public IReadOnlyList<string> ConsumedDirectorOnceRuleIds => _director.GetConsumedOnceRuleIds();
+
+    public IReadOnlyList<BattleRoundChecksum> LogicChecksums => _recordedLogicChecksums;
+
+    /// <summary>
+    /// Exports the minimal authoritative <see cref="BattleReplayLog"/> for this session.
+    /// Captures ONLY the frozen <see cref="RpgBattleSetup"/>, rule configuration, external player
+    /// commands (never AI-generated commands), external Wait/Resume decisions, and optional
+    /// canonical SHA-256 logic checksums.
+    /// </summary>
+    public BattleReplayLog CreateReplayLog(
+        string? partyAutoPolicyId = null,
+        string? ruleProfileId = null,
+        bool includeChecksums = true)
+    {
+        BattleReplayRuleConfig ruleConfig = BattleReplayRuleConfig.FromSessionOptions(
+            _options,
+            partyAutoPolicyId,
+            ruleProfileId);
+
+        return new BattleReplayLog(
+            _setup,
+            ruleConfig,
+            _recordedExternalRoundPlans,
+            _recordedExternalTargetDecisions,
+            includeChecksums ? _recordedLogicChecksums : null);
+    }
 
     public bool TryResolveAiPolicy(string policyId, out AiPolicySpec? policy)
     {
@@ -407,6 +439,9 @@ public sealed class BattleSession
     // ----- Round Planning & Soft Item Reservation -----
 
     public bool TryPlanPartyCommand(BattleCommand? command, out BattlePlanError error)
+        => TryPlanPartyCommandCore(command, isExternal: true, out error);
+
+    private bool TryPlanPartyCommandCore(BattleCommand? command, bool isExternal, out BattlePlanError error)
     {
         if (Phase != BattleSessionPhase.Planning)
         {
@@ -487,6 +522,15 @@ public sealed class BattleSession
         }
 
         _plannedPartyCommands[actor.UnitId] = command;
+        if (isExternal)
+        {
+            _externalPlannedPartyUnitIds.Add(actor.UnitId);
+        }
+        else
+        {
+            _externalPlannedPartyUnitIds.Remove(actor.UnitId);
+        }
+
         error = BattlePlanError.None;
         return true;
     }
@@ -502,6 +546,8 @@ public sealed class BattleSession
         {
             return false;
         }
+
+        _externalPlannedPartyUnitIds.Remove(actorUnitId);
 
         if (previous.Kind == BattleCommandKind.Item && !string.IsNullOrWhiteSpace(previous.ItemId))
         {
@@ -583,7 +629,25 @@ public sealed class BattleSession
             return BattlePlanError.SchedulerError;
         }
 
+        if (_externalPlannedPartyUnitIds.Count > 0)
+        {
+            var externalCommands = new List<BattleCommand>(_externalPlannedPartyUnitIds.Count);
+            foreach (string unitId in _externalPlannedPartyUnitIds)
+            {
+                if (_plannedPartyCommands.TryGetValue(unitId, out BattleCommand? cmd))
+                {
+                    externalCommands.Add(cmd);
+                }
+            }
+
+            if (externalCommands.Count > 0)
+            {
+                _recordedExternalRoundPlans.Add(new BattleReplayRoundPlan(CurrentRound, externalCommands));
+            }
+        }
+
         _plannedPartyCommands.Clear();
+        _externalPlannedPartyUnitIds.Clear();
         _extraActionsThisRoundByActor.Clear();
         Phase = BattleSessionPhase.Executing;
         return BattlePlanError.None;
@@ -632,7 +696,7 @@ public sealed class BattleSession
             BattleUnit unit = unplanned[i];
             BattleSnapshotView snapshot = CreateSnapshotView();
             BattleCommand command = effectiveProvider.DecideCommand(snapshot, unit.UnitId, _random);
-            if (!TryPlanPartyCommand(command, out BattlePlanError planError))
+            if (!TryPlanPartyCommandCore(command, isExternal: false, out BattlePlanError planError))
             {
                 return planError;
             }
@@ -775,12 +839,198 @@ public sealed class BattleSession
             throw new InvalidOperationException($"Failed to resume scheduler from wait state: {resumeErr}.");
         }
 
+        _recordedExternalTargetDecisions.Add(new BattleReplayExternalDecisionEntry(
+            paused.PendingDecision.RoundNumber,
+            paused.PendingDecision.SlotId,
+            paused.PendingDecision.ActorUnitId,
+            decision));
+
         _pausedAction = null;
         Phase = BattleSessionPhase.Executing;
         return ExecuteActiveSlot(paused.Slot, externalDecision: decision, preResolvedCommand: paused.ResolvedCommand);
     }
 
     // ----- Internal Same-Assembly Seams for #892 / #893 / #894 -----
+
+    internal static BattleSession RestoreFromRoundAnchor(
+        BattleSessionRoundAnchor anchor,
+        BattleSessionOptions options,
+        BattleSessionInternalHooks? hooks = null)
+        => new(anchor, options, hooks);
+
+    private BattleSession(
+        BattleSessionRoundAnchor anchor,
+        BattleSessionOptions options,
+        BattleSessionInternalHooks? hooks)
+    {
+        ArgumentNullException.ThrowIfNull(anchor);
+        _options = options ?? BattleSessionOptions.Default;
+        ValidateOptions(_options);
+
+        _setup = anchor.Setup;
+        _hooks = hooks;
+        _random = new BattleRandom(anchor.RandomState);
+        _itemLedger = new BattleItemLedger(_setup.ItemStock);
+        _itemLedger.RestoreRemainingCounts(anchor.ItemRemainingCounts);
+        _scheduler = new TurnActionScheduler<BattleScheduledAction>(_options.MaxSlotsPerRound);
+        _director = new EncounterDirectorRuntime(_setup.Encounter!, _options.MaxDirectorReentrancyDepth);
+        _director.RestoreConsumedOnceRuleIds(anchor.ConsumedDirectorOnceRuleIds);
+        _aiPoliciesById = BuildAiPolicyRegistry(_setup, _options);
+        _enemiesById = BuildEnemyRegistry(_setup, _options);
+        _lootPoolsById = BuildLootPoolRegistry(_setup, _options);
+        _enemyDecisionProvider = _options.EnemyDecisionProvider
+            ?? new DeterministicBattleAiProvider(ResolveAiPolicyOrNull, _options.AiOptions);
+
+        for (int i = 0; i < anchor.BattlefieldRuleTags.Length; i++)
+        {
+            _battlefieldRuleTags.Add(anchor.BattlefieldRuleTags[i]);
+        }
+
+        for (int i = 0; i < anchor.PartyUnits.Length; i++)
+        {
+            BattleUnit unit = RestoreAnchoredUnit(anchor.PartyUnits[i]);
+            _partyUnits.Add(unit);
+            _unitsById.Add(unit.UnitId, unit);
+        }
+
+        for (int i = 0; i < anchor.EnemyUnits.Length; i++)
+        {
+            BattleUnit unit = RestoreAnchoredUnit(anchor.EnemyUnits[i]);
+            _enemyUnits.Add(unit);
+            _unitsById.Add(unit.UnitId, unit);
+        }
+
+        _nextLogicSequence = anchor.NextLogicSequence;
+        _nextPresentationSequence = anchor.NextPresentationSequence;
+        _reinforcementSequence = anchor.ReinforcementSequence;
+
+        for (int i = 0; i < anchor.BonusItems.Length; i++)
+        {
+            (string itemId, int qty) = anchor.BonusItems[i];
+            _bonusItemsById[itemId] = qty;
+        }
+
+        _activeBonusLootPool = anchor.ActiveBonusLootPool;
+        _defeatedEnemySpecs.AddRange(anchor.DefeatedEnemySpecs);
+        _allEvents.AddRange(anchor.AllEventsPrefix);
+        _logicEvents.AddRange(anchor.LogicEventsPrefix);
+        _recordedLogicChecksums.AddRange(anchor.RecordedLogicChecksumsPrefix);
+        _lastChecksumLogicEventCount = anchor.LastChecksumLogicEventCount;
+
+        CurrentRound = anchor.CurrentRound;
+        CurrentWaveIndex = anchor.CurrentWaveIndex;
+        Phase = BattleSessionPhase.Planning;
+        Outcome = BattleOutcome.None;
+    }
+
+    internal BattleSessionRoundAnchor CaptureRoundAnchor()
+    {
+        if (Phase != BattleSessionPhase.Planning)
+        {
+            throw new InvalidOperationException(
+                $"Round anchor can only be captured in Planning phase, current phase is '{Phase}'.");
+        }
+
+        string[] ruleTags = _battlefieldRuleTags.Count == 0
+            ? []
+            : _battlefieldRuleTags.ToArray();
+        Array.Sort(ruleTags, StringComparer.Ordinal);
+
+        var partyAnchors = new BattleUnitAnchor[_partyUnits.Count];
+        for (int i = 0; i < _partyUnits.Count; i++)
+        {
+            partyAnchors[i] = CaptureUnitAnchor(_partyUnits[i]);
+        }
+
+        var enemyAnchors = new BattleUnitAnchor[_enemyUnits.Count];
+        for (int i = 0; i < _enemyUnits.Count; i++)
+        {
+            enemyAnchors[i] = CaptureUnitAnchor(_enemyUnits[i]);
+        }
+
+        (string ItemId, int Quantity)[] bonusItems;
+        if (_bonusItemsById.Count == 0)
+        {
+            bonusItems = [];
+        }
+        else
+        {
+            bonusItems = new (string ItemId, int Quantity)[_bonusItemsById.Count];
+            int idx = 0;
+            foreach ((string key, int val) in _bonusItemsById)
+            {
+                bonusItems[idx++] = (key, val);
+            }
+        }
+
+        return new BattleSessionRoundAnchor(
+            Setup: _setup,
+            CurrentRound: CurrentRound,
+            CurrentWaveIndex: CurrentWaveIndex,
+            RandomState: _random.State,
+            BattlefieldRuleTags: ruleTags,
+            PartyUnits: partyAnchors,
+            EnemyUnits: enemyAnchors,
+            ItemRemainingCounts: _itemLedger.CaptureRemainingCounts(),
+            ConsumedDirectorOnceRuleIds: _director.GetConsumedOnceRuleIds().ToArray(),
+            NextLogicSequence: _nextLogicSequence,
+            NextPresentationSequence: _nextPresentationSequence,
+            ReinforcementSequence: _reinforcementSequence,
+            BonusItems: bonusItems,
+            ActiveBonusLootPool: _activeBonusLootPool,
+            DefeatedEnemySpecs: _defeatedEnemySpecs.ToArray(),
+            AllEventsPrefix: _allEvents.ToArray(),
+            LogicEventsPrefix: _logicEvents.ToArray(),
+            RecordedLogicChecksumsPrefix: _recordedLogicChecksums.ToArray(),
+            LastChecksumLogicEventCount: _lastChecksumLogicEventCount);
+    }
+
+    private static BattleUnitAnchor CaptureUnitAnchor(BattleUnit unit)
+        => new(
+            unit.UnitId,
+            unit.Team,
+            unit.FormationSlot,
+            unit.DisplayNameKey,
+            unit.EnemyId,
+            unit.EffectiveLevel,
+            unit.ActiveAiPolicyId,
+            unit.EnemySpec,
+            unit.AbilitySystem.Definition,
+            unit.AbilitySystem.ExportState(GasStateExportOptions.Default));
+
+    private static BattleUnit RestoreAnchoredUnit(BattleUnitAnchor anchor)
+    {
+        var gas = new AbilitySystem(anchor.UnitId, anchor.AbilitySystemDefinition);
+        GasResult restore = gas.RestoreState(anchor.GasSnapshot);
+        if (restore.IsFailure)
+        {
+            throw new InvalidOperationException(
+                $"Failed to restore GAS state from round anchor for unit '{anchor.UnitId}': {restore.FailureReason} ({restore.Message}).");
+        }
+
+        return new BattleUnit(
+            anchor.UnitId,
+            anchor.Team,
+            anchor.FormationSlot,
+            anchor.DisplayNameKey,
+            gas,
+            enemyId: anchor.EnemyId,
+            effectiveLevel: anchor.EffectiveLevel,
+            activeAiPolicyId: anchor.ActiveAiPolicyId,
+            enemySpec: anchor.EnemySpec);
+    }
+
+    private void RecordLogicChecksumIfEnabled(BattleChecksumBoundaryKind boundaryKind)
+    {
+        if (!_options.RecordLogicChecksums)
+        {
+            return;
+        }
+
+        BattleRoundChecksum checksum = BattleLogicChecksum.Compute(this, boundaryKind, _lastChecksumLogicEventCount);
+        _recordedLogicChecksums.Add(checksum);
+        _lastChecksumLogicEventCount = _logicEvents.Count;
+    }
 
     internal bool TryGetRuntimeUnit(string unitId, out BattleUnit? unit)
         => _unitsById.TryGetValue(unitId, out unit);
@@ -2035,6 +2285,7 @@ public sealed class BattleSession
 
         int completedRound = CurrentRound;
         EmitLogicEvent(seq => new RoundCompletedEvent(seq, completedRound, CurrentWaveIndex));
+        RecordLogicChecksumIfEnabled(BattleChecksumBoundaryKind.RoundEnd);
         _hooks?.OnRoundCompleted?.Invoke(completedRound);
 
         if (completedRound >= _options.MaxRounds)
@@ -2043,12 +2294,14 @@ public sealed class BattleSession
             Phase = BattleSessionPhase.Ended;
             OutcomeSnapshot = BattleOutcomeSnapshot.Settle(this, Outcome, completedRound, "MaxRoundsReached");
             EmitLogicEvent(seq => new BattleEndedEvent(seq, completedRound, CurrentWaveIndex, Outcome, completedRound, "MaxRoundsReached"));
+            RecordLogicChecksumIfEnabled(BattleChecksumBoundaryKind.BattleEnd);
             _hooks?.OnBattleEnded?.Invoke(Outcome);
             return;
         }
 
         CurrentRound++;
         _plannedPartyCommands.Clear();
+        _externalPlannedPartyUnitIds.Clear();
         _extraActionsThisRoundByActor.Clear();
 
         if (_pendingWaveTransition)
@@ -2088,6 +2341,7 @@ public sealed class BattleSession
         Phase = BattleSessionPhase.Ended;
         OutcomeSnapshot = BattleOutcomeSnapshot.Settle(this, outcome, CurrentRound, reason);
         EmitLogicEvent(seq => new BattleEndedEvent(seq, CurrentRound, CurrentWaveIndex, outcome, CurrentRound, reason));
+        RecordLogicChecksumIfEnabled(BattleChecksumBoundaryKind.BattleEnd);
         _hooks?.OnBattleEnded?.Invoke(outcome);
     }
 

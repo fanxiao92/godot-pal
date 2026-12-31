@@ -187,6 +187,36 @@ internal sealed class BattleItemLedger
         return Array.AsReadOnly(result);
     }
 
+    public (string ItemId, int RemainingCount)[] CaptureRemainingCounts()
+    {
+        if (_orderedItemIds.Count == 0)
+        {
+            return [];
+        }
+
+        var snapshot = new (string ItemId, int RemainingCount)[_orderedItemIds.Count];
+        for (int i = 0; i < _orderedItemIds.Count; i++)
+        {
+            string id = _orderedItemIds[i];
+            snapshot[i] = (id, _stockById[id].RemainingCount);
+        }
+
+        return snapshot;
+    }
+
+    public void RestoreRemainingCounts(IReadOnlyList<(string ItemId, int RemainingCount)> snapshot)
+    {
+        _reservedCountsById.Clear();
+        for (int i = 0; i < snapshot.Count; i++)
+        {
+            (string itemId, int remaining) = snapshot[i];
+            if (_stockById.TryGetValue(itemId, out MutableItemStock? stock))
+            {
+                stock.RemainingCount = remaining;
+            }
+        }
+    }
+
     private sealed class MutableItemStock(string itemId, int remainingCount, bool isBattleUsable, string? useEffectId)
     {
         public string ItemId { get; } = itemId;
