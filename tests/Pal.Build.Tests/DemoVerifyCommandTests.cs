@@ -241,6 +241,8 @@ public sealed class DemoVerifyCommandTests
     [Theory]
     [InlineData(1, "PAL_DEMO_VERIFY_SUMMARY={\"status\":\"passed\",\"total\":1,\"passed\":1,\"failed\":0,\"scenarios\":[{\"name\":\"s\",\"passed\":true,\"detail\":\"ok\"}]}\nPAL_DEMO_VERIFY_OK: total=1 passed=1 failed=0\n", "")]
     [InlineData(0, "PAL_DEMO_VERIFY_SUMMARY={\"status\":\"passed\",\"total\":1,\"passed\":1,\"failed\":0,\"scenarios\":[{\"name\":\"s\",\"passed\":true,\"detail\":\"ok\"}]}\nPAL_DEMO_VERIFY_OK: total=1 passed=1 failed=0\n", "SCRIPT ERROR: Unhandled exception\n")]
+    [InlineData(0, "PAL_DEMO_VERIFY_SUMMARY={\"status\":\"passed\",\"total\":1,\"passed\":1,\"failed\":0,\"scenarios\":[{\"name\":\"s\",\"passed\":true,\"detail\":\"ok\"}]}\nPAL_DEMO_VERIFY_OK: total=1 passed=1 failed=0\n", "ERROR: Failed loading resource: res://Scenes/Missing.tscn\n")]
+    [InlineData(0, "PAL_DEMO_VERIFY_SUMMARY={\"status\":\"passed\",\"total\":1,\"passed\":1,\"failed\":0,\"scenarios\":[{\"name\":\"s\",\"passed\":true,\"detail\":\"ok\"}]}\nPAL_DEMO_VERIFY_OK: total=1 passed=1 failed=0\n", "SHADER ERROR: Invalid token in fragment shader\n")]
     public async Task DemoVerify_NonZeroExitOrFatalDiagnostic_FailsClosedWithoutRetry(
         int godotExitCode,
         string stdoutText,

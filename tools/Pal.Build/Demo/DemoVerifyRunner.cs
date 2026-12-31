@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Pal.Build.Cli;
 using Pal.Build.Core;
+using Pal.Build.Testing;
 
 namespace Pal.Build.Demo;
 
@@ -44,7 +45,7 @@ public static partial class DemoVerifyRunner
     [GeneratedRegex(@"\x1B\[[0-9;?]*[A-Za-z]")]
     private static partial Regex AnsiEscapeRegex();
 
-    [GeneratedRegex(@"(?m)^\s*(SCRIPT ERROR:|FATAL:|Unhandled exception\b)|Unhandled exception\.", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?m)^\s*(FATAL:|Unhandled exception\b)|Unhandled exception\.", RegexOptions.CultureInvariant)]
     private static partial Regex FatalDiagnosticRegex();
 
     public static async Task RunAsync(
@@ -263,7 +264,8 @@ public static partial class DemoVerifyRunner
         var hasOkMarker = stdoutLines.Any(line => line.StartsWith(OkPrefix, StringComparison.Ordinal));
         var hasFailMarker = stdoutLines.Any(line => line.StartsWith(FailPrefix, StringComparison.Ordinal));
         var combined = stdout + "\n" + stderr;
-        var hasFatalDiagnostic = FatalDiagnosticRegex().IsMatch(combined);
+        var anomalies = L1LogAnomalyScanner.FindAnomalies(combined);
+        var hasFatalDiagnostic = anomalies.Count > 0 || FatalDiagnosticRegex().IsMatch(combined);
 
         if (summary is not null)
         {

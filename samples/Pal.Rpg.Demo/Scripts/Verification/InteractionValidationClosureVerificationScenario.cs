@@ -136,8 +136,7 @@ public sealed class InteractionValidationClosureVerificationScenario : IDemoVeri
         }
 
         // Remove temporary invalidIdNode after verifying ToSpec fidelity so remaining 4 nodes test the scene recovery closure cleanly.
-        stage.RemoveChild(invalidIdNode);
-        invalidIdNode.QueueFree();
+        DemoNodeCleanup.DetachAndQueueFree(invalidIdNode, stage);
         await context.WaitProcessFramesAsync(1);
 
         // Verify deterministic pre-order ValidateScene() & fault-tolerant ScanAndRegisterScene().
@@ -390,9 +389,132 @@ public sealed class InteractionValidationClosureVerificationScenario : IDemoVeri
             return DemoVerificationOutcome.Fail(Name, serializationError);
         }
 
+        // Verify duplicate-ID consistency when an earlier pre-order node is invalid and a later node with the same ID is valid.
+        string? earlierInvalidDuplicateError = await VerifyEarlierInvalidDuplicateBlocksLaterValidPeerAsync(context);
+        if (earlierInvalidDuplicateError is not null)
+        {
+            return DemoVerificationOutcome.Fail(Name, earlierInvalidDuplicateError);
+        }
+
         return DemoVerificationOutcome.Pass(
             Name,
-            "Bad config diagnostics, editor warnings, fault-tolerant registration, repair closure, inline serialization, default interaction, and pure-.NET parity verified.");
+            "Bad config diagnostics, editor warnings, fault-tolerant registration, earlier-invalid duplicate blocking, repair closure, inline serialization, default interaction, and pure-.NET parity verified.");
+    }
+
+    private static async Task<string?> VerifyEarlierInvalidDuplicateBlocksLaterValidPeerAsync(DemoVerificationContext context)
+    {
+        var host = new SceneInteractionHost
+        {
+            Name = "EarlierInvalidDuplicateHost",
+            AutoScanOnReady = false,
+        };
+        context.ScenarioRoot.AddChild(host);
+
+        try
+        {
+            // Earlier node A has a valid InteractableId but an invalid DefaultOptionId.
+            SceneInteractableNode earlierInvalidA = InteractionVerificationSceneHelper.CreateInteractableNode(
+                nodeName: "EarlierInvalidA",
+                interactableId: "demo.shared",
+                defaultOptionId: "missing_opt",
+                candidatePriority: 10,
+                options:
+                [
+                    InteractionVerificationSceneHelper.CreateOptionConfig("use", InteractionTriggerSources.Manual, priority: 10, InteractionCompletionMode.Immediate),
+                ]);
+            host.AddChild(earlierInvalidA);
+
+            // Later node B has a valid spec but collides case-insensitively with earlier node A's InteractableId.
+            SceneInteractableNode laterValidB = InteractionVerificationSceneHelper.CreateInteractableNode(
+                nodeName: "LaterValidB",
+                interactableId: "DEMO.SHARED",
+                defaultOptionId: "use",
+                candidatePriority: 20,
+                options:
+                [
+                    InteractionVerificationSceneHelper.CreateOptionConfig("use", InteractionTriggerSources.Manual, priority: 20, InteractionCompletionMode.Immediate),
+                ]);
+            host.AddChild(laterValidB);
+
+            await context.WaitProcessFramesAsync(1);
+
+            SceneInteractionValidationReport report = host.ScanAndRegisterScene();
+            var sharedId = new InteractableId("demo.shared");
+            if (report.IsValid
+                || report.InspectedNodeCount != 2
+                || report.ValidNodeCount != 0
+                || report.InvalidNodeCount != 2)
+            {
+                return $"Earlier-invalid duplicate scan report unexpected: valid={report.IsValid}, inspected={report.InspectedNodeCount}, validNodes={report.ValidNodeCount}, invalidNodes={report.InvalidNodeCount}.";
+            }
+
+            if (!HasSceneDiagnostic(report, "EarlierInvalidA", InteractableSpecValidationCodes.UnknownDefaultOptionReference)
+                || !HasSceneDiagnostic(report, "LaterValidB", SceneInteractionValidationCodes.DuplicateInteractableId))
+            {
+                return $"Earlier-invalid duplicate diagnostics mismatch: [{FormatSceneDiagnostics(report)}].";
+            }
+
+            if (host.RegisteredNodeCount != 0
+                || host.IsNodeRegistered(earlierInvalidA)
+                || host.IsNodeRegistered(laterValidB)
+                || host.System.IsRegistered(sharedId))
+            {
+                return $"Later valid duplicate node B was erroneously registered despite earlier invalid node A claiming 'demo.shared' (registered={host.RegisteredNodeCount}).";
+            }
+
+            // RevalidateAndRegister(B) must still reject B as DuplicateInteractable while A claims demo.shared.
+            InteractionResult revalidateBWhileConflicting = host.RevalidateAndRegister(laterValidB);
+            if (revalidateBWhileConflicting.IsSuccess
+                || revalidateBWhileConflicting.FailureReason != InteractionFailureReason.DuplicateInteractable
+                || host.RegisteredNodeCount != 0)
+            {
+                return $"RevalidateAndRegister(laterValidB) did not reject duplicate conflict against earlier invalid node A: ok={revalidateBWhileConflicting.IsSuccess}, reason={revalidateBWhileConflicting.FailureReason}.";
+            }
+
+            // Dynamically adding another valid node C with the same ID must also be blocked by TryRegisterManagedNode.
+            SceneInteractableNode dynamicValidC = InteractionVerificationSceneHelper.CreateInteractableNode(
+                nodeName: "DynamicValidC",
+                interactableId: "demo.shared",
+                defaultOptionId: "use",
+                candidatePriority: 30,
+                options:
+                [
+                    InteractionVerificationSceneHelper.CreateOptionConfig("use", InteractionTriggerSources.Manual, priority: 30, InteractionCompletionMode.Immediate),
+                ]);
+            host.AddChild(dynamicValidC);
+            await context.WaitProcessFramesAsync(1);
+            if (host.IsNodeRegistered(dynamicValidC) || host.RegisteredNodeCount != 0)
+            {
+                return "Dynamically added node C was erroneously registered despite earlier invalid node A claiming 'demo.shared'.";
+            }
+
+            DemoNodeCleanup.DetachAndQueueFree(dynamicValidC, host);
+            await context.WaitProcessFramesAsync(1);
+
+            // Repair A and resolve duplicate conflict on B -> both register cleanly and validation clears.
+            earlierInvalidA.DefaultOptionId = "use";
+            laterValidB.InteractableId = "demo.shared_b";
+
+            InteractionResult repairA = host.RevalidateAndRegister(earlierInvalidA);
+            InteractionResult repairB = host.RevalidateAndRegister(laterValidB);
+            if (!repairA.IsSuccess
+                || !repairB.IsSuccess
+                || host.RegisteredNodeCount != 2
+                || !host.IsNodeRegistered(earlierInvalidA)
+                || !host.IsNodeRegistered(laterValidB)
+                || !host.LastValidationReport.IsValid)
+            {
+                return $"Repair after earlier-invalid duplicate conflict failed: repairA={repairA.FailureReason}, repairB={repairB.FailureReason}, reg={host.RegisteredNodeCount}, valid={host.LastValidationReport.IsValid}.";
+            }
+
+            return null;
+        }
+        finally
+        {
+            host.UnloadCleanup();
+            DemoNodeCleanup.DetachAndQueueFree(host, context.ScenarioRoot);
+            await context.WaitProcessFramesAsync(1);
+        }
     }
 
     private static async Task<string?> VerifyInlinePackedSceneRoundTripAsync(DemoVerificationContext context)
@@ -468,36 +590,24 @@ public sealed class InteractionValidationClosureVerificationScenario : IDemoVeri
         string interactableId,
         string defaultOptionId,
         int candidatePriority,
-        SceneInteractionOptionConfig[] options)
-    {
-        var optionArray = new Godot.Collections.Array<SceneInteractionOptionConfig>();
-        foreach (SceneInteractionOptionConfig option in options)
-        {
-            optionArray.Add(option);
-        }
-
-        return new SceneInteractableNode
-        {
-            Name = nodeName,
-            InteractableId = interactableId,
-            DefaultOptionId = defaultOptionId,
-            CandidatePriority = candidatePriority,
-            Options = optionArray,
-        };
-    }
+        SceneInteractionOptionConfig[] options) =>
+        InteractionVerificationSceneHelper.CreateInteractableNode(
+            nodeName,
+            interactableId,
+            defaultOptionId,
+            candidatePriority,
+            options);
 
     private static SceneInteractionOptionConfig CreateOptionConfig(
         string optionId,
         InteractionTriggerSources allowedSources,
         int priority,
         InteractionCompletionMode completionMode) =>
-        new()
-        {
-            OptionId = optionId,
-            AllowedSources = allowedSources,
-            Priority = priority,
-            CompletionMode = completionMode,
-        };
+        InteractionVerificationSceneHelper.CreateOptionConfig(
+            optionId,
+            allowedSources,
+            priority,
+            completionMode);
 
     private static bool HasSpecCode(InteractionValidationReport report, string code) =>
         report.Diagnostics.Any(d => string.Equals(d.Code, code, StringComparison.Ordinal));

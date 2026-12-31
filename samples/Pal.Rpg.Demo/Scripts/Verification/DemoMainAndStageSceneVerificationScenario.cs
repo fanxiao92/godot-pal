@@ -135,12 +135,8 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
         {
             if (GodotObject.IsInstanceValid(stage))
             {
-                if (stage.GetParent() == context.ScenarioRoot)
-                {
-                    context.ScenarioRoot.RemoveChild(stage);
-                }
-
-                stage.QueueFree();
+                stage.Host.UnloadCleanup();
+                DemoNodeCleanup.DetachAndQueueFree(stage, context.ScenarioRoot);
             }
 
             await context.WaitProcessFramesAsync(1);
@@ -261,8 +257,8 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
             await context.WaitPhysicsFramesAsync(3);
             SceneInteractionSyncResult? signpostSync = tab2.ExecuteManualCheck();
             if (signpostSync?.SelectionResult.Value?.HasFocus != true
-                || signpostSync.SelectionResult.Value.FocusedInteractableId != InteractableId.Parse(InteractionStageController.SignpostInteractableId)
-                || signpostSync.SelectionResult.Value.DefaultOption?.OptionId != InteractionOptionId.Parse(InteractionStageController.SignpostValidDefaultOption))
+                || signpostSync.SelectionResult.Value.FocusedInteractableId != InteractionStageController.SignpostId
+                || signpostSync.SelectionResult.Value.DefaultOption?.OptionId != InteractionStageController.SignpostReadOptionId)
             {
                 return "Repaired BrokenSignpost was not focused after moving in front of it and executing Manual check.";
             }
@@ -283,7 +279,7 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
             await context.WaitPhysicsFramesAsync(3);
             SceneInteractionSyncResult? npcSync = tab2.ExecuteManualCheck();
             if (npcSync?.SelectionResult.Value?.HasFocus != true
-                || npcSync.SelectionResult.Value.FocusedInteractableId != InteractableId.Parse(InteractionStageController.NpcInteractableId))
+                || npcSync.SelectionResult.Value.FocusedInteractableId != InteractionStageController.NpcId)
             {
                 return "VillageNpc was not focused after positioning and executing Manual check.";
             }
@@ -314,7 +310,7 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
             tab2.SetFloorPlateArmed(true);
             SceneInteractionSyncResult? armedPlateSync = tab2.ExecuteContactCheck();
             if (armedPlateSync?.SelectionResult.Value?.HasFocus != true
-                || armedPlateSync.SelectionResult.Value.FocusedInteractableId != InteractableId.Parse(InteractionStageController.PlateInteractableId))
+                || armedPlateSync.SelectionResult.Value.FocusedInteractableId != InteractionStageController.PlateId)
             {
                 return "Armed FloorPlate did not focus immediately on Contact check without moving.";
             }
@@ -322,13 +318,28 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
             // External candidate direct feed without physical movement
             SceneInteractionSyncResult? externalSync = tab2.FeedExternalCandidates();
             if (externalSync?.SelectionResult.Value?.HasFocus != true
-                || externalSync.SelectionResult.Value.FocusedInteractableId != InteractableId.Parse(InteractionStageController.ChestInteractableId))
+                || externalSync.SelectionResult.Value.FocusedInteractableId != InteractionStageController.ChestId)
             {
                 return "FeedExternalCandidates() did not focus demo.chest.iron directly.";
             }
 
-            // Unload and rebuild stage while S1 is Active, spawning directly on armed FloorPlate
-            await tab2.RebuildStageAsync(spawnOnFloorPlateOverride: true);
+            // Unload and rebuild stage while S1 is Active and both Manual/Contact focus exist, spawning directly on armed FloorPlate.
+            // Verify atomic UnloadCleanup() runs before RemoveChild so ZERO transient HasFocus==true fallback events occur.
+            var rebuildSelectionEvents = new List<InteractionSelectionChangedEvent>();
+            using (tab2.InteractionSystem.SubscribeSelectionChanged(evt => rebuildSelectionEvents.Add(evt)))
+            {
+                await tab2.RebuildStageAsync(spawnOnFloorPlateOverride: true);
+            }
+
+            if (rebuildSelectionEvents.Any(evt => evt.Current.HasFocus))
+            {
+                return "RebuildStageAsync emitted a transient SelectionChanged event with Current.HasFocus == true during stage unload.";
+            }
+
+            if (!rebuildSelectionEvents.Any(evt => evt.Previous.HasFocus && !evt.Current.HasFocus))
+            {
+                return "RebuildStageAsync did not emit expected atomic focus-cleared SelectionChanged event during stage unload.";
+            }
 
             if (tab2.StageGeneration != 2 || tab2.Stage is null)
             {
@@ -361,7 +372,7 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
             // Explicit Contact check now hits the overlapped armed FloorPlate and allocates strictly greater SessionId S2 > S1
             SceneInteractionSyncResult? postRebuildCheck = tab2.ExecuteContactCheck();
             if (postRebuildCheck?.SelectionResult.Value?.HasFocus != true
-                || postRebuildCheck.SelectionResult.Value.FocusedInteractableId != InteractableId.Parse(InteractionStageController.PlateInteractableId))
+                || postRebuildCheck.SelectionResult.Value.FocusedInteractableId != InteractionStageController.PlateId)
             {
                 return "Explicit Contact check after spawn-on-plate rebuild failed to focus FloorPlate.";
             }
@@ -380,12 +391,22 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
             }
 
             InteractionSessionId newSessionId = newApprove.Value.Value.SessionId;
-            InteractionResult<InteractionSession> staleDirectComplete = tab2.InteractionSystem.CompleteSession(oldSessionId);
-            if (staleDirectComplete.IsSuccess
+            if (tab2.CachedStaleSessionId != oldSessionId)
+            {
+                return $"Starting post-rebuild session S2 (#{newSessionId.Value}) overwrote latched pre-unload stale handle S1 (#{oldSessionId.Value}); cached={tab2.CachedStaleSessionId?.Value}.";
+            }
+
+            // Directly exercise the UI button entry points while S2 is Active to verify latched S1 fails safely without closing S2.
+            InteractionResult<InteractionSession>? staleCompleteViaUi = tab2.TestStaleSessionCallback(useCancel: false);
+            InteractionResult<InteractionSession>? staleCancelViaUi = tab2.TestStaleSessionCallback(useCancel: true);
+            if (staleCompleteViaUi is null
+                || staleCompleteViaUi.Value.IsSuccess
+                || staleCancelViaUi is null
+                || staleCancelViaUi.Value.IsSuccess
                 || !tab2.InteractionSystem.TryGetActiveSession(InteractionDemoTabController.PlayerInteractorId, out InteractionSession? liveSession)
                 || liveSession.SessionId != newSessionId)
             {
-                return "Stale SessionId interfered with new post-rebuild active session.";
+                return "UI TestStaleSessionCallback() with latched pre-unload S1 succeeded or interfered with active post-rebuild session S2.";
             }
 
             return null;
@@ -394,12 +415,8 @@ public sealed class DemoMainAndStageSceneVerificationScenario : IDemoVerificatio
         {
             if (GodotObject.IsInstanceValid(shell))
             {
-                if (shell.GetParent() == context.ScenarioRoot)
-                {
-                    context.ScenarioRoot.RemoveChild(shell);
-                }
-
-                shell.QueueFree();
+                shell.InteractionStageTab?.Stage?.Host.UnloadCleanup();
+                DemoNodeCleanup.DetachAndQueueFree(shell, context.ScenarioRoot);
             }
 
             await context.WaitProcessFramesAsync(1);

@@ -145,14 +145,7 @@ public partial class DemoMainController : Control
         return label;
     }
 
-    private static void ClearChildren(Node parent)
-    {
-        foreach (Node child in parent.GetChildren())
-        {
-            parent.RemoveChild(child);
-            child.QueueFree();
-        }
-    }
+    private static void ClearChildren(Node parent) => DemoNodeCleanup.ClearChildren(parent);
 
     private static void SetText(Label? label, string text)
     {

@@ -124,12 +124,17 @@ public sealed class DualArea2DInteractionSensorAdapter : IInteractionSensorAdapt
         return _host.BuildOrderedCandidates(resolvedNodes, source, PriorityOverride);
     }
 
-    public void RemoveNode(SceneInteractableNode node)
+    public void RemoveNode(Node node)
     {
         ArgumentNullException.ThrowIfNull(node);
 
-        RemoveAreasForNode(_rawManualAreas, node);
-        RemoveAreasForNode(_rawContactAreas, node);
+        if (node is not SceneInteractableNode interactable)
+        {
+            return;
+        }
+
+        RemoveAreasForNode(_rawManualAreas, interactable);
+        RemoveAreasForNode(_rawContactAreas, interactable);
     }
 
     public void ClearRawOverlaps()
@@ -162,44 +167,32 @@ public sealed class DualArea2DInteractionSensorAdapter : IInteractionSensorAdapt
         ClearRawOverlaps();
     }
 
-    private void OnManualAreaEntered(Area2D area)
+    private void OnManualAreaEntered(Area2D area) => RecordAreaEntered(_rawManualAreas, area);
+
+    private void OnManualAreaExited(Area2D area) => RecordAreaExited(_rawManualAreas, area);
+
+    private void OnContactAreaEntered(Area2D area) => RecordAreaEntered(_rawContactAreas, area);
+
+    private void OnContactAreaExited(Area2D area) => RecordAreaExited(_rawContactAreas, area);
+
+    private void RecordAreaEntered(Dictionary<Area2D, SceneInteractableNode?> targetSet, Area2D area)
     {
         if (_disposed || !IsLiveArea(area))
         {
             return;
         }
 
-        _rawManualAreas[area] = ResolveInteractableNode(area);
+        targetSet[area] = ResolveInteractableNode(area);
     }
 
-    private void OnManualAreaExited(Area2D area)
+    private static void RecordAreaExited(Dictionary<Area2D, SceneInteractableNode?> targetSet, Area2D area)
     {
         if (area is null)
         {
             return;
         }
 
-        _rawManualAreas.Remove(area);
-    }
-
-    private void OnContactAreaEntered(Area2D area)
-    {
-        if (_disposed || !IsLiveArea(area))
-        {
-            return;
-        }
-
-        _rawContactAreas[area] = ResolveInteractableNode(area);
-    }
-
-    private void OnContactAreaExited(Area2D area)
-    {
-        if (area is null)
-        {
-            return;
-        }
-
-        _rawContactAreas.Remove(area);
+        targetSet.Remove(area);
     }
 
     private static void SeedExistingOverlaps(Area2D sensorArea, Dictionary<Area2D, SceneInteractableNode?> targetSet)
@@ -280,35 +273,26 @@ public sealed class DualArea2DInteractionSensorAdapter : IInteractionSensorAdapt
         }
     }
 
-    private static bool BelongsToNode(Area2D area, SceneInteractableNode targetNode)
-    {
-        Node? cursor = area;
-        while (cursor is not null && GodotObject.IsInstanceValid(cursor))
-        {
-            if (ReferenceEquals(cursor, targetNode))
-            {
-                return true;
-            }
-
-            if (cursor is SceneInteractionHost)
-            {
-                return false;
-            }
-
-            cursor = cursor.GetParent();
-        }
-
-        return false;
-    }
+    private static bool BelongsToNode(Area2D area, SceneInteractableNode targetNode) =>
+        FindInteractableAncestor(area, targetNode) is not null;
 
     private static SceneInteractableNode? ResolveInteractableNode(Area2D area)
     {
+        SceneInteractableNode? interactable = FindInteractableAncestor(area, specificTarget: null);
+        return interactable is not null && !interactable.IsQueuedForDeletion() ? interactable : null;
+    }
+
+    private static SceneInteractableNode? FindInteractableAncestor(
+        Area2D area,
+        SceneInteractableNode? specificTarget)
+    {
         Node? cursor = area;
         while (cursor is not null && GodotObject.IsInstanceValid(cursor))
         {
-            if (cursor is SceneInteractableNode interactable)
+            if (cursor is SceneInteractableNode interactable
+                && (specificTarget is null || ReferenceEquals(interactable, specificTarget)))
             {
-                return interactable.IsQueuedForDeletion() ? null : interactable;
+                return interactable;
             }
 
             if (cursor is SceneInteractionHost)

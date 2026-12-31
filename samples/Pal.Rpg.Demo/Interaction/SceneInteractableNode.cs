@@ -136,6 +136,24 @@ public partial class SceneInteractableNode : Node2D
         }
     }
 
+    public override bool _Set(StringName property, Variant value)
+    {
+        if (property == PropertyName.Options
+            || (Engine.IsEditorHint() && property.ToString().StartsWith("Options/", StringComparison.Ordinal)))
+        {
+            if (IsInsideTree())
+            {
+                CallDeferred(MethodName.RefreshOptionsBindingsDeferred);
+            }
+            else
+            {
+                RebindOptionChangeSignals();
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Explicitly projects this node's authored properties into an <see cref="InteractableSpec"/>,
     /// preserving invalid identifiers, null option slots, empty trigger sources, duplicate option IDs,
@@ -246,6 +264,17 @@ public partial class SceneInteractableNode : Node2D
     }
 
     private void OnOptionConfigChanged() => NotifyConfigurationChanged(notifyHostPeers: false);
+
+    private void RefreshOptionsBindingsDeferred()
+    {
+        if (!GodotObject.IsInstanceValid(this) || IsQueuedForDeletion())
+        {
+            return;
+        }
+
+        RebindOptionChangeSignals();
+        NotifyConfigurationChanged(notifyHostPeers: false);
+    }
 
     private void NotifyConfigurationChanged(bool notifyHostPeers)
     {

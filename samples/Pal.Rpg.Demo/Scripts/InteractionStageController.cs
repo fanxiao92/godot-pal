@@ -21,6 +21,17 @@ public partial class InteractionStageController : Node2D
     public const string SignpostBrokenDefaultOption = "missing_option";
     public const string SignpostValidDefaultOption = "read";
 
+    public static readonly InteractableId NpcId = InteractableId.Parse(NpcInteractableId);
+    public static readonly InteractableId ChestId = InteractableId.Parse(ChestInteractableId);
+    public static readonly InteractableId DoorId = InteractableId.Parse(DoorInteractableId);
+    public static readonly InteractableId PlateId = InteractableId.Parse(PlateInteractableId);
+    public static readonly InteractableId SignpostId = InteractableId.Parse(SignpostInteractableId);
+
+    public static readonly InteractionOptionId ChestOpenOptionId = InteractionOptionId.Parse("open");
+    public static readonly InteractionOptionId DoorEnterOptionId = InteractionOptionId.Parse("enter");
+    public static readonly InteractionOptionId DoorInspectLockOptionId = InteractionOptionId.Parse("inspect_lock");
+    public static readonly InteractionOptionId SignpostReadOptionId = InteractionOptionId.Parse(SignpostValidDefaultOption);
+
     public static readonly Vector2 SpawnPosition = new(285f, 290f);
     public static readonly Vector2 NpcFrontPosition = new(206f, 170f);
     public static readonly Vector2 ChestFrontPosition = new(354f, 160f);
@@ -30,32 +41,6 @@ public partial class InteractionStageController : Node2D
     public static readonly Vector2 ObstacleFrontPosition = new(285f, 245f);
 
     private static readonly Rect2 ArenaBounds = new(20f, 20f, 540f, 480f);
-    private static readonly Vector2 ChestDefaultPosition = new(410f, 160f);
-    private static readonly Vector2 ObstacleSize = new(64f, 40f);
-
-    private static readonly Color ArenaBgColor = new(0.10f, 0.12f, 0.16f, 1.0f);
-    private static readonly Color ArenaBorderColor = new(0.32f, 0.38f, 0.48f, 1.0f);
-    private static readonly Color GridLineColor = new(0.16f, 0.19f, 0.25f, 1.0f);
-    private static readonly Color ObstacleFillColor = new(0.36f, 0.36f, 0.40f, 0.85f);
-    private static readonly Color ObstacleBorderColor = new(0.68f, 0.68f, 0.74f, 1.0f);
-
-    private static readonly Color NpcColor = new(0.28f, 0.78f, 0.86f, 1.0f);
-    private static readonly Color ChestClosedColor = new(0.95f, 0.74f, 0.24f, 1.0f);
-    private static readonly Color ChestOpenedColor = new(0.55f, 0.46f, 0.30f, 1.0f);
-    private static readonly Color DoorLockedColor = new(0.92f, 0.38f, 0.36f, 1.0f);
-    private static readonly Color DoorUnlockedColor = new(0.36f, 0.86f, 0.50f, 1.0f);
-    private static readonly Color PlateOffColor = new(0.46f, 0.48f, 0.56f, 1.0f);
-    private static readonly Color PlateArmedColor = new(0.76f, 0.44f, 0.96f, 1.0f);
-    private static readonly Color SignpostBrokenColor = new(1.0f, 0.46f, 0.20f, 1.0f);
-    private static readonly Color SignpostHealthyColor = new(0.42f, 0.88f, 0.58f, 1.0f);
-
-    private static readonly Color PlayerBodyColor = new(0.92f, 0.96f, 1.0f, 1.0f);
-    private static readonly Color ContactZoneFill = new(0.28f, 0.78f, 0.96f, 0.18f);
-    private static readonly Color ContactZoneBorder = new(0.38f, 0.86f, 1.0f, 0.85f);
-    private static readonly Color ManualZoneFill = new(1.0f, 0.82f, 0.28f, 0.18f);
-    private static readonly Color ManualZoneBorder = new(1.0f, 0.86f, 0.36f, 0.92f);
-    private static readonly Color ManualFocusRingColor = new(1.0f, 0.95f, 0.42f, 1.0f);
-    private static readonly Color ContactFocusRingColor = new(0.86f, 0.52f, 1.0f, 1.0f);
 
     private SceneInteractionHost? _host;
     private Node2D? _playerAvatar;
@@ -68,6 +53,9 @@ public partial class InteractionStageController : Node2D
     private SceneInteractableNode? _doorNode;
     private SceneInteractableNode? _plateNode;
     private SceneInteractableNode? _signpostNode;
+
+    private ChestTemplate? _chestTemplate;
+    private bool _isStageInitialized;
 
     private Vector2? _pendingInitialPlayerPosition;
     private Vector2? _pendingInitialFacing;
@@ -127,6 +115,15 @@ public partial class InteractionStageController : Node2D
         _pendingInitialFloorPlateArmed = armFloorPlate;
     }
 
+    public override void _EnterTree()
+    {
+        base._EnterTree();
+        if (_isStageInitialized)
+        {
+            BindStageRuntime();
+        }
+    }
+
     public override void _Ready()
     {
         base._Ready();
@@ -142,8 +139,12 @@ public partial class InteractionStageController : Node2D
         _plateNode = _host.GetNodeOrNull<SceneInteractableNode>("FloorPlate");
         _signpostNode = _host.GetNodeOrNull<SceneInteractableNode>("BrokenSignpost");
 
+        if (_chestNode is not null)
+        {
+            _chestTemplate = CaptureChestTemplate(_chestNode);
+        }
+
         IsFloorPlateArmed = _pendingInitialFloorPlateArmed;
-        BindDynamicOptionProviders();
 
         if (_pendingInitialPlayerPosition.HasValue)
         {
@@ -155,9 +156,8 @@ public partial class InteractionStageController : Node2D
             _sensor.SetFacingDirection(_pendingInitialFacing.Value);
         }
 
-        _sensor.EnsureZonesInitialized();
-        _sensorAdapter = new DualArea2DInteractionSensorAdapter(_host, _sensor);
-        _host.AttachSensor(_sensorAdapter);
+        _isStageInitialized = true;
+        BindStageRuntime();
 
         RefreshEntityLabels();
         QueueRedraw();
@@ -165,14 +165,18 @@ public partial class InteractionStageController : Node2D
 
     public override void _ExitTree()
     {
-        if (_sensorAdapter is not null)
+        UnbindStageRuntime();
+        base._ExitTree();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
         {
-            _host?.DetachSensor(_sensorAdapter);
-            _sensorAdapter.Dispose();
-            _sensorAdapter = null;
+            UnbindStageRuntime();
         }
 
-        base._ExitTree();
+        base.Dispose(disposing);
     }
 
     public void MovePlayerBy(Vector2 delta)
@@ -215,7 +219,7 @@ public partial class InteractionStageController : Node2D
         QueueRedraw();
     }
 
-    public InteractionResult RepairBrokenSignpost()
+    public InteractionResult SetSignpostDefaultOption(string defaultOptionId)
     {
         SceneInteractableNode? signpost = BrokenSignpost;
         if (signpost is null)
@@ -223,27 +227,16 @@ public partial class InteractionStageController : Node2D
             return InteractionResult.Failure(InteractionFailureReason.TargetNotRegistered, "BrokenSignpost node is missing.");
         }
 
-        signpost.DefaultOptionId = SignpostValidDefaultOption;
+        signpost.DefaultOptionId = defaultOptionId;
         InteractionResult result = Host.RevalidateAndRegister(signpost);
         RefreshEntityLabels();
         QueueRedraw();
         return result;
     }
 
-    public InteractionResult BreakSignpostForDemo()
-    {
-        SceneInteractableNode? signpost = BrokenSignpost;
-        if (signpost is null)
-        {
-            return InteractionResult.Failure(InteractionFailureReason.TargetNotRegistered, "BrokenSignpost node is missing.");
-        }
+    public InteractionResult RepairBrokenSignpost() => SetSignpostDefaultOption(SignpostValidDefaultOption);
 
-        signpost.DefaultOptionId = SignpostBrokenDefaultOption;
-        InteractionResult result = Host.RevalidateAndRegister(signpost);
-        RefreshEntityLabels();
-        QueueRedraw();
-        return result;
-    }
+    public InteractionResult BreakSignpostForDemo() => SetSignpostDefaultOption(SignpostBrokenDefaultOption);
 
     public bool RemoveTreasureChest()
     {
@@ -253,6 +246,7 @@ public partial class InteractionStageController : Node2D
             return false;
         }
 
+        _chestTemplate ??= CaptureChestTemplate(chest);
         _chestNode = null;
         chest.QueueFree();
         QueueRedraw();
@@ -261,39 +255,32 @@ public partial class InteractionStageController : Node2D
 
     public bool RestoreTreasureChest()
     {
-        if (TreasureChest is not null)
+        if (TreasureChest is not null || _chestTemplate is null)
         {
             return false;
         }
 
-        var openOption = new SceneInteractionOptionConfig
+        ChestTemplate template = _chestTemplate;
+        var options = new Godot.Collections.Array<SceneInteractionOptionConfig>();
+        for (int i = 0; i < template.Options.Length; i++)
         {
-            OptionId = "open",
-            AllowedSources = InteractionTriggerSources.Manual,
-            Priority = 20,
-            CompletionMode = InteractionCompletionMode.External,
-        };
-        var inspectOption = new SceneInteractionOptionConfig
-        {
-            OptionId = "inspect",
-            AllowedSources = InteractionTriggerSources.Manual,
-            Priority = 5,
-            CompletionMode = InteractionCompletionMode.Immediate,
-        };
-
-        var options = new Godot.Collections.Array<SceneInteractionOptionConfig>
-        {
-            openOption,
-            inspectOption,
-        };
+            OptionBlueprint blueprint = template.Options[i];
+            options.Add(new SceneInteractionOptionConfig
+            {
+                OptionId = blueprint.OptionId,
+                AllowedSources = blueprint.AllowedSources,
+                Priority = blueprint.Priority,
+                CompletionMode = blueprint.CompletionMode,
+            });
+        }
 
         var chest = new SceneInteractableNode
         {
-            Name = "TreasureChest",
-            Position = ChestDefaultPosition,
-            InteractableId = ChestInteractableId,
-            DefaultOptionId = "open",
-            CandidatePriority = 15,
+            Name = template.NodeName,
+            Position = template.Position,
+            InteractableId = template.InteractableId,
+            DefaultOptionId = template.DefaultOptionId,
+            CandidatePriority = template.CandidatePriority,
             Options = options,
             DynamicOptionProvider = EvaluateChestOptions,
         };
@@ -304,7 +291,7 @@ public partial class InteractionStageController : Node2D
         var triggerShape = new CollisionShape2D
         {
             Name = "TriggerShape",
-            Shape = new CircleShape2D { Radius = 26f },
+            Shape = new CircleShape2D { Radius = template.TriggerRadius },
         };
         triggerArea.AddChild(triggerShape);
         chest.AddChild(triggerArea);
@@ -312,8 +299,8 @@ public partial class InteractionStageController : Node2D
         var tagLabel = new Label
         {
             Name = "TagLabel",
-            Position = new Vector2(-70f, -48f),
-            Size = new Vector2(140f, 20f),
+            Position = template.TagLabelPosition,
+            Size = template.TagLabelSize,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         tagLabel.AddThemeFontSizeOverride("font_size", 12);
@@ -339,179 +326,136 @@ public partial class InteractionStageController : Node2D
         SetNodeTagText(TreasureChest, IsChestOpened ? "宝箱 [已开]" : "宝箱 [未开]");
         SetNodeTagText(LockedDoor, IsDoorUnlocked ? "锁着的门 [已解锁]" : "锁着的门 [上锁]");
         SetNodeTagText(FloorPlate, IsFloorPlateArmed ? "踏板机关 [已激活]" : "踏板机关 [未激活]");
-
-        bool signpostRegistered = InteractableId.TryParse(SignpostInteractableId, out InteractableId signpostId)
-            && Host.TryGetRegisteredNode(signpostId, out _);
-        SetNodeTagText(BrokenSignpost, signpostRegistered ? "路牌 [已修复]" : "路牌 [坏配置]");
+        SetNodeTagText(BrokenSignpost, IsSignpostRegistered() ? "路牌 [已修复]" : "路牌 [坏配置]");
     }
 
-    public override void _Draw()
+    private bool IsSignpostRegistered() => Host.TryGetRegisteredNode(SignpostId, out _);
+
+    private void BindStageRuntime()
     {
-        base._Draw();
+        BindDynamicOptionProviders();
 
-        // Arena background & border
-        DrawRect(ArenaBounds, ArenaBgColor, filled: true);
-        for (float x = ArenaBounds.Position.X + 40f; x < ArenaBounds.End.X; x += 40f)
-        {
-            DrawLine(new Vector2(x, ArenaBounds.Position.Y), new Vector2(x, ArenaBounds.End.Y), GridLineColor, 1f);
-        }
-
-        for (float y = ArenaBounds.Position.Y + 40f; y < ArenaBounds.End.Y; y += 40f)
-        {
-            DrawLine(new Vector2(ArenaBounds.Position.X, y), new Vector2(ArenaBounds.End.X, y), GridLineColor, 1f);
-        }
-
-        DrawRect(ArenaBounds, ArenaBorderColor, filled: false, width: 2f);
-
-        // Non-interactable obstacle (Layer 1)
-        if (_obstacle is not null && GodotObject.IsInstanceValid(_obstacle))
-        {
-            Vector2 halfSize = ObstacleSize * 0.5f;
-            var rect = new Rect2(_obstacle.Position - halfSize, ObstacleSize);
-            DrawRect(rect, ObstacleFillColor, filled: true);
-            DrawRect(rect, ObstacleBorderColor, filled: false, width: 2f);
-            DrawLine(rect.Position, rect.End, ObstacleBorderColor, 1.2f);
-            DrawLine(new Vector2(rect.End.X, rect.Position.Y), new Vector2(rect.Position.X, rect.End.Y), ObstacleBorderColor, 1.2f);
-        }
-
-        // Interactable entities & trigger circles
-        DrawInteractable(VillageNpc, 28f, NpcColor);
-        DrawInteractable(TreasureChest, 26f, IsChestOpened ? ChestOpenedColor : ChestClosedColor);
-        DrawInteractable(LockedDoor, 28f, IsDoorUnlocked ? DoorUnlockedColor : DoorLockedColor);
-        DrawInteractable(FloorPlate, 30f, IsFloorPlateArmed ? PlateArmedColor : PlateOffColor);
-
-        bool signpostRegistered = InteractableId.TryParse(SignpostInteractableId, out InteractableId signpostId)
-            && Host.TryGetRegisteredNode(signpostId, out _);
-        DrawInteractable(BrokenSignpost, 26f, signpostRegistered ? SignpostHealthyColor : SignpostBrokenColor);
-
-        // Player & dual sensor zones
-        if (_playerAvatar is not null && GodotObject.IsInstanceValid(_playerAvatar)
-            && _sensor is not null && GodotObject.IsInstanceValid(_sensor))
-        {
-            Vector2 playerPos = _playerAvatar.Position;
-            Vector2 facing = _sensor.FacingDirection;
-            Vector2 manualPos = playerPos + (facing * _sensor.ManualOffsetDistance);
-
-            // Contact zone
-            DrawCircle(playerPos, _sensor.ContactRadius, ContactZoneFill);
-            DrawArc(playerPos, _sensor.ContactRadius, 0f, Mathf.Tau, 36, ContactZoneBorder, 1.8f);
-
-            // Manual forward zone
-            DrawCircle(manualPos, _sensor.ManualRadius, ManualZoneFill);
-            DrawArc(manualPos, _sensor.ManualRadius, 0f, Mathf.Tau, 36, ManualZoneBorder, 2.0f);
-
-            // Player body & facing indicator
-            DrawCircle(playerPos, 11f, PlayerBodyColor);
-            DrawArc(playerPos, 11f, 0f, Mathf.Tau, 24, ContactZoneBorder, 2f);
-
-            Vector2 arrowTip = playerPos + (facing * 20f);
-            Vector2 perp = new(-facing.Y, facing.X);
-            DrawLine(playerPos, arrowTip, ManualZoneBorder, 3f);
-            DrawLine(arrowTip, arrowTip - (facing * 6f) + (perp * 4.5f), ManualZoneBorder, 2.5f);
-            DrawLine(arrowTip, arrowTip - (facing * 6f) - (perp * 4.5f), ManualZoneBorder, 2.5f);
-        }
-    }
-
-    private void DrawInteractable(SceneInteractableNode? node, float triggerRadius, Color accentColor)
-    {
-        if (node is null || !GodotObject.IsInstanceValid(node) || node.IsQueuedForDeletion())
+        if (_host is null || _sensor is null
+            || !GodotObject.IsInstanceValid(_host)
+            || !GodotObject.IsInstanceValid(_sensor))
         {
             return;
         }
 
-        Vector2 pos = node.Position;
-        var fill = new Color(accentColor.R, accentColor.G, accentColor.B, 0.20f);
-        DrawCircle(pos, triggerRadius, fill);
-        DrawArc(pos, triggerRadius, 0f, Mathf.Tau, 32, accentColor, 2f);
-        DrawRect(new Rect2(pos - new Vector2(8f, 8f), new Vector2(16f, 16f)), accentColor, filled: true);
-
-        if (InteractableId.TryParse(node.InteractableId, out InteractableId id))
+        _sensor.EnsureZonesInitialized();
+        if (_sensorAdapter is null || _sensorAdapter.IsDisposed)
         {
-            if (_manualFocusedId.HasValue && _manualFocusedId.Value == id)
-            {
-                DrawArc(pos, triggerRadius + 5f, 0f, Mathf.Tau, 36, ManualFocusRingColor, 3f);
-            }
-
-            if (_contactFocusedId.HasValue && _contactFocusedId.Value == id)
-            {
-                DrawArc(pos, triggerRadius + 9f, 0f, Mathf.Tau, 36, ContactFocusRingColor, 3f);
-            }
+            _sensorAdapter = new DualArea2DInteractionSensorAdapter(_host, _sensor);
+            _host.AttachSensor(_sensorAdapter);
         }
+    }
+
+    private void UnbindStageRuntime()
+    {
+        if (_sensorAdapter is null)
+        {
+            return;
+        }
+
+        if (_host is not null && GodotObject.IsInstanceValid(_host))
+        {
+            _host.DetachSensor(_sensorAdapter);
+        }
+
+        _sensorAdapter.Dispose();
+        _sensorAdapter = null;
     }
 
     private void BindDynamicOptionProviders()
     {
-        if (_chestNode is not null)
+        if (TreasureChest is { } chest)
         {
-            _chestNode.DynamicOptionProvider = EvaluateChestOptions;
+            chest.DynamicOptionProvider = EvaluateChestOptions;
         }
 
-        if (_doorNode is not null)
+        if (LockedDoor is { } door)
         {
-            _doorNode.DynamicOptionProvider = EvaluateDoorOptions;
+            door.DynamicOptionProvider = EvaluateDoorOptions;
         }
 
-        if (_plateNode is not null)
+        if (FloorPlate is { } plate)
         {
-            _plateNode.DynamicOptionProvider = EvaluatePlateOptions;
+            plate.DynamicOptionProvider = EvaluatePlateOptions;
         }
     }
 
-    private IReadOnlyList<InteractionOption> EvaluateChestOptions(InteractionOptionQuery query)
+    private IReadOnlyList<InteractionOption> EvaluateChestOptions(InteractionOptionQuery query) =>
+        FilterAndProjectSpecOptions(query, option => !IsChestOpened || option.OptionId != ChestOpenOptionId);
+
+    private IReadOnlyList<InteractionOption> EvaluateDoorOptions(InteractionOptionQuery query) =>
+        FilterAndProjectSpecOptions(query, option => IsDoorUnlocked || option.OptionId != DoorEnterOptionId);
+
+    private IReadOnlyList<InteractionOption> EvaluatePlateOptions(InteractionOptionQuery query) =>
+        IsFloorPlateArmed ? FilterAndProjectSpecOptions(query) : [];
+
+    private static IReadOnlyList<InteractionOption> FilterAndProjectSpecOptions(
+        InteractionOptionQuery query,
+        Func<InteractionOptionSpec, bool>? predicate = null)
     {
-        if (query.Source != InteractionSource.Manual)
+        InteractionTriggerSources sourceMask = query.Source == InteractionSource.Manual
+            ? InteractionTriggerSources.Manual
+            : InteractionTriggerSources.Contact;
+
+        IReadOnlyList<InteractionOptionSpec> staticOptions = query.Spec.Options;
+        List<InteractionOption>? projected = null;
+        for (int i = 0; i < staticOptions.Count; i++)
         {
-            return [];
+            InteractionOptionSpec optionSpec = staticOptions[i];
+            if ((optionSpec.AllowedSources & sourceMask) == 0)
+            {
+                continue;
+            }
+
+            if (predicate is not null && !predicate(optionSpec))
+            {
+                continue;
+            }
+
+            projected ??= new List<InteractionOption>(staticOptions.Count);
+            projected.Add(new InteractionOption(optionSpec.OptionId, optionSpec.Priority, optionSpec.CompletionMode));
         }
 
-        if (IsChestOpened)
-        {
-            return
-            [
-                new InteractionOption(InteractionOptionId.Parse("inspect"), 5, InteractionCompletionMode.Immediate),
-            ];
-        }
-
-        return
-        [
-            new InteractionOption(InteractionOptionId.Parse("open"), 20, InteractionCompletionMode.External),
-            new InteractionOption(InteractionOptionId.Parse("inspect"), 5, InteractionCompletionMode.Immediate),
-        ];
+        return projected is null || projected.Count == 0 ? [] : projected;
     }
 
-    private IReadOnlyList<InteractionOption> EvaluateDoorOptions(InteractionOptionQuery query)
+    private static ChestTemplate CaptureChestTemplate(SceneInteractableNode chest)
     {
-        if (query.Source != InteractionSource.Manual)
+        var blueprints = new List<OptionBlueprint>(chest.Options.Count);
+        for (int i = 0; i < chest.Options.Count; i++)
         {
-            return [];
+            SceneInteractionOptionConfig? option = chest.Options[i];
+            if (option is null)
+            {
+                continue;
+            }
+
+            blueprints.Add(new OptionBlueprint(
+                option.OptionId,
+                option.AllowedSources,
+                option.Priority,
+                option.CompletionMode));
         }
 
-        if (!IsDoorUnlocked)
-        {
-            return
-            [
-                new InteractionOption(InteractionOptionId.Parse("inspect_lock"), 10, InteractionCompletionMode.Immediate),
-            ];
-        }
+        Label? tagLabel = chest.GetNodeOrNull<Label>("TagLabel");
+        Vector2 tagPos = tagLabel?.Position ?? new Vector2(-70f, -48f);
+        Vector2 tagSize = tagLabel?.Size ?? new Vector2(140f, 20f);
+        float radius = ResolveTriggerRadius(chest, DefaultTriggerDrawRadius);
 
-        return
-        [
-            new InteractionOption(InteractionOptionId.Parse("enter"), 20, InteractionCompletionMode.External),
-            new InteractionOption(InteractionOptionId.Parse("inspect_lock"), 10, InteractionCompletionMode.Immediate),
-        ];
-    }
-
-    private IReadOnlyList<InteractionOption> EvaluatePlateOptions(InteractionOptionQuery query)
-    {
-        if (query.Source != InteractionSource.Contact || !IsFloorPlateArmed)
-        {
-            return [];
-        }
-
-        return
-        [
-            new InteractionOption(InteractionOptionId.Parse("step_activate"), 20, InteractionCompletionMode.External),
-        ];
+        return new ChestTemplate(
+            NodeName: chest.Name.ToString(),
+            Position: chest.Position,
+            InteractableId: chest.InteractableId,
+            DefaultOptionId: chest.DefaultOptionId,
+            CandidatePriority: chest.CandidatePriority,
+            TriggerRadius: radius,
+            TagLabelPosition: tagPos,
+            TagLabelSize: tagSize,
+            Options: blueprints.ToArray());
     }
 
     private static Vector2 ClampToArena(Vector2 pos) =>
@@ -535,4 +479,21 @@ public partial class InteractionStageController : Node2D
             label.Text = text;
         }
     }
+
+    private readonly record struct OptionBlueprint(
+        string OptionId,
+        InteractionTriggerSources AllowedSources,
+        int Priority,
+        InteractionCompletionMode CompletionMode);
+
+    private sealed record ChestTemplate(
+        string NodeName,
+        Vector2 Position,
+        string InteractableId,
+        string DefaultOptionId,
+        int CandidatePriority,
+        float TriggerRadius,
+        Vector2 TagLabelPosition,
+        Vector2 TagLabelSize,
+        OptionBlueprint[] Options);
 }

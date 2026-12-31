@@ -1,3 +1,4 @@
+using Godot;
 using Pal.Gameplay.Interaction;
 
 namespace Pal.Rpg.Demo.Interaction;
@@ -19,7 +20,7 @@ public interface IInteractionSensorAdapter
     /// Removes all raw cached overlaps associated with <paramref name="node"/> when that node is
     /// unregistered or removed from the scene tree.
     /// </summary>
-    void RemoveNode(SceneInteractableNode node);
+    void RemoveNode(Node node);
 
     /// <summary>
     /// Clears all cached raw overlap state across every channel (e.g., on stage teardown or reset).
