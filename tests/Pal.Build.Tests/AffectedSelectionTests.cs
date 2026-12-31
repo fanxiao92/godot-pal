@@ -511,6 +511,26 @@ public sealed class AffectedSelectionTests
         Assert.Throws<FileNotFoundException>(() => CopyAffectedInputs(source, destination));
     }
 
+    [Fact]
+    public void AffectedSelection_SamplePalRpgDemo_IncludesGameplayInteractionModuleAndTarget()
+    {
+        var realRepo = PalCliProcessRunner.FindRepositoryRoot();
+        var map = AffectedSelector.LoadMap(realRepo);
+        var demoRule = Assert.Single(map.Rules, r => string.Equals(r.Name, "sample-pal-rpg-demo", StringComparison.Ordinal));
+        Assert.NotNull(demoRule.Modules);
+        Assert.NotNull(demoRule.Targets);
+        Assert.Contains("GameplayInteraction", demoRule.Modules, StringComparer.Ordinal);
+        Assert.Contains("interaction-unit", demoRule.Targets, StringComparer.Ordinal);
+
+        var result = AffectedSelector.ResolveSelections(
+            realRepo,
+            [((IReadOnlyList<string>)["samples/Pal.Rpg.Demo/Scripts/DemoMainController.cs"], false)],
+            SyntheticTrustedGit)[0];
+        Assert.Equal("full", result.Mode);
+        Assert.Contains("GameplayInteraction", result.Modules, StringComparer.Ordinal);
+        Assert.Contains("interaction-unit", result.Targets, StringComparer.Ordinal);
+    }
+
     private static void CopyAffectedInputs(string source, string destination)
     {
         RejectLink(source);

@@ -82,6 +82,7 @@ public static class PalCliApp
             new PackageCommandModule(),
             new AndroidCommandModule(),
             new TableDataCommandModule(),
+            new DemoCommandModule(),
         ];
 
         foreach (var module in modules)

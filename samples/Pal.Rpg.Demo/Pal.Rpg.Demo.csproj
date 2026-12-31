@@ -14,6 +14,7 @@
     <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
     <ProjectReference Include="../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj" />
+    <ProjectReference Include="../../src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj" />
     <ProjectReference Include="../../src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj" />
   </ItemGroup>
 </Project>
