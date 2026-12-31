@@ -15,6 +15,7 @@
 | **纯 .NET 单元测试** | `make unit` / `make ci-dotnet` | 纯 .NET | `Pal.Core`、`Pal.Gameplay.GAS`、`Pal.Gameplay.Inventory`、`Pal.Gameplay.Interaction`、`Pal.Gameplay.Narrative`、`Pal.Gameplay.TableData`、`Pal.Rpg`、`Pal.BattleSolver`、`Pal.Extract`、`Pal.Build`、`Pal.Analyzers` 纯逻辑与 CLI 集成行为（含覆盖率与守卫） |
 | **配表管线生成与门禁** | `make tabledata-gen` / `make check-tabledata` | 纯 .NET（随仓 Luban） | 混合源表（`.xlsx`/CSV/JSON）跨表外键/范围/路径/联合主键校验、UTF-8 无 BOM LF 规范化、连续双跑逐字节确定性与已提交产物零漂移（详见[配表实操约定](tabledata-authoring.md)） |
 | **无版权引擎测试** | `make ci-prepare` / `make ci-game`（或 `make game`） | 固定版 Godot headless | 基于 `SyntheticCampaignFixture` 走完 11 必选域离线导入与完整 GdUnit4 游戏测试套件，无需任何真实版权素材 |
+| **综合示例无头自检** | `make demo-verify` | 固定版 Godot headless（Worktree 排他锁） | 独立于 1.0 `make ci-game` / `make full`，在真实 Godot 场景树中无头执行 `Pal.Rpg.Demo` 交互自检并双校验退出码与结构化摘要 |
 | **本地实机 GPU E2E** | `make e2e` | 本地 GPU + 外部只读双 `.pck` | 真实 98 柔情版资产渲染、YAML 端到端剧情/战斗/存读档闭环、运行时消费探针硬门禁（`consumed-assets.json`）及视觉基线比对 |
 
 ### PR 快速预检与耗时
@@ -36,6 +37,7 @@ PR 各分项独立核对 `ci.yml` 的工作流引用和提交、检出、双亲�
 - **配表源表、Schema 或 `Pal.Gameplay.TableData` 改动**：`make tabledata-gen` + `make check-tabledata` + `make unit PROJECT=tabledata`（首次配置本地 `.xlsx` 差异审阅运行 `make tabledata-setup-git-diff`）
 - **纯 .NET 核心 / 工具 / `Makefile` 改动**：`make ci-dotnet`（影响运行时或资产管线时补跑 `make ci-prepare` 与 `make ci-game`）
 - **Godot 客户端或游戏测试改动**：`make lint` + `make ci-prepare` + `make ci-game`；涉及渲染、演出、对话、存读档或 E2E 驱动时补跑 `make e2e`
+- **综合示例 `Pal.Rpg.Demo` 或交互桥接改动**：`make check-arch` + `make unit PROJECT=interaction` + `make demo-verify`
 - **提交前本地全量无版权回归**：`make full`（L3，包含独立解决方案构建、专用资源 Lint 与全量无版权套件）
 
 ### 先预览，再执行

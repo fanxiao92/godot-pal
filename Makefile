@@ -176,7 +176,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger tabledata-gen check-tabledata tabledata-setup-git-diff godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-preflight ci-dotnet ci-prepare ci-game ci-shadow ci-gate ci-verify ci-recovery lint-guard affected check-map check-arch check-ledger tabledata-gen check-tabledata tabledata-setup-git-diff godot-install godot-install-templates godot-locate godot-import demo-verify inspect solve-battle oracle sync-skills assets-stage assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64 package-android android-doctor
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -212,6 +212,7 @@ help:
 	$(info   make godot-install-templates  Download and install pinned Godot 4.7.2-stable mono export templates)
 	$(info   make godot-locate             Resolve and verify pinned Godot executable version)
 	$(info   make godot-import             Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests)
+	$(info   make demo-verify              Run worktree-locked headless Pal.Rpg.Demo interaction self-verification)
 	$(info   make inspect                  Pure-.NET read-only world/script/map/corpus query (no Godot lock))
 	$(info   make solve-battle             Validate arguments and run offline battle solver CLI)
 	$(info   make oracle                   Run out-of-repo Reference Oracle comparison/sync/review (ORACLE_ACTION=...))
@@ -336,6 +337,9 @@ godot-locate:
 
 godot-import:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) godot import $(GODOT_PATH_ARG) $(ARGS)
+
+demo-verify:
+	$(DOTNET) $(PAL_BUILD_RUN_ARGS) demo verify $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 inspect:
 	$(DOTNET) $(PAL_BUILD_RUN_ARGS) inspect $(ARGS)

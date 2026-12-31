@@ -5,7 +5,7 @@ using Pal.Rpg.Demo.Runtime;
 namespace Pal.Rpg.Demo.UI;
 
 /// <summary>
-/// Thin native Godot <see cref="Control"/> binding layer for <c>Pal.Rpg.Demo</c>.
+/// Thin native Godot <see cref="Control"/> binding layer for <c>Pal.Rpg.Demo</c> Tab 1.
 /// Delegates all progression, GAS synchronization, equipment/bag coordination, and atomic save/restore
 /// logic to pure C# <see cref="RpgDemoSession"/> and renders its read-only view model.
 /// Panel layout and rendering are split across partial files by panel responsibility.
@@ -28,8 +28,17 @@ public partial class DemoMainController : Control
     private Label? _statusLabel;
     private Label? _feedbackLabel;
 
+    public bool HasInitializedSession => _session is not null;
+
+    public RpgDemoSession? Session => _session;
+
     public override void _Ready()
     {
+        if (DemoShellController.IsInsideBootstrapVerificationHost(this))
+        {
+            return;
+        }
+
         BindSceneNodes();
         InitializeSession();
     }
@@ -136,14 +145,7 @@ public partial class DemoMainController : Control
         return label;
     }
 
-    private static void ClearChildren(Node parent)
-    {
-        foreach (Node child in parent.GetChildren())
-        {
-            parent.RemoveChild(child);
-            child.QueueFree();
-        }
-    }
+    private static void ClearChildren(Node parent) => DemoNodeCleanup.ClearChildren(parent);
 
     private static void SetText(Label? label, string text)
     {

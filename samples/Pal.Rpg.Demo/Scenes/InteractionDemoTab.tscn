@@ -1,0 +1,93 @@
+[gd_scene load_steps=2 format=3 uid="uid://c9m5itb5r2v8k"]
+
+[ext_resource type="Script" path="res://Scripts/InteractionDemoTabController.cs" id="1_tab_ctrl"]
+
+[node name="InteractionDemoTab" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_tab_ctrl")
+
+[node name="RootMargin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
+
+[node name="SplitHBox" type="HBoxContainer" parent="RootMargin"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="StageColumn" type="VBoxContainer" parent="RootMargin/SplitHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+size_flags_stretch_ratio = 1.02
+theme_override_constants/separation = 6
+
+[node name="StageHeaderLabel" type="Label" parent="RootMargin/SplitHBox/StageColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "2D 交互验收舞台（InteractionStage2D.tscn）"
+
+[node name="StageFrame" type="PanelContainer" parent="RootMargin/SplitHBox/StageColumn"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="StageViewportContainer" type="SubViewportContainer" parent="RootMargin/SplitHBox/StageColumn/StageFrame"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+stretch = true
+
+[node name="StageViewport" type="SubViewport" parent="RootMargin/SplitHBox/StageColumn/StageFrame/StageViewportContainer"]
+unique_name_in_owner = true
+own_world_2d = true
+handle_input_locally = false
+size = Vector2i(580, 540)
+render_target_update_mode = 4
+
+[node name="StageLegendLabel" type="Label" parent="RootMargin/SplitHBox/StageColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "图例：蓝圈=贴身Contact传感器 | 黄圈+箭头=前向Manual传感器与朝向 | 灰斜杠=Layer1非交互障碍 | 亮黄/紫双环=当前焦点 | WASD移动转向，物理重叠仅维护原始集合，须显式点击检查才更新焦点"
+autowrap_mode = 3
+
+[node name="ControlPanel" type="PanelContainer" parent="RootMargin/SplitHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+size_flags_stretch_ratio = 1.18
+
+[node name="ControlMargin" type="MarginContainer" parent="RootMargin/SplitHBox/ControlPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 8
+
+[node name="ControlScroll" type="ScrollContainer" parent="RootMargin/SplitHBox/ControlPanel/ControlMargin"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="ControlContent" type="VBoxContainer" parent="RootMargin/SplitHBox/ControlPanel/ControlMargin/ControlScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 8

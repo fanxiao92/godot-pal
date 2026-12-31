@@ -561,6 +561,7 @@ public sealed class ProjectGuardrailTests : IDisposable
                 <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
                 <ProjectReference Include="../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
                 <ProjectReference Include="../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj" />
+                <ProjectReference Include="../../src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj" />
                 <ProjectReference Include="../../src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj" />
               </ItemGroup>
             </Project>
@@ -1121,10 +1122,11 @@ public sealed class ProjectGuardrailTests : IDisposable
         Assert.Contains("../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", tableDataCsproj, StringComparison.Ordinal);
         Assert.DoesNotContain("Pal.Gameplay.TableData", gasCsproj, StringComparison.Ordinal);
 
-        // Explicitly confirm Pal.Rpg.Demo references GAS/Inventory/TableData and zero Release 1.0 projects
+        // Explicitly confirm Pal.Rpg.Demo references GAS/Inventory/Interaction/TableData and zero Release 1.0 projects
         var demoCsproj = File.ReadAllText(Path.Combine(realRepo, "samples", "Pal.Rpg.Demo", "Pal.Rpg.Demo.csproj"), Utf8NoBom);
         Assert.Contains("../../src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", demoCsproj, StringComparison.Ordinal);
         Assert.Contains("../../src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", demoCsproj, StringComparison.Ordinal);
+        Assert.Contains("../../src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", demoCsproj, StringComparison.Ordinal);
         Assert.Contains("../../src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", demoCsproj, StringComparison.Ordinal);
         Assert.DoesNotContain("Pal.Core.csproj", demoCsproj, StringComparison.Ordinal);
         Assert.DoesNotContain("Pal.Game.csproj", demoCsproj, StringComparison.Ordinal);
@@ -1532,6 +1534,7 @@ public sealed class ProjectGuardrailTests : IDisposable
     [Theory]
     [InlineData("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj")]
     [InlineData("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj")]
+    [InlineData("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj")]
     [InlineData("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj")]
     public void StandaloneCoreAndTableData_ReverseReferencingMultiLibrarySample_Fails(string libraryPath)
     {
