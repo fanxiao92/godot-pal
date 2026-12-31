@@ -161,9 +161,7 @@ public static class TableDataLoader
             }
 
             string scope = $"gas.TbAttribute['{row.Id}']";
-            TableDataValidation.ValidateDoubleRange(scope, "default_base_value", row.DefaultBaseValue, 0.0, 999999.0);
-            TableDataValidation.ValidateNullableDoubleRange(scope, "min_value", row.MinValue, 0.0, 999999.0);
-            TableDataValidation.ValidateNullableDoubleRange(scope, "max_value", row.MaxValue, 0.0, 999999.0);
+            TableDataValidation.ValidateAttributeBounds(scope, row);
             _ = TableDataValidation.ValidateAssetPath("gas.TbAttribute", row.Id, "icon_path", row.IconPath);
         }
 
@@ -467,14 +465,7 @@ public static class TableDataLoader
             }
 
             string scope = $"battle.TbEnemy['{row.Id}']";
-            TableDataValidation.ValidateIntRange(scope, "level", row.Level, 1, 99);
-            TableDataValidation.ValidateIntRange(scope, "max_hp", row.MaxHp, 1, 999999);
-            TableDataValidation.ValidateIntRange(scope, "max_mp", row.MaxMp, 0, 99999);
-            TableDataValidation.ValidateIntRange(scope, "atk", row.Atk, 1, 9999);
-            TableDataValidation.ValidateIntRange(scope, "def", row.Def, 0, 9999);
-            TableDataValidation.ValidateIntRange(scope, "spd", row.Spd, 1, 999);
-            TableDataValidation.ValidateIntRange(scope, "exp_reward", row.ExpReward, 0, 999999);
-            TableDataValidation.ValidateIntRange(scope, "gold_reward", row.GoldReward, 0, 999999);
+            TableDataValidation.ValidateEnemyNumericRanges(scope, row);
 
             if (string.IsNullOrWhiteSpace(row.AttributeSetId) || row.AttributeSetId_Ref is null)
             {
