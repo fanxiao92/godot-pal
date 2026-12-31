@@ -3,6 +3,7 @@ using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.battle;
 using Pal.Gameplay.TableData.Generated.gas;
+using Pal.Rpg.Battle.AI;
 using Pal.Rpg.Battle.Setup;
 using Pal.Rpg.Battle.TurnScheduling;
 
@@ -39,6 +40,8 @@ public sealed class BattleSession
     private readonly BattleRandom _random;
     private readonly BattleItemLedger _itemLedger;
     private readonly TurnActionScheduler<BattleScheduledAction> _scheduler;
+    private readonly IReadOnlyDictionary<string, AiPolicySpec> _aiPoliciesById;
+    private readonly IBattleDecisionProvider _enemyDecisionProvider;
 
     private readonly List<BattleUnit> _partyUnits = [];
     private readonly List<BattleUnit> _enemyUnits = [];
@@ -83,6 +86,9 @@ public sealed class BattleSession
         _random = new BattleRandom(setup.BattleSeed);
         _itemLedger = new BattleItemLedger(setup.ItemStock);
         _scheduler = new TurnActionScheduler<BattleScheduledAction>(_options.MaxSlotsPerRound);
+        _aiPoliciesById = BuildAiPolicyRegistry(setup, _options);
+        _enemyDecisionProvider = _options.EnemyDecisionProvider
+            ?? new DeterministicBattleAiProvider(ResolveAiPolicyOrNull, _options.AiOptions);
         _activeBonusLootPool = setup.Encounter!.BonusLootPool;
 
         InitializeBattlefieldRuleTags();
@@ -150,6 +156,60 @@ public sealed class BattleSession
     public IReadOnlyList<BattleLogicEvent> LogicEvents => _logicEvents;
 
     public IReadOnlyCollection<string> BattlefieldRuleTags => _battlefieldRuleTags;
+
+    public IReadOnlyDictionary<string, AiPolicySpec> RegisteredAiPolicies => _aiPoliciesById;
+
+    public bool TryResolveAiPolicy(string policyId, out AiPolicySpec? policy)
+    {
+        if (!string.IsNullOrWhiteSpace(policyId) && _aiPoliciesById.TryGetValue(policyId, out policy))
+        {
+            return true;
+        }
+
+        policy = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Overrides the active AI policy for a live session unit without mutating the frozen <see cref="RpgBattleSetup"/>.
+    /// Returns <see langword="false"/> if the unit does not exist or the policy ID is not registered in this session.
+    /// </summary>
+    public bool TrySwitchUnitAiPolicy(string unitId, string policyId)
+    {
+        if (string.IsNullOrWhiteSpace(unitId) || string.IsNullOrWhiteSpace(policyId))
+        {
+            return false;
+        }
+
+        if (!_unitsById.TryGetValue(unitId, out BattleUnit? unit) || !_aiPoliciesById.ContainsKey(policyId))
+        {
+            return false;
+        }
+
+        unit.ActiveAiPolicyId = policyId;
+        return true;
+    }
+
+    /// <summary>
+    /// Overrides the active AI policy for a live session unit without mutating the frozen <see cref="RpgBattleSetup"/>.
+    /// </summary>
+    public void SwitchUnitAiPolicy(string unitId, string policyId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(unitId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(policyId);
+
+        if (!_unitsById.TryGetValue(unitId, out BattleUnit? unit))
+        {
+            throw new KeyNotFoundException($"Battle unit '{unitId}' does not exist in this session.");
+        }
+
+        if (!_aiPoliciesById.ContainsKey(policyId))
+        {
+            throw new KeyNotFoundException($"AI policy '{policyId}' is not registered in this battle session.");
+        }
+
+        unit.ActiveAiPolicyId = policyId;
+    }
 
     internal BattleRandom Random => _random;
 
@@ -230,6 +290,41 @@ public sealed class BattleSession
         }
 
         return Array.AsReadOnly(snapshots);
+    }
+
+    /// <summary>
+    /// Builds an immutable read-only battlefield snapshot view for decision providers and diagnostics.
+    /// Evaluates every unit's granted abilities through live GAS <see cref="AbilityContainer.CanActivateAbility"/>.
+    /// </summary>
+    public BattleSnapshotView CreateSnapshotView()
+    {
+        string[] ruleTags = _battlefieldRuleTags.Count == 0
+            ? []
+            : _battlefieldRuleTags.ToArray();
+
+        var partyViews = new BattleUnitView[_partyUnits.Count];
+        for (int i = 0; i < _partyUnits.Count; i++)
+        {
+            partyViews[i] = BuildUnitView(_partyUnits[i]);
+        }
+
+        var enemyViews = new BattleUnitView[_enemyUnits.Count];
+        for (int i = 0; i < _enemyUnits.Count; i++)
+        {
+            enemyViews[i] = BuildUnitView(_enemyUnits[i]);
+        }
+
+        BattleEncounterSpec encounter = _setup.Encounter!;
+        return new BattleSnapshotView(
+            encounter.EncounterId,
+            CurrentRound,
+            CurrentWaveIndex,
+            encounter.Waves.Count,
+            encounter.CanEscape,
+            ruleTags,
+            partyViews,
+            enemyViews,
+            _itemLedger.ExportStates());
     }
 
     public IReadOnlyList<string> GetUnplannedAlivePartyUnitIds()
@@ -475,6 +570,98 @@ public sealed class BattleSession
         _extraActionsThisRoundByActor.Clear();
         Phase = BattleSessionPhase.Executing;
         return BattlePlanError.None;
+    }
+
+    /// <summary>
+    /// Plans commands for all currently unplanned alive party members using a pluggable
+    /// <see cref="IBattleDecisionProvider"/> (defaults to <see cref="BattleSessionOptions.PartyDecisionProvider"/>).
+    /// Rebuilds the read-only <see cref="BattleSnapshotView"/> before each member so soft item reservations
+    /// made by earlier party members are immediately visible to subsequent members.
+    /// </summary>
+    public BattlePlanError PlanPartyFromProvider(IBattleDecisionProvider? provider = null)
+    {
+        if (Phase != BattleSessionPhase.Planning)
+        {
+            return BattlePlanError.InvalidPhase;
+        }
+
+        IBattleDecisionProvider? effectiveProvider = provider ?? _options.PartyDecisionProvider;
+        if (effectiveProvider is null)
+        {
+            throw new InvalidOperationException(
+                "No party decision provider was supplied and BattleSessionOptions.PartyDecisionProvider is null.");
+        }
+
+        var unplanned = new List<BattleUnit>();
+        for (int i = 0; i < _partyUnits.Count; i++)
+        {
+            BattleUnit unit = _partyUnits[i];
+            if (unit.IsAlive && !_plannedPartyCommands.ContainsKey(unit.UnitId))
+            {
+                unplanned.Add(unit);
+            }
+        }
+
+        unplanned.Sort(static (left, right) =>
+        {
+            int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
+            return slotCmp != 0
+                ? slotCmp
+                : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
+        });
+
+        for (int i = 0; i < unplanned.Count; i++)
+        {
+            BattleUnit unit = unplanned[i];
+            BattleSnapshotView snapshot = CreateSnapshotView();
+            BattleCommand command = effectiveProvider.DecideCommand(snapshot, unit.UnitId, _random);
+            if (!TryPlanPartyCommand(command, out BattlePlanError planError))
+            {
+                return planError;
+            }
+        }
+
+        return BattlePlanError.None;
+    }
+
+    /// <summary>
+    /// Plans all alive party members via the supplied or configured party <see cref="IBattleDecisionProvider"/>,
+    /// commits the round plan, and executes the round to completion (or until a pause/battle end).
+    /// </summary>
+    public BattleActionStepResult RunAutoRound(IBattleDecisionProvider? partyProvider = null)
+    {
+        if (Phase != BattleSessionPhase.Planning)
+        {
+            throw new InvalidOperationException(
+                $"Cannot run auto round while session phase is '{Phase}'. Expected '{BattleSessionPhase.Planning}'.");
+        }
+
+        BattlePlanError planErr = PlanPartyFromProvider(partyProvider);
+        if (planErr != BattlePlanError.None)
+        {
+            throw new InvalidOperationException($"Auto party planning failed with error '{planErr}'.");
+        }
+
+        BattlePlanError commitErr = CommitRoundPlanning();
+        if (commitErr != BattlePlanError.None)
+        {
+            throw new InvalidOperationException($"Round planning commit failed with error '{commitErr}'.");
+        }
+
+        return ExecuteCurrentRound();
+    }
+
+    /// <summary>
+    /// Runs an automated battle loop until the session ends (or pauses for an external decision).
+    /// </summary>
+    public BattleOutcome RunAutoBattle(IBattleDecisionProvider? partyProvider = null)
+    {
+        while (Phase == BattleSessionPhase.Planning)
+        {
+            RunAutoRound(partyProvider);
+        }
+
+        return Outcome;
     }
 
     // ----- Execution Stepping & External Decision Resume -----
@@ -791,6 +978,23 @@ public sealed class BattleSession
             ReleaseSlotReservationIfHeld(slot.Payload.Command);
             SkipActiveSlot(slot, slot.Payload.Command, "UnknownActor");
             return FinishOrAdvanceAfterSlot(slot.SlotId, slot.ActorId);
+        }
+
+        // For just-in-time enemy AI slots, skip immediately if defeated or stunned before invoking
+        // the decision provider so incapacitated units never consume BattleRandom.
+        if (preResolvedCommand is null && slot.Payload.Command is null)
+        {
+            if (!actor.IsAlive)
+            {
+                SkipActiveSlot(slot, command: null, "ActorDefeated");
+                return FinishOrAdvanceAfterSlot(slot.SlotId, actor.UnitId);
+            }
+
+            if (actor.HasTag(BattleTagIds.StateStatusStun))
+            {
+                SkipActiveSlot(slot, command: null, BattleTagIds.StateStatusStun);
+                return FinishOrAdvanceAfterSlot(slot.SlotId, actor.UnitId);
+            }
         }
 
         BattleCommand command = preResolvedCommand ?? slot.Payload.Command ?? ResolveEnemyCommand(actor);
@@ -1917,11 +2121,283 @@ public sealed class BattleSession
             }
         }
 
-        // Default fallback when no external AI hook is registered: basic attack lowest alive party slot.
+        BattleSnapshotView snapshot = CreateSnapshotView();
+        BattleCommand aiCommand = _enemyDecisionProvider.DecideCommand(snapshot, enemy.UnitId, _random);
+        if (aiCommand is not null)
+        {
+            return aiCommand;
+        }
+
         IReadOnlyList<string> aliveParty = GetValidTargetCandidates(BattleTeam.Party, sortByLowestHpRatio: false);
         return aliveParty.Count > 0
             ? BattleCommand.Attack(enemy.UnitId, aliveParty[0])
             : BattleCommand.Defend(enemy.UnitId);
+    }
+
+    private AiPolicySpec? ResolveAiPolicyOrNull(string? policyId)
+        => !string.IsNullOrWhiteSpace(policyId) && _aiPoliciesById.TryGetValue(policyId, out AiPolicySpec? policy)
+            ? policy
+            : null;
+
+    private static IReadOnlyDictionary<string, AiPolicySpec> BuildAiPolicyRegistry(
+        RpgBattleSetup setup,
+        BattleSessionOptions options)
+    {
+        var map = new Dictionary<string, AiPolicySpec>(StringComparer.Ordinal);
+
+        BattleEncounterSpec? encounter = setup.Encounter;
+        if (encounter is not null)
+        {
+            for (int w = 0; w < encounter.Waves.Count; w++)
+            {
+                IReadOnlyList<EncounterEnemyPlacementSpec> placements = encounter.Waves[w].Enemies;
+                for (int i = 0; i < placements.Count; i++)
+                {
+                    EncounterEnemyPlacementSpec placement = placements[i];
+                    if (placement.Enemy?.DefaultAiPolicy is not null && !string.IsNullOrWhiteSpace(placement.Enemy.DefaultAiPolicy.PolicyId))
+                    {
+                        map[placement.Enemy.DefaultAiPolicy.PolicyId] = placement.Enemy.DefaultAiPolicy;
+                    }
+
+                    if (placement.EffectiveAiPolicy is not null && !string.IsNullOrWhiteSpace(placement.EffectiveAiPolicy.PolicyId))
+                    {
+                        map[placement.EffectiveAiPolicy.PolicyId] = placement.EffectiveAiPolicy;
+                    }
+                }
+            }
+        }
+
+        if (options.EncounterCatalog is not null)
+        {
+            foreach ((string id, AiPolicySpec policy) in options.EncounterCatalog.AiPolicies)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && policy is not null)
+                {
+                    map[id] = policy;
+                }
+            }
+        }
+
+        if (options.AiPolicies is not null)
+        {
+            foreach ((string id, AiPolicySpec policy) in options.AiPolicies)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && policy is not null)
+                {
+                    map[id] = policy;
+                }
+            }
+        }
+
+        return new ReadOnlyDictionary<string, AiPolicySpec>(map);
+    }
+
+    private static BattleUnitView BuildUnitView(BattleUnit unit)
+    {
+        BattleUnitSnapshot snapshot = unit.ToSnapshot();
+        IReadOnlyList<AbilityDefinition> granted = unit.AbilitySystem.Abilities.GetGrantedAbilities();
+        if (granted.Count == 0)
+        {
+            return new BattleUnitView(snapshot, ReadOnlyCollection<BattleAbilityCandidateView>.Empty);
+        }
+
+        IReadOnlyList<ActiveEffectInstance> effectiveEffects = unit.AbilitySystem.Effects.GetEffectiveEffects();
+        var candidates = new BattleAbilityCandidateView[granted.Count];
+        for (int i = 0; i < granted.Count; i++)
+        {
+            candidates[i] = BuildAbilityCandidateView(unit, granted[i], effectiveEffects);
+        }
+
+        return new BattleUnitView(snapshot, candidates);
+    }
+
+    private static BattleAbilityCandidateView BuildAbilityCandidateView(
+        BattleUnit unit,
+        AbilityDefinition abilityDef,
+        IReadOnlyList<ActiveEffectInstance> effectiveEffects)
+    {
+        GasResult check = unit.AbilitySystem.Abilities.CanActivateAbility(abilityDef.AbilityId);
+        int mpCost = ExtractMpCost(abilityDef);
+        int cooldownRemaining = ExtractCooldownRemainingSteps(abilityDef, effectiveEffects);
+        ClassifyAbility(
+            unit.AbilitySystem.Registry,
+            abilityDef,
+            out BattleAbilityTargetKind targetKind,
+            out BattleAbilityCategory category,
+            out int basePower,
+            out IReadOnlyList<string> grantedEffectTags);
+
+        return new BattleAbilityCandidateView(
+            abilityDef.AbilityId,
+            CanActivate: check.IsSuccess,
+            UnavailableReason: check.IsFailure ? check.FailureReason.ToString() : null,
+            MpCost: mpCost,
+            CooldownRemainingSteps: cooldownRemaining,
+            TargetKind: targetKind,
+            Category: category,
+            BasePower: basePower,
+            GrantedEffectTags: grantedEffectTags);
+    }
+
+    private static int ExtractMpCost(AbilityDefinition abilityDef)
+    {
+        int totalMp = 0;
+        for (int i = 0; i < abilityDef.Costs.Count; i++)
+        {
+            AbilityCost cost = abilityDef.Costs[i];
+            if (string.Equals(cost.AttributeId, BattleAttributeIds.Mp, StringComparison.OrdinalIgnoreCase)
+                && cost.IsValid)
+            {
+                totalMp += Math.Max(0, (int)Math.Round(cost.Amount, MidpointRounding.AwayFromZero));
+            }
+        }
+
+        return totalMp;
+    }
+
+    private static int ExtractCooldownRemainingSteps(
+        AbilityDefinition abilityDef,
+        IReadOnlyList<ActiveEffectInstance> effectiveEffects)
+    {
+        if (string.IsNullOrWhiteSpace(abilityDef.CooldownEffectId))
+        {
+            return 0;
+        }
+
+        int maxRemaining = 0;
+        for (int i = 0; i < effectiveEffects.Count; i++)
+        {
+            ActiveEffectInstance inst = effectiveEffects[i];
+            if (string.Equals(inst.EffectId, abilityDef.CooldownEffectId, StringComparison.OrdinalIgnoreCase)
+                && inst.RemainingSteps.HasValue
+                && inst.RemainingSteps.Value > maxRemaining)
+            {
+                maxRemaining = inst.RemainingSteps.Value;
+            }
+        }
+
+        return maxRemaining;
+    }
+
+    private static void ClassifyAbility(
+        GasDefinitionRegistry registry,
+        AbilityDefinition abilityDef,
+        out BattleAbilityTargetKind targetKind,
+        out BattleAbilityCategory category,
+        out int basePower,
+        out IReadOnlyList<string> grantedEffectTags)
+    {
+        basePower = 0;
+        var tagSet = new HashSet<string>(StringComparer.Ordinal);
+
+        void CollectTags(EffectDefinition eff)
+        {
+            for (int t = 0; t < eff.GrantedTags.Count; t++)
+            {
+                tagSet.Add(eff.GrantedTags[t].Value);
+            }
+
+            for (int t = 0; t < eff.EffectTags.Count; t++)
+            {
+                tagSet.Add(eff.EffectTags[t].Value);
+            }
+        }
+
+        IReadOnlyList<string> primaryEffects = abilityDef.TargetEffects.Count > 0
+            ? abilityDef.TargetEffects
+            : abilityDef.SelfEffects;
+
+        bool hasDamage = false;
+        int maxDamage = 0;
+        bool hasHeal = false;
+        int maxHeal = 0;
+        bool hasDebuff = false;
+        bool hasBuff = false;
+
+        for (int i = 0; i < primaryEffects.Count; i++)
+        {
+            if (!registry.TryGetEffect(primaryEffects[i], out EffectDefinition? eff))
+            {
+                continue;
+            }
+
+            CollectTags(eff);
+
+            if (TryClassifyInstantHpEffect(eff, out bool isDamage, out int amount, out _, out _))
+            {
+                if (isDamage)
+                {
+                    hasDamage = true;
+                    if (amount > maxDamage)
+                    {
+                        maxDamage = amount;
+                    }
+                }
+                else
+                {
+                    hasHeal = true;
+                    if (amount > maxHeal)
+                    {
+                        maxHeal = amount;
+                    }
+                }
+            }
+            else if (IsOffensiveEffect(eff))
+            {
+                hasDebuff = true;
+            }
+            else if (IsBeneficialEffect(eff) || eff.Modifiers.Count > 0 || eff.GrantedTags.Count > 0)
+            {
+                hasBuff = true;
+            }
+        }
+
+        if (abilityDef.TargetEffects.Count == 0)
+        {
+            targetKind = BattleAbilityTargetKind.Self;
+        }
+        else if (IsBeneficialTargetEffectList(registry, abilityDef.TargetEffects))
+        {
+            targetKind = BattleAbilityTargetKind.Ally;
+        }
+        else
+        {
+            targetKind = BattleAbilityTargetKind.Enemy;
+        }
+
+        if (hasDamage)
+        {
+            category = BattleAbilityCategory.Damage;
+            basePower = maxDamage;
+        }
+        else if (hasDebuff)
+        {
+            category = BattleAbilityCategory.Debuff;
+        }
+        else if (hasHeal)
+        {
+            category = BattleAbilityCategory.Heal;
+            basePower = maxHeal;
+        }
+        else if (hasBuff)
+        {
+            category = BattleAbilityCategory.Buff;
+        }
+        else
+        {
+            category = BattleAbilityCategory.Utility;
+        }
+
+        if (tagSet.Count == 0)
+        {
+            grantedEffectTags = ReadOnlyCollection<string>.Empty;
+        }
+        else
+        {
+            string[] sorted = tagSet.ToArray();
+            Array.Sort(sorted, StringComparer.Ordinal);
+            grantedEffectTags = Array.AsReadOnly(sorted);
+        }
     }
 
     private void DispatchDirectorHook(BattleDirectorHookContext context)

@@ -94,7 +94,7 @@ public sealed class BattleSessionItemReservationTests
         Assert.Equal(0, session.GetAvailableItemCount("item_healing_herb"));
         Assert.Equal(1, setup.ItemStock[0].Quantity);
 
-        // Hero 1 healed 50 -> 90 by herb, then enemy (SPD 5) dealt floor damage 1 through Defend -> 89
+        // Hero 1 healed 50 -> 90 by herb before enemy (SPD 5) acts; enemy AI (LowestHp) reads live state and targets hero_2 (HP 60 -> 59).
         var healEvent = Assert.Single(session.LogicEvents.OfType<HealResolvedEvent>());
         Assert.Equal("hero_1", healEvent.TargetUnitId);
         Assert.Equal(40, healEvent.ActualHealAmount);
@@ -102,7 +102,9 @@ public sealed class BattleSessionItemReservationTests
         Assert.Equal(90, healEvent.TargetHpAfter);
 
         BattleUnitSnapshot hero1After = session.GetUnit("hero_1");
-        Assert.Equal(89, hero1After.CurrentHp);
+        BattleUnitSnapshot hero2After = session.GetUnit("hero_2");
+        Assert.Equal(90, hero1After.CurrentHp);
+        Assert.Equal(59, hero2After.CurrentHp);
 
         var consumedEvents = session.LogicEvents.OfType<ItemConsumedEvent>().ToList();
         Assert.Single(consumedEvents);
