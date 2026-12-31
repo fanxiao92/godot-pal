@@ -14,5 +14,6 @@ public static class DemoVerificationRegistry
         new InteractionNodeLifecycleVerificationScenario(),
         new InteractionUnloadRebuildVerificationScenario(),
         new InteractionValidationClosureVerificationScenario(),
+        new DemoMainAndStageSceneVerificationScenario(),
     ];
 }

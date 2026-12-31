@@ -48,8 +48,18 @@
 | :--- | :--- | :--- | :--- |
 | `Pal.Gameplay.GAS` | 标签、属性集、效果实例与压制、能力、多来源输入锁 Tag | Luban 生成数据 → 显式 `ToSpec(executorResolver)`（支持按 `abilityId` 绑定游戏侧 C# 执行器） | 集成验收收口至综合示例 `Pal.Rpg.Demo` 与项目侧 DevTools / 战斗回放 |
 | `Pal.Gameplay.Inventory` | 物品目录、稳定槽位容器、原子复合操作（含 `TryExchange`）、装备槽与静默快照 | Luban 生成数据 → 显式 `ToSpec()`（离线外键与静态校验归 Luban 工具侧） | 集成验收收口至综合示例 `Pal.Rpg.Demo` 与项目侧配装预览 / DevTools |
-| `Pal.Gameplay.Interaction` | 主动调查与接触候选过滤、排序、`Request / Session` | 场景注册 + 轻量配置 | 场景检测接入与配置静态校验 |
+| `Pal.Gameplay.Interaction` | 主动调查与接触候选过滤、确定性排序、`Request / Session` 受管生命周期与离线静态校验 | Godot 场景节点所见即所得内联配置（`SceneInteractableNode` + `SceneInteractionOptionConfig` → 显式 `ToSpec()`）；显示文案、奖励与数值归 Luban 表驱动 | 集成验收收口至综合示例 `samples/Pal.Rpg.Demo`（`[Tool]` 原生编辑期告警、2D 交互验收舞台与 `make demo-verify` 无头自检）与后续 Scene Indexer 静态扫描 |
 | `Pal.Gameplay.Narrative` | 纯文本剧本 DSL 编译器、不可变 IR、双层校验、`parallel`、步进 VM、`#line:id` | 纯文本 `.story` + 游戏注册 Schema + Scene Index | 只读流程图预览、无头剧本试跑/回放、诊断行号跳转、`AnimationPlayer` 过场衔接 |
+
+#### 场景交互配置职责分界：Godot Editor 所见即所得 vs Luban 表驱动
+
+遵循 [ADR-0026](../adr/0026-modern-rpg-toolchain-narrative-dsl-and-luban-pipeline.md) 与 [ADR-0028](../adr/0028-standalone-library-delivery-and-unified-sample-demo.md)，交互系统的静态配置不建立独立 `.tres` 表单体系，也不将空间摆放数据倒灌进表格，而是按内容本质划分为三层明确归属：
+
+| 归属层 | 承载载体 | 负责内容 | 校验与运行方式 |
+| :--- | :--- | :--- | :--- |
+| **Godot Editor 所见即所得** | 场景内 `[Tool]` **场景交互宿主**（`SceneInteractionHost`）与**场景交互节点**（`SceneInteractableNode` + 内联 `SceneInteractionOptionConfig` 子资源） | 空间坐标与朝向、专用交互物理层触发区（`Area2D`）、场景内唯一 `InteractableId`、内联**交互行为**静态声明（`OptionId`、`AllowedSources`、`Priority`、`CompletionMode`）、`DefaultOptionId` 与 `CandidatePriority` | 显式 `ToSpec()` 复用纯 `.NET` `InteractableSpecValidator`，通过 Godot 原生 `_GetConfigurationWarnings()` 实时标黄报错；宿主负责同场景大小写不敏感查重与容错注册 |
+| **Luban 表驱动配置管线** | `tabledata/` 源表与 `Pal.Gameplay.TableData` 生成的只读强类型配置 | 面向玩家的显示名称与提示文案（经 `l10n.TbText` **稳定文本键**解析）、宝箱奖励与掉落表、物品/技能数值、任务或解锁前置参数 | 离线 Luban 管线统一校验跨表外键（`ref`）、枚举/数值范围、文本键完整性与确定性 JSON 零漂移 |
+| **游戏运行时逻辑层** | 非序列化委托与业务控制器（如 `DynamicOptionProvider`、探索/剧情调度器） | 运行期动态条件过滤（如锁门提示、踏板原地转真、宝箱已开状态）、空间传感器显式拉取时机、请求复验后的审批/拒绝及 `External` 会话完成/取消回执 | 严格遵守**空间传感器拉取边界**；物理回调绝不直接发请求或跑剧情，场景卸载统一经 `Clear()` 清空且单调句柄永不归零 |
 
 ### 2.2 四块高 ROI 开发期提效工具
 

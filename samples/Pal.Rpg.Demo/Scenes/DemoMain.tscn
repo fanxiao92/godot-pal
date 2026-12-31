@@ -1,6 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=4 format=3 uid="uid://c9m5dmn7x4k2q"]
 
-[ext_resource type="Script" path="res://Scripts/DemoMainController.cs" id="1_demo_main"]
+[ext_resource type="Script" path="res://Scripts/DemoShellController.cs" id="1_shell"]
+[ext_resource type="PackedScene" path="res://Scenes/CharacterRpgTab.tscn" id="2_tab_rpg"]
+[ext_resource type="PackedScene" path="res://Scenes/InteractionDemoTab.tscn" id="3_tab_interaction"]
 
 [node name="DemoMain" type="Control"]
 layout_mode = 3
@@ -9,141 +11,21 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("1_demo_main")
+script = ExtResource("1_shell")
 
-[node name="RootMargin" type="MarginContainer" parent="."]
+[node name="MainTabs" type="TabContainer" parent="."]
+unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/margin_left = 12
-theme_override_constants/margin_top = 10
-theme_override_constants/margin_right = 12
-theme_override_constants/margin_bottom = 10
+current_tab = 0
 
-[node name="RootVBox" type="VBoxContainer" parent="RootMargin"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="HeaderBox" type="VBoxContainer" parent="RootMargin/RootVBox"]
-layout_mode = 2
-theme_override_constants/separation = 3
-
-[node name="TitleLabel" type="Label" parent="RootMargin/RootVBox/HeaderBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 20
-text = "Pal.Rpg.Demo"
-
-[node name="StatusLabel" type="Label" parent="RootMargin/RootVBox/HeaderBox"]
-unique_name_in_owner = true
-layout_mode = 2
-autowrap_mode = 3
-
-[node name="FeedbackPanel" type="PanelContainer" parent="RootMargin/RootVBox"]
+[node name="CharacterRpgTab" parent="MainTabs" instance=ExtResource("2_tab_rpg")]
 layout_mode = 2
 
-[node name="FeedbackMargin" type="MarginContainer" parent="RootMargin/RootVBox/FeedbackPanel"]
+[node name="InteractionStageTab" parent="MainTabs" instance=ExtResource("3_tab_interaction")]
+visible = false
 layout_mode = 2
-theme_override_constants/margin_left = 8
-theme_override_constants/margin_top = 4
-theme_override_constants/margin_right = 8
-theme_override_constants/margin_bottom = 4
-
-[node name="FeedbackLabel" type="Label" parent="RootMargin/RootVBox/FeedbackPanel/FeedbackMargin"]
-unique_name_in_owner = true
-layout_mode = 2
-autowrap_mode = 3
-
-[node name="UpperRow" type="HBoxContainer" parent="RootMargin/RootVBox"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-size_flags_stretch_ratio = 1.2
-theme_override_constants/separation = 10
-
-[node name="ProgressionPanel" type="PanelContainer" parent="RootMargin/RootVBox/UpperRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-
-[node name="ProgressionMargin" type="MarginContainer" parent="RootMargin/RootVBox/UpperRow/ProgressionPanel"]
-layout_mode = 2
-theme_override_constants/margin_left = 10
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 10
-theme_override_constants/margin_bottom = 8
-
-[node name="ProgressionContent" type="VBoxContainer" parent="RootMargin/RootVBox/UpperRow/ProgressionPanel/ProgressionMargin"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_constants/separation = 6
-
-[node name="AttributesPanel" type="PanelContainer" parent="RootMargin/RootVBox/UpperRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-
-[node name="AttributesMargin" type="MarginContainer" parent="RootMargin/RootVBox/UpperRow/AttributesPanel"]
-layout_mode = 2
-theme_override_constants/margin_left = 10
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 10
-theme_override_constants/margin_bottom = 8
-
-[node name="AttributesContent" type="VBoxContainer" parent="RootMargin/RootVBox/UpperRow/AttributesPanel/AttributesMargin"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_constants/separation = 6
-
-[node name="LowerRow" type="HBoxContainer" parent="RootMargin/RootVBox"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-size_flags_stretch_ratio = 1.4
-theme_override_constants/separation = 10
-
-[node name="EquipmentPanel" type="PanelContainer" parent="RootMargin/RootVBox/LowerRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-size_flags_stretch_ratio = 1.45
-
-[node name="EquipmentMargin" type="MarginContainer" parent="RootMargin/RootVBox/LowerRow/EquipmentPanel"]
-layout_mode = 2
-theme_override_constants/margin_left = 10
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 10
-theme_override_constants/margin_bottom = 8
-
-[node name="EquipmentContent" type="VBoxContainer" parent="RootMargin/RootVBox/LowerRow/EquipmentPanel/EquipmentMargin"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_constants/separation = 6
-
-[node name="SnapshotPanel" type="PanelContainer" parent="RootMargin/RootVBox/LowerRow"]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-
-[node name="SnapshotMargin" type="MarginContainer" parent="RootMargin/RootVBox/LowerRow/SnapshotPanel"]
-layout_mode = 2
-theme_override_constants/margin_left = 10
-theme_override_constants/margin_top = 8
-theme_override_constants/margin_right = 10
-theme_override_constants/margin_bottom = 8
-
-[node name="SnapshotContent" type="VBoxContainer" parent="RootMargin/RootVBox/LowerRow/SnapshotPanel/SnapshotMargin"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_constants/separation = 6
