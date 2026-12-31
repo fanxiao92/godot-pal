@@ -9,6 +9,7 @@ public sealed class PureBoundarySuppressionAnalyzerTests
     [InlineData("Pal.BattleSolver")]
     [InlineData("Pal.Gameplay.GAS")]
     [InlineData("Pal.Gameplay.Inventory")]
+    [InlineData("Pal.Gameplay.Interaction")]
     [InlineData("Pal.Gameplay.TableData")]
     [InlineData("Pal.Rpg")]
     [InlineData("Pal.Core.UnitTests")]
@@ -16,6 +17,7 @@ public sealed class PureBoundarySuppressionAnalyzerTests
     [InlineData("Pal.Extract.UnitTests")]
     [InlineData("Pal.Gameplay.GAS.UnitTests")]
     [InlineData("Pal.Gameplay.Inventory.UnitTests")]
+    [InlineData("Pal.Gameplay.Interaction.UnitTests")]
     [InlineData("Pal.Gameplay.TableData.UnitTests")]
     [InlineData("Pal.Rpg.Tests")]
     public async Task Pragma_warning_disable_RS0030_triggers_PAL0017_in_all_pure_assemblies(string assemblyName)

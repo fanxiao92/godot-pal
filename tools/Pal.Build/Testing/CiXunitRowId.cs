@@ -24,6 +24,7 @@ internal sealed class CiXunitRowId(MetadataReader metadata, string assembly, str
         ("Pal.Core", "Pal.Core.dll"),
         ("Pal.Gameplay.GAS", "Pal.Gameplay.GAS.dll"),
         ("Pal.Gameplay.Inventory", "Pal.Gameplay.Inventory.dll"),
+        ("Pal.Gameplay.Interaction", "Pal.Gameplay.Interaction.dll"),
         ("Pal.Rpg", "Pal.Rpg.dll"),
     ];
 

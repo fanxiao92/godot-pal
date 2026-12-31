@@ -186,9 +186,10 @@ public static class ProjectGuardrailChecker
         new("src/Pal.Core/Pal.Core.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, []),
         new("src/Pal.BattleSolver/Pal.BattleSolver.csproj", ProjectTier.PureLibrary, PureDotNetSymbolsFile, ["src/Pal.Core/Pal.Core.csproj"]),
 
-        // 2 standalone gameplay subsystem libraries (ADR-0023)
+        // 3 standalone gameplay subsystem libraries (ADR-0023)
         new("src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
         new("src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
+        new("src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", ProjectTier.StandaloneLibraryCore, PureDotNetSymbolsFile, []),
 
         // 1 table-driven config library (ADR-0023 TableData tier):
         // ExpectedRuntimeProjectRefs lists mandatory refs (none); optional one-way references to any registered
@@ -205,9 +206,10 @@ public static class ProjectGuardrailChecker
         new("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["tools/Pal.Extract/Pal.Extract.csproj"], IsTestProject: true),
         new("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", ProjectTier.PureUnitTest, PureDotNetSymbolsFile, ["src/Pal.BattleSolver/Pal.BattleSolver.csproj"], IsTestProject: true),
 
-        // 2 standalone gameplay subsystem unit test projects (ADR-0023)
+        // 3 standalone gameplay subsystem unit test projects (ADR-0023)
         new("tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj"], IsTestProject: true),
         new("tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj"], IsTestProject: true),
+        new("tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj", ProjectTier.StandaloneLibraryUnitTest, PureDotNetSymbolsFile, ["src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj"], IsTestProject: true),
 
         // 1 table-driven config unit test project (ADR-0023 TableData tier)
         new("tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj", ProjectTier.TableDataUnitTest, TableDataSymbolsFile, ["src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj"], IsTestProject: true),

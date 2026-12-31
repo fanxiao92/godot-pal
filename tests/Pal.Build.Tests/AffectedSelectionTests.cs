@@ -312,6 +312,9 @@ public sealed class AffectedSelectionTests
             ("src/Pal.Gameplay.Inventory/ItemId.cs", "L1", ["inventory-unit", "rpg-unit"]),
             ("src/Pal.Gameplay.Inventory/NewExchangeSnapshot.cs", "L1", ["inventory-unit", "rpg-unit"]),
             ("tests/Pal.Gameplay.Inventory.UnitTests/ItemIdTests.cs", "L1", ["inventory-unit"]),
+            ("src/Pal.Gameplay.Interaction/InteractableId.cs", "L1", ["interaction-unit"]),
+            ("src/Pal.Gameplay.Interaction/InteractableSpecValidator.cs", "L1", ["interaction-unit"]),
+            ("tests/Pal.Gameplay.Interaction.UnitTests/InteractableSpecValidatorTests.cs", "L1", ["interaction-unit"]),
             ("src/Pal.Gameplay.TableData/TableDataLoader.cs", "L1", ["rpg-unit", "tabledata-unit"]),
             ("src/Pal.Gameplay.TableData/GasTableMapper.cs", "L1", ["rpg-unit", "tabledata-unit"]),
             ("src/Pal.Gameplay.TableData/BattleEncounterMapper.cs", "L1", ["rpg-unit", "tabledata-unit"]),
@@ -358,7 +361,7 @@ public sealed class AffectedSelectionTests
         Assert.Contains("admitted", cliRes.StdOut, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "inventory-unit", "tabledata-unit", "rpg-unit", "extract-unit", "extract-integration", "solver-unit",
+    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "inventory-unit", "interaction-unit", "tabledata-unit", "rpg-unit", "extract-unit", "extract-integration", "solver-unit",
         "solver-integration", "prepare", "game:*", "build-unit", "analyzers-unit"];
 
     [Fact]

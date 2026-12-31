@@ -9,6 +9,7 @@
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
     "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
     "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj": "inventory-unit",
+    "tests/Pal.Gameplay.Interaction.UnitTests/Pal.Gameplay.Interaction.UnitTests.csproj": "interaction-unit",
     "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj": "tabledata-unit",
     "tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj": "rpg-unit",
     "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
@@ -249,6 +250,21 @@
       "modules": ["GameplayInventory"],
       "targets": [
         "inventory-unit"
+      ]
+    },
+    {
+      "name": "project-pal-gameplay-interaction",
+      "paths": ["src/Pal.Gameplay.Interaction/**/*.cs"],
+      "project": "src/Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj", "modules": ["GameplayInteraction"], "sets": ["GameplayInteraction"]
+    },
+    {
+      "name": "tests-interaction-unit",
+      "paths": [
+        "tests/Pal.Gameplay.Interaction.UnitTests/**/*.cs"
+      ],
+      "modules": ["GameplayInteraction"],
+      "targets": [
+        "interaction-unit"
       ]
     },
     {
