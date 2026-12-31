@@ -9,15 +9,6 @@ namespace Pal.Rpg.Tests.Battle.Rules;
 
 public sealed class BattleSessionItemReservationTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        SpeedCritFactorBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void LastHealingHerb_ContentionReplaceCancelAndSingleDeduction_WorksEndToEnd()
     {
@@ -37,7 +28,7 @@ public sealed class BattleSessionItemReservationTests
         var session = new BattleSession(setup, new BattleSessionOptions
         {
             GasCatalog = db.ToGasSpec(),
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
         });
 
         Assert.Equal(BattleSessionPhase.Planning, session.Phase);
@@ -154,7 +145,7 @@ public sealed class BattleSessionItemReservationTests
 
         var sessionA = new BattleSession(
             new RpgBattleSetup([stunnedHero], stockA, slowEnemyEnc, 303UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(sessionA.TryPlanPartyCommand(BattleCommand.Item("hero_stunned", "item_healing_herb", "hero_stunned"), out _));
         Assert.Equal(1, sessionA.GetReservedItemCount("item_healing_herb"));
@@ -178,7 +169,7 @@ public sealed class BattleSessionItemReservationTests
 
         var sessionB = new BattleSession(
             new RpgBattleSetup([fragileHero, tankHero], stockB, fastKillerEnc, 404UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(sessionB.TryPlanPartyCommand(BattleCommand.Item("hero_fragile", "item_healing_herb", "hero_fragile"), out _));
         Assert.True(sessionB.TryPlanPartyCommand(BattleCommand.Defend("hero_tank"), out _));

@@ -28,8 +28,8 @@ public sealed class BattleSession
         DefendEffectId,
         EffectDurationType.Duration,
         durationSteps: 1,
-        effectTags: [GameplayTag.Parse(BattleTagIds.StateBuffDefending)],
-        grantedTags: [GameplayTag.Parse(BattleTagIds.StateBuffDefending)],
+        effectTags: [BattleGameplayTags.StateBuffDefending],
+        grantedTags: [BattleGameplayTags.StateBuffDefending],
         maxStacks: 1,
         refreshDuration: true);
 
@@ -38,7 +38,6 @@ public sealed class BattleSession
 
     private readonly RpgBattleSetup _setup;
     private readonly BattleSessionOptions _options;
-    private readonly BattleSessionInternalHooks? _hooks;
     private readonly BattleRandom _random;
     private readonly BattleItemLedger _itemLedger;
     private readonly TurnActionScheduler<BattleScheduledAction> _scheduler;
@@ -52,16 +51,20 @@ public sealed class BattleSession
     private readonly List<BattleUnit> _enemyUnits = [];
     private readonly Dictionary<string, BattleUnit> _unitsById = new(StringComparer.Ordinal);
     private readonly HashSet<string> _battlefieldRuleTags = new(StringComparer.Ordinal);
+    private readonly ReadOnlySet<string> _battlefieldRuleTagsView;
     private readonly Dictionary<string, BattleCommand> _plannedPartyCommands = new(StringComparer.Ordinal);
     private readonly HashSet<string> _externalPlannedPartyUnitIds = new(StringComparer.Ordinal);
     private readonly List<BattleReplayRoundPlan> _recordedExternalRoundPlans = [];
     private readonly List<BattleReplayExternalDecisionEntry> _recordedExternalTargetDecisions = [];
     private readonly List<BattleRoundChecksum> _recordedLogicChecksums = [];
+    private readonly ReadOnlyCollection<BattleRoundChecksum> _recordedLogicChecksumsView;
     private int _lastChecksumLogicEventCount;
     private readonly Dictionary<string, int> _extraActionsThisRoundByActor = new(StringComparer.Ordinal);
 
     private readonly List<BattleEvent> _allEvents = [];
+    private readonly ReadOnlyCollection<BattleEvent> _allEventsView;
     private readonly List<BattleLogicEvent> _logicEvents = [];
+    private readonly ReadOnlyCollection<BattleLogicEvent> _logicEventsView;
     private int _nextLogicSequence = 1;
     private int _nextPresentationSequence = 1;
     private int _reinforcementSequence;
@@ -77,32 +80,27 @@ public sealed class BattleSession
     private readonly List<BattleEnemySpec> _defeatedEnemySpecs = [];
 
     public BattleSession(RpgBattleSetup setup, BattleSessionOptions? options = null)
-        : this(setup, options, hooks: null)
-    {
-    }
-
-    internal BattleSession(
-        RpgBattleSetup setup,
-        BattleSessionOptions? options,
-        BattleSessionInternalHooks? hooks)
     {
         ArgumentNullException.ThrowIfNull(setup);
         _options = options ?? BattleSessionOptions.Default;
         ValidateOptions(_options);
-        ValidateSetup(setup, _options);
+        BattleRegistryBuilder.ValidateSetup(setup, _options.ScriptCatalog, nameof(setup));
 
         _setup = setup;
-        _hooks = hooks;
         _random = new BattleRandom(setup.BattleSeed);
         _itemLedger = new BattleItemLedger(setup.ItemStock);
         _scheduler = new TurnActionScheduler<BattleScheduledAction>(_options.MaxSlotsPerRound);
         _director = new EncounterDirectorRuntime(setup.Encounter!, _options.MaxDirectorReentrancyDepth);
-        _aiPoliciesById = BuildAiPolicyRegistry(setup, _options);
-        _enemiesById = BuildEnemyRegistry(setup, _options);
-        _lootPoolsById = BuildLootPoolRegistry(setup, _options);
+        _aiPoliciesById = BattleRegistryBuilder.BuildAiPolicyRegistry(setup, _options);
+        _enemiesById = BattleRegistryBuilder.BuildEnemyRegistry(setup, _options);
+        _lootPoolsById = BattleRegistryBuilder.BuildLootPoolRegistry(setup, _options);
         _enemyDecisionProvider = _options.EnemyDecisionProvider
             ?? new DeterministicBattleAiProvider(ResolveAiPolicyOrNull, _options.AiOptions);
         _activeBonusLootPool = setup.Encounter!.BonusLootPool;
+        _battlefieldRuleTagsView = new ReadOnlySet<string>(_battlefieldRuleTags);
+        _recordedLogicChecksumsView = new ReadOnlyCollection<BattleRoundChecksum>(_recordedLogicChecksums);
+        _allEventsView = new ReadOnlyCollection<BattleEvent>(_allEvents);
+        _logicEventsView = new ReadOnlyCollection<BattleLogicEvent>(_logicEvents);
 
         InitializeBattlefieldRuleTags();
         InitializePartyUnits();
@@ -119,31 +117,31 @@ public sealed class BattleSession
 
         if (!string.IsNullOrWhiteSpace(setup.Encounter.BgmCueId))
         {
-            EmitPresentationEvent((seq, afterLogic) => new ChangeBgmPresentationEvent(
-                seq,
-                CurrentRound,
-                CurrentWaveIndex,
-                afterLogic,
-                setup.Encounter.BgmCueId));
+            TryEmitChangeBgm(setup.Encounter.BgmCueId);
         }
 
         SpawnWave(0);
         DispatchDirectorHook(new BattleDirectorHookContext(this, EncounterHook.OnBattleStart));
 
-        if (TryFinalizeForcedOrTerminalBattleStart())
+        if (TryHandleTerminalOrWaveClear(
+            partyDefeatedReason: "PartyDefeated",
+            allWavesClearedReason: "AllWavesCleared",
+            cancelPendingSlotsOnWaveClear: false))
         {
+            return;
+        }
+
+        if (_pendingWaveTransition)
+        {
+            EmitLogicEvent(seq => new RoundStartedEvent(seq, CurrentRound, CurrentWaveIndex));
+            EnterPlanningOrAdvanceClearedWaves();
             return;
         }
 
         EmitLogicEvent(seq => new RoundStartedEvent(seq, CurrentRound, CurrentWaveIndex));
         DispatchDirectorHook(new BattleDirectorHookContext(this, EncounterHook.OnRoundStart));
 
-        if (TryFinalizeForcedOrTerminalBattleStart())
-        {
-            return;
-        }
-
-        Phase = BattleSessionPhase.Planning;
+        EnterPlanningOrAdvanceClearedWaves();
     }
 
     public RpgBattleSetup Setup => _setup;
@@ -170,11 +168,11 @@ public sealed class BattleSession
 
     public BattlePendingExternalDecision? PendingExternalDecision => _pausedAction?.PendingDecision;
 
-    public IReadOnlyList<BattleEvent> Events => _allEvents;
+    public IReadOnlyList<BattleEvent> Events => _allEventsView;
 
-    public IReadOnlyList<BattleLogicEvent> LogicEvents => _logicEvents;
+    public IReadOnlyList<BattleLogicEvent> LogicEvents => _logicEventsView;
 
-    public IReadOnlyCollection<string> BattlefieldRuleTags => _battlefieldRuleTags;
+    public IReadOnlyCollection<string> BattlefieldRuleTags => _battlefieldRuleTagsView;
 
     public IReadOnlyDictionary<string, AiPolicySpec> RegisteredAiPolicies => _aiPoliciesById;
 
@@ -182,7 +180,7 @@ public sealed class BattleSession
 
     public IReadOnlyList<string> ConsumedDirectorOnceRuleIds => _director.GetConsumedOnceRuleIds();
 
-    public IReadOnlyList<BattleRoundChecksum> LogicChecksums => _recordedLogicChecksums;
+    public IReadOnlyList<BattleRoundChecksum> LogicChecksums => _recordedLogicChecksumsView;
 
     /// <summary>
     /// Exports the minimal authoritative <see cref="BattleReplayLog"/> for this session.
@@ -346,35 +344,14 @@ public sealed class BattleSession
     /// Evaluates every unit's granted abilities through live GAS <see cref="AbilityContainer.CanActivateAbility"/>.
     /// </summary>
     public BattleSnapshotView CreateSnapshotView()
-    {
-        string[] ruleTags = _battlefieldRuleTags.Count == 0
-            ? []
-            : _battlefieldRuleTags.ToArray();
-
-        var partyViews = new BattleUnitView[_partyUnits.Count];
-        for (int i = 0; i < _partyUnits.Count; i++)
-        {
-            partyViews[i] = BuildUnitView(_partyUnits[i]);
-        }
-
-        var enemyViews = new BattleUnitView[_enemyUnits.Count];
-        for (int i = 0; i < _enemyUnits.Count; i++)
-        {
-            enemyViews[i] = BuildUnitView(_enemyUnits[i]);
-        }
-
-        BattleEncounterSpec encounter = _setup.Encounter!;
-        return new BattleSnapshotView(
-            encounter.EncounterId,
+        => BattleSnapshotBuilder.BuildSnapshotView(
+            _setup.Encounter!,
             CurrentRound,
             CurrentWaveIndex,
-            encounter.Waves.Count,
-            encounter.CanEscape,
-            ruleTags,
-            partyViews,
-            enemyViews,
+            _battlefieldRuleTags,
+            _partyUnits,
+            _enemyUnits,
             _itemLedger.ExportStates());
-    }
 
     public IReadOnlyList<string> GetUnplannedAlivePartyUnitIds()
     {
@@ -485,6 +462,12 @@ public sealed class BattleSession
         if (command.Kind == BattleCommandKind.Ability && string.IsNullOrWhiteSpace(command.AbilityId))
         {
             error = BattlePlanError.MissingAbilityId;
+            return false;
+        }
+
+        if (!AreCommandTargetsValid(command))
+        {
+            error = BattlePlanError.InvalidTargets;
             return false;
         }
 
@@ -683,13 +666,7 @@ public sealed class BattleSession
             }
         }
 
-        unplanned.Sort(static (left, right) =>
-        {
-            int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
-            return slotCmp != 0
-                ? slotCmp
-                : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
-        });
+        unplanned.Sort(BattleUnit.CompareCanonicalOrder);
 
         for (int i = 0; i < unplanned.Count; i++)
         {
@@ -821,6 +798,23 @@ public sealed class BattleSession
                 throw new ArgumentException("Retarget decision must specify at least one target unit ID.", nameof(decision));
             }
 
+            if (HasDuplicateTargetIds(decision.TargetUnitIds))
+            {
+                throw new ArgumentException(
+                    "Retarget decision cannot contain duplicate target unit IDs.",
+                    nameof(decision));
+            }
+
+            bool isSingleTargetAction = paused.ResolvedCommand.Kind is BattleCommandKind.Attack or BattleCommandKind.Item
+                || (paused.ResolvedCommand.Kind == BattleCommandKind.Ability
+                    && paused.ResolvedCommand.TargetUnitIds.Count <= 1);
+            if (isSingleTargetAction && decision.TargetUnitIds.Count > 1)
+            {
+                throw new ArgumentException(
+                    $"Retarget decision cannot specify {decision.TargetUnitIds.Count} targets for a single-target '{paused.ResolvedCommand.Kind}' action.",
+                    nameof(decision));
+            }
+
             for (int i = 0; i < decision.TargetUnitIds.Count; i++)
             {
                 string chosen = decision.TargetUnitIds[i];
@@ -854,32 +848,33 @@ public sealed class BattleSession
 
     internal static BattleSession RestoreFromRoundAnchor(
         BattleSessionRoundAnchor anchor,
-        BattleSessionOptions options,
-        BattleSessionInternalHooks? hooks = null)
-        => new(anchor, options, hooks);
+        BattleSessionOptions options)
+        => new(anchor, options);
 
     private BattleSession(
         BattleSessionRoundAnchor anchor,
-        BattleSessionOptions options,
-        BattleSessionInternalHooks? hooks)
+        BattleSessionOptions options)
     {
         ArgumentNullException.ThrowIfNull(anchor);
         _options = options ?? BattleSessionOptions.Default;
         ValidateOptions(_options);
 
         _setup = anchor.Setup;
-        _hooks = hooks;
         _random = new BattleRandom(anchor.RandomState);
         _itemLedger = new BattleItemLedger(_setup.ItemStock);
         _itemLedger.RestoreRemainingCounts(anchor.ItemRemainingCounts);
         _scheduler = new TurnActionScheduler<BattleScheduledAction>(_options.MaxSlotsPerRound);
         _director = new EncounterDirectorRuntime(_setup.Encounter!, _options.MaxDirectorReentrancyDepth);
         _director.RestoreConsumedOnceRuleIds(anchor.ConsumedDirectorOnceRuleIds);
-        _aiPoliciesById = BuildAiPolicyRegistry(_setup, _options);
-        _enemiesById = BuildEnemyRegistry(_setup, _options);
-        _lootPoolsById = BuildLootPoolRegistry(_setup, _options);
+        _aiPoliciesById = BattleRegistryBuilder.BuildAiPolicyRegistry(_setup, _options);
+        _enemiesById = BattleRegistryBuilder.BuildEnemyRegistry(_setup, _options);
+        _lootPoolsById = BattleRegistryBuilder.BuildLootPoolRegistry(_setup, _options);
         _enemyDecisionProvider = _options.EnemyDecisionProvider
             ?? new DeterministicBattleAiProvider(ResolveAiPolicyOrNull, _options.AiOptions);
+        _battlefieldRuleTagsView = new ReadOnlySet<string>(_battlefieldRuleTags);
+        _recordedLogicChecksumsView = new ReadOnlyCollection<BattleRoundChecksum>(_recordedLogicChecksums);
+        _allEventsView = new ReadOnlyCollection<BattleEvent>(_allEvents);
+        _logicEventsView = new ReadOnlyCollection<BattleLogicEvent>(_logicEvents);
 
         for (int i = 0; i < anchor.BattlefieldRuleTags.Length; i++)
         {
@@ -1208,17 +1203,76 @@ public sealed class BattleSession
         _allEvents.Add(evt);
     }
 
-    internal void EmitPresentationEvent(Func<int, int, BattlePresentationEvent> factory)
+    internal bool IsPresentationEnabled => _options.EventMode != BattleEventMode.LogicOnly;
+
+    internal void TryEmitPlayCue(string cueId, string? targetUnitId)
     {
-        if (_options.EventMode == BattleEventMode.LogicOnly)
+        if (!IsPresentationEnabled)
         {
             return;
         }
 
         int seq = _nextPresentationSequence++;
         int afterLogic = _nextLogicSequence - 1;
-        BattlePresentationEvent evt = factory(seq, afterLogic);
-        _allEvents.Add(evt);
+        _allEvents.Add(new PlayCuePresentationEvent(
+            seq,
+            CurrentRound,
+            CurrentWaveIndex,
+            afterLogic,
+            cueId,
+            targetUnitId));
+    }
+
+    internal void TryEmitShowBannerText(string textKey)
+    {
+        if (!IsPresentationEnabled)
+        {
+            return;
+        }
+
+        int seq = _nextPresentationSequence++;
+        int afterLogic = _nextLogicSequence - 1;
+        _allEvents.Add(new ShowBannerTextPresentationEvent(
+            seq,
+            CurrentRound,
+            CurrentWaveIndex,
+            afterLogic,
+            textKey));
+    }
+
+    internal void TryEmitChangeBgm(string bgmCueId)
+    {
+        if (!IsPresentationEnabled)
+        {
+            return;
+        }
+
+        int seq = _nextPresentationSequence++;
+        int afterLogic = _nextLogicSequence - 1;
+        _allEvents.Add(new ChangeBgmPresentationEvent(
+            seq,
+            CurrentRound,
+            CurrentWaveIndex,
+            afterLogic,
+            bgmCueId));
+    }
+
+    internal void TryEmitPlayBattleScript(string scriptId, string? entryNode)
+    {
+        if (!IsPresentationEnabled)
+        {
+            return;
+        }
+
+        int seq = _nextPresentationSequence++;
+        int afterLogic = _nextLogicSequence - 1;
+        _allEvents.Add(new PlayBattleScriptPresentationEvent(
+            seq,
+            CurrentRound,
+            CurrentWaveIndex,
+            afterLogic,
+            scriptId,
+            entryNode));
     }
 
     internal void NotifyUnitHpLoss(BattleUnit target, int hpBefore, string? attackerUnitId)
@@ -1279,7 +1333,7 @@ public sealed class BattleSession
                 return FinishOrAdvanceAfterSlot(slot.SlotId, actor.UnitId);
             }
 
-            if (actor.HasTag(BattleTagIds.StateStatusStun))
+            if (actor.HasTag(BattleGameplayTags.StateStatusStun))
             {
                 SkipActiveSlot(slot, command: null, BattleTagIds.StateStatusStun);
                 return FinishOrAdvanceAfterSlot(slot.SlotId, actor.UnitId);
@@ -1385,12 +1439,13 @@ public sealed class BattleSession
             slot.Payload.SourceReason));
 
         bool escapeSucceeded = false;
+        string? deferredDoubleStrikeTargetId = null;
         var damagedTargets = new List<(BattleUnit Target, int HpBefore)>();
 
         switch (effectiveCommand.Kind)
         {
             case BattleCommandKind.Attack:
-                ExecuteAttackStep4(slot, actor, resolvedTargetIds, damagedTargets);
+                deferredDoubleStrikeTargetId = ExecuteAttackStep4(slot, actor, resolvedTargetIds, damagedTargets);
                 break;
 
             case BattleCommandKind.Ability:
@@ -1443,36 +1498,33 @@ public sealed class BattleSession
             actor.UnitId,
             effectiveCommand));
 
-        if (_forcedOutcome.HasValue)
-        {
-            TerminateBattle(_forcedOutcome.Value, _forcedOutcomeReason ?? "DirectorForced");
-            return BuildResult(slot.SlotId, actor.UnitId, roundEnded: false, waiting: false);
-        }
-
-        if (escapeSucceeded)
+        if (escapeSucceeded && !_forcedOutcome.HasValue)
         {
             TerminateBattle(BattleOutcome.Escaped, "Escaped");
             return BuildResult(slot.SlotId, actor.UnitId, roundEnded: false, waiting: false);
         }
 
-        if (!HasAliveUnits(_partyUnits))
+        if (TryHandleTerminalOrWaveClear(
+            partyDefeatedReason: "PartyDefeated",
+            allWavesClearedReason: "AllWavesCleared",
+            cancelPendingSlotsOnWaveClear: true))
         {
-            TerminateBattle(BattleOutcome.Defeat, "PartyDefeated");
             return BuildResult(slot.SlotId, actor.UnitId, roundEnded: false, waiting: false);
         }
 
-        if (!HasAliveUnits(_enemyUnits))
+        // RPG execution-time combo follow-up (e.g., State.Buff.DoubleStrike):
+        // Deferred until after Step 5/6 so we never emit an unexecuted ExtraActionScheduledEvent
+        // when the triggering attack ends the battle, clears the wave, or kills/strips the actor.
+        if (deferredDoubleStrikeTargetId is not null
+            && !_pendingWaveTransition
+            && actor.IsAlive
+            && actor.HasTag(BattleGameplayTags.StateBuffDoubleStrike))
         {
-            bool hasNextWave = CurrentWaveIndex + 1 < _setup.Encounter!.Waves.Count;
-            if (!hasNextWave)
-            {
-                TerminateBattle(BattleOutcome.Victory, "AllWavesCleared");
-                return BuildResult(slot.SlotId, actor.UnitId, roundEnded: false, waiting: false);
-            }
-
-            // Non-final wave cleared: cancel remaining pending slots and complete normal round end
-            CancelAllPendingSlots();
-            _pendingWaveTransition = true;
+            TryScheduleExtraAction(
+                actor.UnitId,
+                BattleCommand.Attack(actor.UnitId, deferredDoubleStrikeTargetId),
+                canTriggerCombo: false,
+                sourceReason: "DoubleStrike");
         }
 
         return FinishOrAdvanceAfterSlot(slot.SlotId, actor.UnitId);
@@ -1507,7 +1559,7 @@ public sealed class BattleSession
             return false;
         }
 
-        if (actor.HasTag(BattleTagIds.StateStatusStun))
+        if (actor.HasTag(BattleGameplayTags.StateStatusStun))
         {
             reason = BattleTagIds.StateStatusStun;
             return false;
@@ -1591,14 +1643,14 @@ public sealed class BattleSession
             }
             else
             {
-                targetsAlly = IsBeneficialTargetEffectList(actor.AbilitySystem.Registry, abilityDef.TargetEffects);
+                targetsAlly = BattleSnapshotBuilder.IsBeneficialTargetEffectList(actor.AbilitySystem.Registry, abilityDef.TargetEffects);
             }
         }
         else
         {
             // Item
             _itemLedger.CanConsumeNow(command.ItemId!, out string? useEffectId);
-            targetsAlly = IsBeneficialEffectId(actor.AbilitySystem.Registry, useEffectId);
+            targetsAlly = BattleSnapshotBuilder.IsBeneficialEffectId(actor.AbilitySystem.Registry, useEffectId);
         }
 
         if (targetsSelfOnly)
@@ -1634,13 +1686,22 @@ public sealed class BattleSession
         }
 
         // Check if originally requested target(s) are still alive & on valid side.
+        // Always deduplicate target IDs and enforce single-target cap for Attack / Item.
+        bool enforceSingleTarget = command.Kind is BattleCommandKind.Attack or BattleCommandKind.Item;
         var validOriginal = new List<string>();
         for (int i = 0; i < command.TargetUnitIds.Count; i++)
         {
             string targetId = command.TargetUnitIds[i];
-            if (_unitsById.TryGetValue(targetId, out BattleUnit? unit) && unit.IsAlive && unit.Team == targetTeam)
+            if (_unitsById.TryGetValue(targetId, out BattleUnit? unit)
+                && unit.IsAlive
+                && unit.Team == targetTeam
+                && !ContainsOrdinal(validOriginal, unit.UnitId))
             {
                 validOriginal.Add(unit.UnitId);
+                if (enforceSingleTarget)
+                {
+                    break;
+                }
             }
         }
 
@@ -1741,13 +1802,7 @@ public sealed class BattleSession
         else
         {
             // Lowest alive formation slot, tie-break by UnitId ordinal.
-            alive.Sort(static (left, right) =>
-            {
-                int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
-                return slotCmp != 0
-                    ? slotCmp
-                    : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
-            });
+            alive.Sort(BattleUnit.CompareCanonicalOrder);
         }
 
         var ids = new string[alive.Count];
@@ -1759,7 +1814,7 @@ public sealed class BattleSession
         return Array.AsReadOnly(ids);
     }
 
-    private void ExecuteAttackStep4(
+    private string? ExecuteAttackStep4(
         TurnActionSlot<BattleScheduledAction> slot,
         BattleUnit actor,
         IReadOnlyList<string> resolvedTargetIds,
@@ -1784,19 +1839,51 @@ public sealed class BattleSession
                 damagedTargets);
         }
 
-        // RPG execution-time combo follow-up (e.g., State.Buff.DoubleStrike):
-        // Inserts 1 non-combo-source follow-up attack via InsertNext, governed by dual hard caps.
-        if (slot.Payload.CanTriggerCombo
-            && actor.IsAlive
-            && actor.HasTag(BattleTagIds.StateBuffDoubleStrike)
-            && !string.IsNullOrWhiteSpace(primaryTargetId))
+        return slot.Payload.CanTriggerCombo
+            && !string.IsNullOrWhiteSpace(primaryTargetId)
+            && actor.HasTag(BattleGameplayTags.StateBuffDoubleStrike)
+            ? primaryTargetId
+            : null;
+    }
+
+    private static bool AreCommandTargetsValid(BattleCommand command)
+    {
+        if (command.Kind is BattleCommandKind.Attack or BattleCommandKind.Item
+            && command.TargetUnitIds.Count > 1)
         {
-            TryScheduleExtraAction(
-                actor.UnitId,
-                BattleCommand.Attack(actor.UnitId, primaryTargetId),
-                canTriggerCombo: false,
-                sourceReason: "DoubleStrike");
+            return false;
         }
+
+        return !HasDuplicateTargetIds(command.TargetUnitIds);
+    }
+
+    private static bool HasDuplicateTargetIds(IReadOnlyList<string> targetUnitIds)
+    {
+        for (int i = 0; i < targetUnitIds.Count; i++)
+        {
+            for (int j = i + 1; j < targetUnitIds.Count; j++)
+            {
+                if (string.Equals(targetUnitIds[i], targetUnitIds[j], StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsOrdinal(List<string> list, string value)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (string.Equals(list[i], value, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool ExecuteAbilitySteps3And4(
@@ -1817,12 +1904,15 @@ public sealed class BattleSession
 
         // Check if SelfEffects include an instant HP heal (such as ability_heal_pulse -> effect_heal_pulse).
         bool hasSelfInstantHeal = TryInspectSelfInstantHeal(actor.AbilitySystem.Registry, abilityDef, out int selfHealBase, out string? selfHealParamKey);
-        int computedSelfHeal = hasSelfInstantHeal
-            ? BattleFormulas.ResolveHeal(selfHealBase, actor.Mag, scaleWithMag: true, _options.FormulaOptions)
+        bool usesSetByCallerSelfHeal = hasSelfInstantHeal && !string.IsNullOrWhiteSpace(selfHealParamKey);
+        int rawSelfHeal = hasSelfInstantHeal
+            ? (usesSetByCallerSelfHeal
+                ? BattleFormulas.ResolveHeal(selfHealBase, actor.Mag, scaleWithMag: true, _options.FormulaOptions)
+                : selfHealBase)
             : 0;
 
-        KeyValuePair<string, double>[]? parameters = hasSelfInstantHeal && !string.IsNullOrWhiteSpace(selfHealParamKey)
-            ? [new KeyValuePair<string, double>(selfHealParamKey, computedSelfHeal)]
+        KeyValuePair<string, double>[]? parameters = usesSetByCallerSelfHeal
+            ? [new KeyValuePair<string, double>(selfHealParamKey!, rawSelfHeal)]
             : null;
 
         int selfHpBefore = actor.CurrentHp;
@@ -1846,18 +1936,17 @@ public sealed class BattleSession
             && _options.GasCatalog.AbilityMetadata.TryGetValue(abilityId, out GasAbilityMetadata? meta)
             && !string.IsNullOrWhiteSpace(meta.CastCueId))
         {
-            EmitPresentationEvent((seq, afterLogic) => new PlayCuePresentationEvent(
-                seq,
-                CurrentRound,
-                CurrentWaveIndex,
-                afterLogic,
-                meta.CastCueId,
-                actor.UnitId));
+            TryEmitPlayCue(meta.CastCueId, actor.UnitId);
+        }
+
+        int selfHpAfter = actor.CurrentHp;
+        if (selfHpAfter < selfHpBefore)
+        {
+            damagedTargets.Add((actor, selfHpBefore));
         }
 
         if (hasSelfInstantHeal)
         {
-            int selfHpAfter = actor.CurrentHp;
             EmitLogicEvent(seq => new HealResolvedEvent(
                 seq,
                 CurrentRound,
@@ -1866,7 +1955,7 @@ public sealed class BattleSession
                 actor.UnitId,
                 actor.UnitId,
                 abilityId,
-                computedSelfHeal,
+                rawSelfHeal,
                 Math.Max(0, selfHpAfter - selfHpBefore),
                 selfHpBefore,
                 selfHpAfter));
@@ -2022,7 +2111,7 @@ public sealed class BattleSession
             return;
         }
 
-        if (TryClassifyInstantHpEffect(effectDef, out bool isDamage, out int baseAmount, out BattleElement element, out string? paramKey))
+        if (BattleSnapshotBuilder.TryClassifyInstantHpEffect(effectDef, out bool isDamage, out int baseAmount, out BattleElement element, out string? paramKey))
         {
             if (!CanApplyInstantEffectToTarget(target.AbilitySystem, effectDef))
             {
@@ -2094,7 +2183,13 @@ public sealed class BattleSession
         }
 
         // Non-damage/sustained/buff/debuff/dispel effects are fully delegated to GAS.
+        // Capture HP around ApplyEffect so Periodic.ExecuteOnApplication damage enters Step 5 NotifyUnitHpLoss.
+        int hpBeforeApply = target.CurrentHp;
         target.AbilitySystem.Effects.ApplyEffect(effectId, source, EffectApplyOptions.Empty);
+        if (target.CurrentHp < hpBeforeApply)
+        {
+            damagedTargets.Add((target, hpBeforeApply));
+        }
     }
 
     private void ApplyIntegerDamageToTarget(
@@ -2114,11 +2209,11 @@ public sealed class BattleSession
             ? BattleFormulas.ReadIntAttribute(target.AbilitySystem, resAttr, 0)
             : 0;
 
-        (string? immuneTag, string? weaknessTag, string? resistTag) = BattleFormulas.GetElementOverrideTags(element);
-        bool hasImmune = immuneTag is not null && target.HasTag(immuneTag);
-        bool hasWeakness = weaknessTag is not null && target.HasTag(weaknessTag);
-        bool hasResist = resistTag is not null && target.HasTag(resistTag);
-        bool isDefending = target.HasTag(BattleTagIds.StateBuffDefending);
+        (GameplayTag? immuneTag, GameplayTag? weaknessTag, GameplayTag? resistTag) = BattleGameplayTags.GetElementOverrideTags(element);
+        bool hasImmune = immuneTag.HasValue && target.HasTag(immuneTag.Value);
+        bool hasWeakness = weaknessTag.HasValue && target.HasTag(weaknessTag.Value);
+        bool hasResist = resistTag.HasValue && target.HasTag(resistTag.Value);
+        bool isDefending = target.HasTag(BattleGameplayTags.StateBuffDefending);
 
         var request = new BattleDamageRequest(
             damageKind,
@@ -2158,13 +2253,7 @@ public sealed class BattleSession
 
         if (target.EnemySpec is not null && !string.IsNullOrWhiteSpace(target.EnemySpec.HitCueId) && breakdown.IsHit)
         {
-            EmitPresentationEvent((seq, afterLogic) => new PlayCuePresentationEvent(
-                seq,
-                CurrentRound,
-                CurrentWaveIndex,
-                afterLogic,
-                target.EnemySpec.HitCueId,
-                target.UnitId));
+            TryEmitPlayCue(target.EnemySpec.HitCueId, target.UnitId);
         }
 
         if (hpAfter < hpBefore)
@@ -2174,6 +2263,16 @@ public sealed class BattleSession
     }
 
     private void CompleteNormalRoundEnd()
+    {
+        if (!ExecuteRoundEndSettlement(acknowledgeSchedulerRoundEnd: true))
+        {
+            return;
+        }
+
+        EnterPlanningOrAdvanceClearedWaves();
+    }
+
+    private bool ExecuteRoundEndSettlement(bool acknowledgeSchedulerRoundEnd)
     {
         // Step GAS strictly 1 Discrete Logic Step for all alive units in deterministic UnitId order.
         var aliveUnits = new List<BattleUnit>();
@@ -2232,71 +2331,38 @@ public sealed class BattleSession
             NotifyUnitHpLoss(unit, hpBefore, attackerUnitId: null);
         }
 
-        if (_forcedOutcome.HasValue)
+        if (TryHandleTerminalOrWaveClear(
+            partyDefeatedReason: "PartyDefeatedByPeriodic",
+            allWavesClearedReason: "AllWavesClearedByPeriodic",
+            cancelPendingSlotsOnWaveClear: false))
         {
-            TerminateBattle(_forcedOutcome.Value, _forcedOutcomeReason ?? "DirectorForced");
-            return;
-        }
-
-        if (!HasAliveUnits(_partyUnits))
-        {
-            TerminateBattle(BattleOutcome.Defeat, "PartyDefeatedByPeriodic");
-            return;
-        }
-
-        if (!_pendingWaveTransition && !HasAliveUnits(_enemyUnits))
-        {
-            if (CurrentWaveIndex + 1 >= _setup.Encounter!.Waves.Count)
-            {
-                TerminateBattle(BattleOutcome.Victory, "AllWavesClearedByPeriodic");
-                return;
-            }
-
-            _pendingWaveTransition = true;
+            return false;
         }
 
         DispatchDirectorHook(new BattleDirectorHookContext(this, EncounterHook.OnRoundEnd));
 
-        if (_forcedOutcome.HasValue)
+        if (TryHandleTerminalOrWaveClear(
+            partyDefeatedReason: "PartyDefeatedAtRoundEnd",
+            allWavesClearedReason: "AllWavesClearedAtRoundEnd",
+            cancelPendingSlotsOnWaveClear: false))
         {
-            TerminateBattle(_forcedOutcome.Value, _forcedOutcomeReason ?? "DirectorForced");
-            return;
-        }
-
-        if (!HasAliveUnits(_partyUnits))
-        {
-            TerminateBattle(BattleOutcome.Defeat, "PartyDefeatedAtRoundEnd");
-            return;
-        }
-
-        if (!_pendingWaveTransition && !HasAliveUnits(_enemyUnits))
-        {
-            if (CurrentWaveIndex + 1 >= _setup.Encounter!.Waves.Count)
-            {
-                TerminateBattle(BattleOutcome.Victory, "AllWavesClearedAtRoundEnd");
-                return;
-            }
-
-            _pendingWaveTransition = true;
+            return false;
         }
 
         _itemLedger.ClearAllReservations();
-        _scheduler.AcknowledgeRoundEnd();
+        if (acknowledgeSchedulerRoundEnd)
+        {
+            _scheduler.AcknowledgeRoundEnd();
+        }
 
         int completedRound = CurrentRound;
         EmitLogicEvent(seq => new RoundCompletedEvent(seq, completedRound, CurrentWaveIndex));
         RecordLogicChecksumIfEnabled(BattleChecksumBoundaryKind.RoundEnd);
-        _hooks?.OnRoundCompleted?.Invoke(completedRound);
 
         if (completedRound >= _options.MaxRounds)
         {
-            Outcome = BattleOutcome.RoundLimitReached;
-            Phase = BattleSessionPhase.Ended;
-            OutcomeSnapshot = BattleOutcomeSnapshot.Settle(this, Outcome, completedRound, "MaxRoundsReached");
-            EmitLogicEvent(seq => new BattleEndedEvent(seq, completedRound, CurrentWaveIndex, Outcome, completedRound, "MaxRoundsReached"));
-            RecordLogicChecksumIfEnabled(BattleChecksumBoundaryKind.BattleEnd);
-            _hooks?.OnBattleEnded?.Invoke(Outcome);
-            return;
+            TerminateBattle(BattleOutcome.RoundLimitReached, "MaxRoundsReached");
+            return false;
         }
 
         CurrentRound++;
@@ -2313,13 +2379,69 @@ public sealed class BattleSession
 
         EmitLogicEvent(seq => new RoundStartedEvent(seq, CurrentRound, CurrentWaveIndex));
         DispatchDirectorHook(new BattleDirectorHookContext(this, EncounterHook.OnRoundStart));
+        return true;
+    }
 
-        if (TryFinalizeForcedOrTerminalBattleStart())
+    private void EnterPlanningOrAdvanceClearedWaves()
+    {
+        while (true)
         {
-            return;
+            if (TryHandleTerminalOrWaveClear(
+                partyDefeatedReason: "PartyDefeated",
+                allWavesClearedReason: "AllWavesCleared",
+                cancelPendingSlotsOnWaveClear: false))
+            {
+                return;
+            }
+
+            if (!_pendingWaveTransition)
+            {
+                Phase = BattleSessionPhase.Planning;
+                return;
+            }
+
+            if (!ExecuteRoundEndSettlement(acknowledgeSchedulerRoundEnd: false))
+            {
+                return;
+            }
+        }
+    }
+
+    private bool TryHandleTerminalOrWaveClear(
+        string partyDefeatedReason,
+        string allWavesClearedReason,
+        bool cancelPendingSlotsOnWaveClear)
+    {
+        if (_forcedOutcome.HasValue)
+        {
+            TerminateBattle(_forcedOutcome.Value, _forcedOutcomeReason ?? "DirectorForced");
+            return true;
         }
 
-        Phase = BattleSessionPhase.Planning;
+        if (!HasAliveUnits(_partyUnits))
+        {
+            TerminateBattle(BattleOutcome.Defeat, partyDefeatedReason);
+            return true;
+        }
+
+        if (!_pendingWaveTransition && !HasAliveUnits(_enemyUnits))
+        {
+            bool hasNextWave = CurrentWaveIndex + 1 < _setup.Encounter!.Waves.Count;
+            if (!hasNextWave)
+            {
+                TerminateBattle(BattleOutcome.Victory, allWavesClearedReason);
+                return true;
+            }
+
+            if (cancelPendingSlotsOnWaveClear)
+            {
+                CancelAllPendingSlots();
+            }
+
+            _pendingWaveTransition = true;
+        }
+
+        return false;
     }
 
     private void TerminateBattle(BattleOutcome outcome, string reason)
@@ -2339,33 +2461,9 @@ public sealed class BattleSession
 
         Outcome = outcome;
         Phase = BattleSessionPhase.Ended;
-        OutcomeSnapshot = BattleOutcomeSnapshot.Settle(this, outcome, CurrentRound, reason);
+        OutcomeSnapshot = BattleOutcomeSettler.Settle(this, outcome, CurrentRound, reason);
         EmitLogicEvent(seq => new BattleEndedEvent(seq, CurrentRound, CurrentWaveIndex, outcome, CurrentRound, reason));
         RecordLogicChecksumIfEnabled(BattleChecksumBoundaryKind.BattleEnd);
-        _hooks?.OnBattleEnded?.Invoke(outcome);
-    }
-
-    private bool TryFinalizeForcedOrTerminalBattleStart()
-    {
-        if (_forcedOutcome.HasValue)
-        {
-            TerminateBattle(_forcedOutcome.Value, _forcedOutcomeReason ?? "DirectorForced");
-            return true;
-        }
-
-        if (!HasAliveUnits(_partyUnits))
-        {
-            TerminateBattle(BattleOutcome.Defeat, "PartyDefeated");
-            return true;
-        }
-
-        if (!HasAliveUnits(_enemyUnits) && CurrentWaveIndex + 1 >= _setup.Encounter!.Waves.Count)
-        {
-            TerminateBattle(BattleOutcome.Victory, "AllWavesCleared");
-            return true;
-        }
-
-        return false;
     }
 
     private void HandleUnitDefeated(BattleUnit unit, string? attackerUnitId)
@@ -2450,15 +2548,6 @@ public sealed class BattleSession
 
     private BattleCommand ResolveEnemyCommand(BattleUnit enemy)
     {
-        if (_hooks?.EnemyDecisionHook is not null)
-        {
-            BattleCommand? decided = _hooks.EnemyDecisionHook.DecideCommand(this, enemy.UnitId);
-            if (decided is not null)
-            {
-                return decided;
-            }
-        }
-
         BattleSnapshotView snapshot = CreateSnapshotView();
         BattleCommand aiCommand = _enemyDecisionProvider.DecideCommand(snapshot, enemy.UnitId, _random);
         if (aiCommand is not null)
@@ -2477,373 +2566,8 @@ public sealed class BattleSession
             ? policy
             : null;
 
-    private static IReadOnlyDictionary<string, AiPolicySpec> BuildAiPolicyRegistry(
-        RpgBattleSetup setup,
-        BattleSessionOptions options)
-    {
-        var map = new Dictionary<string, AiPolicySpec>(StringComparer.Ordinal);
-
-        BattleEncounterSpec? encounter = setup.Encounter;
-        if (encounter is not null)
-        {
-            for (int w = 0; w < encounter.Waves.Count; w++)
-            {
-                IReadOnlyList<EncounterEnemyPlacementSpec> placements = encounter.Waves[w].Enemies;
-                for (int i = 0; i < placements.Count; i++)
-                {
-                    EncounterEnemyPlacementSpec placement = placements[i];
-                    if (placement.Enemy?.DefaultAiPolicy is not null && !string.IsNullOrWhiteSpace(placement.Enemy.DefaultAiPolicy.PolicyId))
-                    {
-                        map[placement.Enemy.DefaultAiPolicy.PolicyId] = placement.Enemy.DefaultAiPolicy;
-                    }
-
-                    if (placement.EffectiveAiPolicy is not null && !string.IsNullOrWhiteSpace(placement.EffectiveAiPolicy.PolicyId))
-                    {
-                        map[placement.EffectiveAiPolicy.PolicyId] = placement.EffectiveAiPolicy;
-                    }
-                }
-            }
-        }
-
-        if (options.EncounterCatalog is not null)
-        {
-            foreach ((string id, AiPolicySpec policy) in options.EncounterCatalog.AiPolicies)
-            {
-                if (!string.IsNullOrWhiteSpace(id) && policy is not null)
-                {
-                    map[id] = policy;
-                }
-            }
-        }
-
-        if (options.AiPolicies is not null)
-        {
-            foreach ((string id, AiPolicySpec policy) in options.AiPolicies)
-            {
-                if (!string.IsNullOrWhiteSpace(id) && policy is not null)
-                {
-                    map[id] = policy;
-                }
-            }
-        }
-
-        return new ReadOnlyDictionary<string, AiPolicySpec>(map);
-    }
-
-    private static IReadOnlyDictionary<string, BattleEnemySpec> BuildEnemyRegistry(
-        RpgBattleSetup setup,
-        BattleSessionOptions options)
-    {
-        var map = new Dictionary<string, BattleEnemySpec>(StringComparer.Ordinal);
-
-        BattleEncounterSpec? encounter = setup.Encounter;
-        if (encounter is not null)
-        {
-            for (int w = 0; w < encounter.Waves.Count; w++)
-            {
-                IReadOnlyList<EncounterEnemyPlacementSpec> placements = encounter.Waves[w].Enemies;
-                for (int i = 0; i < placements.Count; i++)
-                {
-                    BattleEnemySpec? enemy = placements[i].Enemy;
-                    if (enemy is not null && !string.IsNullOrWhiteSpace(enemy.EnemyId))
-                    {
-                        map[enemy.EnemyId] = enemy;
-                    }
-                }
-            }
-        }
-
-        if (options.EncounterCatalog is not null)
-        {
-            foreach ((string id, BattleEnemySpec enemy) in options.EncounterCatalog.Enemies)
-            {
-                if (!string.IsNullOrWhiteSpace(id) && enemy is not null)
-                {
-                    map[id] = enemy;
-                }
-            }
-        }
-
-        if (options.Enemies is not null)
-        {
-            foreach ((string id, BattleEnemySpec enemy) in options.Enemies)
-            {
-                if (!string.IsNullOrWhiteSpace(id) && enemy is not null)
-                {
-                    map[id] = enemy;
-                }
-            }
-        }
-
-        return new ReadOnlyDictionary<string, BattleEnemySpec>(map);
-    }
-
-    private static IReadOnlyDictionary<string, LootPoolSpec> BuildLootPoolRegistry(
-        RpgBattleSetup setup,
-        BattleSessionOptions options)
-    {
-        var map = new Dictionary<string, LootPoolSpec>(StringComparer.Ordinal);
-
-        BattleEncounterSpec? encounter = setup.Encounter;
-        if (encounter is not null)
-        {
-            if (encounter.BonusLootPool is not null && !string.IsNullOrWhiteSpace(encounter.BonusLootPool.LootPoolId))
-            {
-                map[encounter.BonusLootPool.LootPoolId] = encounter.BonusLootPool;
-            }
-
-            for (int w = 0; w < encounter.Waves.Count; w++)
-            {
-                IReadOnlyList<EncounterEnemyPlacementSpec> placements = encounter.Waves[w].Enemies;
-                for (int i = 0; i < placements.Count; i++)
-                {
-                    LootPoolSpec? pool = placements[i].Enemy?.LootPool;
-                    if (pool is not null && !string.IsNullOrWhiteSpace(pool.LootPoolId))
-                    {
-                        map[pool.LootPoolId] = pool;
-                    }
-                }
-            }
-        }
-
-        if (options.EncounterCatalog is not null)
-        {
-            foreach ((string id, LootPoolSpec pool) in options.EncounterCatalog.LootPools)
-            {
-                if (!string.IsNullOrWhiteSpace(id) && pool is not null)
-                {
-                    map[id] = pool;
-                }
-            }
-        }
-
-        if (options.LootPools is not null)
-        {
-            foreach ((string id, LootPoolSpec pool) in options.LootPools)
-            {
-                if (!string.IsNullOrWhiteSpace(id) && pool is not null)
-                {
-                    map[id] = pool;
-                }
-            }
-        }
-
-        return new ReadOnlyDictionary<string, LootPoolSpec>(map);
-    }
-
-    private static BattleUnitView BuildUnitView(BattleUnit unit)
-    {
-        BattleUnitSnapshot snapshot = unit.ToSnapshot();
-        IReadOnlyList<AbilityDefinition> granted = unit.AbilitySystem.Abilities.GetGrantedAbilities();
-        if (granted.Count == 0)
-        {
-            return new BattleUnitView(snapshot, ReadOnlyCollection<BattleAbilityCandidateView>.Empty);
-        }
-
-        IReadOnlyList<ActiveEffectInstance> effectiveEffects = unit.AbilitySystem.Effects.GetEffectiveEffects();
-        var candidates = new BattleAbilityCandidateView[granted.Count];
-        for (int i = 0; i < granted.Count; i++)
-        {
-            candidates[i] = BuildAbilityCandidateView(unit, granted[i], effectiveEffects);
-        }
-
-        return new BattleUnitView(snapshot, candidates);
-    }
-
-    private static BattleAbilityCandidateView BuildAbilityCandidateView(
-        BattleUnit unit,
-        AbilityDefinition abilityDef,
-        IReadOnlyList<ActiveEffectInstance> effectiveEffects)
-    {
-        GasResult check = unit.AbilitySystem.Abilities.CanActivateAbility(abilityDef.AbilityId);
-        int mpCost = ExtractMpCost(abilityDef);
-        int cooldownRemaining = ExtractCooldownRemainingSteps(abilityDef, effectiveEffects);
-        ClassifyAbility(
-            unit.AbilitySystem.Registry,
-            abilityDef,
-            out BattleAbilityTargetKind targetKind,
-            out BattleAbilityCategory category,
-            out int basePower,
-            out IReadOnlyList<string> grantedEffectTags);
-
-        return new BattleAbilityCandidateView(
-            abilityDef.AbilityId,
-            CanActivate: check.IsSuccess,
-            UnavailableReason: check.IsFailure ? check.FailureReason.ToString() : null,
-            MpCost: mpCost,
-            CooldownRemainingSteps: cooldownRemaining,
-            TargetKind: targetKind,
-            Category: category,
-            BasePower: basePower,
-            GrantedEffectTags: grantedEffectTags);
-    }
-
-    private static int ExtractMpCost(AbilityDefinition abilityDef)
-    {
-        int totalMp = 0;
-        for (int i = 0; i < abilityDef.Costs.Count; i++)
-        {
-            AbilityCost cost = abilityDef.Costs[i];
-            if (string.Equals(cost.AttributeId, BattleAttributeIds.Mp, StringComparison.OrdinalIgnoreCase)
-                && cost.IsValid)
-            {
-                totalMp += Math.Max(0, (int)Math.Round(cost.Amount, MidpointRounding.AwayFromZero));
-            }
-        }
-
-        return totalMp;
-    }
-
-    private static int ExtractCooldownRemainingSteps(
-        AbilityDefinition abilityDef,
-        IReadOnlyList<ActiveEffectInstance> effectiveEffects)
-    {
-        if (string.IsNullOrWhiteSpace(abilityDef.CooldownEffectId))
-        {
-            return 0;
-        }
-
-        int maxRemaining = 0;
-        for (int i = 0; i < effectiveEffects.Count; i++)
-        {
-            ActiveEffectInstance inst = effectiveEffects[i];
-            if (string.Equals(inst.EffectId, abilityDef.CooldownEffectId, StringComparison.OrdinalIgnoreCase)
-                && inst.RemainingSteps.HasValue
-                && inst.RemainingSteps.Value > maxRemaining)
-            {
-                maxRemaining = inst.RemainingSteps.Value;
-            }
-        }
-
-        return maxRemaining;
-    }
-
-    private static void ClassifyAbility(
-        GasDefinitionRegistry registry,
-        AbilityDefinition abilityDef,
-        out BattleAbilityTargetKind targetKind,
-        out BattleAbilityCategory category,
-        out int basePower,
-        out IReadOnlyList<string> grantedEffectTags)
-    {
-        basePower = 0;
-        var tagSet = new HashSet<string>(StringComparer.Ordinal);
-
-        void CollectTags(EffectDefinition eff)
-        {
-            for (int t = 0; t < eff.GrantedTags.Count; t++)
-            {
-                tagSet.Add(eff.GrantedTags[t].Value);
-            }
-
-            for (int t = 0; t < eff.EffectTags.Count; t++)
-            {
-                tagSet.Add(eff.EffectTags[t].Value);
-            }
-        }
-
-        IReadOnlyList<string> primaryEffects = abilityDef.TargetEffects.Count > 0
-            ? abilityDef.TargetEffects
-            : abilityDef.SelfEffects;
-
-        bool hasDamage = false;
-        int maxDamage = 0;
-        bool hasHeal = false;
-        int maxHeal = 0;
-        bool hasDebuff = false;
-        bool hasBuff = false;
-
-        for (int i = 0; i < primaryEffects.Count; i++)
-        {
-            if (!registry.TryGetEffect(primaryEffects[i], out EffectDefinition? eff))
-            {
-                continue;
-            }
-
-            CollectTags(eff);
-
-            if (TryClassifyInstantHpEffect(eff, out bool isDamage, out int amount, out _, out _))
-            {
-                if (isDamage)
-                {
-                    hasDamage = true;
-                    if (amount > maxDamage)
-                    {
-                        maxDamage = amount;
-                    }
-                }
-                else
-                {
-                    hasHeal = true;
-                    if (amount > maxHeal)
-                    {
-                        maxHeal = amount;
-                    }
-                }
-            }
-            else if (IsOffensiveEffect(eff))
-            {
-                hasDebuff = true;
-            }
-            else if (IsBeneficialEffect(eff) || eff.Modifiers.Count > 0 || eff.GrantedTags.Count > 0)
-            {
-                hasBuff = true;
-            }
-        }
-
-        if (abilityDef.TargetEffects.Count == 0)
-        {
-            targetKind = BattleAbilityTargetKind.Self;
-        }
-        else if (IsBeneficialTargetEffectList(registry, abilityDef.TargetEffects))
-        {
-            targetKind = BattleAbilityTargetKind.Ally;
-        }
-        else
-        {
-            targetKind = BattleAbilityTargetKind.Enemy;
-        }
-
-        if (hasDamage)
-        {
-            category = BattleAbilityCategory.Damage;
-            basePower = maxDamage;
-        }
-        else if (hasDebuff)
-        {
-            category = BattleAbilityCategory.Debuff;
-        }
-        else if (hasHeal)
-        {
-            category = BattleAbilityCategory.Heal;
-            basePower = maxHeal;
-        }
-        else if (hasBuff)
-        {
-            category = BattleAbilityCategory.Buff;
-        }
-        else
-        {
-            category = BattleAbilityCategory.Utility;
-        }
-
-        if (tagSet.Count == 0)
-        {
-            grantedEffectTags = ReadOnlyCollection<string>.Empty;
-        }
-        else
-        {
-            string[] sorted = tagSet.ToArray();
-            Array.Sort(sorted, StringComparer.Ordinal);
-            grantedEffectTags = Array.AsReadOnly(sorted);
-        }
-    }
-
     private void DispatchDirectorHook(BattleDirectorHookContext context)
-    {
-        _director.DispatchHook(context);
-        _hooks?.DirectorHook?.OnHook(context);
-    }
+        => _director.DispatchHook(context);
 
     // ----- Initialization Helpers -----
 
@@ -2919,23 +2643,12 @@ public sealed class BattleSession
 
         if (!string.IsNullOrWhiteSpace(wave.IntroBannerTextKey))
         {
-            EmitPresentationEvent((seq, afterLogic) => new ShowBannerTextPresentationEvent(
-                seq,
-                CurrentRound,
-                waveIndex,
-                afterLogic,
-                wave.IntroBannerTextKey));
+            TryEmitShowBannerText(wave.IntroBannerTextKey);
         }
 
         if (!string.IsNullOrWhiteSpace(wave.IntroCueId))
         {
-            EmitPresentationEvent((seq, afterLogic) => new PlayCuePresentationEvent(
-                seq,
-                CurrentRound,
-                waveIndex,
-                afterLogic,
-                wave.IntroCueId,
-                TargetUnitId: null));
+            TryEmitPlayCue(wave.IntroCueId, targetUnitId: null);
         }
     }
 
@@ -3125,62 +2838,6 @@ public sealed class BattleSession
         return new AbilitySystemDefinition(attrs, registry: registry);
     }
 
-    private static bool TryClassifyInstantHpEffect(
-        EffectDefinition effectDef,
-        out bool isDamage,
-        out int baseAmount,
-        out BattleElement element,
-        out string? parameterKey)
-    {
-        isDamage = false;
-        baseAmount = 0;
-        element = BattleElement.None;
-        parameterKey = null;
-
-        if (effectDef.DurationType != EffectDurationType.Instant || effectDef.InstantChanges.Count == 0)
-        {
-            return false;
-        }
-
-        for (int i = 0; i < effectDef.InstantChanges.Count; i++)
-        {
-            EffectBaseValueChange change = effectDef.InstantChanges[i];
-            if (!string.Equals(change.AttributeId, BattleAttributeIds.Hp, StringComparison.OrdinalIgnoreCase)
-                || change.Operation != AttributeModifierOp.Add)
-            {
-                continue;
-            }
-
-            double rawVal;
-            if (change.Magnitude.Kind == EffectMagnitudeKind.Constant)
-            {
-                rawVal = change.Magnitude.ConstantValue;
-            }
-            else if (change.Magnitude.Kind == EffectMagnitudeKind.Parameter && change.Magnitude.DefaultValue.HasValue)
-            {
-                rawVal = change.Magnitude.DefaultValue.Value;
-                parameterKey = change.Magnitude.ParameterKey;
-            }
-            else
-            {
-                continue;
-            }
-
-            int intVal = (int)Math.Round(rawVal, MidpointRounding.AwayFromZero);
-            if (intVal == 0)
-            {
-                continue;
-            }
-
-            isDamage = intVal < 0;
-            baseAmount = Math.Abs(intVal);
-            element = BattleFormulas.ResolveElementFromTags(effectDef.EffectTags);
-            return true;
-        }
-
-        return false;
-    }
-
     private static bool TryInspectSelfInstantHeal(
         GasDefinitionRegistry registry,
         AbilityDefinition abilityDef,
@@ -3192,7 +2849,7 @@ public sealed class BattleSession
         for (int i = 0; i < abilityDef.SelfEffects.Count; i++)
         {
             if (registry.TryGetEffect(abilityDef.SelfEffects[i], out EffectDefinition? eff)
-                && TryClassifyInstantHpEffect(eff, out bool isDamage, out int amount, out _, out string? paramKey)
+                && BattleSnapshotBuilder.TryClassifyInstantHpEffect(eff, out bool isDamage, out int amount, out _, out string? paramKey)
                 && !isDamage)
             {
                 baseHeal = amount;
@@ -3253,92 +2910,6 @@ public sealed class BattleSession
         }
     }
 
-    private static bool IsBeneficialTargetEffectList(GasDefinitionRegistry registry, IReadOnlyList<string> effectIds)
-    {
-        bool sawBeneficial = false;
-        for (int i = 0; i < effectIds.Count; i++)
-        {
-            if (!registry.TryGetEffect(effectIds[i], out EffectDefinition? eff))
-            {
-                continue;
-            }
-
-            if (IsOffensiveEffect(eff))
-            {
-                return false;
-            }
-
-            if (IsBeneficialEffect(eff))
-            {
-                sawBeneficial = true;
-            }
-        }
-
-        return sawBeneficial;
-    }
-
-    private static bool IsBeneficialEffectId(GasDefinitionRegistry registry, string? effectId)
-    {
-        if (string.IsNullOrWhiteSpace(effectId) || !registry.TryGetEffect(effectId, out EffectDefinition? eff))
-        {
-            return true;
-        }
-
-        return !IsOffensiveEffect(eff);
-    }
-
-    private static bool IsOffensiveEffect(EffectDefinition eff)
-    {
-        if (TryClassifyInstantHpEffect(eff, out bool isDamage, out _, out _, out _) && isDamage)
-        {
-            return true;
-        }
-
-        if (eff.Periodic is not null)
-        {
-            for (int i = 0; i < eff.Periodic.Changes.Count; i++)
-            {
-                EffectBaseValueChange ch = eff.Periodic.Changes[i];
-                if (string.Equals(ch.AttributeId, BattleAttributeIds.Hp, StringComparison.OrdinalIgnoreCase)
-                    && ch.Magnitude.Kind == EffectMagnitudeKind.Constant
-                    && ch.Magnitude.ConstantValue < 0)
-                {
-                    return true;
-                }
-            }
-        }
-
-        for (int i = 0; i < eff.EffectTags.Count; i++)
-        {
-            if (eff.EffectTags[i].Value.StartsWith("State.Status.", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsBeneficialEffect(EffectDefinition eff)
-    {
-        if (TryClassifyInstantHpEffect(eff, out bool isDamage, out _, out _, out _) && !isDamage)
-        {
-            return true;
-        }
-
-        for (int i = 0; i < eff.EffectTags.Count; i++)
-        {
-            string val = eff.EffectTags[i].Value;
-            if (string.Equals(val, BattleTagIds.AbilityElementHeal, StringComparison.Ordinal)
-                || val.StartsWith("State.Buff.", StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return eff.RemoveEffectsQuery is not null;
-    }
-
     private static void ValidateOptions(BattleSessionOptions options)
     {
         if (options.MaxSlotsPerRound <= 0)
@@ -3359,33 +2930,6 @@ public sealed class BattleSession
         if (options.MaxDirectorReentrancyDepth <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "MaxDirectorReentrancyDepth must be positive.");
-        }
-    }
-
-    private static void ValidateSetup(RpgBattleSetup setup, BattleSessionOptions options)
-    {
-        IReadOnlyList<BattleSetupError> errors = setup.Validate(options.ScriptCatalog);
-        if (errors.Count == 0)
-        {
-            return;
-        }
-
-        var blocking = new List<BattleSetupError>();
-        for (int i = 0; i < errors.Count; i++)
-        {
-            BattleSetupError err = errors[i];
-            if (options.ScriptCatalog is null && err.Code == BattleSetupErrorCode.BattleScriptCatalogMissing)
-            {
-                continue;
-            }
-
-            blocking.Add(err);
-        }
-
-        if (blocking.Count > 0)
-        {
-            string summary = string.Join("; ", blocking.Select(static e => $"{e.Code}({e.FieldPath})"));
-            throw new ArgumentException($"Invalid RpgBattleSetup: {summary}", nameof(setup));
         }
     }
 

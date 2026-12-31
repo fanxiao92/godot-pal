@@ -8,15 +8,6 @@ namespace Pal.Rpg.Tests.Battle.Rules;
 
 public sealed class BattleSessionDeadTargetTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        SpeedCritFactorBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     private static BattleEncounterSpec CreateThreeEnemyEncounter(int hp0, int hp1, int hp2, int spd = 5)
     {
         BattleEnemySpec e0 = BattleRulesTestFixtures.CreateEnemy("enemy_0", maxHp: hp0, atk: 5, def: 0, spd: spd);
@@ -60,7 +51,7 @@ public sealed class BattleSessionDeadTargetTests
             {
                 GasCatalog = db.ToGasSpec(),
                 DeadTargetPolicy = DeadTargetPolicy.AutoRetarget,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         // Both target enemy_w0_s0; hero_fast kills it, hero_slow must auto-retarget to enemy_w0_s1 (lowest alive slot)
@@ -109,7 +100,7 @@ public sealed class BattleSessionDeadTargetTests
             {
                 GasCatalog = db.ToGasSpec(),
                 DeadTargetPolicy = DeadTargetPolicy.AutoRetarget,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Defend("ally_fragile"), out _));
@@ -139,7 +130,7 @@ public sealed class BattleSessionDeadTargetTests
             {
                 GasCatalog = db.ToGasSpec(),
                 DeadTargetPolicy = DeadTargetPolicy.AutoRetarget,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(sessionTie.TryPlanPartyCommand(BattleCommand.Defend("ally_0_fragile"), out _));
@@ -169,7 +160,7 @@ public sealed class BattleSessionDeadTargetTests
             {
                 GasCatalog = db.ToGasSpec(),
                 DeadTargetPolicy = DeadTargetPolicy.PauseForExternalDecision,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_fast", "enemy_w0_s0"), out _));
@@ -229,7 +220,7 @@ public sealed class BattleSessionDeadTargetTests
             {
                 GasCatalog = db.ToGasSpec(),
                 DeadTargetPolicy = DeadTargetPolicy.PauseForExternalDecision,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Defend("ally_fragile"), out _));
@@ -257,5 +248,85 @@ public sealed class BattleSessionDeadTargetTests
         Assert.Contains(
             session.LogicEvents.OfType<ActionSkippedEvent>(),
             e => e.ActorUnitId == "hero_healer" && e.Reason == "ExternalSkip");
+    }
+
+    [Fact]
+    public void TargetValidation_RejectsDuplicateAndMultiTargetAttackItemAndExternalRetarget()
+    {
+        TableDatabase db = BattleRulesTestFixtures.LoadCommittedTableDatabase();
+        BattlePartyMemberSetup fast = BattleRulesTestFixtures.CreatePartyMember(
+            db, "hero_fast", slot: 0, hp: 100, maxHp: 100, atk: 50, spd: 30,
+            abilityIds: ["ability_firebolt"]);
+        BattlePartyMemberSetup slow = BattleRulesTestFixtures.CreatePartyMember(
+            db, "hero_slow", slot: 1, hp: 100, maxHp: 100, atk: 25, spd: 15);
+
+        BattleEnemySpec enemy0 = BattleRulesTestFixtures.CreateEnemy("e0", maxHp: 20, atk: 5, def: 0, spd: 5);
+        BattleEnemySpec enemy1 = BattleRulesTestFixtures.CreateEnemy("e1", maxHp: 100, atk: 5, def: 0, spd: 5);
+        BattleEnemySpec enemy2 = BattleRulesTestFixtures.CreateEnemy("e2", maxHp: 100, atk: 5, def: 0, spd: 5);
+        var wave = new EncounterWaveSpec(0, [
+            new EncounterEnemyPlacementSpec(0, enemy0, enemy0.Level, enemy0.DefaultAiPolicy),
+            new EncounterEnemyPlacementSpec(1, enemy1, enemy1.Level, enemy1.DefaultAiPolicy),
+            new EncounterEnemyPlacementSpec(2, enemy2, enemy2.Level, enemy2.DefaultAiPolicy),
+        ]);
+        var enc = new BattleEncounterSpec(
+            "enc_target_cap", "enc.tc", "enc.tc.desc", true, 2, "res://bg.tres", null, null, null, [wave], null);
+
+        var stock = new[] { new BattleItemStockEntry("item_healing_herb", 2, true, "effect_heal_pulse") };
+        var session = new BattleSession(
+            new RpgBattleSetup([fast, slow], stock, enc, 1099UL),
+            new BattleSessionOptions
+            {
+                GasCatalog = db.ToGasSpec(),
+                DeadTargetPolicy = DeadTargetPolicy.PauseForExternalDecision,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
+            });
+
+        // 1. Planning rejects duplicate / multi-target Attack, Item, and duplicate-target Ability.
+        Assert.False(session.TryPlanPartyCommand(
+            new BattleCommand("hero_fast", BattleCommandKind.Attack, targetUnitIds: ["enemy_w0_s0", "enemy_w0_s0"]),
+            out BattlePlanError dupAttackErr));
+        Assert.Equal(BattlePlanError.InvalidTargets, dupAttackErr);
+
+        Assert.False(session.TryPlanPartyCommand(
+            new BattleCommand("hero_fast", BattleCommandKind.Attack, targetUnitIds: ["enemy_w0_s0", "enemy_w0_s1"]),
+            out BattlePlanError multiAttackErr));
+        Assert.Equal(BattlePlanError.InvalidTargets, multiAttackErr);
+
+        Assert.False(session.TryPlanPartyCommand(
+            new BattleCommand("hero_fast", BattleCommandKind.Item, itemId: "item_healing_herb", targetUnitIds: ["hero_fast", "hero_slow"]),
+            out BattlePlanError multiItemErr));
+        Assert.Equal(BattlePlanError.InvalidTargets, multiItemErr);
+
+        Assert.False(session.TryPlanPartyCommand(
+            new BattleCommand("hero_fast", BattleCommandKind.Ability, abilityId: "ability_firebolt", targetUnitIds: ["enemy_w0_s1", "enemy_w0_s1"]),
+            out BattlePlanError dupAbilityErr));
+        Assert.Equal(BattlePlanError.InvalidTargets, dupAbilityErr);
+
+        // Item stock must remain unreserved after rejected Item plan.
+        Assert.Equal(0, session.GetReservedItemCount("item_healing_herb"));
+
+        // 2. Pause on dead target and verify SubmitExternalTargetDecision rejects duplicate or multi-target Retarget for single-target Attack.
+        Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_fast", "enemy_w0_s0"), out _));
+        Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_slow", "enemy_w0_s0"), out _));
+        Assert.Equal(BattlePlanError.None, session.CommitRoundPlanning());
+
+        BattleActionStepResult paused = session.ExecuteCurrentRound();
+        Assert.True(paused.WaitingForExternalDecision);
+
+        Assert.Throws<ArgumentException>(() =>
+            session.SubmitExternalTargetDecision(BattleExternalTargetDecision.Retarget(["enemy_w0_s1", "enemy_w0_s1"])));
+        Assert.Throws<ArgumentException>(() =>
+            session.SubmitExternalTargetDecision(BattleExternalTargetDecision.Retarget(["enemy_w0_s1", "enemy_w0_s2"])));
+
+        // Still paused and accepts valid single target.
+        Assert.Equal(BattleSessionPhase.WaitingForExternalDecision, session.Phase);
+        session.SubmitExternalTargetDecision(BattleExternalTargetDecision.Retarget("enemy_w0_s1"));
+        if (session.Phase == BattleSessionPhase.Executing)
+        {
+            session.ExecuteCurrentRound();
+        }
+
+        Assert.Equal(75, session.GetUnit("enemy_w0_s1").CurrentHp);
+        Assert.Equal(100, session.GetUnit("enemy_w0_s2").CurrentHp);
     }
 }

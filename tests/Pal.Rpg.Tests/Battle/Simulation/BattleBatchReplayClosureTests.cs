@@ -12,18 +12,6 @@ namespace Pal.Rpg.Tests.Battle.Simulation;
 
 public sealed class BattleBatchReplayClosureTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-        BaseEscapeChanceBps = 10_000,
-        MinEscapeChanceBps = 10_000,
-        MaxEscapeChanceBps = 10_000,
-    };
-
     [Fact]
     public void StrongholdGauntlet_OutlierAndSeedLookup_ZeroGlueToReplayLog_ReproducesChecksumsDirectorTriggersAndFullPresentationTimeline()
     {
@@ -254,7 +242,7 @@ public sealed class BattleBatchReplayClosureTests
                 GasCatalog = gasCatalog,
                 PartyDecisionProvider = partyProvider,
                 EnemyDecisionProvider = enemyProvider,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicGuaranteedEscapeFormulaOptions,
                 RecordLogicChecksums = true,
             });
 
@@ -380,6 +368,168 @@ public sealed class BattleBatchReplayClosureTests
         reference.RunAutoBattle();
 
         Assert.Equal(reference.LogicChecksums, finalView.ChecksumVerification.ActualChecksums);
+    }
+
+    [Fact]
+    public void BatchRun_WithCustomAiOptionsWithoutExplicitPolicy_UsesDefaultPartyAutoPolicyAndReplaysZeroGlue()
+    {
+        TableDatabase db = BattleRulesTestFixtures.LoadCommittedTableDatabase();
+        GasCatalogSpec gasCatalog = db.ToGasSpec();
+        BattleEncounterCatalogSpec encounterCatalog = db.ToBattleEncounterCatalog();
+        BattleEncounterSpec gauntlet = encounterCatalog.GetEncounter("encounter_stronghold_gauntlet");
+
+        BattlePartyMemberSetup vanguard = BattleRulesTestFixtures.CreatePartyMember(
+            db, "hero_vanguard", slot: 0, hp: 520, maxHp: 520, mp: 120, maxMp: 120,
+            atk: 95, mag: 45, def: 28, spd: 32,
+            abilityIds: ["ability_firebolt", "ability_heal_pulse"]);
+        var templateSetup = new RpgBattleSetup(
+            [vanguard],
+            [new BattleItemStockEntry("item_healing_herb", 2, IsBattleUsable: true, UseEffectId: "effect_heal_pulse")],
+            gauntlet,
+            battleSeed: 1UL);
+
+        // Pass AiOptions without setting FallbackPolicy (FallbackPolicy stays DefaultFallbackPolicy).
+        var aiOptions = new DeterministicBattleAiOptions
+        {
+            AllowPartyHealingItemUsage = true,
+        };
+
+        BattleBatchReport report = BattleBatchSimulator.Run(
+            templateSetup,
+            masterSeed: 2026089570UL,
+            new BattleBatchOptions
+            {
+                RunCount = 4,
+                MaxDegreeOfParallelism = 2,
+                MaxRounds = 25,
+                TopKOutliers = 2,
+                GasCatalog = gasCatalog,
+                EncounterCatalog = encounterCatalog,
+                AiOptions = aiOptions,
+                RecordLogicChecksums = true,
+            });
+
+        Assert.Equal(DeterministicBattleAiOptions.DefaultPartyAutoPolicy.PolicyId, report.RuleConfig.PartyAutoPolicyId);
+
+        BattleBatchAnomalyEntry outlier = report.LongestRoundOutliers[0];
+        BattleReplayLog replayLog = outlier.ToReplayLog();
+        Assert.Equal(DeterministicBattleAiOptions.DefaultPartyAutoPolicy.PolicyId, replayLog.RuleConfig.PartyAutoPolicyId);
+
+        var player = new BattleReplayPlayer(
+            replayLog,
+            new BattleReplayPlayerOptions
+            {
+                GasCatalog = gasCatalog,
+                EncounterCatalog = encounterCatalog,
+                AiOptions = aiOptions,
+            });
+        BattleReplayStepView finalView = player.RunToEnd();
+
+        Assert.Equal(outlier.Outcome, finalView.Outcome);
+        Assert.Equal(outlier.Rounds, finalView.OutcomeSnapshot!.TotalRounds);
+        Assert.Equal(BattleChecksumVerificationStatus.Verified, finalView.ChecksumVerification.Status);
+        Assert.Equal(replayLog.LogicChecksums, finalView.ChecksumVerification.ActualChecksums);
+    }
+
+    [Fact]
+    public void ReplayPlayer_RecognizesDefaultFallbackPolicyIdAndCustomAiOptionsFallbackPolicyId()
+    {
+        TableDatabase db = BattleRulesTestFixtures.LoadCommittedTableDatabase();
+        GasCatalogSpec gasCatalog = db.ToGasSpec();
+        BattleEncounterCatalogSpec encounterCatalog = db.ToBattleEncounterCatalog();
+        BattleEncounterSpec gauntlet = encounterCatalog.GetEncounter("encounter_stronghold_gauntlet");
+
+        BattlePartyMemberSetup vanguard = BattleRulesTestFixtures.CreatePartyMember(
+            db, "hero_vanguard", slot: 0, hp: 560, maxHp: 560, mp: 100, maxMp: 100,
+            atk: 110, mag: 50, def: 30, spd: 32,
+            abilityIds: ["ability_firebolt"]);
+        var setup = new RpgBattleSetup([vanguard], itemStock: null, gauntlet, battleSeed: 99887766UL);
+
+        // Case 1: DefaultFallbackPolicy.PolicyId
+        var defaultFallbackSession = new BattleSession(
+            setup,
+            new BattleSessionOptions
+            {
+                EventMode = BattleEventMode.LogicOnly,
+                MaxRounds = 25,
+                GasCatalog = gasCatalog,
+                EncounterCatalog = encounterCatalog,
+                PartyDecisionProvider = DeterministicBattleAiProvider.ForFixedPolicy(
+                    DeterministicBattleAiOptions.DefaultFallbackPolicy),
+                RecordLogicChecksums = true,
+            });
+        defaultFallbackSession.RunAutoBattle();
+
+        var defaultFallbackLog = new BattleReplayLog(
+            setup,
+            new BattleReplayRuleConfig
+            {
+                MaxRounds = 25,
+                PartyAutoPolicyId = DeterministicBattleAiOptions.DefaultFallbackPolicy.PolicyId,
+            },
+            roundPlans: null,
+            externalTargetDecisions: null,
+            logicChecksums: defaultFallbackSession.LogicChecksums);
+
+        var player1 = new BattleReplayPlayer(
+            defaultFallbackLog,
+            new BattleReplayPlayerOptions
+            {
+                GasCatalog = gasCatalog,
+                EncounterCatalog = encounterCatalog,
+            });
+        BattleReplayStepView final1 = player1.RunToEnd();
+        Assert.Equal(defaultFallbackSession.Outcome, final1.Outcome);
+        Assert.Equal(BattleChecksumVerificationStatus.Verified, final1.ChecksumVerification.Status);
+
+        // Case 2: Custom aiOptions.FallbackPolicy.PolicyId
+        var customFallback = new AiPolicySpec(
+            "ai.custom.fallback_test",
+            "ai.custom.fallback_test.name",
+            AiArchetype.PriorityRule,
+            AiTargetPreference.HighestThreat);
+        var customAiOptions = new DeterministicBattleAiOptions
+        {
+            FallbackPolicy = customFallback,
+        };
+
+        var customFallbackSession = new BattleSession(
+            setup,
+            new BattleSessionOptions
+            {
+                EventMode = BattleEventMode.LogicOnly,
+                MaxRounds = 25,
+                GasCatalog = gasCatalog,
+                EncounterCatalog = encounterCatalog,
+                PartyDecisionProvider = DeterministicBattleAiProvider.ForFixedPolicy(customFallback, customAiOptions),
+                AiOptions = customAiOptions,
+                RecordLogicChecksums = true,
+            });
+        customFallbackSession.RunAutoBattle();
+
+        var customFallbackLog = new BattleReplayLog(
+            setup,
+            new BattleReplayRuleConfig
+            {
+                MaxRounds = 25,
+                PartyAutoPolicyId = customFallback.PolicyId,
+                AiOptions = customAiOptions,
+            },
+            roundPlans: null,
+            externalTargetDecisions: null,
+            logicChecksums: customFallbackSession.LogicChecksums);
+
+        var player2 = new BattleReplayPlayer(
+            customFallbackLog,
+            new BattleReplayPlayerOptions
+            {
+                GasCatalog = gasCatalog,
+                EncounterCatalog = encounterCatalog,
+                AiOptions = customAiOptions,
+            });
+        BattleReplayStepView final2 = player2.RunToEnd();
+        Assert.Equal(customFallbackSession.Outcome, final2.Outcome);
+        Assert.Equal(BattleChecksumVerificationStatus.Verified, final2.ChecksumVerification.Status);
     }
 
     private sealed class AnomalyFixtureDecisionProvider : IBattleDecisionProvider

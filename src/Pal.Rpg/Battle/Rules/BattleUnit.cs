@@ -77,8 +77,19 @@ internal sealed class BattleUnit
 
     public bool IsAlive => CurrentHp > 0;
 
+    public bool HasTag(GameplayTag tag)
+        => AbilitySystem.Tags.HasTag(tag);
+
     public bool HasTag(string tagString)
         => GameplayTag.TryParse(tagString, out GameplayTag tag) && AbilitySystem.Tags.HasTag(tag);
+
+    internal static int CompareCanonicalOrder(BattleUnit left, BattleUnit right)
+    {
+        int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
+        return slotCmp != 0
+            ? slotCmp
+            : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
+    }
 
     public BattleUnitSnapshot ToSnapshot()
     {

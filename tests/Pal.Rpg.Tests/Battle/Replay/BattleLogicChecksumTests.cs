@@ -11,15 +11,6 @@ namespace Pal.Rpg.Tests.Battle.Replay;
 
 public sealed class BattleLogicChecksumTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void MinimalFixture_FullLogicOnlyAndReplay_ProduceByteIdenticalRoundAndEndSha256Checksums()
     {
@@ -146,7 +137,7 @@ public sealed class BattleLogicChecksumTests
                 GasCatalog = gasCatalog,
                 EncounterCatalog = encounterCatalog,
                 EventMode = mode,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
                 RecordLogicChecksums = true,
             });
 

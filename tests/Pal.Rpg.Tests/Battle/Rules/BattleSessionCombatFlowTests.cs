@@ -10,15 +10,6 @@ namespace Pal.Rpg.Tests.Battle.Rules;
 
 public sealed class BattleSessionCombatFlowTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        SpeedCritFactorBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void TurnOrder_SortsByEffectiveSpdDescending_AndTieBreaksByUnitIdOrdinal()
     {
@@ -30,7 +21,7 @@ public sealed class BattleSessionCombatFlowTests
 
         var session = new BattleSession(
             new RpgBattleSetup([heroZ, heroA, heroFast], [], enc, 11UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Defend("hero_z"), out _));
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Defend("hero_a"), out _));
@@ -121,7 +112,7 @@ public sealed class BattleSessionCombatFlowTests
 
         var session = new BattleSession(
             new RpgBattleSetup([mage], [], enc, 33UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(session.TryPlanPartyCommand(
             BattleCommand.Ability("hero_mage", "ability_firebolt", "enemy_w0_s0"),
@@ -172,7 +163,7 @@ public sealed class BattleSessionCombatFlowTests
 
         var session = new BattleSession(
             new RpgBattleSetup([hero], [], enc, 44UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         // Round 1: Defend
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Defend("hero_1"), out _));
@@ -218,7 +209,7 @@ public sealed class BattleSessionCombatFlowTests
 
         var blockedSession = new BattleSession(
             new RpgBattleSetup([heroBlocked], [], noEscapeEnc, 55UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(blockedSession.TryPlanPartyCommand(BattleCommand.Escape("hero_1"), out _));
         Assert.Equal(BattlePlanError.None, blockedSession.CommitRoundPlanning());
@@ -276,7 +267,7 @@ public sealed class BattleSessionCombatFlowTests
 
         var session = new BattleSession(
             new RpgBattleSetup([hero1, hero2], [], enc, 66UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         // Hero 2 defends first (gaining built-in Defend effect), Hero 1 one-shots the enemy
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Defend("hero_2"), out _));
@@ -313,7 +304,7 @@ public sealed class BattleSessionCombatFlowTests
 
         var session = new BattleSession(
             new RpgBattleSetup([mage], [], fireImmuneEnc, 77UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         // Round 1: Cast Firebolt on 100% fire-resistant enemy -> immune 0 damage, MP still committed!
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Ability("hero_mage", "ability_firebolt", "enemy_w0_s0"), out _));
@@ -363,7 +354,7 @@ public sealed class BattleSessionCombatFlowTests
             {
                 GasCatalog = db.ToGasSpec(),
                 MaxRounds = 2,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         for (int round = 1; round <= 2; round++)
@@ -378,5 +369,157 @@ public sealed class BattleSessionCombatFlowTests
         Assert.Equal(BattleSessionPhase.Ended, session.Phase);
         Assert.Equal(BattleOutcome.RoundLimitReached, session.Outcome);
         Assert.Equal(2, session.CurrentRound);
+    }
+
+    [Fact]
+    public void GasDelegatedPeriodicExecuteOnApplicationDamage_TriggersStep5HpLossAndDefeatAndDirectorHooks()
+    {
+        TableDatabase db = BattleRulesTestFixtures.LoadCommittedTableDatabase();
+        GasCatalogSpec baseCatalog = db.ToGasSpec();
+        AttributeSetDefinition combatAttrs = baseCatalog.GetAttributeSet(BattleAttributeIds.CombatDefaultAttributeSetId);
+
+        // Custom effect: Durational periodic effect with ExecutePeriodicOnApplication = true dealing 40 HP damage immediately.
+        var instantTickDot = new EffectDefinition(
+            effectId: "effect_test_instant_tick_dot",
+            durationType: EffectDurationType.Duration,
+            durationSteps: 2,
+            periodic: new EffectPeriodicSpec(
+                periodSteps: 1,
+                changes: [new EffectBaseValueChange(BattleAttributeIds.Hp, EffectMagnitude.Constant(-40))],
+                executePeriodicOnApplication: true));
+        var castInstantTickAbility = new AbilityDefinition(
+            abilityId: "ability_test_instant_tick",
+            targetEffects: ["effect_test_instant_tick_dot"]);
+
+        // Custom ability with constant-magnitude SelfEffects instant heal (25 HP, no SetByCaller) + self-damage variant.
+        var constSelfHealEffect = new EffectDefinition(
+            effectId: "effect_test_const_self_heal",
+            durationType: EffectDurationType.Instant,
+            instantChanges: [new EffectBaseValueChange(BattleAttributeIds.Hp, EffectMagnitude.Constant(25))]);
+        var constSelfHealAbility = new AbilityDefinition(
+            abilityId: "ability_test_const_self_heal",
+            selfEffects: ["effect_test_const_self_heal"]);
+
+        var selfRecoilEffect = new EffectDefinition(
+            effectId: "effect_test_self_recoil",
+            durationType: EffectDurationType.Instant,
+            instantChanges: [new EffectBaseValueChange(BattleAttributeIds.Hp, EffectMagnitude.Constant(-50))]);
+        var selfRecoilAbility = new AbilityDefinition(
+            abilityId: "ability_test_self_recoil",
+            selfEffects: ["effect_test_self_recoil"]);
+
+        var registry = new GasDefinitionRegistry(
+            effects: [instantTickDot, constSelfHealEffect, selfRecoilEffect],
+            abilities: [castInstantTickAbility, constSelfHealAbility, selfRecoilAbility]);
+        var customDef = new AbilitySystemDefinition(combatAttrs, registry: registry);
+
+        var heroGas = new AbilitySystem("hero_tester", customDef);
+        using (heroGas.BeginBatch())
+        {
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.MaxHp, 100);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Hp, 40);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.MaxMp, 50);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Mp, 50);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Atk, 20);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Mag, 80); // High MAG to expose Constant vs MAG-scaled mismatch!
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Def, 10);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Spd, 30);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Flee, 10);
+        }
+
+        var grantSrc = new GrantSource("test.innate", "Innate");
+        heroGas.Abilities.GrantAbility("ability_test_instant_tick", grantSrc);
+        heroGas.Abilities.GrantAbility("ability_test_const_self_heal", grantSrc);
+        heroGas.Abilities.GrantAbility("ability_test_self_recoil", grantSrc);
+
+        var heroSetup = new BattlePartyMemberSetup("hero_tester", "hero.name", 0, customDef, heroGas.ExportState());
+
+        // Case 1: Periodic.ExecuteOnApplication damage kills enemy -> must emit UnitDefeatedEvent, fire OnUnitDefeated, and settle Victory with rewards!
+        BattleEnemySpec fragileEnemy = BattleRulesTestFixtures.CreateEnemy("enemy_fragile", maxHp: 30, atk: 5, def: 0, spd: 5);
+        var onDefeatBannerRule = new EncounterDirectorRuleSpec(
+            "r_on_defeat",
+            EncounterHook.OnUnitDefeated,
+            priority: 10,
+            once: true,
+            conditions: [],
+            actions: [new ShowBannerTextActionSpec("banner.dot_kill")]);
+        var enc1 = new BattleEncounterSpec(
+            "enc_periodic_app",
+            "enc.name",
+            "enc.desc",
+            canEscape: true,
+            recommendedLevel: 1,
+            backdropResPath: "res://bg.tres",
+            bgmCueId: null,
+            bonusLootPool: null,
+            battlefieldRuleTags: null,
+            waves: [new EncounterWaveSpec(0, [new EncounterEnemyPlacementSpec(0, fragileEnemy, fragileEnemy.Level, fragileEnemy.DefaultAiPolicy)])],
+            directorRules: [onDefeatBannerRule]);
+
+        var session1 = new BattleSession(
+            new RpgBattleSetup([heroSetup], [], enc1, 3001UL),
+            new BattleSessionOptions
+            {
+                EnemyAbilitySystemDefinition = customDef,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
+            });
+
+        Assert.True(session1.TryPlanPartyCommand(BattleCommand.Ability("hero_tester", "ability_test_instant_tick", "enemy_w0_s0"), out _));
+        Assert.Equal(BattlePlanError.None, session1.CommitRoundPlanning());
+        session1.ExecuteCurrentRound();
+
+        Assert.Equal(BattleOutcome.Victory, session1.Outcome);
+        Assert.Contains(session1.LogicEvents.OfType<UnitDefeatedEvent>(), e => e.UnitId == "enemy_w0_s0");
+        Assert.Contains(session1.LogicEvents.OfType<DirectorRuleTriggeredEvent>(), e => e.RuleId == "r_on_defeat");
+        Assert.Equal(fragileEnemy.ExpReward, session1.GetOutcomeSnapshot().ExpReward);
+
+        // Case 2: ConstantMagnitude SelfEffects instant heal (25 HP) -> RawHealAmount must be 25 (matching GAS), NOT MAG-scaled 65!
+        BattleEnemySpec dummyEnemy = BattleRulesTestFixtures.CreateEnemy("enemy_dummy", maxHp: 500, atk: 1, def: 0, spd: 5);
+        var enc2 = new BattleEncounterSpec(
+            "enc_const_self_heal",
+            "enc.name",
+            "enc.desc",
+            canEscape: true,
+            recommendedLevel: 1,
+            backdropResPath: "res://bg.tres",
+            bgmCueId: null,
+            bonusLootPool: null,
+            battlefieldRuleTags: null,
+            waves: [new EncounterWaveSpec(0, [new EncounterEnemyPlacementSpec(0, dummyEnemy, dummyEnemy.Level, dummyEnemy.DefaultAiPolicy)])],
+            directorRules: null);
+
+        var session2 = new BattleSession(
+            new RpgBattleSetup([heroSetup], [], enc2, 3002UL),
+            new BattleSessionOptions
+            {
+                EnemyAbilitySystemDefinition = customDef,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
+            });
+
+        Assert.True(session2.TryPlanPartyCommand(BattleCommand.Ability("hero_tester", "ability_test_const_self_heal"), out _));
+        Assert.Equal(BattlePlanError.None, session2.CommitRoundPlanning());
+        session2.ExecuteCurrentRound();
+
+        HealResolvedEvent healEvt = Assert.Single(session2.LogicEvents.OfType<HealResolvedEvent>());
+        Assert.Equal(25, healEvt.RawHealAmount);
+        Assert.Equal(25, healEvt.ActualHealAmount);
+        Assert.Equal(40, healEvt.TargetHpBefore);
+        Assert.Equal(65, healEvt.TargetHpAfter);
+
+        // Case 3: SelfEffects self-damage kills caster -> must emit UnitDefeatedEvent and terminate in Defeat!
+        var session3 = new BattleSession(
+            new RpgBattleSetup([heroSetup], [], enc2, 3003UL),
+            new BattleSessionOptions
+            {
+                EnemyAbilitySystemDefinition = customDef,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
+            });
+
+        Assert.True(session3.TryPlanPartyCommand(BattleCommand.Ability("hero_tester", "ability_test_self_recoil"), out _));
+        Assert.Equal(BattlePlanError.None, session3.CommitRoundPlanning());
+        session3.ExecuteCurrentRound();
+
+        Assert.Equal(BattleOutcome.Defeat, session3.Outcome);
+        Assert.Contains(session3.LogicEvents.OfType<UnitDefeatedEvent>(), e => e.UnitId == "hero_tester");
     }
 }

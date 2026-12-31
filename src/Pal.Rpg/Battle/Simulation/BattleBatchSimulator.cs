@@ -293,8 +293,8 @@ public static class BattleBatchSimulator
             options.TopKOutliers,
             longestFirst: false);
 
-        IReadOnlyList<BattleBatchAnomalyEntry> frozenTimeouts = FreezeList(timeoutAnomalies);
-        IReadOnlyList<BattleBatchAnomalyEntry> frozenUnexpected = FreezeList(unexpectedAnomalies);
+        IReadOnlyList<BattleBatchAnomalyEntry> frozenTimeouts = BattleSetupCollectionHelper.FreezeList(timeoutAnomalies);
+        IReadOnlyList<BattleBatchAnomalyEntry> frozenUnexpected = BattleSetupCollectionHelper.FreezeList(unexpectedAnomalies);
 
         var combinedAnomalies = new List<BattleBatchAnomalyEntry>(
             frozenTimeouts.Count + frozenUnexpected.Count + longestOutliers.Count + shortestOutliers.Count);
@@ -325,7 +325,7 @@ public static class BattleBatchSimulator
             frozenUnexpected,
             longestOutliers,
             shortestOutliers,
-            FreezeList(combinedAnomalies),
+            BattleSetupCollectionHelper.FreezeList(combinedAnomalies),
             Array.AsReadOnly(runSummaries),
             replayContext);
     }
@@ -523,30 +523,11 @@ public static class BattleBatchSimulator
                 "BattleBatchOptions.TopKOutliers cannot be negative.");
         }
 
-        IReadOnlyList<BattleSetupError> setupErrors = templateSetup.Validate(options.ScriptCatalog);
-        if (setupErrors.Count > 0)
-        {
-            List<BattleSetupError>? blocking = null;
-            for (int i = 0; i < setupErrors.Count; i++)
-            {
-                BattleSetupError err = setupErrors[i];
-                if (options.ScriptCatalog is null && err.Code == BattleSetupErrorCode.BattleScriptCatalogMissing)
-                {
-                    continue;
-                }
-
-                blocking ??= new List<BattleSetupError>();
-                blocking.Add(err);
-            }
-
-            if (blocking is { Count: > 0 })
-            {
-                BattleSetupError first = blocking[0];
-                throw new ArgumentException(
-                    $"Invalid template RpgBattleSetup ({blocking.Count} error(s); first: {first.Code} at '{first.FieldPath}').",
-                    nameof(templateSetup));
-            }
-        }
+        BattleRegistryBuilder.ValidateSetup(
+            templateSetup,
+            options.ScriptCatalog,
+            nameof(templateSetup),
+            setupDescription: "template RpgBattleSetup");
     }
 
     private static (IBattleDecisionProvider Provider, string? EffectivePartyAutoPolicyId) ResolvePartyDecisionProvider(
@@ -562,7 +543,11 @@ public static class BattleBatchSimulator
 
         if (!string.IsNullOrWhiteSpace(options.PartyAutoPolicyId))
         {
-            AiPolicySpec? policy = TryFindPolicy(options.PartyAutoPolicyId, options);
+            AiPolicySpec? policy = BattleRegistryBuilder.TryFindPolicy(
+                options.PartyAutoPolicyId,
+                options.AiPolicies,
+                options.EncounterCatalog,
+                options.AiOptions);
             if (policy is null)
             {
                 throw new ArgumentException(
@@ -573,32 +558,8 @@ public static class BattleBatchSimulator
             return (DeterministicBattleAiProvider.ForFixedPolicy(policy, options.AiOptions), policy.PolicyId);
         }
 
-        AiPolicySpec defaultPolicy = options.AiOptions?.FallbackPolicy ?? DeterministicBattleAiOptions.DefaultPartyAutoPolicy;
+        AiPolicySpec defaultPolicy = DeterministicBattleAiOptions.DefaultPartyAutoPolicy;
         return (DeterministicBattleAiProvider.ForFixedPolicy(defaultPolicy, options.AiOptions), defaultPolicy.PolicyId);
-    }
-
-    private static AiPolicySpec? TryFindPolicy(string policyId, BattleBatchOptions options)
-    {
-        if (options.AiPolicies is not null && options.AiPolicies.TryGetValue(policyId, out AiPolicySpec? explicitPolicy))
-        {
-            return explicitPolicy;
-        }
-
-        if (options.EncounterCatalog is not null
-            && options.EncounterCatalog.AiPolicies.TryGetValue(policyId, out AiPolicySpec? catalogPolicy))
-        {
-            return catalogPolicy;
-        }
-
-        if (string.Equals(
-            policyId,
-            DeterministicBattleAiOptions.DefaultPartyAutoPolicy.PolicyId,
-            StringComparison.Ordinal))
-        {
-            return DeterministicBattleAiOptions.DefaultPartyAutoPolicy;
-        }
-
-        return null;
     }
 
     private static BattleSessionOptions BuildHotPathSessionOptions(
@@ -625,11 +586,6 @@ public static class BattleBatchSimulator
             FormulaOptions = options.FormulaOptions ?? BattleFormulaOptions.Default,
             RecordLogicChecksums = options.RecordLogicChecksums,
         };
-
-    private static IReadOnlyList<T> FreezeList<T>(List<T> list)
-        => list.Count == 0
-            ? ReadOnlyCollection<T>.Empty
-            : Array.AsReadOnly(list.ToArray());
 
     private readonly record struct RawRunRecord(
         int RunIndex,

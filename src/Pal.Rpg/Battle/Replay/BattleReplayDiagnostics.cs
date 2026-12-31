@@ -162,6 +162,9 @@ public enum BattleChecksumVerificationStatus
 
     /// <summary>At least one boundary digest or boundary count diverged from expected checksums.</summary>
     Mismatch = 2,
+
+    /// <summary>Expected checksums were provided, but no checksum boundary has been reached yet and the battle has not ended.</summary>
+    Pending = 3,
 }
 
 /// <summary>Per-boundary expected vs actual SHA-256 logic checksum comparison result.</summary>
@@ -222,6 +225,15 @@ public sealed class BattleChecksumVerificationReport
         {
             return new BattleChecksumVerificationReport(
                 BattleChecksumVerificationStatus.NotProvided,
+                expected,
+                frozenActual,
+                ReadOnlyCollection<BattleChecksumEntryResult>.Empty);
+        }
+
+        if (frozenActual.Count == 0 && !isBattleEnded)
+        {
+            return new BattleChecksumVerificationReport(
+                BattleChecksumVerificationStatus.Pending,
                 expected,
                 frozenActual,
                 ReadOnlyCollection<BattleChecksumEntryResult>.Empty);

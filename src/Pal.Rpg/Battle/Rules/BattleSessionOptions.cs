@@ -139,24 +139,3 @@ internal readonly record struct BattleDirectorHookContext(
     string? AbilityId = null,
     int? TargetHp = null,
     int? TargetMaxHp = null);
-
-internal interface IBattleDirectorHook
-{
-    void OnHook(BattleDirectorHookContext context);
-}
-
-internal interface IBattleUnitDecisionHook
-{
-    BattleCommand? DecideCommand(BattleSession session, string unitId);
-}
-
-internal sealed class BattleSessionInternalHooks
-{
-    public IBattleDirectorHook? DirectorHook { get; init; }
-
-    public IBattleUnitDecisionHook? EnemyDecisionHook { get; init; }
-
-    public Action<int>? OnRoundCompleted { get; init; }
-
-    public Action<BattleOutcome>? OnBattleEnded { get; init; }
-}

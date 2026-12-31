@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using Pal.Rpg.Battle.Setup;
 
 namespace Pal.Rpg.Battle.Rules;
 
@@ -56,6 +56,7 @@ public enum BattlePlanError
     InsufficientAvailableItemStock = 12,
     IncompletePartyPlan = 13,
     SchedulerError = 14,
+    InvalidTargets = 15,
 }
 
 /// <summary>
@@ -81,7 +82,7 @@ public sealed class BattleCommand : IEquatable<BattleCommand>
         Kind = kind;
         AbilityId = string.IsNullOrWhiteSpace(abilityId) ? null : abilityId;
         ItemId = string.IsNullOrWhiteSpace(itemId) ? null : itemId;
-        TargetUnitIds = FreezeTargets(targetUnitIds);
+        TargetUnitIds = BattleSetupCollectionHelper.FreezeNonEmptyStrings(targetUnitIds);
     }
 
     public string ActorUnitId { get; }
@@ -176,27 +177,6 @@ public sealed class BattleCommand : IEquatable<BattleCommand>
 
         return hash.ToHashCode();
     }
-
-    private static IReadOnlyList<string> FreezeTargets(IEnumerable<string>? source)
-    {
-        if (source is null)
-        {
-            return ReadOnlyCollection<string>.Empty;
-        }
-
-        var list = new List<string>();
-        foreach (string target in source)
-        {
-            if (!string.IsNullOrWhiteSpace(target))
-            {
-                list.Add(target);
-            }
-        }
-
-        return list.Count == 0
-            ? ReadOnlyCollection<string>.Empty
-            : Array.AsReadOnly(list.ToArray());
-    }
 }
 
 /// <summary>External caller decision kind when a session pauses on an invalidated target.</summary>
@@ -217,25 +197,7 @@ public sealed class BattleExternalTargetDecision : IEquatable<BattleExternalTarg
         }
 
         Kind = kind;
-        if (targetUnitIds is null)
-        {
-            TargetUnitIds = ReadOnlyCollection<string>.Empty;
-        }
-        else
-        {
-            var list = new List<string>();
-            foreach (string id in targetUnitIds)
-            {
-                if (!string.IsNullOrWhiteSpace(id))
-                {
-                    list.Add(id);
-                }
-            }
-
-            TargetUnitIds = list.Count == 0
-                ? ReadOnlyCollection<string>.Empty
-                : Array.AsReadOnly(list.ToArray());
-        }
+        TargetUnitIds = BattleSetupCollectionHelper.FreezeNonEmptyStrings(targetUnitIds);
     }
 
     public ExternalTargetDecisionKind Kind { get; }

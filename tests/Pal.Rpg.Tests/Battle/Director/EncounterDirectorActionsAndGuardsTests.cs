@@ -12,15 +12,6 @@ namespace Pal.Rpg.Tests.Battle.Director;
 
 public sealed class EncounterDirectorActionsAndGuardsTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void OnHpBelow_UsesExactIntegerInequality_AndNeverFiresOnLethalDamageOrLethalPeriodic()
     {
@@ -67,7 +58,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
 
         var session = new BattleSession(
             new RpgBattleSetup([hero], [], enc, 11UL),
-            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         // Round 1: Hit for 20 -> HP becomes 10 / 30 (33.33%)
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_1", "enemy_w0_s0"), out _));
@@ -145,7 +136,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
 
         var session = new BattleSession(
             new RpgBattleSetup([hero1, hero2], [], enc, 77UL),
-            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_1", "enemy_w0_s0"), out _));
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_2", "enemy_w0_s0"), out _));
@@ -254,7 +245,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
             {
                 GasCatalog = gasCatalog,
                 Enemies = new Dictionary<string, BattleEnemySpec>(StringComparer.Ordinal) { ["enemy_add"] = add },
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         // Round 1: hero hits vanguard (100 -> 50) -> triggers r_spawn_three
@@ -343,7 +334,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
             {
                 GasCatalog = gasCatalog,
                 MaxExtraActionsPerActorPerRound = 2,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_1", "enemy_w0_s0"), out _));
@@ -425,7 +416,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
         {
             GasCatalog = gasCatalog,
             EncounterCatalog = encounterCatalog,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
         });
 
         // After OnBattleStart: effect_battle_focus (+20% ATK -> 15 * 1.2 = 18), Enraged tag, AI policy switched
@@ -499,7 +490,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
             new BattleSessionOptions
             {
                 EnemyAbilitySystemDefinition = augmentedDef,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.Equal(EncounterDirectorRuntime.DefaultMaxReentrancyDepth, defaultSession.Director.MaxReentrancyDepth);
@@ -523,7 +514,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
             {
                 EnemyAbilitySystemDefinition = augmentedDef,
                 MaxDirectorReentrancyDepth = 3,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(customSession.TryPlanPartyCommand(BattleCommand.Attack("hero_1", "enemy_w0_s0"), out _));
@@ -591,7 +582,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
 
         var session = new BattleSession(
             new RpgBattleSetup([hero], [], enc, 404UL),
-            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         // Round 1: Poison enemy_survives (period=1, execOnApp=false -> ticks -10 at round end: 20 -> 10 <= 50%)
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Ability("hero_1", "ability_poison_strike", "enemy_w0_s0"), out _));
@@ -620,7 +611,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
 
         var lethalSession = new BattleSession(
             new RpgBattleSetup([hero], [], lethalEnc, 405UL),
-            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(lethalSession.TryPlanPartyCommand(BattleCommand.Defend("hero_1"), out _));
         Assert.Equal(BattlePlanError.None, lethalSession.CommitRoundPlanning());
@@ -671,7 +662,7 @@ public sealed class EncounterDirectorActionsAndGuardsTests
                 GasCatalog = gasCatalog,
                 MaxSlotsPerRound = 3,
                 MaxExtraActionsPerActorPerRound = 4,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_1", "enemy_w0_s0"), out _));

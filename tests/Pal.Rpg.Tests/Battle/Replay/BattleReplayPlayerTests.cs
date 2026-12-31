@@ -11,15 +11,6 @@ namespace Pal.Rpg.Tests.Battle.Replay;
 
 public sealed class BattleReplayPlayerTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void StrongholdGauntlet_StepRoundSeekToRoundAndSeekToAction_MatchSequentialStepByStepExactly()
     {
@@ -48,7 +39,7 @@ public sealed class BattleReplayPlayerTests
             GasCatalog = gasCatalog,
             EncounterCatalog = encounterCatalog,
             EventMode = BattleEventMode.Full,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             RecordLogicChecksums = true,
         });
 
@@ -260,7 +251,7 @@ public sealed class BattleReplayPlayerTests
         var session = new BattleSession(setup, new BattleSessionOptions
         {
             EnemyAbilitySystemDefinition = customSystemDef,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             MaxRounds = 3,
             RecordLogicChecksums = true,
         });
@@ -375,7 +366,7 @@ public sealed class BattleReplayPlayerTests
         {
             GasCatalog = gasCatalog,
             DeadTargetPolicy = DeadTargetPolicy.PauseForExternalDecision,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             RecordLogicChecksums = true,
         });
 
@@ -439,7 +430,7 @@ public sealed class BattleReplayPlayerTests
         var session = new BattleSession(setup, new BattleSessionOptions
         {
             GasCatalog = gasCatalog,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             RecordLogicChecksums = false,
         });
 

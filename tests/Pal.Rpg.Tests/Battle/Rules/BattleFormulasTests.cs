@@ -7,15 +7,6 @@ namespace Pal.Rpg.Tests.Battle.Rules;
 
 public sealed class BattleFormulasTests
 {
-    private static readonly BattleFormulaOptions DeterministicNoVarianceOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        SpeedCritFactorBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void ScaleStatByEffectiveLevel_WhenEqual_ReturnsExactOriginalValueIncludingZero()
     {
@@ -58,7 +49,7 @@ public sealed class BattleFormulasTests
                 HasElementResistTag: false,
                 TargetIsDefending: false),
             rng,
-            DeterministicNoVarianceOptions);
+            BattleRulesTestFixtures.DeterministicFormulaOptions);
 
         Assert.True(phys.IsHit);
         Assert.False(phys.IsCritical);
@@ -82,7 +73,7 @@ public sealed class BattleFormulasTests
                 HasElementResistTag: false,
                 TargetIsDefending: false),
             rng,
-            DeterministicNoVarianceOptions);
+            BattleRulesTestFixtures.DeterministicFormulaOptions);
 
         Assert.True(magic.IsHit);
         Assert.Equal(BattleDamageKind.Magical, magic.DamageKind);
@@ -114,7 +105,7 @@ public sealed class BattleFormulasTests
                 HasElementResistTag: false,
                 TargetIsDefending: false),
             rng,
-            DeterministicNoVarianceOptions);
+            BattleRulesTestFixtures.DeterministicFormulaOptions);
 
         Assert.True(immune.IsHit);
         Assert.True(immune.IsImmune);
@@ -137,7 +128,7 @@ public sealed class BattleFormulasTests
                 HasElementResistTag: false,
                 TargetIsDefending: false),
             rng,
-            DeterministicNoVarianceOptions);
+            BattleRulesTestFixtures.DeterministicFormulaOptions);
 
         Assert.True(fullRes.IsImmune);
         Assert.Equal(0, fullRes.FinalDamage);
@@ -158,7 +149,7 @@ public sealed class BattleFormulasTests
                 HasElementResistTag: false,
                 TargetIsDefending: false),
             rng,
-            DeterministicNoVarianceOptions);
+            BattleRulesTestFixtures.DeterministicFormulaOptions);
 
         Assert.False(weak.IsImmune);
         Assert.Equal(15_000, weak.TagElementOverrideBps);
@@ -180,7 +171,7 @@ public sealed class BattleFormulasTests
                 HasElementResistTag: true,
                 TargetIsDefending: false),
             rng,
-            DeterministicNoVarianceOptions);
+            BattleRulesTestFixtures.DeterministicFormulaOptions);
 
         Assert.Equal(5_000, resist.TagElementOverrideBps);
         Assert.Equal(20, resist.FinalDamage);
@@ -238,7 +229,7 @@ public sealed class BattleFormulasTests
                 HasElementResistTag: true,
                 TargetIsDefending: true),
             rng,
-            DeterministicNoVarianceOptions);
+            BattleRulesTestFixtures.DeterministicFormulaOptions);
 
         Assert.True(floorHit.IsHit);
         Assert.False(floorHit.IsImmune);
