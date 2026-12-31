@@ -756,12 +756,14 @@ public static class ExplorationSnapshotJson
                 return false;
             }
 
-            if (!StoryProgressSchema.IsWithinBounds(intValue, minValue, maxValue))
+            if (!PersistenceValueValidation.IsWithinBounds(intValue, minValue, maxValue))
             {
                 diagnostics.Add(new ExplorationSnapshotJsonDiagnostic(
                     ExplorationSnapshotJsonErrorCode.ValueOutOfRange,
                     path,
-                    $"Value {intValue} for key '{keyName}' is outside declared bounds [{minValue?.ToString(CultureInfo.InvariantCulture) ?? "-inf"}, {maxValue?.ToString(CultureInfo.InvariantCulture) ?? "+inf"}]."));
+                    string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Value {intValue} for key '{keyName}' is outside declared bounds {PersistenceValueValidation.FormatBounds(minValue, maxValue)}.")));
                 value = PersistenceValue.Invalid;
                 return false;
             }

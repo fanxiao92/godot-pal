@@ -160,6 +160,14 @@ public sealed class GameEventOrchestratorTests
         Assert.Equal(GameEventOrchestratorError.InvalidPendingInput, invalid.Error);
         Assert.Empty(invalid.Decisions);
 
+        var undefinedKindInput = new PendingExplorationInput((PendingExplorationInputKind)99, "bad");
+        Assert.False(undefinedKindInput.IsValid);
+        GameEventOrchestratorStepResult invalidUndefined = orchestrator.StagePendingInput(undefinedKindInput);
+        Assert.True(invalidUndefined.IsFailure);
+        Assert.Equal(GameEventOrchestratorError.InvalidPendingInput, invalidUndefined.Error);
+        Assert.Empty(invalidUndefined.Decisions);
+        Assert.False(orchestrator.HasPendingInput);
+
         // Direct SubmitEvent supersedes an already staged input.
         PendingExplorationInput stagedInvestigate = PendingExplorationInput.Investigate();
         Assert.True(orchestrator.StagePendingInput(stagedInvestigate).IsSuccess);
@@ -250,7 +258,7 @@ public sealed class GameEventOrchestratorTests
     }
 
     [Fact]
-    public void ArbitrateStepArrival_WithMultipleContactEvents_StartsFirstEnqueuesRestAndDiscardsPendingInputOnce()
+    public void ArbitrateStepArrival_WithMultipleContactEvents_ArbitratesByPriorityDescendingThenFifoAndDiscardsPendingInputOnce()
     {
         var orchestrator = new GameEventOrchestrator();
         PendingExplorationInput staged = PendingExplorationInput.Investigate("chest_01");
@@ -258,18 +266,115 @@ public sealed class GameEventOrchestratorTests
 
         GameEventOrchestratorStepResult step = orchestrator.ArbitrateStepArrival(
         [
-            new GameEventRequest("contact.first", new GameEventSourceKey("zone.1"), priority: 10),
-            new GameEventRequest("contact.second", new GameEventSourceKey("zone.2"), priority: 20),
+            new GameEventRequest("contact.low", new GameEventSourceKey("zone.low"), priority: 10),
+            new GameEventRequest("contact.high_first", new GameEventSourceKey("zone.high_1"), priority: 20),
+            new GameEventRequest("contact.high_second", new GameEventSourceKey("zone.high_2"), priority: 20),
+        ]);
+
+        Assert.True(step.IsSuccess);
+        Assert.Equal(4, step.Decisions.Count);
+        Assert.Equal("contact.high_first", Assert.IsType<GameEventStartedDecision>(step.Decisions[0]).EventId);
+        Assert.Equal("contact.high_second", Assert.IsType<GameEventEnqueuedDecision>(step.Decisions[1]).EventId);
+        Assert.Equal("contact.low", Assert.IsType<GameEventEnqueuedDecision>(step.Decisions[2]).EventId);
+        PendingInputDiscardedDecision discarded = Assert.IsType<PendingInputDiscardedDecision>(step.Decisions[3]);
+        Assert.Equal(staged, discarded.Input);
+        Assert.Equal(PendingInputDiscardReason.SupersededByContactEvent, discarded.Reason);
+        Assert.Equal("contact.high_first", orchestrator.ActiveEvent?.EventId);
+        Assert.Equal(
+            ["contact.high_second", "contact.low"],
+            orchestrator.GetPendingEvents().Select(static x => x.EventId).ToArray());
+    }
+
+    [Fact]
+    public void ArbitrateStepArrival_WhenHighestPriorityContactFailsPreStartValidation_StartsNextHighestValidContact()
+    {
+        var orchestrator = new GameEventOrchestrator();
+
+        GameEventOrchestratorStepResult step = orchestrator.ArbitrateStepArrival(
+        [
+            new GameEventRequest("contact.low", new GameEventSourceKey("zone.low"), priority: 10),
+            new GameEventRequest(
+                "contact.high_invalid",
+                new GameEventSourceKey("zone.high_invalid"),
+                priority: 30,
+                preStartValidator: static () => false),
+            new GameEventRequest("contact.mid", new GameEventSourceKey("zone.mid"), priority: 20),
         ]);
 
         Assert.True(step.IsSuccess);
         Assert.Equal(3, step.Decisions.Count);
-        Assert.Equal("contact.first", Assert.IsType<GameEventStartedDecision>(step.Decisions[0]).EventId);
-        Assert.Equal("contact.second", Assert.IsType<GameEventEnqueuedDecision>(step.Decisions[1]).EventId);
-        PendingInputDiscardedDecision discarded = Assert.IsType<PendingInputDiscardedDecision>(step.Decisions[2]);
-        Assert.Equal(staged, discarded.Input);
-        Assert.Equal(PendingInputDiscardReason.SupersededByContactEvent, discarded.Reason);
+        GameEventRejectedDecision rejected = Assert.IsType<GameEventRejectedDecision>(step.Decisions[0]);
+        Assert.Equal("contact.high_invalid", rejected.EventId);
+        Assert.Equal(GameEventRejectionReason.PreStartValidationFailed, rejected.Reason);
+        Assert.Equal("contact.mid", Assert.IsType<GameEventStartedDecision>(step.Decisions[1]).EventId);
+        Assert.Equal("contact.low", Assert.IsType<GameEventEnqueuedDecision>(step.Decisions[2]).EventId);
+        Assert.Equal("contact.mid", orchestrator.ActiveEvent?.EventId);
+        Assert.Equal(["contact.low"], orchestrator.GetPendingEvents().Select(static x => x.EventId).ToArray());
+    }
+
+    [Fact]
+    public void CompleteActiveEvent_WhenQueuedPreStartValidatorThrows_PreservesActiveEventSourceKeysAndQueueAtomically()
+    {
+        var orchestrator = new GameEventOrchestrator();
+        var activeSource = new GameEventSourceKey("src.active");
+        var queued1Source = new GameEventSourceKey("src.queued1");
+        var queued2Source = new GameEventSourceKey("src.queued2");
+
+        GameEventSubmissionResult active = orchestrator.SubmitEvent(new GameEventRequest("evt.active", activeSource, priority: 10));
+        Assert.Equal(GameEventSubmissionOutcome.Started, active.Outcome);
+
+        bool shouldThrow = true;
+        bool throwReentrancy = true;
+        GameEventSubmissionResult q1 = orchestrator.SubmitEvent(new GameEventRequest(
+            "evt.queued1",
+            queued1Source,
+            priority: 20,
+            preStartValidator: () =>
+            {
+                if (shouldThrow)
+                {
+                    if (throwReentrancy)
+                    {
+                        orchestrator.SubmitEvent(new GameEventRequest("evt.reentrant", new GameEventSourceKey("src.reentrant")));
+                    }
+
+                    throw new InvalidOperationException("Simulated validator failure.");
+                }
+
+                return true;
+            }));
+        GameEventSubmissionResult q2 = orchestrator.SubmitEvent(new GameEventRequest("evt.queued2", queued2Source, priority: 10));
+        Assert.Equal(GameEventSubmissionOutcome.Enqueued, q1.Outcome);
+        Assert.Equal(GameEventSubmissionOutcome.Enqueued, q2.Outcome);
+
+        // 1. Reentrancy exception leaves active event, its source key, and queued entries completely intact.
+        Assert.Throws<InvalidOperationException>(() => orchestrator.CompleteActiveEvent(active.InstanceId));
+        Assert.True(orchestrator.HasActiveEvent);
+        Assert.Equal(active.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+        Assert.Equal(2, orchestrator.PendingEventCount);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+        Assert.Equal(
+            GameEventRejectionReason.Deduplicated,
+            orchestrator.SubmitEvent(new GameEventRequest("evt.active_dup", activeSource)).RejectionReason);
+        Assert.Equal(
+            GameEventRejectionReason.Deduplicated,
+            orchestrator.SubmitEvent(new GameEventRequest("evt.q1_dup", queued1Source)).RejectionReason);
+
+        // 2. Business exception also preserves full atomicity.
+        throwReentrancy = false;
+        Assert.Throws<InvalidOperationException>(() => orchestrator.CompleteActiveEvent(active.InstanceId));
+        Assert.True(orchestrator.HasActiveEvent);
+        Assert.Equal(active.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+        Assert.Equal(2, orchestrator.PendingEventCount);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+
+        // 3. Once validator succeeds, completion transitions cleanly without leaked keys.
+        shouldThrow = false;
+        GameEventOrchestratorStepResult completed = orchestrator.CompleteActiveEvent(active.InstanceId);
+        Assert.True(completed.IsSuccess);
+        Assert.Equal(q1.InstanceId, orchestrator.ActiveEvent?.InstanceId);
         Assert.Equal(1, orchestrator.PendingEventCount);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
     }
 
     [Fact]

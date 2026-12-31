@@ -101,6 +101,27 @@ public sealed record PendingInputDiscardedDecision(
 public sealed record ClearInputBufferDecision(
     GameplayTag ReleasedTag) : GameEventDecision;
 
+internal static class GameEventDecisionHelpers
+{
+    internal static IReadOnlyList<T> Freeze<T>(IReadOnlyList<T> items)
+        => items.Count == 0
+            ? ReadOnlyCollection<T>.Empty
+            : Array.AsReadOnly(items.ToArray());
+
+    internal static bool ContainsClearInputBuffer(IReadOnlyList<GameEventDecision> decisions)
+    {
+        for (int i = 0; i < decisions.Count; i++)
+        {
+            if (decisions[i] is ClearInputBufferDecision)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
 /// <summary>
 /// Immutable result of a synchronous state transition step on <see cref="GameEventOrchestrator"/>.
 /// </summary>
@@ -117,21 +138,8 @@ public sealed class GameEventOrchestratorStepResult
         IsSuccess = isSuccess;
         Error = error;
         Detail = detail;
-        _decisions = decisions.Count == 0
-            ? ReadOnlyCollection<GameEventDecision>.Empty
-            : Array.AsReadOnly(decisions.ToArray());
-
-        bool cleared = false;
-        for (int i = 0; i < _decisions.Count; i++)
-        {
-            if (_decisions[i] is ClearInputBufferDecision)
-            {
-                cleared = true;
-                break;
-            }
-        }
-
-        ClearedInputBuffer = cleared;
+        _decisions = GameEventDecisionHelpers.Freeze(decisions);
+        ClearedInputBuffer = GameEventDecisionHelpers.ContainsClearInputBuffer(_decisions);
     }
 
     public bool IsSuccess { get; }
@@ -173,9 +181,7 @@ public sealed class GameEventSubmissionResult
         RejectionReason = rejectionReason;
         InteractionRequestId = interactionRequestId;
         Detail = detail;
-        _decisions = decisions.Count == 0
-            ? ReadOnlyCollection<GameEventDecision>.Empty
-            : Array.AsReadOnly(decisions.ToArray());
+        _decisions = GameEventDecisionHelpers.Freeze(decisions);
     }
 
     public GameEventSubmissionOutcome Outcome { get; }
@@ -210,28 +216,11 @@ public sealed class GameEventOrchestratorResetResult
         PendingExplorationInput? clearedPendingInput,
         IReadOnlyList<GameEventDecision> decisions)
     {
-        _clearedInteractionRequestIds = clearedInteractionRequestIds.Count == 0
-            ? ReadOnlyCollection<InteractionRequestId>.Empty
-            : Array.AsReadOnly(clearedInteractionRequestIds.ToArray());
-        _clearedExternalSources = clearedExternalSources.Count == 0
-            ? ReadOnlyCollection<GrantSource>.Empty
-            : Array.AsReadOnly(clearedExternalSources.ToArray());
+        _clearedInteractionRequestIds = GameEventDecisionHelpers.Freeze(clearedInteractionRequestIds);
+        _clearedExternalSources = GameEventDecisionHelpers.Freeze(clearedExternalSources);
         ClearedPendingInput = clearedPendingInput;
-        _decisions = decisions.Count == 0
-            ? ReadOnlyCollection<GameEventDecision>.Empty
-            : Array.AsReadOnly(decisions.ToArray());
-
-        bool cleared = false;
-        for (int i = 0; i < _decisions.Count; i++)
-        {
-            if (_decisions[i] is ClearInputBufferDecision)
-            {
-                cleared = true;
-                break;
-            }
-        }
-
-        ClearedInputBuffer = cleared;
+        _decisions = GameEventDecisionHelpers.Freeze(decisions);
+        ClearedInputBuffer = GameEventDecisionHelpers.ContainsClearInputBuffer(_decisions);
     }
 
     public IReadOnlyList<InteractionRequestId> ClearedInteractionRequestIds => _clearedInteractionRequestIds;

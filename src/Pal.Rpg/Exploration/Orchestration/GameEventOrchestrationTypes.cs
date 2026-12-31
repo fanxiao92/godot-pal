@@ -227,7 +227,7 @@ public readonly record struct PendingExplorationInput
 
     public string? Payload { get; }
 
-    public bool IsValid => Kind != PendingExplorationInputKind.None;
+    public bool IsValid => Kind is PendingExplorationInputKind.Investigate or PendingExplorationInputKind.Menu;
 
     public static PendingExplorationInput Investigate(string? payload = null)
         => new(PendingExplorationInputKind.Investigate, payload);
