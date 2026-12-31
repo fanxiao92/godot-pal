@@ -514,5 +514,245 @@
   {
     "key": "demo.label.none",
     "zh_cn": "无"
+  },
+  {
+    "key": "demo.panel.progression.title",
+    "zh_cn": "1. 角色与成长档案"
+  },
+  {
+    "key": "demo.panel.attributes.title",
+    "zh_cn": "2. 属性拆解与已授予能力"
+  },
+  {
+    "key": "demo.panel.equipment.title",
+    "zh_cn": "3. 装备配置与背包（#869 预留）"
+  },
+  {
+    "key": "demo.panel.snapshot.title",
+    "zh_cn": "4. 快照存读档与操作日志（#870 预留）"
+  },
+  {
+    "key": "demo.progression.character_label",
+    "zh_cn": "当前角色"
+  },
+  {
+    "key": "demo.progression.level_label",
+    "zh_cn": "等级"
+  },
+  {
+    "key": "demo.progression.exp_label",
+    "zh_cn": "当前经验 / 升级所需"
+  },
+  {
+    "key": "demo.progression.max_level_badge",
+    "zh_cn": "已满级"
+  },
+  {
+    "key": "demo.progression.add_exp_small",
+    "zh_cn": "+50 经验"
+  },
+  {
+    "key": "demo.progression.add_exp_large",
+    "zh_cn": "+400 经验（连升）"
+  },
+  {
+    "key": "demo.progression.add_exp_max",
+    "zh_cn": "+2000 经验（满级）"
+  },
+  {
+    "key": "demo.progression.custom_exp_label",
+    "zh_cn": "自定义经验增量"
+  },
+  {
+    "key": "demo.progression.custom_exp_apply",
+    "zh_cn": "应用经验"
+  },
+  {
+    "key": "demo.progression.test_negative_exp",
+    "zh_cn": "测试负经验 (-50)"
+  },
+  {
+    "key": "demo.progression.set_level_label",
+    "zh_cn": "定级目标 (SetLevel)"
+  },
+  {
+    "key": "demo.progression.set_level_apply",
+    "zh_cn": "执行定级"
+  },
+  {
+    "key": "demo.progression.test_invalid_level",
+    "zh_cn": "测试越界等级 (99)"
+  },
+  {
+    "key": "demo.progression.curve_header",
+    "zh_cn": "当前角色成长曲线（只读表真源）"
+  },
+  {
+    "key": "demo.attributes.vitals_header",
+    "zh_cn": "当前生命 / 真气（升级不自动回满，降级由上限裁剪）"
+  },
+  {
+    "key": "demo.attributes.damage_hp_btn",
+    "zh_cn": "模拟扣血 (-35 HP)"
+  },
+  {
+    "key": "demo.attributes.restore_vitals_btn",
+    "zh_cn": "回满生命/真气"
+  },
+  {
+    "key": "demo.attributes.external_buff_toggle",
+    "zh_cn": "外部增益修饰器 (ExternalBuff: ATK+10/+20%, DEF+6, 灵力+8)"
+  },
+  {
+    "key": "demo.attributes.breakdown_header",
+    "zh_cn": "成长属性拆解（基础 / 加算 / 乘算 -> 终值与修饰器来源）"
+  },
+  {
+    "key": "demo.attributes.abilities_header",
+    "zh_cn": "已授予能力（去重列表，点击展开全部 GrantSource）"
+  },
+  {
+    "key": "demo.attributes.ability_grants_count",
+    "zh_cn": "来源数"
+  },
+  {
+    "key": "demo.attributes.no_modifiers",
+    "zh_cn": "无修饰器"
+  },
+  {
+    "key": "demo.attributes.no_abilities",
+    "zh_cn": "当前无已授予能力"
+  },
+  {
+    "key": "demo.attributes.col_base",
+    "zh_cn": "基础"
+  },
+  {
+    "key": "demo.attributes.col_final",
+    "zh_cn": "终值"
+  },
+  {
+    "key": "demo.attributes.col_raw",
+    "zh_cn": "裁剪前"
+  },
+  {
+    "key": "demo.attributes.col_add",
+    "zh_cn": "加算"
+  },
+  {
+    "key": "demo.attributes.col_mul",
+    "zh_cn": "乘算"
+  },
+  {
+    "key": "demo.attributes.col_override",
+    "zh_cn": "覆写"
+  },
+  {
+    "key": "demo.attributes.col_source",
+    "zh_cn": "来源"
+  },
+  {
+    "key": "demo.placeholder.equipment_note",
+    "zh_cn": "此区域为 #869 预留（固定 6 槽装备配置与背包原子换装）。当前已加载的 6 槽装备目录只读摘要："
+  },
+  {
+    "key": "demo.placeholder.snapshot_note",
+    "zh_cn": "此区域为 #870 预留（全量原子存读档快照）。当前展示实时操作与拒绝反馈日志："
+  },
+  {
+    "key": "demo.log.header",
+    "zh_cn": "操作与拒绝反馈日志"
+  },
+  {
+    "key": "demo.log.clear_btn",
+    "zh_cn": "清空日志"
+  },
+  {
+    "key": "demo.feedback.ready",
+    "zh_cn": "就绪：可切换角色、加经验连升/满级、SetLevel 升降级、模拟扣血并开关外部 Buff 观察 GAS 属性拆解与能力来源。"
+  },
+  {
+    "key": "demo.msg.ok_prefix",
+    "zh_cn": "[成功]"
+  },
+  {
+    "key": "demo.msg.err_prefix",
+    "zh_cn": "[拒绝]"
+  },
+  {
+    "key": "demo.msg.character_switched",
+    "zh_cn": "已切换角色为 {0}（Lv.{1}/{2}，HP {3}/{4}，MP {5}/{6}）。"
+  },
+  {
+    "key": "demo.msg.character_unknown",
+    "zh_cn": "未知角色 ID '{0}'：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.exp_added",
+    "zh_cn": "获得经验 +{0}：Lv.{1} (Exp {2}) -> Lv.{3} (Exp {4}/{5})，解锁能力 {6} 项。"
+  },
+  {
+    "key": "demo.msg.exp_added_max_capped",
+    "zh_cn": "获得经验 +{0}：Lv.{1} -> 已达满级 Lv.{2}，当前经验封顶清零 (0/0)，解锁能力 {3} 项。"
+  },
+  {
+    "key": "demo.msg.exp_zero_noop",
+    "zh_cn": "经验增量为 0，状态无变化（Lv.{0}，Exp {1}/{2}）。"
+  },
+  {
+    "key": "demo.msg.exp_already_max",
+    "zh_cn": "当前已满级 Lv.{0}，获得 +{1} 经验无副作用且当前经验保持 0。"
+  },
+  {
+    "key": "demo.msg.exp_negative_rejected",
+    "zh_cn": "拒绝负经验增量 ({0})：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.exp_invalid_input",
+    "zh_cn": "经验输入 '{0}' 不是有效整数：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.level_set",
+    "zh_cn": "已定级至 Lv.{0}（原 Lv.{1}），当前经验清零；授予能力 {2} 项，撤销能力 {3} 项。"
+  },
+  {
+    "key": "demo.msg.level_out_of_range",
+    "zh_cn": "目标等级 {0} 超出合法区间 [1, {1}]：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.level_invalid_input",
+    "zh_cn": "目标等级输入 '{0}' 不是有效整数：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.missing_ability_rejected",
+    "zh_cn": "GAS 注册表缺失解锁能力 '{0}'：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.missing_attribute_rejected",
+    "zh_cn": "GAS 属性集缺失成长属性 '{0}'：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.hp_damaged",
+    "zh_cn": "模拟扣血 -{0}：HP {1} -> {2} / {3}。"
+  },
+  {
+    "key": "demo.msg.hp_damage_invalid",
+    "zh_cn": "扣血数值 {0} 无效（须大于 0）：状态保持零改动。"
+  },
+  {
+    "key": "demo.msg.vitals_restored",
+    "zh_cn": "已回满生命与真气：HP {0}/{1}，MP {2}/{3}。"
+  },
+  {
+    "key": "demo.msg.external_buff_on",
+    "zh_cn": "已开启外部增益修饰器（ExternalBuff:buff:demo_focus）。"
+  },
+  {
+    "key": "demo.msg.external_buff_off",
+    "zh_cn": "已关闭外部增益修饰器（ExternalBuff:buff:demo_focus）。"
+  },
+  {
+    "key": "demo.msg.gas_operation_failed",
+    "zh_cn": "GAS 同步失败（{0}）：成长状态与 GAS 保持零改动。"
   }
 ]

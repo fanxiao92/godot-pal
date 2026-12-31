@@ -1,3 +1,4 @@
+using System.Globalization;
 using Godot;
 using Pal.Gameplay.TableData;
 using Pal.Rpg.Demo.Runtime;
@@ -5,143 +6,732 @@ using Pal.Rpg.Demo.Runtime;
 namespace Pal.Rpg.Demo.UI;
 
 /// <summary>
-/// Minimal single-page native Godot <see cref="Control"/> entry point verifying end-to-end
-/// read-only TableData loading and catalog presentation on F5 launch.
+/// Thin native Godot <see cref="Control"/> binding layer for <c>Pal.Rpg.Demo</c>.
+/// Delegates all progression, GAS synchronization, external buff toggling, vital simulation,
+/// and text resolution to pure C# <see cref="RpgDemoSession"/> and renders its read-only view model.
 /// </summary>
 public partial class DemoMainController : Control
 {
+    private static readonly Color SuccessColor = new(0.55f, 0.90f, 0.62f);
+    private static readonly Color ErrorColor = new(0.98f, 0.52f, 0.48f);
+    private static readonly Color ModifierColor = new(0.75f, 0.87f, 1.0f);
+    private static readonly Color MutedColor = new(0.68f, 0.72f, 0.78f);
+
+    private readonly HashSet<string> _collapsedAbilityIds = new(StringComparer.Ordinal);
+    private readonly List<string> _characterOptionIds = [];
+
+    private RpgDemoSession? _session;
+    private bool _isRendering;
+    private int _renderedQuickLevelMax;
+
+    // Header & feedback controls
     private Label? _titleLabel;
     private Label? _statusLabel;
-    private Label? _charactersHeaderLabel;
-    private TextEdit? _charactersText;
-    private Label? _equipmentsHeaderLabel;
-    private TextEdit? _equipmentsText;
+    private Label? _feedbackLabel;
+
+    // Panel 1: Progression controls
+    private Label? _progressionHeaderLabel;
+    private Label? _characterPromptLabel;
+    private OptionButton? _characterOption;
+    private Label? _levelValueLabel;
+    private Label? _expValueLabel;
+    private Button? _addExpSmallButton;
+    private Button? _addExpLargeButton;
+    private Button? _addExpMaxButton;
+    private Label? _customExpLabel;
+    private LineEdit? _customExpInput;
+    private Button? _applyCustomExpButton;
+    private Button? _testNegativeExpButton;
+    private Label? _setLevelLabel;
+    private HBoxContainer? _quickLevelButtonsRow;
+    private LineEdit? _setLevelInput;
+    private Button? _applySetLevelButton;
+    private Button? _testInvalidLevelButton;
+    private Label? _curveHeaderLabel;
+    private TextEdit? _growthCurveText;
+
+    // Panel 2: Attributes & Abilities controls
+    private Label? _attributesHeaderLabel;
+    private Label? _vitalsHeaderLabel;
+    private Label? _hpLabel;
+    private Label? _mpLabel;
+    private Button? _damageHpButton;
+    private Button? _restoreVitalsButton;
+    private CheckButton? _externalBuffToggle;
+    private Label? _breakdownHeaderLabel;
+    private VBoxContainer? _attributeBreakdownList;
+    private Label? _abilitiesHeaderLabel;
+    private VBoxContainer? _abilitiesList;
+
+    // Panel 3: Equipment placeholder (#869)
+    private Label? _equipmentHeaderLabel;
+    private Label? _equipmentNoteLabel;
+    private TextEdit? _equipmentSummaryText;
+
+    // Panel 4: Snapshot & Operation log placeholder (#870)
+    private Label? _snapshotHeaderLabel;
+    private Label? _snapshotNoteLabel;
+    private Label? _logHeaderLabel;
+    private Button? _clearLogButton;
+    private TextEdit? _operationLogText;
 
     public override void _Ready()
     {
-        BuildLayout();
-        LoadAndRenderTableData();
+        BindSceneNodes();
+        InitializeSession();
     }
 
-    private void BuildLayout()
+    private void BindSceneNodes()
     {
-        var margin = new MarginContainer();
-        margin.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        margin.AddThemeConstantOverride("margin_left", 16);
-        margin.AddThemeConstantOverride("margin_top", 16);
-        margin.AddThemeConstantOverride("margin_right", 16);
-        margin.AddThemeConstantOverride("margin_bottom", 16);
-        AddChild(margin);
+        _titleLabel = GetNode<Label>("%TitleLabel");
+        _statusLabel = GetNode<Label>("%StatusLabel");
+        _feedbackLabel = GetNode<Label>("%FeedbackLabel");
 
-        var rootVBox = new VBoxContainer();
-        rootVBox.AddThemeConstantOverride("separation", 10);
-        margin.AddChild(rootVBox);
+        var progressionContent = GetNode<VBoxContainer>("%ProgressionContent");
+        var attributesContent = GetNode<VBoxContainer>("%AttributesContent");
+        var equipmentContent = GetNode<VBoxContainer>("%EquipmentContent");
+        var snapshotContent = GetNode<VBoxContainer>("%SnapshotContent");
 
-        _titleLabel = new Label
+        BuildProgressionPanel(progressionContent);
+        BuildAttributesPanel(attributesContent);
+        BuildEquipmentPlaceholderPanel(equipmentContent);
+        BuildSnapshotPlaceholderPanel(snapshotContent);
+    }
+
+    private void BuildProgressionPanel(VBoxContainer parent)
+    {
+        _progressionHeaderLabel = CreateSectionHeader();
+        parent.AddChild(_progressionHeaderLabel);
+
+        var charRow = new HBoxContainer();
+        charRow.AddThemeConstantOverride("separation", 8);
+        parent.AddChild(charRow);
+
+        _characterPromptLabel = new Label();
+        charRow.AddChild(_characterPromptLabel);
+
+        _characterOption = new OptionButton
         {
-            Text = "Pal.Rpg.Demo",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
         };
-        _titleLabel.AddThemeFontSizeOverride("font_size", 22);
-        rootVBox.AddChild(_titleLabel);
+        _characterOption.ItemSelected += OnCharacterSelected;
+        charRow.AddChild(_characterOption);
 
-        _statusLabel = new Label
+        _levelValueLabel = new Label();
+        _levelValueLabel.AddThemeFontSizeOverride("font_size", 15);
+        parent.AddChild(_levelValueLabel);
+
+        _expValueLabel = new Label();
+        parent.AddChild(_expValueLabel);
+
+        var quickExpRow = new HBoxContainer();
+        quickExpRow.AddThemeConstantOverride("separation", 6);
+        parent.AddChild(quickExpRow);
+
+        _addExpSmallButton = new Button { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _addExpSmallButton.Pressed += () => ExecuteAction(session => session.AddExperience(50));
+        quickExpRow.AddChild(_addExpSmallButton);
+
+        _addExpLargeButton = new Button { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _addExpLargeButton.Pressed += () => ExecuteAction(session => session.AddExperience(400));
+        quickExpRow.AddChild(_addExpLargeButton);
+
+        _addExpMaxButton = new Button { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _addExpMaxButton.Pressed += () => ExecuteAction(session => session.AddExperience(2000));
+        quickExpRow.AddChild(_addExpMaxButton);
+
+        var customExpRow = new HBoxContainer();
+        customExpRow.AddThemeConstantOverride("separation", 6);
+        parent.AddChild(customExpRow);
+
+        _customExpLabel = new Label();
+        customExpRow.AddChild(_customExpLabel);
+
+        _customExpInput = new LineEdit
+        {
+            Text = "120",
+            CustomMinimumSize = new Vector2(88, 0),
+        };
+        _customExpInput.TextSubmitted += text => ExecuteAction(session => session.AddExperienceFromInput(text));
+        customExpRow.AddChild(_customExpInput);
+
+        _applyCustomExpButton = new Button();
+        _applyCustomExpButton.Pressed += () =>
+            ExecuteAction(session => session.AddExperienceFromInput(_customExpInput?.Text));
+        customExpRow.AddChild(_applyCustomExpButton);
+
+        _testNegativeExpButton = new Button();
+        _testNegativeExpButton.Pressed += () => ExecuteAction(session => session.AddExperience(-50));
+        customExpRow.AddChild(_testNegativeExpButton);
+
+        parent.AddChild(new HSeparator());
+
+        var setLevelHeaderRow = new HBoxContainer();
+        setLevelHeaderRow.AddThemeConstantOverride("separation", 6);
+        parent.AddChild(setLevelHeaderRow);
+
+        _setLevelLabel = new Label();
+        setLevelHeaderRow.AddChild(_setLevelLabel);
+
+        _setLevelInput = new LineEdit
+        {
+            Text = "1",
+            CustomMinimumSize = new Vector2(64, 0),
+        };
+        _setLevelInput.TextSubmitted += text => ExecuteAction(session => session.SetLevelFromInput(text));
+        setLevelHeaderRow.AddChild(_setLevelInput);
+
+        _applySetLevelButton = new Button();
+        _applySetLevelButton.Pressed += () =>
+            ExecuteAction(session => session.SetLevelFromInput(_setLevelInput?.Text));
+        setLevelHeaderRow.AddChild(_applySetLevelButton);
+
+        _testInvalidLevelButton = new Button();
+        _testInvalidLevelButton.Pressed += () => ExecuteAction(session => session.SetLevel(99));
+        setLevelHeaderRow.AddChild(_testInvalidLevelButton);
+
+        _quickLevelButtonsRow = new HBoxContainer();
+        _quickLevelButtonsRow.AddThemeConstantOverride("separation", 6);
+        parent.AddChild(_quickLevelButtonsRow);
+
+        parent.AddChild(new HSeparator());
+
+        _curveHeaderLabel = new Label();
+        _curveHeaderLabel.AddThemeColorOverride("font_color", MutedColor);
+        parent.AddChild(_curveHeaderLabel);
+
+        _growthCurveText = new TextEdit
+        {
+            Editable = false,
+            WrapMode = TextEdit.LineWrappingMode.None,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        parent.AddChild(_growthCurveText);
+    }
+
+    private void BuildAttributesPanel(VBoxContainer parent)
+    {
+        _attributesHeaderLabel = CreateSectionHeader();
+        parent.AddChild(_attributesHeaderLabel);
+
+        _vitalsHeaderLabel = new Label();
+        _vitalsHeaderLabel.AddThemeColorOverride("font_color", MutedColor);
+        parent.AddChild(_vitalsHeaderLabel);
+
+        var vitalsRow = new HBoxContainer();
+        vitalsRow.AddThemeConstantOverride("separation", 8);
+        parent.AddChild(vitalsRow);
+
+        var vitalsLabels = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        vitalsLabels.AddThemeConstantOverride("separation", 2);
+        vitalsRow.AddChild(vitalsLabels);
+
+        _hpLabel = new Label();
+        _hpLabel.AddThemeFontSizeOverride("font_size", 14);
+        vitalsLabels.AddChild(_hpLabel);
+
+        _mpLabel = new Label();
+        _mpLabel.AddThemeFontSizeOverride("font_size", 14);
+        vitalsLabels.AddChild(_mpLabel);
+
+        var vitalsButtons = new HBoxContainer();
+        vitalsButtons.AddThemeConstantOverride("separation", 6);
+        vitalsRow.AddChild(vitalsButtons);
+
+        _damageHpButton = new Button();
+        _damageHpButton.Pressed += () => ExecuteAction(session => session.SimulateDamageHp(RpgDemoSession.DefaultDamageAmount));
+        vitalsButtons.AddChild(_damageHpButton);
+
+        _restoreVitalsButton = new Button();
+        _restoreVitalsButton.Pressed += () => ExecuteAction(session => session.RestoreFullVitals());
+        vitalsButtons.AddChild(_restoreVitalsButton);
+
+        _externalBuffToggle = new CheckButton();
+        _externalBuffToggle.Toggled += OnExternalBuffToggled;
+        parent.AddChild(_externalBuffToggle);
+
+        parent.AddChild(new HSeparator());
+
+        _breakdownHeaderLabel = new Label();
+        _breakdownHeaderLabel.AddThemeColorOverride("font_color", MutedColor);
+        parent.AddChild(_breakdownHeaderLabel);
+
+        var breakdownScroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = 1.4f,
+        };
+        parent.AddChild(breakdownScroll);
+
+        _attributeBreakdownList = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        _attributeBreakdownList.AddThemeConstantOverride("separation", 4);
+        breakdownScroll.AddChild(_attributeBreakdownList);
+
+        parent.AddChild(new HSeparator());
+
+        _abilitiesHeaderLabel = new Label();
+        _abilitiesHeaderLabel.AddThemeColorOverride("font_color", MutedColor);
+        parent.AddChild(_abilitiesHeaderLabel);
+
+        var abilitiesScroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = 1.0f,
+        };
+        parent.AddChild(abilitiesScroll);
+
+        _abilitiesList = new VBoxContainer
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        _abilitiesList.AddThemeConstantOverride("separation", 4);
+        abilitiesScroll.AddChild(_abilitiesList);
+    }
+
+    private void BuildEquipmentPlaceholderPanel(VBoxContainer parent)
+    {
+        _equipmentHeaderLabel = CreateSectionHeader();
+        parent.AddChild(_equipmentHeaderLabel);
+
+        _equipmentNoteLabel = new Label
         {
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
         };
-        rootVBox.AddChild(_statusLabel);
+        _equipmentNoteLabel.AddThemeColorOverride("font_color", MutedColor);
+        parent.AddChild(_equipmentNoteLabel);
 
-        var columns = new HBoxContainer
-        {
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-        };
-        columns.AddThemeConstantOverride("separation", 12);
-        rootVBox.AddChild(columns);
-
-        (_charactersHeaderLabel, _charactersText) = CreateSummaryPanel(columns);
-        (_equipmentsHeaderLabel, _equipmentsText) = CreateSummaryPanel(columns);
-    }
-
-    private static (Label Header, TextEdit Body) CreateSummaryPanel(Control parent)
-    {
-        var panel = new PanelContainer
-        {
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            SizeFlagsVertical = SizeFlags.ExpandFill,
-        };
-        parent.AddChild(panel);
-
-        var innerMargin = new MarginContainer();
-        innerMargin.AddThemeConstantOverride("margin_left", 10);
-        innerMargin.AddThemeConstantOverride("margin_top", 10);
-        innerMargin.AddThemeConstantOverride("margin_right", 10);
-        innerMargin.AddThemeConstantOverride("margin_bottom", 10);
-        panel.AddChild(innerMargin);
-
-        var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 6);
-        innerMargin.AddChild(vbox);
-
-        var header = new Label();
-        header.AddThemeFontSizeOverride("font_size", 16);
-        vbox.AddChild(header);
-
-        var body = new TextEdit
+        _equipmentSummaryText = new TextEdit
         {
             Editable = false,
             WrapMode = TextEdit.LineWrappingMode.Boundary,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             SizeFlagsVertical = SizeFlags.ExpandFill,
         };
-        vbox.AddChild(body);
-
-        return (header, body);
+        parent.AddChild(_equipmentSummaryText);
     }
 
-    private void LoadAndRenderTableData()
+    private void BuildSnapshotPlaceholderPanel(VBoxContainer parent)
+    {
+        _snapshotHeaderLabel = CreateSectionHeader();
+        parent.AddChild(_snapshotHeaderLabel);
+
+        _snapshotNoteLabel = new Label
+        {
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+        };
+        _snapshotNoteLabel.AddThemeColorOverride("font_color", MutedColor);
+        parent.AddChild(_snapshotNoteLabel);
+
+        var logHeaderRow = new HBoxContainer();
+        logHeaderRow.AddThemeConstantOverride("separation", 8);
+        parent.AddChild(logHeaderRow);
+
+        _logHeaderLabel = new Label
+        {
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+        };
+        logHeaderRow.AddChild(_logHeaderLabel);
+
+        _clearLogButton = new Button();
+        _clearLogButton.Pressed += OnClearLogPressed;
+        logHeaderRow.AddChild(_clearLogButton);
+
+        _operationLogText = new TextEdit
+        {
+            Editable = false,
+            WrapMode = TextEdit.LineWrappingMode.Boundary,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            SizeFlagsVertical = SizeFlags.ExpandFill,
+        };
+        parent.AddChild(_operationLogText);
+    }
+
+    private static Label CreateSectionHeader()
+    {
+        var label = new Label();
+        label.AddThemeFontSizeOverride("font_size", 16);
+        return label;
+    }
+
+    private void InitializeSession()
     {
         try
         {
             string projectDir = ProjectSettings.GlobalizePath("res://");
             TableDatabase database = DemoTableDataLoader.LoadFromRepositoryRoot(projectDir);
-            DemoCatalogSummary summary = DemoCatalogSummaryBuilder.Build(database);
-
-            if (_titleLabel is not null)
-            {
-                _titleLabel.Text = summary.TitleText;
-            }
-
-            if (_statusLabel is not null)
-            {
-                _statusLabel.Text = summary.StatusText;
-            }
-
-            if (_charactersHeaderLabel is not null)
-            {
-                _charactersHeaderLabel.Text = summary.CharactersSectionTitle;
-            }
-
-            if (_charactersText is not null)
-            {
-                _charactersText.Text = summary.CharactersSummaryText;
-            }
-
-            if (_equipmentsHeaderLabel is not null)
-            {
-                _equipmentsHeaderLabel.Text = summary.EquipmentsSectionTitle;
-            }
-
-            if (_equipmentsText is not null)
-            {
-                _equipmentsText.Text = summary.EquipmentsSummaryText;
-            }
+            _session = new RpgDemoSession(database);
+            ApplyStaticTexts(_session.Texts);
+            RenderViewModel(_session.BuildViewModel());
         }
-        catch (Exception ex) when (ex is TableDataLoadException or DirectoryNotFoundException or IOException or UnauthorizedAccessException or KeyNotFoundException)
+        catch (Exception ex) when (ex is TableDataLoadException or DirectoryNotFoundException or IOException or UnauthorizedAccessException or KeyNotFoundException or InvalidOperationException)
         {
             if (_statusLabel is not null)
             {
                 _statusLabel.Text = $"TableData load error: {ex.Message}";
             }
+
+            if (_feedbackLabel is not null)
+            {
+                _feedbackLabel.Text = ex.Message;
+                _feedbackLabel.AddThemeColorOverride("font_color", ErrorColor);
+            }
+        }
+    }
+
+    private void ApplyStaticTexts(DemoUiTexts texts)
+    {
+        SetText(_titleLabel, texts.WindowTitle);
+        SetText(_progressionHeaderLabel, texts.PanelProgressionTitle);
+        SetText(_characterPromptLabel, texts.CharacterLabel);
+        SetText(_addExpSmallButton, texts.AddExpSmallButton);
+        SetText(_addExpLargeButton, texts.AddExpLargeButton);
+        SetText(_addExpMaxButton, texts.AddExpMaxButton);
+        SetText(_customExpLabel, texts.CustomExpLabel);
+        SetText(_applyCustomExpButton, texts.CustomExpApplyButton);
+        SetText(_testNegativeExpButton, texts.TestNegativeExpButton);
+        SetText(_setLevelLabel, texts.SetLevelLabel);
+        SetText(_applySetLevelButton, texts.SetLevelApplyButton);
+        SetText(_testInvalidLevelButton, texts.TestInvalidLevelButton);
+        SetText(_curveHeaderLabel, texts.CurveHeader);
+
+        SetText(_attributesHeaderLabel, texts.PanelAttributesTitle);
+        SetText(_vitalsHeaderLabel, texts.VitalsHeader);
+        SetText(_damageHpButton, texts.DamageHpButton);
+        SetText(_restoreVitalsButton, texts.RestoreVitalsButton);
+        SetText(_externalBuffToggle, texts.ExternalBuffToggle);
+        SetText(_breakdownHeaderLabel, texts.BreakdownHeader);
+        SetText(_abilitiesHeaderLabel, texts.AbilitiesHeader);
+
+        SetText(_equipmentHeaderLabel, texts.PanelEquipmentTitle);
+        SetText(_equipmentNoteLabel, texts.EquipmentPlaceholderNote);
+
+        SetText(_snapshotHeaderLabel, texts.PanelSnapshotTitle);
+        SetText(_snapshotNoteLabel, texts.SnapshotPlaceholderNote);
+        SetText(_logHeaderLabel, texts.LogHeader);
+        SetText(_clearLogButton, texts.ClearLogButton);
+    }
+
+    private void ExecuteAction(Func<RpgDemoSession, DemoActionResult> action)
+    {
+        if (_session is null || _isRendering)
+        {
+            return;
+        }
+
+        _ = action(_session);
+        RenderViewModel(_session.BuildViewModel());
+    }
+
+    private void OnCharacterSelected(long index)
+    {
+        if (_session is null || _isRendering)
+        {
+            return;
+        }
+
+        int idx = (int)index;
+        if (idx < 0 || idx >= _characterOptionIds.Count)
+        {
+            return;
+        }
+
+        string characterId = _characterOptionIds[idx];
+        _ = _session.SelectCharacter(characterId);
+        RenderViewModel(_session.BuildViewModel());
+    }
+
+    private void OnExternalBuffToggled(bool toggledOn)
+    {
+        if (_session is null || _isRendering)
+        {
+            return;
+        }
+
+        _ = _session.SetExternalBuffEnabled(toggledOn);
+        RenderViewModel(_session.BuildViewModel());
+    }
+
+    private void OnClearLogPressed()
+    {
+        if (_session is null || _isRendering)
+        {
+            return;
+        }
+
+        _session.ClearOperationLog();
+        RenderViewModel(_session.BuildViewModel());
+    }
+
+    private void OnAbilityTogglePressed(string abilityId)
+    {
+        if (_session is null)
+        {
+            return;
+        }
+
+        if (!_collapsedAbilityIds.Add(abilityId))
+        {
+            _collapsedAbilityIds.Remove(abilityId);
+        }
+
+        RenderViewModel(_session.BuildViewModel());
+    }
+
+    private void RenderViewModel(DemoSessionViewModel vm)
+    {
+        _isRendering = true;
+        try
+        {
+            SetText(_statusLabel, vm.StatusLine);
+
+            if (_feedbackLabel is not null)
+            {
+                string prefix = vm.LastFeedback.IsSuccess ? vm.Texts.OkPrefix : vm.Texts.ErrPrefix;
+                _feedbackLabel.Text = $"{prefix} {vm.LastFeedback.Message}";
+                _feedbackLabel.AddThemeColorOverride("font_color", vm.LastFeedback.IsSuccess ? SuccessColor : ErrorColor);
+            }
+
+            SyncCharacterSelector(vm);
+            SyncQuickLevelButtons(vm.MaxLevel);
+
+            string maxBadge = vm.IsMaxLevel ? $"  [{vm.Texts.MaxLevelBadge}]" : string.Empty;
+            SetText(_levelValueLabel, string.Create(
+                CultureInfo.InvariantCulture,
+                $"{vm.Texts.LevelLabel}: Lv.{vm.Level} / {vm.MaxLevel}{maxBadge}"));
+            SetText(_expValueLabel, string.Create(
+                CultureInfo.InvariantCulture,
+                $"{vm.Texts.ExpLabel}: {vm.CurrentExp} / {vm.ExpToNextLevel}"));
+
+            if (_setLevelInput is not null)
+            {
+                _setLevelInput.Text = vm.Level.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (_growthCurveText is not null)
+            {
+                _growthCurveText.Text = vm.GrowthCurveText;
+            }
+
+            SetText(_hpLabel, vm.Vitals.HpLine);
+            SetText(_mpLabel, vm.Vitals.MpLine);
+
+            if (_externalBuffToggle is not null)
+            {
+                _externalBuffToggle.ButtonPressed = vm.IsExternalBuffActive;
+            }
+
+            RenderAttributeBreakdowns(vm);
+            RenderGrantedAbilities(vm);
+
+            if (_equipmentSummaryText is not null)
+            {
+                _equipmentSummaryText.Text = vm.EquipmentCatalogSummaryText;
+            }
+
+            if (_operationLogText is not null)
+            {
+                _operationLogText.Text = string.Join("\n", vm.OperationLog);
+            }
+        }
+        finally
+        {
+            _isRendering = false;
+        }
+    }
+
+    private void SyncCharacterSelector(DemoSessionViewModel vm)
+    {
+        if (_characterOption is null)
+        {
+            return;
+        }
+
+        if (_characterOptionIds.Count != vm.Characters.Count)
+        {
+            _characterOption.Clear();
+            _characterOptionIds.Clear();
+            foreach (DemoCharacterOption option in vm.Characters)
+            {
+                _characterOptionIds.Add(option.CharacterId);
+                _characterOption.AddItem(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{option.DisplayName} [{option.CharacterId}] (Lv.1..{option.MaxLevel})"));
+            }
+        }
+
+        int selectedIndex = _characterOptionIds.FindIndex(id => string.Equals(id, vm.SelectedCharacterId, StringComparison.Ordinal));
+        if (selectedIndex >= 0 && _characterOption.Selected != selectedIndex)
+        {
+            _characterOption.Selected = selectedIndex;
+        }
+    }
+
+    private void SyncQuickLevelButtons(int maxLevel)
+    {
+        if (_quickLevelButtonsRow is null || _renderedQuickLevelMax == maxLevel)
+        {
+            return;
+        }
+
+        ClearChildren(_quickLevelButtonsRow);
+        for (int lv = 1; lv <= maxLevel; lv++)
+        {
+            int targetLevel = lv;
+            var btn = new Button
+            {
+                Text = string.Create(CultureInfo.InvariantCulture, $"Lv.{targetLevel}"),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            btn.Pressed += () => ExecuteAction(session => session.SetLevel(targetLevel));
+            _quickLevelButtonsRow.AddChild(btn);
+        }
+
+        _renderedQuickLevelMax = maxLevel;
+    }
+
+    private void RenderAttributeBreakdowns(DemoSessionViewModel vm)
+    {
+        if (_attributeBreakdownList is null)
+        {
+            return;
+        }
+
+        ClearChildren(_attributeBreakdownList);
+        foreach (DemoAttributeBreakdownViewModel attr in vm.GrowthAttributes)
+        {
+            var entryBox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            entryBox.AddThemeConstantOverride("separation", 1);
+            _attributeBreakdownList.AddChild(entryBox);
+
+            var summaryLabel = new Label
+            {
+                Text = attr.SummaryLine,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            };
+            entryBox.AddChild(summaryLabel);
+
+            if (attr.Modifiers.Count == 0)
+            {
+                var noneLabel = new Label
+                {
+                    Text = $"  • {vm.Texts.NoModifiersLabel}",
+                };
+                noneLabel.AddThemeColorOverride("font_color", MutedColor);
+                noneLabel.AddThemeFontSizeOverride("font_size", 12);
+                entryBox.AddChild(noneLabel);
+            }
+            else
+            {
+                foreach (DemoAttributeModifierItem mod in attr.Modifiers)
+                {
+                    var modLabel = new Label
+                    {
+                        Text = mod.FormattedLine,
+                        AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                    };
+                    modLabel.AddThemeColorOverride("font_color", ModifierColor);
+                    modLabel.AddThemeFontSizeOverride("font_size", 12);
+                    entryBox.AddChild(modLabel);
+                }
+            }
+        }
+    }
+
+    private void RenderGrantedAbilities(DemoSessionViewModel vm)
+    {
+        if (_abilitiesList is null)
+        {
+            return;
+        }
+
+        ClearChildren(_abilitiesList);
+        if (vm.GrantedAbilities.Count == 0)
+        {
+            var emptyLabel = new Label
+            {
+                Text = vm.Texts.NoAbilitiesLabel,
+            };
+            emptyLabel.AddThemeColorOverride("font_color", MutedColor);
+            _abilitiesList.AddChild(emptyLabel);
+            return;
+        }
+
+        foreach (DemoGrantedAbilityViewModel ability in vm.GrantedAbilities)
+        {
+            bool isExpanded = !_collapsedAbilityIds.Contains(ability.AbilityId);
+            string marker = isExpanded ? "▼" : "▶";
+            string abilityId = ability.AbilityId;
+
+            var card = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            card.AddThemeConstantOverride("separation", 2);
+            _abilitiesList.AddChild(card);
+
+            var toggleBtn = new Button
+            {
+                Text = $"{marker} {ability.HeaderLine}",
+                Alignment = HorizontalAlignment.Left,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            };
+            toggleBtn.Pressed += () => OnAbilityTogglePressed(abilityId);
+            card.AddChild(toggleBtn);
+
+            if (isExpanded)
+            {
+                if (!string.IsNullOrWhiteSpace(ability.Description))
+                {
+                    var descLabel = new Label
+                    {
+                        Text = $"  {ability.Description}",
+                        AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                    };
+                    descLabel.AddThemeColorOverride("font_color", MutedColor);
+                    descLabel.AddThemeFontSizeOverride("font_size", 12);
+                    card.AddChild(descLabel);
+                }
+
+                foreach (DemoAbilityGrantSourceItem grant in ability.Grants)
+                {
+                    var grantLabel = new Label
+                    {
+                        Text = grant.FormattedLine,
+                        AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                    };
+                    grantLabel.AddThemeColorOverride("font_color", ModifierColor);
+                    grantLabel.AddThemeFontSizeOverride("font_size", 12);
+                    card.AddChild(grantLabel);
+                }
+            }
+        }
+    }
+
+    private static void ClearChildren(Node parent)
+    {
+        foreach (Node child in parent.GetChildren())
+        {
+            parent.RemoveChild(child);
+            child.QueueFree();
+        }
+    }
+
+    private static void SetText(Label? label, string text)
+    {
+        if (label is not null)
+        {
+            label.Text = text;
+        }
+    }
+
+    private static void SetText(Button? button, string text)
+    {
+        if (button is not null)
+        {
+            button.Text = text;
         }
     }
 }
