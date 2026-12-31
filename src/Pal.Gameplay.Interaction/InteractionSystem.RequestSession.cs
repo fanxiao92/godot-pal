@@ -626,6 +626,178 @@ public sealed partial class InteractionSystem
         }
     }
 
+    private void InvalidatePendingRequestsForInteractor(
+        InteractorId interactorId,
+        ref List<InteractionDispatchItem>? dispatchItems)
+    {
+        if (_pendingRequestIdsByKey.Count == 0)
+        {
+            return;
+        }
+
+        List<InteractionRequest>? affected = null;
+        foreach (var pair in _pendingRequestIdsByKey)
+        {
+            if (pair.Key.InteractorId == interactorId && _requests.TryGetValue(pair.Value, out var request))
+            {
+                affected ??= new List<InteractionRequest>();
+                affected.Add(request);
+            }
+        }
+
+        if (affected is null)
+        {
+            return;
+        }
+
+        affected.Sort(static (left, right) => left.RequestId.CompareTo(right.RequestId));
+
+        var reason = $"Interactor '{interactorId.Value}' was cleared.";
+        var shouldDispatch = HasAnyEventSubscribers;
+
+        for (var i = 0; i < affected.Count; i++)
+        {
+            var request = affected[i];
+            var dedupKey = new PendingRequestKey(request.InteractorId, request.InteractableId, request.OptionId);
+            _pendingRequestIdsByKey.Remove(dedupKey);
+
+            var invalidated = request with
+            {
+                Status = InteractionRequestStatus.Invalidated,
+                Reason = reason,
+            };
+            _requests[request.RequestId] = invalidated;
+
+            if (shouldDispatch)
+            {
+                dispatchItems ??= new List<InteractionDispatchItem>();
+                var changedEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, invalidated);
+                var targetName = FormatRequestTargetName(request.RequestId);
+                dispatchItems.Add(new InteractionDispatchItem(
+                    targetName,
+                    () => _requestChangedHub.Publish(changedEvent)));
+            }
+        }
+    }
+
+    private void InvalidateActiveSessionForInteractor(
+        InteractorId interactorId,
+        ref List<InteractionDispatchItem>? dispatchItems)
+    {
+        if (!_activeSessionIdsByInteractor.Remove(interactorId, out var sessionId)
+            || !_sessions.TryGetValue(sessionId, out var session))
+        {
+            return;
+        }
+
+        var invalidated = session with
+        {
+            Status = InteractionSessionStatus.Invalidated,
+            Reason = $"Interactor '{interactorId.Value}' was cleared.",
+        };
+        _sessions[sessionId] = invalidated;
+
+        if (HasAnyEventSubscribers)
+        {
+            dispatchItems ??= new List<InteractionDispatchItem>();
+            var changedEvent = new InteractionSessionChangedEvent(InteractionSessionStatus.Active, invalidated);
+            var targetName = FormatSessionTargetName(sessionId);
+            dispatchItems.Add(new InteractionDispatchItem(
+                targetName,
+                () => _sessionChangedHub.Publish(changedEvent)));
+        }
+    }
+
+    private void CollectAllPendingRequestInvalidations(ref List<InteractionDispatchItem>? dispatchItems)
+    {
+        if (_pendingRequestIdsByKey.Count == 0)
+        {
+            return;
+        }
+
+        var pending = new List<InteractionRequest>(_pendingRequestIdsByKey.Count);
+        foreach (var pair in _pendingRequestIdsByKey)
+        {
+            if (_requests.TryGetValue(pair.Value, out var request))
+            {
+                pending.Add(request);
+            }
+        }
+
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        pending.Sort(static (left, right) => left.RequestId.CompareTo(right.RequestId));
+        dispatchItems ??= new List<InteractionDispatchItem>();
+
+        const string reason = "Interaction system was cleared.";
+        for (var i = 0; i < pending.Count; i++)
+        {
+            var request = pending[i];
+            var invalidated = request with
+            {
+                Status = InteractionRequestStatus.Invalidated,
+                Reason = reason,
+            };
+            var changedEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, invalidated);
+            var targetName = FormatRequestTargetName(request.RequestId);
+            dispatchItems.Add(new InteractionDispatchItem(
+                targetName,
+                () => _requestChangedHub.Publish(changedEvent)));
+        }
+    }
+
+    private void CollectAllActiveSessionInvalidations(ref List<InteractionDispatchItem>? dispatchItems)
+    {
+        if (_activeSessionIdsByInteractor.Count == 0)
+        {
+            return;
+        }
+
+        var active = new List<InteractionSession>(_activeSessionIdsByInteractor.Count);
+        foreach (var pair in _activeSessionIdsByInteractor)
+        {
+            if (_sessions.TryGetValue(pair.Value, out var session))
+            {
+                active.Add(session);
+            }
+        }
+
+        if (active.Count == 0)
+        {
+            return;
+        }
+
+        active.Sort(static (left, right) => left.SessionId.CompareTo(right.SessionId));
+        dispatchItems ??= new List<InteractionDispatchItem>();
+
+        const string reason = "Interaction system was cleared.";
+        for (var i = 0; i < active.Count; i++)
+        {
+            var session = active[i];
+            var invalidated = session with
+            {
+                Status = InteractionSessionStatus.Invalidated,
+                Reason = reason,
+            };
+            var changedEvent = new InteractionSessionChangedEvent(InteractionSessionStatus.Active, invalidated);
+            var targetName = FormatSessionTargetName(session.SessionId);
+            dispatchItems.Add(new InteractionDispatchItem(
+                targetName,
+                () => _sessionChangedHub.Publish(changedEvent)));
+        }
+    }
+
+    private void ClearAllRequestAndSessionState()
+    {
+        _pendingRequestIdsByKey.Clear();
+        _activeSessionIdsByInteractor.Clear();
+        _requests.Clear();
+        _sessions.Clear();
+    }
+
     private InteractionSessionId NextSessionId()
     {
         if (_lastSessionId == ulong.MaxValue)

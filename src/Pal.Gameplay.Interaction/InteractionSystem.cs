@@ -115,6 +115,49 @@ public sealed partial class InteractionSystem
         return InteractionResult.Success();
     }
 
+    public InteractionResult ClearInteractor(InteractorId interactorId)
+    {
+        if (!interactorId.IsValid)
+        {
+            return InteractionResult.Failure(
+                InteractionFailureReason.InvalidArgument,
+                "InteractorId must be valid.");
+        }
+
+        List<InteractionDispatchItem>? dispatchItems = null;
+        InvalidatePendingRequestsForInteractor(interactorId, ref dispatchItems);
+        InvalidateActiveSessionForInteractor(interactorId, ref dispatchItems);
+        ClearSelectionsForInteractor(interactorId, ref dispatchItems);
+
+        if (dispatchItems is not null)
+        {
+            _dispatchCoordinator.EnqueueAndDrain(dispatchItems);
+        }
+
+        return InteractionResult.Success();
+    }
+
+    public void Clear()
+    {
+        List<InteractionDispatchItem>? dispatchItems = null;
+
+        if (HasAnyEventSubscribers)
+        {
+            CollectAllPendingRequestInvalidations(ref dispatchItems);
+            CollectAllActiveSessionInvalidations(ref dispatchItems);
+            CollectAllSelectionClearEvents(ref dispatchItems);
+        }
+
+        _interactables.Clear();
+        _selections.Clear();
+        ClearAllRequestAndSessionState();
+
+        if (dispatchItems is not null)
+        {
+            _dispatchCoordinator.EnqueueAndDrain(dispatchItems);
+        }
+    }
+
     public InteractionResult<InteractionSelectionSnapshot> UpdateSelection(
         InteractorId interactorId,
         InteractionSource source,
@@ -219,6 +262,91 @@ public sealed partial class InteractionSystem
                     targetName,
                     () => _selectionChangedHub.Publish(changedEvent)));
             }
+        }
+    }
+
+    private void ClearSelectionsForInteractor(
+        InteractorId interactorId,
+        ref List<InteractionDispatchItem>? dispatchItems)
+    {
+        if (_selections.Count == 0)
+        {
+            return;
+        }
+
+        ClearSelectionChannel(interactorId, InteractionSource.Manual, ref dispatchItems);
+        ClearSelectionChannel(interactorId, InteractionSource.Contact, ref dispatchItems);
+    }
+
+    private void ClearSelectionChannel(
+        InteractorId interactorId,
+        InteractionSource source,
+        ref List<InteractionDispatchItem>? dispatchItems)
+    {
+        var key = new SelectionKey(interactorId, source);
+        if (!_selections.Remove(key, out var entry))
+        {
+            return;
+        }
+
+        var previousSnapshot = entry.Snapshot;
+        var emptySnapshot = InteractionSelectionSnapshot.Empty(previousSnapshot.InteractorId, source);
+        if (!previousSnapshot.Equals(emptySnapshot) && HasAnyEventSubscribers)
+        {
+            dispatchItems ??= new List<InteractionDispatchItem>();
+            var changedEvent = new InteractionSelectionChangedEvent(
+                previousSnapshot.InteractorId,
+                source,
+                previousSnapshot,
+                emptySnapshot);
+            var targetName = FormatSelectionTargetName(previousSnapshot.InteractorId, source);
+            dispatchItems.Add(new InteractionDispatchItem(
+                targetName,
+                () => _selectionChangedHub.Publish(changedEvent)));
+        }
+    }
+
+    private void CollectAllSelectionClearEvents(ref List<InteractionDispatchItem>? dispatchItems)
+    {
+        if (_selections.Count == 0)
+        {
+            return;
+        }
+
+        List<SelectionKey>? nonEmptyKeys = null;
+        foreach (var pair in _selections)
+        {
+            var previousSnapshot = pair.Value.Snapshot;
+            var emptySnapshot = InteractionSelectionSnapshot.Empty(previousSnapshot.InteractorId, pair.Key.Source);
+            if (!previousSnapshot.Equals(emptySnapshot))
+            {
+                nonEmptyKeys ??= new List<SelectionKey>();
+                nonEmptyKeys.Add(pair.Key);
+            }
+        }
+
+        if (nonEmptyKeys is null)
+        {
+            return;
+        }
+
+        nonEmptyKeys.Sort(SelectionKey.CompareDeterministic);
+        dispatchItems ??= new List<InteractionDispatchItem>();
+
+        for (var i = 0; i < nonEmptyKeys.Count; i++)
+        {
+            var key = nonEmptyKeys[i];
+            var previousSnapshot = _selections[key].Snapshot;
+            var emptySnapshot = InteractionSelectionSnapshot.Empty(previousSnapshot.InteractorId, key.Source);
+            var changedEvent = new InteractionSelectionChangedEvent(
+                previousSnapshot.InteractorId,
+                key.Source,
+                previousSnapshot,
+                emptySnapshot);
+            var targetName = FormatSelectionTargetName(previousSnapshot.InteractorId, key.Source);
+            dispatchItems.Add(new InteractionDispatchItem(
+                targetName,
+                () => _selectionChangedHub.Publish(changedEvent)));
         }
     }
 
