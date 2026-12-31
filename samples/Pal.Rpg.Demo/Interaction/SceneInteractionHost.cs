@@ -16,6 +16,8 @@ public partial class SceneInteractionHost : Node
 {
     private readonly Dictionary<SceneInteractableNode, RegisteredNodeEntry> _registeredByNode = new();
     private readonly Dictionary<InteractableId, SceneInteractableNode> _registeredById = new();
+    private readonly Dictionary<SubmissionKey, IReadOnlyList<InteractionCandidate>> _lastSubmittedCandidates = new();
+    private readonly List<IInteractionSensorAdapter> _attachedSensors = [];
 
     private InteractionSystem _system = new();
     private long _nextRegistrationSequence;
@@ -45,6 +47,8 @@ public partial class SceneInteractionHost : Node
 
         _registeredByNode.Clear();
         _registeredById.Clear();
+        _lastSubmittedCandidates.Clear();
+        NotifySensorsClearRawOverlaps();
         _system = system;
     }
 
@@ -154,7 +158,7 @@ public partial class SceneInteractionHost : Node
                 continue;
             }
 
-            InteractionResult registerResult = _system.RegisterInteractable(spec, node.DynamicOptionProvider);
+            InteractionResult registerResult = _system.RegisterInteractable(spec, CreateOptionProviderFor(node));
             if (registerResult.IsSuccess)
             {
                 long sequence = ++_nextRegistrationSequence;
@@ -239,7 +243,7 @@ public partial class SceneInteractionHost : Node
             RemoveRegistrationRecord(node, existingEntry);
         }
 
-        InteractionResult registerResult = _system.RegisterInteractable(spec, node.DynamicOptionProvider);
+        InteractionResult registerResult = _system.RegisterInteractable(spec, CreateOptionProviderFor(node));
         if (registerResult.IsSuccess)
         {
             long sequence = hadExisting && existingEntry.Id == spec.InteractableId
@@ -264,6 +268,7 @@ public partial class SceneInteractionHost : Node
         }
 
         RemoveRegistrationRecord(node, entry);
+        NotifySensorsRemoveNode(node);
         RefreshConfigurationWarnings();
         ValidateScene();
         return true;
@@ -295,6 +300,9 @@ public partial class SceneInteractionHost : Node
                 _ = _system.UnregisterInteractable(ordered[i].Value.Id);
             }
         }
+
+        _lastSubmittedCandidates.Clear();
+        NotifySensorsClearRawOverlaps();
 
         _lastValidationReport = SceneInteractionValidationReport.Empty;
         if (IsInsideTree())
@@ -403,13 +411,177 @@ public partial class SceneInteractionHost : Node
         InteractorId interactorId,
         InteractionSource source,
         IReadOnlyList<InteractionCandidate> candidates) =>
-        _system.UpdateSelection(interactorId, source, candidates);
+        CommitCandidatesCore(interactorId, source, candidates).SelectionResult;
 
     public InteractionResult<InteractionSelectionSnapshot> SubmitNodeCandidates(
         InteractorId interactorId,
         InteractionSource source,
         IEnumerable<SceneInteractableNode> nodes) =>
         SubmitCandidates(interactorId, source, BuildCandidates(nodes));
+
+    /// <summary>
+    /// Filters raw <paramref name="nodes"/> to active managed nodes registered on this host,
+    /// deduplicates by interactable, sorts strictly by monotonic host registration sequence
+    /// (determined by deterministic pre-order scene tree traversal), and builds pure
+    /// <see cref="InteractionCandidate"/> values using <paramref name="priorityOverride"/> or
+    /// <see cref="SceneInteractableNode.CandidatePriority"/>.
+    /// </summary>
+    public IReadOnlyList<InteractionCandidate> BuildOrderedCandidates(
+        IEnumerable<SceneInteractableNode> nodes,
+        InteractionSource source,
+        Func<SceneInteractableNode, InteractionSource, int>? priorityOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(nodes);
+        if (!Enum.IsDefined(source))
+        {
+            throw new ArgumentOutOfRangeException(nameof(source), source, "InteractionSource must be a defined value.");
+        }
+
+        var seenIds = new HashSet<InteractableId>();
+        var ordered = new List<(SceneInteractableNode Node, RegisteredNodeEntry Entry)>();
+
+        foreach (SceneInteractableNode? node in nodes)
+        {
+            if (node is null
+                || !GodotObject.IsInstanceValid(node)
+                || node.IsQueuedForDeletion())
+            {
+                continue;
+            }
+
+            if (_registeredByNode.TryGetValue(node, out RegisteredNodeEntry entry)
+                && _system.IsRegistered(entry.Id)
+                && seenIds.Add(entry.Id))
+            {
+                ordered.Add((node, entry));
+            }
+        }
+
+        if (ordered.Count == 0)
+        {
+            return [];
+        }
+
+        ordered.Sort(static (left, right) => left.Entry.Sequence.CompareTo(right.Entry.Sequence));
+
+        var result = new InteractionCandidate[ordered.Count];
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            SceneInteractableNode node = ordered[i].Node;
+            int priority = priorityOverride is not null
+                ? priorityOverride(node, source)
+                : node.CandidatePriority;
+            result[i] = new InteractionCandidate(ordered[i].Entry.Id, priority);
+        }
+
+        return Array.AsReadOnly(result);
+    }
+
+    /// <summary>
+    /// Explicitly pulls deterministic ordered candidates from <paramref name="sensor"/> and commits them
+    /// to <see cref="InteractionSystem.UpdateSelection"/>, recording and returning the exact read-only
+    /// candidate list submitted for pure-.NET parity checks.
+    /// </summary>
+    public SceneInteractionSyncResult SyncSelection(
+        InteractorId interactorId,
+        InteractionSource source,
+        IInteractionSensorAdapter sensor)
+    {
+        ArgumentNullException.ThrowIfNull(sensor);
+        if (!Enum.IsDefined(source))
+        {
+            throw new ArgumentOutOfRangeException(nameof(source), source, "InteractionSource must be a defined value.");
+        }
+
+        IReadOnlyList<InteractionCandidate> rawCandidates = sensor.CollectCandidates(interactorId, source)
+            ?? throw new InvalidOperationException("Sensor adapter returned a null candidate list.");
+        return CommitCandidatesCore(interactorId, source, rawCandidates);
+    }
+
+    /// <summary>
+    /// Direct non-physical candidate submission channel for custom samplers (e.g., 3D raycasts,
+    /// grid lookups, or scripted triggers) sharing the exact same selection, request, and session
+    /// state machine as registered scene interactables.
+    /// </summary>
+    public SceneInteractionSyncResult SubmitExternalCandidates(
+        InteractorId interactorId,
+        InteractionSource source,
+        IReadOnlyList<InteractionCandidate> candidates) =>
+        CommitCandidatesCore(interactorId, source, candidates);
+
+    private SceneInteractionSyncResult CommitCandidatesCore(
+        InteractorId interactorId,
+        InteractionSource source,
+        IReadOnlyList<InteractionCandidate> candidates)
+    {
+        ArgumentNullException.ThrowIfNull(candidates);
+        if (!Enum.IsDefined(source))
+        {
+            throw new ArgumentOutOfRangeException(nameof(source), source, "InteractionSource must be a defined value.");
+        }
+
+        IReadOnlyList<InteractionCandidate> submitted = SnapshotCandidates(candidates);
+        if (interactorId.IsValid)
+        {
+            _lastSubmittedCandidates[new SubmissionKey(interactorId, source)] = submitted;
+        }
+
+        InteractionResult<InteractionSelectionSnapshot> selectionResult = _system.UpdateSelection(interactorId, source, submitted);
+        return new SceneInteractionSyncResult(interactorId, source, submitted, selectionResult);
+    }
+
+    /// <summary>
+    /// Returns the immutable read-only candidate list most recently submitted for
+    /// (<paramref name="interactorId"/>, <paramref name="source"/>).
+    /// </summary>
+    public IReadOnlyList<InteractionCandidate> GetLastSubmittedCandidates(
+        InteractorId interactorId,
+        InteractionSource source)
+    {
+        if (!Enum.IsDefined(source))
+        {
+            throw new ArgumentOutOfRangeException(nameof(source), source, "InteractionSource must be a defined value.");
+        }
+
+        if (interactorId.IsValid
+            && _lastSubmittedCandidates.TryGetValue(new SubmissionKey(interactorId, source), out IReadOnlyList<InteractionCandidate>? candidates))
+        {
+            return candidates;
+        }
+
+        return [];
+    }
+
+    public void AttachSensor(IInteractionSensorAdapter sensor)
+    {
+        ArgumentNullException.ThrowIfNull(sensor);
+
+        for (int i = 0; i < _attachedSensors.Count; i++)
+        {
+            if (ReferenceEquals(_attachedSensors[i], sensor))
+            {
+                return;
+            }
+        }
+
+        _attachedSensors.Add(sensor);
+    }
+
+    public bool DetachSensor(IInteractionSensorAdapter sensor)
+    {
+        ArgumentNullException.ThrowIfNull(sensor);
+
+        for (int i = 0; i < _attachedSensors.Count; i++)
+        {
+            if (ReferenceEquals(_attachedSensors[i], sensor))
+            {
+                _attachedSensors.RemoveAt(i);
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     public InteractionRequestResult RequestFocusedInteraction(
         InteractorId interactorId,
@@ -483,6 +655,7 @@ public partial class SceneInteractionHost : Node
             RemoveRegistrationRecord(node, entry);
         }
 
+        NotifySensorsRemoveNode(node);
         RefreshConfigurationWarnings(excludeNode: node);
     }
 
@@ -684,5 +857,82 @@ public partial class SceneInteractionHost : Node
         }
     }
 
+    private void NotifySensorsRemoveNode(SceneInteractableNode node)
+    {
+        for (int i = 0; i < _attachedSensors.Count; i++)
+        {
+            _attachedSensors[i].RemoveNode(node);
+        }
+    }
+
+    private void NotifySensorsClearRawOverlaps()
+    {
+        for (int i = 0; i < _attachedSensors.Count; i++)
+        {
+            _attachedSensors[i].ClearRawOverlaps();
+        }
+    }
+
+    private static InteractionOptionProvider CreateOptionProviderFor(SceneInteractableNode node) =>
+        query =>
+        {
+            if (!GodotObject.IsInstanceValid(node) || node.IsQueuedForDeletion())
+            {
+                return [];
+            }
+
+            InteractionOptionProvider? dynamicProvider = node.DynamicOptionProvider;
+            if (dynamicProvider is not null)
+            {
+                return dynamicProvider(query);
+            }
+
+            return ProjectStaticOptions(query.Spec, query.Source);
+        };
+
+    private static IReadOnlyList<InteractionOption> ProjectStaticOptions(
+        InteractableSpec spec,
+        InteractionSource source)
+    {
+        InteractionTriggerSources sourceMask = source == InteractionSource.Manual
+            ? InteractionTriggerSources.Manual
+            : InteractionTriggerSources.Contact;
+
+        IReadOnlyList<InteractionOptionSpec> staticOptions = spec.Options;
+        List<InteractionOption>? matched = null;
+
+        for (int i = 0; i < staticOptions.Count; i++)
+        {
+            InteractionOptionSpec optionSpec = staticOptions[i];
+            if ((optionSpec.AllowedSources & sourceMask) == 0)
+            {
+                continue;
+            }
+
+            matched ??= new List<InteractionOption>();
+            matched.Add(new InteractionOption(optionSpec.OptionId, optionSpec.Priority, optionSpec.CompletionMode));
+        }
+
+        return matched is null || matched.Count == 0 ? [] : matched;
+    }
+
+    private static IReadOnlyList<InteractionCandidate> SnapshotCandidates(IReadOnlyList<InteractionCandidate> candidates)
+    {
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        var copy = new InteractionCandidate[candidates.Count];
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            copy[i] = candidates[i];
+        }
+
+        return Array.AsReadOnly(copy);
+    }
+
     private readonly record struct RegisteredNodeEntry(InteractableId Id, long Sequence);
+
+    private readonly record struct SubmissionKey(InteractorId InteractorId, InteractionSource Source);
 }
