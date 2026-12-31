@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated;
 using Xunit;
@@ -41,6 +42,22 @@ public sealed class TableDataLoaderTests
         Assert.NotEmpty(db.CharacterGrowth);
         Assert.NotEmpty(db.CharacterProgressionProfiles);
         Assert.NotEmpty(db.Equipments);
+    }
+
+    [Fact]
+    public void LoadFromDirectory_CommittedOutputJson_ContainsExplorationInputBlockTagAndResolvesText()
+    {
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
+
+        Assert.Equal("Input.Block.Exploration", ExplorationTagIds.InputBlockExploration);
+        GameplayTagEntrySpec explorationBlockTag = db.GetGameplayTag(ExplorationTagIds.InputBlockExploration);
+        Assert.Equal("Input.Block.Exploration", explorationBlockTag.Id);
+        Assert.Equal("tag.input.block.exploration.name", explorationBlockTag.NameKey);
+        Assert.Equal("探索输入屏蔽", db.ResolveText(explorationBlockTag.NameKey, TableDatabase.DefaultLanguage));
+
+        GameplayTag parsed = GameplayTag.Parse(explorationBlockTag.Id);
+        Assert.True(parsed.IsValid);
+        Assert.Equal("Input.Block.Exploration", parsed.Value);
     }
 
     [Fact]

@@ -142,5 +142,9 @@
   {
     "id": "Battle.Resist.Element.Poison",
     "name_key": "tag.battle.resist.element.poison.name"
+  },
+  {
+    "id": "Input.Block.Exploration",
+    "name_key": "tag.input.block.exploration.name"
   }
 ]

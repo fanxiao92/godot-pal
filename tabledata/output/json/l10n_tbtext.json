@@ -1158,5 +1158,9 @@
   {
     "key": "demo.msg.equip_rejected_bag_no_change",
     "zh_cn": "拒绝换装：背包格状态未发生变化（背包、装备槽与 GAS 保持零改动）。"
+  },
+  {
+    "key": "tag.input.block.exploration.name",
+    "zh_cn": "探索输入屏蔽"
   }
 ]
