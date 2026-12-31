@@ -754,5 +754,197 @@
   {
     "key": "demo.msg.gas_operation_failed",
     "zh_cn": "GAS 同步失败（{0}）：成长状态与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.equipment.slots_header",
+    "zh_cn": "已穿戴装备槽（6 槽）"
+  },
+  {
+    "key": "demo.equipment.empty_slot",
+    "zh_cn": "空槽"
+  },
+  {
+    "key": "demo.equipment.unequip_btn",
+    "zh_cn": "卸下"
+  },
+  {
+    "key": "demo.equipment.ineligible_badge",
+    "zh_cn": "资格不符"
+  },
+  {
+    "key": "demo.equipment.ineligible_level",
+    "zh_cn": "需 Lv.{0}"
+  },
+  {
+    "key": "demo.equipment.ineligible_char",
+    "zh_cn": "限 {0}"
+  },
+  {
+    "key": "demo.equipment.target_slot_label",
+    "zh_cn": "目标槽位"
+  },
+  {
+    "key": "demo.equipment.target_slot_auto",
+    "zh_cn": "自动匹配槽位"
+  },
+  {
+    "key": "demo.bag.header",
+    "zh_cn": "有限容量背包 ({0}/{1})"
+  },
+  {
+    "key": "demo.bag.full_badge",
+    "zh_cn": "已满"
+  },
+  {
+    "key": "demo.bag.empty_cell",
+    "zh_cn": "空"
+  },
+  {
+    "key": "demo.bag.equip_btn",
+    "zh_cn": "穿戴"
+  },
+  {
+    "key": "demo.bag.swap_btn",
+    "zh_cn": "替换"
+  },
+  {
+    "key": "demo.bag.stackable_tag",
+    "zh_cn": "可堆叠 Max{0}"
+  },
+  {
+    "key": "demo.bag.unique_tag",
+    "zh_cn": "唯一"
+  },
+  {
+    "key": "demo.bag.non_equip_tag",
+    "zh_cn": "非装备"
+  },
+  {
+    "key": "demo.presets.header",
+    "zh_cn": "一键验收预设"
+  },
+  {
+    "key": "demo.presets.dual_ability",
+    "zh_cn": "预设1: 双装备同能力"
+  },
+  {
+    "key": "demo.presets.full_bag_swap",
+    "zh_cn": "预设2: 满包换装"
+  },
+  {
+    "key": "demo.presets.stackable",
+    "zh_cn": "预设3: 可堆叠拆1"
+  },
+  {
+    "key": "demo.presets.stackable_full",
+    "zh_cn": "预设3b: 满包堆叠拒换"
+  },
+  {
+    "key": "demo.presets.eligibility",
+    "zh_cn": "预设4: 角色/等级与降级"
+  },
+  {
+    "key": "demo.presets.dup_ref_probe",
+    "zh_cn": "测同引用跨槽拒绝"
+  },
+  {
+    "key": "demo.msg.equip_success",
+    "zh_cn": "已穿戴 {0} 至 [{1}] 槽（生效效果 {2} 项，授予能力 {3} 项）。"
+  },
+  {
+    "key": "demo.msg.equip_swap_success",
+    "zh_cn": "已原子替换 [{1}] 槽：{0} 换下 {2} 并回包（生效效果 {3} 项，授予能力 {4} 项）。"
+  },
+  {
+    "key": "demo.msg.unequip_success",
+    "zh_cn": "已从 [{1}] 槽卸下 {0} 并收入背包，该槽 GAS 授予已撤销。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_unknown_slot",
+    "zh_cn": "拒绝穿戴：未知装备槽 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_slot_empty",
+    "zh_cn": "拒绝操作：槽位 [{0}] 为空（零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_not_equipment",
+    "zh_cn": "拒绝穿戴：'{0}' 不是有效装备（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_category_mismatch",
+    "zh_cn": "拒绝穿戴：'{0}' 分类不匹配目标槽位 [{1}]（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_char_not_allowed",
+    "zh_cn": "拒绝穿戴：'{0}' 仅限角色 [{1}]，当前角色不符（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_level_too_low",
+    "zh_cn": "拒绝穿戴：'{0}' 需要 Lv.{1}，当前 Lv.{2} 不足（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_dup_ref",
+    "zh_cn": "拒绝穿戴：非堆叠物品 '{0}' 同一对象引用已穿戴于 [{1}] 槽，禁止跨槽重复穿戴（GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_missing_effect",
+    "zh_cn": "拒绝穿戴：GAS 注册表缺失装备效果 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_non_infinite_effect",
+    "zh_cn": "拒绝穿戴：装备效果 '{0}' 不是 Infinite 永久效果（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_missing_ability",
+    "zh_cn": "拒绝穿戴：GAS 注册表缺失装备能力 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_full_swap",
+    "zh_cn": "拒绝换装：背包已满且源堆叠未腾空，无法原子放回旧装备 '{0}'（背包、装备槽与 GAS 零改动）。"
+  },
+  {
+    "key": "demo.msg.unequip_rejected_bag_full",
+    "zh_cn": "拒绝卸装：背包已满无法容纳 '{0}'，装备保留在 [{1}] 槽且 GAS 零改动。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_slot_empty",
+    "zh_cn": "拒绝穿戴：背包格 #{0} 为空（零改动）。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_bag_generic",
+    "zh_cn": "拒绝换装：背包操作失败（{0}），背包、装备槽与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.equip_rejected_gas_failed",
+    "zh_cn": "拒绝换装：GAS 槽位同步失败（{0}），背包、装备槽与 GAS 保持零改动。"
+  },
+  {
+    "key": "demo.msg.level_set_with_ineligible",
+    "zh_cn": "已定级至 Lv.{0}（原 Lv.{1}），当前经验清零；授予能力 {2} 项，撤销能力 {3} 项；保留 {4} 件资格不符装备在槽并已高亮提示。"
+  },
+  {
+    "key": "demo.msg.preset_dual_ability_applied",
+    "zh_cn": "已加载【预设1：双装备同能力】：Hand 精铁长剑 + Wear 护心玉佩均授灵护真诀（去重 1 份，展开可见双 slot:* 来源；逐一卸装验证留存与移除）。"
+  },
+  {
+    "key": "demo.msg.preset_full_bag_swap_applied",
+    "zh_cn": "已加载【预设2：100% 满包换装】（6/6 满）：点 Wear 卸下验满包拒绝；点 #0 平安符箓(x1) 替换验满包原格互换。"
+  },
+  {
+    "key": "demo.msg.preset_stackable_applied",
+    "zh_cn": "已加载【预设3：可堆叠装备拆1】（5/6 有空位）：点 #0 平安符箓(x3) 替换 Wear 护心玉佩，验拆 1 换装成功。"
+  },
+  {
+    "key": "demo.msg.preset_stackable_full_applied",
+    "zh_cn": "已加载【预设3b：满包可堆叠拆1拒绝】（6/6 满）：点 #0 平安符箓(x3) 替换 Wear 护心玉佩，验满包无法放回旧装备原子拒绝且 GAS 零变动。"
+  },
+  {
+    "key": "demo.msg.preset_eligibility_applied",
+    "zh_cn": "已加载【预设4：角色/等级不符与降级】：当前青衫剑客 Lv.1 可直接测角色/等级拒绝；切灵泉术士升 Lv.3 穿戴后再定级 Lv.1 验降级留槽高亮。"
+  },
+  {
+    "key": "demo.msg.dup_ref_probe_passed",
+    "zh_cn": "同引用跨槽自检通过：自定义双饰品槽 [WearA/WearB] 中，同一非堆叠引用 '{0}' 穿戴至 [WearA] 后再次穿戴至 [WearB] 被精确拒绝（{1}），GAS 授予数前后均为 {2}（零改动）。"
   }
 ]

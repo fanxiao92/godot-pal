@@ -44,7 +44,25 @@ public sealed record DemoUiTexts(
     string ColMul,
     string ColOverride,
     string ColSource,
-    string EquipmentPlaceholderNote,
+    string EquipmentSlotsHeader,
+    string EquipmentEmptySlot,
+    string EquipmentUnequipButton,
+    string EquipmentIneligibleBadge,
+    string EquipmentTargetSlotLabel,
+    string EquipmentTargetSlotAuto,
+    string BagFullBadge,
+    string BagEmptyCell,
+    string BagEquipButton,
+    string BagSwapButton,
+    string BagUniqueTag,
+    string BagNonEquipTag,
+    string PresetsHeader,
+    string PresetDualAbilityButton,
+    string PresetFullBagSwapButton,
+    string PresetStackableButton,
+    string PresetStackableFullButton,
+    string PresetEligibilityButton,
+    string PresetDupRefProbeButton,
     string SnapshotPlaceholderNote,
     string LogHeader,
     string ClearLogButton,
@@ -97,7 +115,25 @@ public sealed record DemoUiTexts(
             ColMul: T("demo.attributes.col_mul"),
             ColOverride: T("demo.attributes.col_override"),
             ColSource: T("demo.attributes.col_source"),
-            EquipmentPlaceholderNote: T("demo.placeholder.equipment_note"),
+            EquipmentSlotsHeader: T("demo.equipment.slots_header"),
+            EquipmentEmptySlot: T("demo.equipment.empty_slot"),
+            EquipmentUnequipButton: T("demo.equipment.unequip_btn"),
+            EquipmentIneligibleBadge: T("demo.equipment.ineligible_badge"),
+            EquipmentTargetSlotLabel: T("demo.equipment.target_slot_label"),
+            EquipmentTargetSlotAuto: T("demo.equipment.target_slot_auto"),
+            BagFullBadge: T("demo.bag.full_badge"),
+            BagEmptyCell: T("demo.bag.empty_cell"),
+            BagEquipButton: T("demo.bag.equip_btn"),
+            BagSwapButton: T("demo.bag.swap_btn"),
+            BagUniqueTag: T("demo.bag.unique_tag"),
+            BagNonEquipTag: T("demo.bag.non_equip_tag"),
+            PresetsHeader: T("demo.presets.header"),
+            PresetDualAbilityButton: T("demo.presets.dual_ability"),
+            PresetFullBagSwapButton: T("demo.presets.full_bag_swap"),
+            PresetStackableButton: T("demo.presets.stackable"),
+            PresetStackableFullButton: T("demo.presets.stackable_full"),
+            PresetEligibilityButton: T("demo.presets.eligibility"),
+            PresetDupRefProbeButton: T("demo.presets.dup_ref_probe"),
             SnapshotPlaceholderNote: T("demo.placeholder.snapshot_note"),
             LogHeader: T("demo.log.header"),
             ClearLogButton: T("demo.log.clear_btn"),
@@ -115,6 +151,34 @@ public sealed record DemoActionResult(bool IsSuccess, string Message)
 
 /// <summary>Selectable character option for the progression panel.</summary>
 public sealed record DemoCharacterOption(string CharacterId, string DisplayName, int MaxLevel);
+
+/// <summary>Selectable target equipment slot option for bag equip actions (<c>SlotId == null</c> means auto-match).</summary>
+public sealed record DemoEquipmentTargetSlotOption(string? SlotId, string DisplayLabel);
+
+/// <summary>Read-only view model for a single equipment slot.</summary>
+public sealed record DemoEquipmentSlotViewModel(
+    string SlotId,
+    string SlotDisplayName,
+    bool IsOccupied,
+    string? EquippedTableItemId,
+    string EquippedDisplayName,
+    string DetailSummary,
+    bool IsIneligible,
+    string? IneligibilityNotice);
+
+/// <summary>Read-only view model for a single finite-capacity bag slot.</summary>
+public sealed record DemoBagSlotViewModel(
+    int SlotIndex,
+    bool IsEmpty,
+    string? TableItemId,
+    string DisplayName,
+    int Count,
+    int MaxStack,
+    bool IsEquipment,
+    string? MatchedSlotId,
+    bool WillSwapTarget,
+    string ActionButtonText,
+    string DetailSummary);
 
 /// <summary>Read-only modifier provenance entry for attribute breakdown rendering.</summary>
 public sealed record DemoAttributeModifierItem(
@@ -177,6 +241,14 @@ public sealed record DemoSessionViewModel(
     IReadOnlyList<DemoAttributeBreakdownViewModel> GrowthAttributes,
     bool IsExternalBuffActive,
     IReadOnlyList<DemoGrantedAbilityViewModel> GrantedAbilities,
+    IReadOnlyList<DemoEquipmentSlotViewModel> EquipmentSlots,
+    IReadOnlyList<DemoEquipmentTargetSlotOption> TargetSlotOptions,
+    string? SelectedTargetSlotId,
+    int BagOccupiedCount,
+    int BagCapacity,
+    bool IsBagFull,
+    string BagHeaderLine,
+    IReadOnlyList<DemoBagSlotViewModel> BagSlots,
     string EquipmentCatalogSummaryText,
     DemoActionResult LastFeedback,
     IReadOnlyList<string> OperationLog);

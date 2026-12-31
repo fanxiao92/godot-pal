@@ -61,7 +61,7 @@ autowrap_mode = 3
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-size_flags_stretch_ratio = 2.3
+size_flags_stretch_ratio = 1.2
 theme_override_constants/separation = 10
 
 [node name="ProgressionPanel" type="PanelContainer" parent="RootMargin/RootVBox/UpperRow"]
@@ -106,13 +106,14 @@ theme_override_constants/separation = 6
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-size_flags_stretch_ratio = 1.0
+size_flags_stretch_ratio = 1.4
 theme_override_constants/separation = 10
 
 [node name="EquipmentPanel" type="PanelContainer" parent="RootMargin/RootVBox/LowerRow"]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
+size_flags_stretch_ratio = 1.7
 
 [node name="EquipmentMargin" type="MarginContainer" parent="RootMargin/RootVBox/LowerRow/EquipmentPanel"]
 layout_mode = 2
