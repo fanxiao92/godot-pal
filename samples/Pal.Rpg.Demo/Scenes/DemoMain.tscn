@@ -113,7 +113,7 @@ theme_override_constants/separation = 10
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-size_flags_stretch_ratio = 1.7
+size_flags_stretch_ratio = 1.45
 
 [node name="EquipmentMargin" type="MarginContainer" parent="RootMargin/RootVBox/LowerRow/EquipmentPanel"]
 layout_mode = 2

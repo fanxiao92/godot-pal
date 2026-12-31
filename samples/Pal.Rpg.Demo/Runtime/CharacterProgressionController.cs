@@ -138,6 +138,8 @@ public sealed class CharacterProgressionController
 
     public bool IsMaxLevel => _level == _profile.MaxLevel;
 
+    public CharacterProgressionCatalogSpec Catalog => _catalog;
+
     public CharacterProgressionProfileSpec Profile => _profile;
 
     public CharacterGrowthSpec CurrentGrowth => _profile.GetLevel(_level);

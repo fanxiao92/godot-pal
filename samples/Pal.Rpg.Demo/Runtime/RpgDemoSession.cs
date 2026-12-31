@@ -57,6 +57,8 @@ public sealed class RpgDemoSession
     private ItemContainer _bag;
     private InventoryEquipmentCoordinator _equipmentCoordinator;
     private string? _selectedTargetSlotId;
+    private CharacterStateSnapshot? _savedSnapshot;
+    private string? _lastRestoreComparisonLine;
     private DemoActionResult _lastFeedback;
 
     public RpgDemoSession(
@@ -143,6 +145,8 @@ public sealed class RpgDemoSession
     public InventoryEquipmentCoordinator EquipmentCoordinator => _equipmentCoordinator;
 
     public string? SelectedTargetSlotId => _selectedTargetSlotId;
+
+    public CharacterStateSnapshot? SavedSnapshot => _savedSnapshot;
 
     public bool IsExternalBuffActive =>
         _abilitySystem.Attributes.GetModifiersBySource(ExternalBuffSource).Count > 0;
@@ -687,6 +691,315 @@ public sealed class RpgDemoSession
             FormatLocalized("demo.msg.equip_rejected_gas_failed", duplicateAttempt.FailureReason.ToString()));
     }
 
+    /// <summary>
+    /// Preset 5 (#870): High-HP dynamic <c>MaxHP</c> round-trip acceptance setup.
+    /// Equips <c>equip_body_vital_armor</c> (+80 MaxHP), <c>equip_hand_iron_sword</c> (+ward_aura),
+    /// and <c>equip_wear_ward_pendant</c> (+25 MaxHP, +ward_aura) on <c>hero_xiaoyao</c> Lv.2 (EXP 60),
+    /// sets current <c>HP</c> strictly above bare <c>MaxHP</c> and below equipped <c>MaxHP</c>,
+    /// enables <c>ExternalBuff</c>, and populates a sparse bag (4/6).
+    /// </summary>
+    public DemoActionResult ApplyPresetDynamicMaxHpRoundTrip()
+    {
+        if (!ResetCharacterForPreset("hero_xiaoyao", level: 2, out string error))
+        {
+            return RecordResult(false, error);
+        }
+
+        _selectedTargetSlotId = null;
+        _ = _progression.AddExperience(60);
+
+        double bareMaxHp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxHp);
+
+        _ = _equipmentLoadout.Equip(
+            PalEquipmentSlots.Body,
+            ItemCatalogBridge.CreateItemInstance("equip_body_vital_armor"),
+            _progression.CharacterId,
+            _progression.Level);
+        _ = _equipmentLoadout.Equip(
+            PalEquipmentSlots.Hand,
+            ItemCatalogBridge.CreateItemInstance("equip_hand_iron_sword"),
+            _progression.CharacterId,
+            _progression.Level);
+        _ = _equipmentLoadout.Equip(
+            PalEquipmentSlots.Wear,
+            ItemCatalogBridge.CreateItemInstance("equip_wear_ward_pendant"),
+            _progression.CharacterId,
+            _progression.Level);
+
+        double equippedMaxHp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxHp);
+        double targetHighHp = Math.Floor((bareMaxHp + equippedMaxHp) * 0.5);
+        double targetMp = Math.Max(10.0, Math.Floor(GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxMp) * 0.7));
+
+        using (_abilitySystem.BeginBatch())
+        {
+            _ = _abilitySystem.Attributes.SetBaseValue(CharacterProgressionController.HpAttributeId, targetHighHp);
+            _ = _abilitySystem.Attributes.SetBaseValue(CharacterProgressionController.MpAttributeId, targetMp);
+        }
+
+        ApplyExternalBuffDirect(enabled: true);
+
+        AddBagItemToExactSlot(_bag, 0, "equip_head_circlet", 1);
+        AddBagItemToExactSlot(_bag, 1, "equip_shoulder_cloak", 1);
+        AddBagItemToExactSlot(_bag, 2, "equip_wear_lucky_charm", 3);
+        if (BagCapacity > 4)
+        {
+            AddBagItemToExactSlot(_bag, 4, "item_healing_herb", 4);
+        }
+        else if (BagCapacity > 3)
+        {
+            AddBagItemToExactSlot(_bag, 3, "item_healing_herb", 4);
+        }
+
+        string charName = ResolveText(_progression.Profile.NameKey);
+        return RecordResult(
+            true,
+            FormatLocalized(
+                "demo.msg.preset_high_hp_applied",
+                charName,
+                _progression.Level,
+                _progression.CurrentExp,
+                DemoFormatting.FormatNumber(GetCurrentAttributeValue(CharacterProgressionController.HpAttributeId)),
+                DemoFormatting.FormatNumber(bareMaxHp),
+                DemoFormatting.FormatNumber(equippedMaxHp),
+                _bag.OccupiedSlotCount,
+                _bag.Capacity ?? BagCapacity));
+    }
+
+    /// <summary>
+    /// Exports an immutable pure-memory <see cref="CharacterStateSnapshot"/> covering progression,
+    /// equipped slots, bag container, and non-derived GAS runtime state (excluding <c>Equipment</c> and <c>Progression</c>).
+    /// </summary>
+    public DemoActionResult ExportSnapshot()
+    {
+        CharacterStateSnapshot snapshot = CharacterStateSnapshotOrchestrator.Export(
+            _progression,
+            _equipmentLoadout,
+            _abilitySystem,
+            _bag);
+
+        _savedSnapshot = snapshot;
+        _lastRestoreComparisonLine = null;
+
+        string charName = ResolveCharacterDisplayName(snapshot.CharacterId);
+        int bagOccupied = snapshot.BagSnapshot?.Slots.Count ?? 0;
+        int bagCap = snapshot.BagSnapshot?.Capacity ?? (_bag.Capacity ?? BagCapacity);
+        double persistedHp = snapshot.TryGetPersistedBaseValue(CharacterProgressionController.HpAttributeId, out double hpVal) ? hpVal : 0.0;
+        double persistedMp = snapshot.TryGetPersistedBaseValue(CharacterProgressionController.MpAttributeId, out double mpVal) ? mpVal : 0.0;
+        bool hasExternalBuff = snapshot.CountGasGrantsInCategory(ExternalBuffCategory) > 0;
+        int derivedGrants = snapshot.CountExcludedDerivedGasGrants();
+
+        return RecordResult(
+            true,
+            FormatLocalized(
+                "demo.msg.snapshot_exported",
+                charName,
+                snapshot.Level,
+                snapshot.CurrentExp,
+                snapshot.EquippedSlots.Count,
+                bagOccupied,
+                bagCap,
+                DemoFormatting.FormatNumber(persistedHp),
+                DemoFormatting.FormatNumber(persistedMp),
+                hasExternalBuff ? Texts.SnapshotBuffOn : Texts.SnapshotBuffOff,
+                derivedGrants));
+    }
+
+    /// <summary>
+    /// One-click scramble that visibly mutates live progression, equipped slots, bag contents,
+    /// vitals (<c>HP</c>/<c>MP</c>), and <c>ExternalBuff</c> so atomic snapshot restoration can be verified in-place.
+    /// </summary>
+    public DemoActionResult ScrambleState()
+    {
+        string charName = ResolveText(_progression.Profile.NameKey);
+        int prevLevel = _progression.Level;
+        int prevEquipped = _equipmentLoadout.EquippedCount;
+        int prevBagCount = _bag.OccupiedSlotCount;
+        double prevHp = GetCurrentAttributeValue(CharacterProgressionController.HpAttributeId);
+        double prevMp = GetCurrentAttributeValue(CharacterProgressionController.MpAttributeId);
+        bool prevBuff = IsExternalBuffActive;
+
+        // 1. Toggle external buff to opposite state.
+        ApplyExternalBuffDirect(!prevBuff);
+
+        // 2. Unequip all currently worn slots.
+        IReadOnlyList<KeyValuePair<string, IInventoryItem>> wornBefore = _equipmentLoadout.GetOrderedEquippedSlots();
+        for (int i = 0; i < wornBefore.Count; i++)
+        {
+            _ = _equipmentLoadout.Unequip(wornBefore[i].Key);
+        }
+
+        // 3. Mutate progression level and exp.
+        int targetLevel = prevLevel == 1 ? Math.Min(4, _progression.MaxLevel) : 1;
+        _ = _progression.SetLevel(targetLevel);
+        if (!_progression.IsMaxLevel)
+        {
+            _ = _progression.AddExperience(15);
+        }
+
+        // 4. Equip contrasting universal Lv.1 gear.
+        _ = _equipmentLoadout.Equip(
+            PalEquipmentSlots.Head,
+            ItemCatalogBridge.CreateItemInstance("equip_head_circlet"),
+            _progression.CharacterId,
+            _progression.Level);
+        _ = _equipmentLoadout.Equip(
+            PalEquipmentSlots.Shoulder,
+            ItemCatalogBridge.CreateItemInstance("equip_shoulder_cloak"),
+            _progression.CharacterId,
+            _progression.Level);
+
+        // 5. Replace bag contents via normal container operations.
+        IReadOnlyList<InventorySlotEntry> existingBagSlots = _bag.GetOccupiedSlots();
+        for (int i = 0; i < existingBagSlots.Count; i++)
+        {
+            _ = _bag.TryRemove(existingBagSlots[i].SlotIndex, existingBagSlots[i].Count, out _);
+        }
+
+        AddBagItemToExactSlot(_bag, 0, "item_venom_sac", 2);
+        if (BagCapacity > 1)
+        {
+            AddBagItemToExactSlot(_bag, 1, "item_focus_elixir", 1);
+        }
+
+        // 6. Drop HP/MP well below bare limits.
+        double curMaxHp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxHp);
+        double curMaxMp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxMp);
+        double targetHp = Math.Min(42.0, curMaxHp);
+        double targetMp = Math.Min(10.0, curMaxMp);
+        using (_abilitySystem.BeginBatch())
+        {
+            _ = _abilitySystem.Attributes.SetBaseValue(CharacterProgressionController.HpAttributeId, targetHp);
+            _ = _abilitySystem.Attributes.SetBaseValue(CharacterProgressionController.MpAttributeId, targetMp);
+        }
+
+        return RecordResult(
+            true,
+            FormatLocalized(
+                "demo.msg.snapshot_scrambled",
+                charName,
+                prevLevel,
+                _progression.Level,
+                prevEquipped,
+                _equipmentLoadout.EquippedCount,
+                prevBagCount,
+                _bag.OccupiedSlotCount,
+                DemoFormatting.FormatNumber(prevHp),
+                DemoFormatting.FormatNumber(GetCurrentAttributeValue(CharacterProgressionController.HpAttributeId)),
+                DemoFormatting.FormatNumber(prevMp),
+                DemoFormatting.FormatNumber(GetCurrentAttributeValue(CharacterProgressionController.MpAttributeId)),
+                prevBuff ? Texts.SnapshotBuffOn : Texts.SnapshotBuffOff,
+                IsExternalBuffActive ? Texts.SnapshotBuffOn : Texts.SnapshotBuffOff));
+    }
+
+    /// <summary>
+    /// Atomically restores the last exported in-memory snapshot onto the live session.
+    /// </summary>
+    public DemoActionResult RestoreSnapshot()
+    {
+        if (_savedSnapshot is null)
+        {
+            return RecordResult(false, ResolveText("demo.msg.snapshot_restore_no_snapshot"));
+        }
+
+        return RestoreSnapshot(_savedSnapshot);
+    }
+
+    /// <summary>
+    /// Atomically restores <paramref name="snapshot"/> onto the live session via
+    /// <see cref="CharacterStateSnapshotOrchestrator.Restore"/>, recording before/after comparison on success
+    /// or structured failure feedback with zero-pollution rollback on failure.
+    /// </summary>
+    public DemoActionResult RestoreSnapshot(
+        CharacterStateSnapshot? snapshot,
+        Action<AbilitySystem>? afterDerivedRebuild = null)
+    {
+        string beforeCharName = ResolveText(_progression.Profile.NameKey);
+        int beforeLevel = _progression.Level;
+        double beforeHp = GetCurrentAttributeValue(CharacterProgressionController.HpAttributeId);
+        double beforeMaxHp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxHp);
+        double beforeMp = GetCurrentAttributeValue(CharacterProgressionController.MpAttributeId);
+        double beforeMaxMp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxMp);
+        int beforeEquipped = _equipmentLoadout.EquippedCount;
+        int beforeBagCount = _bag.OccupiedSlotCount;
+        bool beforeBuff = IsExternalBuffActive;
+
+        SnapshotRestoreResult op = CharacterStateSnapshotOrchestrator.Restore(
+            snapshot,
+            _progression,
+            _equipmentLoadout,
+            _abilitySystem,
+            _bag,
+            afterDerivedRebuild);
+
+        if (op.IsFailure)
+        {
+            return RecordResult(
+                false,
+                FormatLocalized(
+                    "demo.msg.snapshot_restore_failed",
+                    op.FailureReason.ToString(),
+                    op.FailureDetail ?? op.FailureReason.ToString()));
+        }
+
+        string afterCharName = ResolveText(_progression.Profile.NameKey);
+        int afterLevel = _progression.Level;
+        double afterHp = GetCurrentAttributeValue(CharacterProgressionController.HpAttributeId);
+        double afterMaxHp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxHp);
+        double afterMp = GetCurrentAttributeValue(CharacterProgressionController.MpAttributeId);
+        double afterMaxMp = GetCurrentAttributeValue(CharacterGrowthAttributeIds.MaxMp);
+        int afterEquipped = _equipmentLoadout.EquippedCount;
+        int afterBagCount = _bag.OccupiedSlotCount;
+        bool afterBuff = IsExternalBuffActive;
+
+        string beforeBuffText = beforeBuff ? Texts.SnapshotBuffOn : Texts.SnapshotBuffOff;
+        string afterBuffText = afterBuff ? Texts.SnapshotBuffOn : Texts.SnapshotBuffOff;
+
+        _lastRestoreComparisonLine = FormatLocalized(
+            "demo.snapshot.compare_line",
+            beforeCharName,
+            beforeLevel,
+            afterCharName,
+            afterLevel,
+            DemoFormatting.FormatNumber(beforeHp),
+            DemoFormatting.FormatNumber(beforeMaxHp),
+            DemoFormatting.FormatNumber(afterHp),
+            DemoFormatting.FormatNumber(afterMaxHp),
+            DemoFormatting.FormatNumber(beforeMp),
+            DemoFormatting.FormatNumber(beforeMaxMp),
+            DemoFormatting.FormatNumber(afterMp),
+            DemoFormatting.FormatNumber(afterMaxMp),
+            beforeEquipped,
+            afterEquipped,
+            beforeBagCount,
+            afterBagCount,
+            beforeBuffText,
+            afterBuffText);
+
+        return RecordResult(
+            true,
+            FormatLocalized(
+                "demo.msg.snapshot_restored",
+                beforeCharName,
+                beforeLevel,
+                afterCharName,
+                afterLevel,
+                _progression.CurrentExp,
+                DemoFormatting.FormatNumber(beforeHp),
+                DemoFormatting.FormatNumber(beforeMaxHp),
+                DemoFormatting.FormatNumber(afterHp),
+                DemoFormatting.FormatNumber(afterMaxHp),
+                DemoFormatting.FormatNumber(beforeMp),
+                DemoFormatting.FormatNumber(beforeMaxMp),
+                DemoFormatting.FormatNumber(afterMp),
+                DemoFormatting.FormatNumber(afterMaxMp),
+                beforeEquipped,
+                afterEquipped,
+                beforeBagCount,
+                afterBagCount,
+                beforeBuffText,
+                afterBuffText));
+    }
+
     public void ClearOperationLog()
     {
         _operationLog.Clear();
@@ -776,9 +1089,84 @@ public sealed class RpgDemoSession
             BagHeaderLine: bagHeaderLine,
             BagSlots: bagSlots,
             EquipmentCatalogSummaryText: _equipmentCatalogSummaryText,
+            Snapshot: BuildSnapshotSummaryViewModel(),
             LastFeedback: _lastFeedback,
             OperationLog: Array.AsReadOnly(_operationLog.ToArray()));
     }
+
+    private DemoSnapshotSummaryViewModel BuildSnapshotSummaryViewModel()
+    {
+        if (_savedSnapshot is null)
+        {
+            return new DemoSnapshotSummaryViewModel(
+                HasSnapshot: false,
+                Line1: Texts.SnapshotEmptySummary,
+                Line2: string.Empty,
+                DerivedGasGrantCount: 0,
+                LastRestoreComparisonLine: _lastRestoreComparisonLine);
+        }
+
+        string charName = ResolveCharacterDisplayName(_savedSnapshot.CharacterId);
+        int bagOccupied = _savedSnapshot.BagSnapshot?.Slots.Count ?? 0;
+        int bagCap = _savedSnapshot.BagSnapshot?.Capacity ?? (_bag.Capacity ?? BagCapacity);
+        double persistedHp = _savedSnapshot.TryGetPersistedBaseValue(CharacterProgressionController.HpAttributeId, out double hpVal) ? hpVal : 0.0;
+        double persistedMp = _savedSnapshot.TryGetPersistedBaseValue(CharacterProgressionController.MpAttributeId, out double mpVal) ? mpVal : 0.0;
+        bool hasExternalBuff = _savedSnapshot.CountGasGrantsInCategory(ExternalBuffCategory) > 0;
+        int derivedGrants = _savedSnapshot.CountExcludedDerivedGasGrants();
+
+        string line1 = FormatLocalized(
+            "demo.snapshot.summary_line1",
+            charName,
+            _savedSnapshot.Level,
+            _savedSnapshot.CurrentExp,
+            _savedSnapshot.EquippedSlots.Count,
+            EquipmentLayout.Count,
+            bagOccupied,
+            bagCap);
+
+        string line2 = FormatLocalized(
+            "demo.snapshot.summary_line2",
+            DemoFormatting.FormatNumber(persistedHp),
+            DemoFormatting.FormatNumber(persistedMp),
+            hasExternalBuff ? Texts.SnapshotBuffOn : Texts.SnapshotBuffOff,
+            derivedGrants);
+
+        return new DemoSnapshotSummaryViewModel(
+            HasSnapshot: true,
+            Line1: line1,
+            Line2: line2,
+            DerivedGasGrantCount: derivedGrants,
+            LastRestoreComparisonLine: _lastRestoreComparisonLine);
+    }
+
+    private void ApplyExternalBuffDirect(bool enabled)
+    {
+        bool currentlyActive = IsExternalBuffActive;
+        if (enabled == currentlyActive)
+        {
+            return;
+        }
+
+        if (enabled)
+        {
+            using (_abilitySystem.BeginBatch())
+            {
+                foreach (AttributeModifier modifier in ExternalBuffModifiers)
+                {
+                    _ = _abilitySystem.Attributes.AddModifier(modifier, ExternalBuffSource);
+                }
+            }
+
+            return;
+        }
+
+        _ = _abilitySystem.RevokeBySource(ExternalBuffSource);
+    }
+
+    private string ResolveCharacterDisplayName(string characterId) =>
+        ProgressionCatalog.TryGetProfile(characterId, out CharacterProgressionProfileSpec? profile)
+            ? ResolveText(profile.NameKey)
+            : characterId;
 
     private bool ResetCharacterForPreset(string characterId, int level, out string errorMessage)
     {

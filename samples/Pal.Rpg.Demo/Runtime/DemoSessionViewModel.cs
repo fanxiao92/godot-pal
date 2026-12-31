@@ -63,7 +63,16 @@ public sealed record DemoUiTexts(
     string PresetStackableFullButton,
     string PresetEligibilityButton,
     string PresetDupRefProbeButton,
-    string SnapshotPlaceholderNote,
+    string SnapshotSetupHighHpButton,
+    string SnapshotExportButton,
+    string SnapshotScrambleButton,
+    string SnapshotRestoreButton,
+    string SnapshotSummaryHeader,
+    string SnapshotEmptySummary,
+    string SnapshotBuffOn,
+    string SnapshotBuffOff,
+    string SnapshotCompareHeader,
+    string SnapshotCompareNone,
     string LogHeader,
     string ClearLogButton,
     string ReadyFeedback,
@@ -134,7 +143,16 @@ public sealed record DemoUiTexts(
             PresetStackableFullButton: T("demo.presets.stackable_full"),
             PresetEligibilityButton: T("demo.presets.eligibility"),
             PresetDupRefProbeButton: T("demo.presets.dup_ref_probe"),
-            SnapshotPlaceholderNote: T("demo.placeholder.snapshot_note"),
+            SnapshotSetupHighHpButton: T("demo.snapshot.setup_high_hp_btn"),
+            SnapshotExportButton: T("demo.snapshot.export_btn"),
+            SnapshotScrambleButton: T("demo.snapshot.scramble_btn"),
+            SnapshotRestoreButton: T("demo.snapshot.restore_btn"),
+            SnapshotSummaryHeader: T("demo.snapshot.summary_header"),
+            SnapshotEmptySummary: T("demo.snapshot.empty_summary"),
+            SnapshotBuffOn: T("demo.snapshot.buff_on"),
+            SnapshotBuffOff: T("demo.snapshot.buff_off"),
+            SnapshotCompareHeader: T("demo.snapshot.compare_header"),
+            SnapshotCompareNone: T("demo.snapshot.compare_none"),
             LogHeader: T("demo.log.header"),
             ClearLogButton: T("demo.log.clear_btn"),
             ReadyFeedback: T("demo.feedback.ready"),
@@ -224,6 +242,14 @@ public sealed record DemoGrantedAbilityViewModel(
     string HeaderLine,
     IReadOnlyList<DemoAbilityGrantSourceItem> Grants);
 
+/// <summary>Read-only summary of the exported in-memory snapshot and latest restore comparison.</summary>
+public sealed record DemoSnapshotSummaryViewModel(
+    bool HasSnapshot,
+    string Line1,
+    string Line2,
+    int DerivedGasGrantCount,
+    string? LastRestoreComparisonLine);
+
 /// <summary>Complete read-only snapshot rendered by the thin Godot UI layer.</summary>
 public sealed record DemoSessionViewModel(
     DemoUiTexts Texts,
@@ -250,6 +276,7 @@ public sealed record DemoSessionViewModel(
     string BagHeaderLine,
     IReadOnlyList<DemoBagSlotViewModel> BagSlots,
     string EquipmentCatalogSummaryText,
+    DemoSnapshotSummaryViewModel Snapshot,
     DemoActionResult LastFeedback,
     IReadOnlyList<string> OperationLog);
 

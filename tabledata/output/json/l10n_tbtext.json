@@ -525,11 +525,11 @@
   },
   {
     "key": "demo.panel.equipment.title",
-    "zh_cn": "3. 装备配置与背包（#869 预留）"
+    "zh_cn": "3. 装备配置与背包"
   },
   {
     "key": "demo.panel.snapshot.title",
-    "zh_cn": "4. 快照存读档与操作日志（#870 预留）"
+    "zh_cn": "4. 快照存读档与操作日志"
   },
   {
     "key": "demo.progression.character_label",
@@ -669,7 +669,7 @@
   },
   {
     "key": "demo.feedback.ready",
-    "zh_cn": "就绪：可切换角色、加经验连升/满级、SetLevel 升降级、模拟扣血并开关外部 Buff 观察 GAS 属性拆解与能力来源。"
+    "zh_cn": "就绪：可切换角色、成长升级/定级、6 槽装备与满包原子换装、开关外部 Buff，并体验单真源快照导出/打乱/原子恢复。"
   },
   {
     "key": "demo.msg.ok_prefix",
@@ -946,5 +946,81 @@
   {
     "key": "demo.msg.dup_ref_probe_passed",
     "zh_cn": "同引用跨槽自检通过：自定义双饰品槽 [WearA/WearB] 中，同一非堆叠引用 '{0}' 穿戴至 [WearA] 后再次穿戴至 [WearB] 被精确拒绝（{1}），GAS 授予数前后均为 {2}（零改动）。"
+  },
+  {
+    "key": "demo.snapshot.setup_high_hp_btn",
+    "zh_cn": "预设5: 高血量动态MaxHP"
+  },
+  {
+    "key": "demo.snapshot.export_btn",
+    "zh_cn": "导出快照 (Export)"
+  },
+  {
+    "key": "demo.snapshot.scramble_btn",
+    "zh_cn": "打乱状态 (Scramble)"
+  },
+  {
+    "key": "demo.snapshot.restore_btn",
+    "zh_cn": "原子恢复 (Restore)"
+  },
+  {
+    "key": "demo.snapshot.summary_header",
+    "zh_cn": "已导出内存快照摘要"
+  },
+  {
+    "key": "demo.snapshot.empty_summary",
+    "zh_cn": "尚未导出快照：可点击「预设5」或手动配装后点击「导出快照」。"
+  },
+  {
+    "key": "demo.snapshot.summary_line1",
+    "zh_cn": "角色 {0} Lv.{1} (EXP {2}) | 装备 {3}/{4} | 背包 {5}/{6}"
+  },
+  {
+    "key": "demo.snapshot.summary_line2",
+    "zh_cn": "持久化 HP={0} / MP={1} | 外部Buff: {2} | GAS派生授予(Equipment/Progression): {3}"
+  },
+  {
+    "key": "demo.snapshot.buff_on",
+    "zh_cn": "开"
+  },
+  {
+    "key": "demo.snapshot.buff_off",
+    "zh_cn": "关"
+  },
+  {
+    "key": "demo.snapshot.compare_header",
+    "zh_cn": "最近一次恢复前后对比"
+  },
+  {
+    "key": "demo.snapshot.compare_none",
+    "zh_cn": "尚未执行原子恢复。"
+  },
+  {
+    "key": "demo.snapshot.compare_line",
+    "zh_cn": "{0} Lv.{1}→{2} Lv.{3} | HP {4}/{5}→{6}/{7} | MP {8}/{9}→{10}/{11} | 装备 {12}→{13} | 背包 {14}→{15} | Buff {16}→{17}"
+  },
+  {
+    "key": "demo.msg.preset_high_hp_applied",
+    "zh_cn": "已加载【预设5：高血量动态MaxHP】：{0} Lv.{1} (EXP {2}) + 生机皮甲/精铁长剑/护心玉佩，当前 HP={3}（高于裸装 MaxHP={4} 且低于穿装 MaxHP={5}），外部 Buff 已开启，稀疏背包 {6}/{7}；可依次点导出→打乱→恢复验收。"
+  },
+  {
+    "key": "demo.msg.snapshot_exported",
+    "zh_cn": "已导出不可变内存快照：{0} Lv.{1} (EXP {2})，已穿 {3} 件，背包 {4}/{5}，持久化 HP={6} / MP={7}，外部Buff={8}，GAS 派生授予(Equipment/Progression)={9}。"
+  },
+  {
+    "key": "demo.msg.snapshot_scrambled",
+    "zh_cn": "已一键打乱实时状态：{0} Lv.{1}→Lv.{2}，装备 {3}→{4} 件，背包 {5}→{6} 格，HP {7}→{8} / MP {9}→{10}，外部Buff {11}→{12}。"
+  },
+  {
+    "key": "demo.msg.snapshot_restored",
+    "zh_cn": "原子恢复成功（背包静默零增量事件）：{0} Lv.{1}→{2} Lv.{3} (EXP {4})，HP {5}/{6}→{7}/{8}，MP {9}/{10}→{11}/{12}，装备 {13}→{14} 件，背包 {15}→{16} 格，外部Buff {17}→{18}。"
+  },
+  {
+    "key": "demo.msg.snapshot_restore_no_snapshot",
+    "zh_cn": "拒绝恢复：尚未导出任何内存快照（成长、装备槽、背包与 GAS 保持零改动）。"
+  },
+  {
+    "key": "demo.msg.snapshot_restore_failed",
+    "zh_cn": "拒绝恢复（{0}）：{1}（成长、装备槽、背包与 GAS 均保持零污染回滚）。"
   }
 ]
