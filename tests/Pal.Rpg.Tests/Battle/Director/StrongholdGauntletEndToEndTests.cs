@@ -11,15 +11,6 @@ namespace Pal.Rpg.Tests.Battle.Director;
 
 public sealed class StrongholdGauntletEndToEndTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void CommittedStrongholdGauntlet_EndToEnd_TriggersAllSixDirectorRules_TransitionsWavesViaRoundEnd_AndSettlesLoot()
     {
@@ -55,7 +46,7 @@ public sealed class StrongholdGauntletEndToEndTests
                 GasCatalog = gasCatalog,
                 EncounterCatalog = encounterCatalog,
                 EventMode = mode,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
             // Opening rule fired at Wave 0 BattleStart
@@ -206,7 +197,7 @@ public sealed class StrongholdGauntletEndToEndTests
         {
             GasCatalog = gasCatalog,
             EncounterCatalog = encounterCatalog,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
         });
 
         // Opening rule: boss_opening_focus applied focus to enemy_w0_s1 (Boss)

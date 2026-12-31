@@ -10,7 +10,7 @@ namespace Pal.Rpg.Battle.Director;
 /// Instance-scoped, synchronous EncounterDirector dispatcher owned exclusively by a single
 /// <see cref="BattleSession"/>. Contains zero static mutable state and zero multicast C# events.
 /// </summary>
-public sealed class EncounterDirectorRuntime : IBattleDirectorHook
+public sealed class EncounterDirectorRuntime
 {
     public const int DefaultMaxReentrancyDepth = 8;
     public const string DirectorSourceCategory = "BattleDirector";
@@ -83,9 +83,6 @@ public sealed class EncounterDirectorRuntime : IBattleDirectorHook
             }
         }
     }
-
-    void IBattleDirectorHook.OnHook(BattleDirectorHookContext context)
-        => DispatchHook(context);
 
     internal void DispatchHook(BattleDirectorHookContext context)
     {
@@ -783,6 +780,11 @@ public sealed class EncounterDirectorRuntime : IBattleDirectorHook
         BattleDirectorHookContext context)
     {
         BattleSession session = context.Session;
+        if (!session.IsPresentationEnabled)
+        {
+            return;
+        }
+
         switch (action)
         {
             case PlayCueActionSpec playCue:
@@ -793,57 +795,28 @@ public sealed class EncounterDirectorRuntime : IBattleDirectorHook
 
                 if (targets.Count == 0)
                 {
-                    session.EmitPresentationEvent((seq, afterLogic) => new PlayCuePresentationEvent(
-                        seq,
-                        session.CurrentRound,
-                        session.CurrentWaveIndex,
-                        afterLogic,
-                        playCue.CueId,
-                        TargetUnitId: null));
+                    session.TryEmitPlayCue(playCue.CueId, targetUnitId: null);
                 }
                 else
                 {
                     for (int i = 0; i < targets.Count; i++)
                     {
-                        string targetId = targets[i].UnitId;
-                        session.EmitPresentationEvent((seq, afterLogic) => new PlayCuePresentationEvent(
-                            seq,
-                            session.CurrentRound,
-                            session.CurrentWaveIndex,
-                            afterLogic,
-                            playCue.CueId,
-                            targetId));
+                        session.TryEmitPlayCue(playCue.CueId, targets[i].UnitId);
                     }
                 }
 
                 break;
 
             case ShowBannerTextActionSpec showBanner:
-                session.EmitPresentationEvent((seq, afterLogic) => new ShowBannerTextPresentationEvent(
-                    seq,
-                    session.CurrentRound,
-                    session.CurrentWaveIndex,
-                    afterLogic,
-                    showBanner.TextKey));
+                session.TryEmitShowBannerText(showBanner.TextKey);
                 break;
 
             case ChangeBgmActionSpec changeBgm:
-                session.EmitPresentationEvent((seq, afterLogic) => new ChangeBgmPresentationEvent(
-                    seq,
-                    session.CurrentRound,
-                    session.CurrentWaveIndex,
-                    afterLogic,
-                    changeBgm.BgmCueId));
+                session.TryEmitChangeBgm(changeBgm.BgmCueId);
                 break;
 
             case PlayBattleScriptActionSpec playScript:
-                session.EmitPresentationEvent((seq, afterLogic) => new PlayBattleScriptPresentationEvent(
-                    seq,
-                    session.CurrentRound,
-                    session.CurrentWaveIndex,
-                    afterLogic,
-                    playScript.ScriptId,
-                    playScript.EntryNode));
+                session.TryEmitPlayBattleScript(playScript.ScriptId, playScript.EntryNode);
                 break;
         }
     }
@@ -885,7 +858,7 @@ public sealed class EncounterDirectorRuntime : IBattleDirectorHook
                 continue;
             }
 
-            if (best is null || CompareCanonicalUnitOrder(candidate, best) < 0)
+            if (best is null || BattleUnit.CompareCanonicalOrder(candidate, best) < 0)
             {
                 best = candidate;
             }
@@ -923,7 +896,7 @@ public sealed class EncounterDirectorRuntime : IBattleDirectorHook
                     }
                 }
 
-                resolved.Sort(CompareCanonicalUnitOrder);
+                resolved.Sort(BattleUnit.CompareCanonicalOrder);
                 break;
 
             case EncounterTargetScope.TriggeringUnit:
@@ -975,14 +948,6 @@ public sealed class EncounterDirectorRuntime : IBattleDirectorHook
             }
         }
 
-        destination.Sort(CompareCanonicalUnitOrder);
-    }
-
-    private static int CompareCanonicalUnitOrder(BattleUnit left, BattleUnit right)
-    {
-        int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
-        return slotCmp != 0
-            ? slotCmp
-            : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
+        destination.Sort(BattleUnit.CompareCanonicalOrder);
     }
 }

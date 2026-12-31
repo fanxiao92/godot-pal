@@ -9,15 +9,6 @@ namespace Pal.Rpg.Tests.Battle.Director;
 
 public sealed class EncounterDirectorCoreTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void Director_EvaluatesPriorityDescendingThenAuthoringOrder_TracksOnceRules_AndMatchesFullVsLogicOnly()
     {
@@ -89,7 +80,7 @@ public sealed class EncounterDirectorCoreTests
             {
                 GasCatalog = gasCatalog,
                 EventMode = mode,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
             // Round 1
@@ -244,7 +235,7 @@ public sealed class EncounterDirectorCoreTests
             new BattleSessionOptions
             {
                 GasCatalog = gasCatalog,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         // After battle start: h1_start_wave0 fired

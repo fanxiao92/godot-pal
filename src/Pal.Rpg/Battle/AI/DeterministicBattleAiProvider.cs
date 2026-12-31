@@ -713,10 +713,7 @@ public sealed class DeterministicBattleAiProvider : IBattleDecisionProvider
             return ratioCmp;
         }
 
-        int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
-        return slotCmp != 0
-            ? slotCmp
-            : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
+        return BattleSnapshotView.CompareCanonicalUnitOrder(left, right);
     }
 
     private static int CompareHighestThreat(BattleUnitView left, BattleUnitView right)
@@ -733,10 +730,7 @@ public sealed class DeterministicBattleAiProvider : IBattleDecisionProvider
             return hpCmp;
         }
 
-        int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
-        return slotCmp != 0
-            ? slotCmp
-            : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
+        return BattleSnapshotView.CompareCanonicalUnitOrder(left, right);
     }
 
     private static IReadOnlyDictionary<string, AiPolicySpec> FreezePolicies(IReadOnlyDictionary<string, AiPolicySpec>? source)

@@ -386,15 +386,17 @@ public sealed class BattleSnapshotView
         BattleUnitView[] copy = source.ToArray();
         if (copy.Length > 1)
         {
-            Array.Sort(copy, static (left, right) =>
-            {
-                int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
-                return slotCmp != 0
-                    ? slotCmp
-                    : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
-            });
+            Array.Sort(copy, CompareCanonicalUnitOrder);
         }
 
         return copy;
+    }
+
+    internal static int CompareCanonicalUnitOrder(BattleUnitView left, BattleUnitView right)
+    {
+        int slotCmp = left.FormationSlot.CompareTo(right.FormationSlot);
+        return slotCmp != 0
+            ? slotCmp
+            : StringComparer.Ordinal.Compare(left.UnitId, right.UnitId);
     }
 }

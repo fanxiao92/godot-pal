@@ -1,6 +1,7 @@
 using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.battle;
+using Pal.Rpg.Battle.Rules;
 using Pal.Rpg.Battle.Setup;
 using Pal.Rpg.Tests.Battle.Setup;
 
@@ -8,6 +9,29 @@ namespace Pal.Rpg.Tests.Battle.Rules;
 
 internal static class BattleRulesTestFixtures
 {
+    internal static BattleFormulaOptions DeterministicFormulaOptions { get; } = new()
+    {
+        BaseHitChanceBps = 10_000,
+        MinHitChanceBps = 10_000,
+        BaseCritChanceBps = 0,
+        SpeedCritFactorBps = 0,
+        VarianceMinBps = 10_000,
+        VarianceMaxBps = 10_000,
+    };
+
+    internal static BattleFormulaOptions DeterministicGuaranteedEscapeFormulaOptions { get; } = new()
+    {
+        BaseHitChanceBps = 10_000,
+        MinHitChanceBps = 10_000,
+        BaseCritChanceBps = 0,
+        SpeedCritFactorBps = 0,
+        VarianceMinBps = 10_000,
+        VarianceMaxBps = 10_000,
+        BaseEscapeChanceBps = 10_000,
+        MinEscapeChanceBps = 10_000,
+        MaxEscapeChanceBps = 10_000,
+    };
+
     internal static TableDatabase LoadCommittedTableDatabase()
         => BattleSetupTestFixtures.LoadCommittedTableDatabase();
 

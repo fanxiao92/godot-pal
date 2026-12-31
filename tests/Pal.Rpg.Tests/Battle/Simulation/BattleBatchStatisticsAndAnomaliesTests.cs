@@ -11,18 +11,6 @@ namespace Pal.Rpg.Tests.Battle.Simulation;
 
 public sealed class BattleBatchStatisticsAndAnomaliesTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-        BaseEscapeChanceBps = 10_000,
-        MinEscapeChanceBps = 10_000,
-        MaxEscapeChanceBps = 10_000,
-    };
-
     [Fact]
     public void Run_ReachingMaxRoundsHardCap_TerminatesGracefullyAndRecordsAllRunsInTimeoutAnomalies()
     {
@@ -51,7 +39,7 @@ public sealed class BattleBatchStatisticsAndAnomaliesTests
                 GasCatalog = gasCatalog,
                 PartyDecisionProvider = defendOnly,
                 EnemyDecisionProvider = defendOnly,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicGuaranteedEscapeFormulaOptions,
             });
 
         Assert.Equal(6, report.TotalRuns);
@@ -190,7 +178,7 @@ public sealed class BattleBatchStatisticsAndAnomaliesTests
                 GasCatalog = gasCatalog,
                 PartyDecisionProvider = partyProvider,
                 EnemyDecisionProvider = enemyProvider,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicGuaranteedEscapeFormulaOptions,
             });
 
         // Ground-truth outcome counts & rates:
@@ -281,7 +269,7 @@ public sealed class BattleBatchStatisticsAndAnomaliesTests
                 GasCatalog = gasCatalog,
                 PartyDecisionProvider = partyProvider,
                 EnemyDecisionProvider = enemyProvider,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicGuaranteedEscapeFormulaOptions,
             });
 
         Assert.Equal(1.5, customExpectedReport.RoundDistribution.Median, precision: 12);
@@ -435,7 +423,7 @@ public sealed class BattleBatchStatisticsAndAnomaliesTests
         public BattleCommand DecideCommand(BattleSnapshotView snapshot, string actorUnitId, BattleRandom random)
         {
             // Determine the route without mutating shared state.
-            // Because DeterministicFormulaOptions has 100% hit, 0% crit, 100% variance, 100% escape,
+            // Because BattleRulesTestFixtures.DeterministicGuaranteedEscapeFormulaOptions has 100% hit, 0% crit, 100% variance, 100% escape,
             // BattleRandom.State is never consumed during Round 1..N except if someone calls it;
             // so random.State stays equal to the run's BattleSeed throughout the battle!
             int route = _routeBySeed[random.State];

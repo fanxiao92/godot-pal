@@ -9,15 +9,6 @@ namespace Pal.Rpg.Tests.Battle.Replay;
 
 public sealed class BattleReplayTamperingTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void TamperingExternalPartyCommand_ImmediatelyTriggersChecksumMismatch()
     {
@@ -104,6 +95,34 @@ public sealed class BattleReplayTamperingTests
         Assert.True(afterRound1.ChecksumVerification.HasMismatch);
         Assert.NotNull(afterRound1.ChecksumVerification.FirstMismatch);
         Assert.Equal(1, afterRound1.ChecksumVerification.FirstMismatch!.RoundNumber);
+    }
+
+    [Fact]
+    public void ReplayPlayer_BeforeFirstChecksumBoundary_ReportsPendingInsteadOfVerified()
+    {
+        (BattleReplayLog validLog, GasCatalogSpec gasCatalog) = CaptureWaitResumeTwoEnemyLog();
+        Assert.NotEmpty(validLog.LogicChecksums);
+
+        var player = new BattleReplayPlayer(validLog, new BattleReplayPlayerOptions
+        {
+            GasCatalog = gasCatalog,
+        });
+
+        // Initial view (action 0, no boundary reached yet) must be Pending, not Verified.
+        Assert.Equal(BattleChecksumVerificationStatus.Pending, player.CurrentView.ChecksumVerification.Status);
+        Assert.False(player.CurrentView.ChecksumVerification.HasMismatch);
+        Assert.Empty(player.CurrentView.ChecksumVerification.Entries);
+
+        // First action does not complete Round 1 -> still Pending.
+        BattleReplayStepView afterAction1 = player.StepAction();
+        Assert.False(afterAction1.RoundEnded);
+        Assert.Equal(BattleChecksumVerificationStatus.Pending, afterAction1.ChecksumVerification.Status);
+        Assert.False(afterAction1.ChecksumVerification.HasMismatch);
+
+        // Completing Round 1 reaches the first checksum boundary -> Verified.
+        BattleReplayStepView afterRound1 = player.StepRound();
+        Assert.Equal(BattleChecksumVerificationStatus.Verified, afterRound1.ChecksumVerification.Status);
+        Assert.NotEmpty(afterRound1.ChecksumVerification.Entries);
     }
 
     [Fact]
@@ -200,7 +219,7 @@ public sealed class BattleReplayTamperingTests
         {
             GasCatalog = gasCatalog,
             DeadTargetPolicy = DeadTargetPolicy.PauseForExternalDecision,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             RecordLogicChecksums = true,
         });
 
@@ -258,7 +277,7 @@ public sealed class BattleReplayTamperingTests
         {
             GasCatalog = gasCatalog,
             DeadTargetPolicy = DeadTargetPolicy.PauseForExternalDecision,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             MaxRounds = 2,
             RecordLogicChecksums = true,
         });

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Pal.Gameplay.TableData;
 using Pal.Rpg.Battle.AI;
 using Pal.Rpg.Battle.Rules;
+using Pal.Rpg.Battle.Setup;
 
 namespace Pal.Rpg.Battle.Replay;
 
@@ -479,11 +480,11 @@ public sealed class BattleReplayPlayer
             units: Array.AsReadOnly(unitViews),
             itemStocks: _session.GetItemStockStates(),
             stepLogicEvents: stepLogic,
-            stepPresentationEvents: FreezeList(stepPresentationList),
-            stepDamageBreakdowns: FreezeList(stepDamageList),
-            stepDirectorTriggers: FreezeList(stepDirectorList),
-            cumulativeDirectorTriggers: FreezeList(cumulativeDirectorList),
-            cumulativePresentationTimeline: FreezeList(cumulativePresentationList),
+            stepPresentationEvents: BattleSetupCollectionHelper.FreezeList(stepPresentationList),
+            stepDamageBreakdowns: BattleSetupCollectionHelper.FreezeList(stepDamageList),
+            stepDirectorTriggers: BattleSetupCollectionHelper.FreezeList(stepDirectorList),
+            cumulativeDirectorTriggers: BattleSetupCollectionHelper.FreezeList(cumulativeDirectorList),
+            cumulativePresentationTimeline: BattleSetupCollectionHelper.FreezeList(cumulativePresentationList),
             outcomeSnapshot: _session.OutcomeSnapshot,
             checksumVerification: verification);
     }
@@ -493,7 +494,11 @@ public sealed class BattleReplayPlayer
         BattleReplayRuleConfig cfg = log.RuleConfig;
         DeterministicBattleAiOptions? effectiveAiOptions = options.AiOptions ?? cfg.AiOptions;
         IBattleDecisionProvider? partyProvider = options.PartyDecisionProvider
-            ?? TryResolvePartyProviderFromPolicyId(cfg.PartyAutoPolicyId, options, effectiveAiOptions);
+            ?? BattleRegistryBuilder.TryResolvePartyProviderFromPolicyId(
+                cfg.PartyAutoPolicyId,
+                options.AiPolicies,
+                options.EncounterCatalog,
+                effectiveAiOptions);
 
         return new BattleSessionOptions
         {
@@ -516,41 +521,6 @@ public sealed class BattleReplayPlayer
             FormulaOptions = options.FormulaOptionsOverride ?? cfg.FormulaOptions ?? BattleFormulaOptions.Default,
             RecordLogicChecksums = true,
         };
-    }
-
-    private static IBattleDecisionProvider? TryResolvePartyProviderFromPolicyId(
-        string? partyAutoPolicyId,
-        BattleReplayPlayerOptions options,
-        DeterministicBattleAiOptions? aiOptions)
-    {
-        if (string.IsNullOrWhiteSpace(partyAutoPolicyId))
-        {
-            return null;
-        }
-
-        if (options.AiPolicies is not null
-            && options.AiPolicies.TryGetValue(partyAutoPolicyId, out AiPolicySpec? explicitPolicy))
-        {
-            return DeterministicBattleAiProvider.ForFixedPolicy(explicitPolicy, aiOptions);
-        }
-
-        if (options.EncounterCatalog is not null
-            && options.EncounterCatalog.AiPolicies.TryGetValue(partyAutoPolicyId, out AiPolicySpec? catalogPolicy))
-        {
-            return DeterministicBattleAiProvider.ForFixedPolicy(catalogPolicy, aiOptions);
-        }
-
-        if (string.Equals(
-            partyAutoPolicyId,
-            DeterministicBattleAiOptions.DefaultPartyAutoPolicy.PolicyId,
-            StringComparison.Ordinal))
-        {
-            return DeterministicBattleAiProvider.ForFixedPolicy(
-                DeterministicBattleAiOptions.DefaultPartyAutoPolicy,
-                aiOptions);
-        }
-
-        return null;
     }
 
     private static Dictionary<(int RoundNumber, int SlotId, string ActorUnitId), BattleReplayExternalDecisionEntry> BuildExternalDecisionLookup(
@@ -577,11 +547,6 @@ public sealed class BattleReplayPlayer
 
         return Array.AsReadOnly(arr);
     }
-
-    private static IReadOnlyList<T> FreezeList<T>(List<T> list)
-        => list.Count == 0
-            ? ReadOnlyCollection<T>.Empty
-            : Array.AsReadOnly(list.ToArray());
 
     private sealed record RoundAnchorRecord(
         int RoundNumber,

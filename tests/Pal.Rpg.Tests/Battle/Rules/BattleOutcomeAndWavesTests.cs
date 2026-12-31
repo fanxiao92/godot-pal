@@ -10,15 +10,6 @@ namespace Pal.Rpg.Tests.Battle.Rules;
 
 public sealed class BattleOutcomeAndWavesTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void NonFinalWaveClear_WhenRoundEndPeriodicKillsParty_EndsInDefeatAndNeverSpawnsNextWave()
     {
@@ -53,7 +44,7 @@ public sealed class BattleOutcomeAndWavesTests
 
         var session = new BattleSession(
             new RpgBattleSetup([hero], [], enc, 101UL),
-            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = gasCatalog, FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.Null(session.OutcomeSnapshot);
         Assert.Throws<InvalidOperationException>(() => session.GetOutcomeSnapshot());
@@ -159,7 +150,7 @@ public sealed class BattleOutcomeAndWavesTests
                 {
                     [swappedBonusPool.LootPoolId] = swappedBonusPool,
                 },
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
             // hero_2 (SPD 30) uses 1 healing herb on hero_1, then hero_1 (SPD 20) kills enemy_rewarder
@@ -271,7 +262,7 @@ public sealed class BattleOutcomeAndWavesTests
             {
                 GasCatalog = gasCatalog,
                 MaxRounds = 1,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
         Assert.True(timeoutSession.TryPlanPartyCommand(BattleCommand.Defend("hero_1"), out _));
         Assert.Equal(BattlePlanError.None, timeoutSession.CommitRoundPlanning());
@@ -285,5 +276,97 @@ public sealed class BattleOutcomeAndWavesTests
         Assert.Equal(0, timeoutSnap.ExpReward);
         Assert.Equal(0, timeoutSnap.GoldReward);
         Assert.Empty(timeoutSnap.LootDrops);
+    }
+
+    [Fact]
+    public void Director_ClearingNonFinalWaveOnBattleStartOrRoundStart_AdvancesImmediatelyToNextWaveBeforePlanning()
+    {
+        TableDatabase db = BattleRulesTestFixtures.LoadCommittedTableDatabase();
+        GasCatalogSpec baseCatalog = db.ToGasSpec();
+        AttributeSetDefinition combatAttrs = baseCatalog.GetAttributeSet(BattleAttributeIds.CombatDefaultAttributeSetId);
+
+        var wipeEffect = new EffectDefinition(
+            effectId: "effect_test_wipe_wave",
+            durationType: EffectDurationType.Instant,
+            instantChanges: [new EffectBaseValueChange(BattleAttributeIds.Hp, EffectMagnitude.Constant(-999))]);
+        var customDef = new AbilitySystemDefinition(combatAttrs, registry: new GasDefinitionRegistry(effects: [wipeEffect]));
+
+        var heroGas = new AbilitySystem("hero_1", customDef);
+        using (heroGas.BeginBatch())
+        {
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.MaxHp, 200);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Hp, 200);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.MaxMp, 50);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Mp, 50);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Atk, 30);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Mag, 10);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Def, 10);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Spd, 20);
+            heroGas.Attributes.SetBaseValue(BattleAttributeIds.Flee, 10);
+        }
+
+        var hero = new BattlePartyMemberSetup("hero_1", "hero.name", 0, customDef, heroGas.ExportState());
+        BattleEnemySpec w0Enemy = BattleRulesTestFixtures.CreateEnemy("e_w0", maxHp: 50, atk: 5, def: 0, spd: 10);
+        BattleEnemySpec w1Enemy = BattleRulesTestFixtures.CreateEnemy("e_w1", maxHp: 80, atk: 5, def: 0, spd: 10);
+        var wave0 = new EncounterWaveSpec(0, [new EncounterEnemyPlacementSpec(0, w0Enemy, w0Enemy.Level, w0Enemy.DefaultAiPolicy)]);
+        var wave1 = new EncounterWaveSpec(1, [new EncounterEnemyPlacementSpec(0, w1Enemy, w1Enemy.Level, w1Enemy.DefaultAiPolicy)]);
+
+        // Case A: OnBattleStart clears Wave 0 -> session must advance to Wave 1 before entering Planning!
+        var encBattleStart = new BattleEncounterSpec(
+            "enc_clear_w0_start", "enc.n", "enc.d", true, 1, "res://bg.tres", null, null, null,
+            waves: [wave0, wave1],
+            directorRules:
+            [
+                new EncounterDirectorRuleSpec(
+                    "r_wipe_w0_battle_start",
+                    EncounterHook.OnBattleStart,
+                    priority: 10,
+                    once: true,
+                    conditions: [],
+                    actions: [new ApplyEffectActionSpec(EncounterTargetScope.AllEnemies, "effect_test_wipe_wave")]),
+            ]);
+
+        var sessionA = new BattleSession(
+            new RpgBattleSetup([hero], [], encBattleStart, 4101UL),
+            new BattleSessionOptions
+            {
+                EnemyAbilitySystemDefinition = customDef,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
+            });
+
+        Assert.Equal(BattleSessionPhase.Planning, sessionA.Phase);
+        Assert.Equal(1, sessionA.CurrentWaveIndex);
+        Assert.Equal(2, sessionA.CurrentRound);
+        Assert.True(sessionA.GetUnit("enemy_w1_s0").IsAlive);
+        Assert.Single(sessionA.LogicEvents.OfType<GasSteppedEvent>());
+
+        // Case B: OnRoundStart clears Wave 0 -> session must advance to Wave 1 before entering Planning!
+        var encRoundStart = new BattleEncounterSpec(
+            "enc_clear_w0_round_start", "enc.n", "enc.d", true, 1, "res://bg.tres", null, null, null,
+            waves: [wave0, wave1],
+            directorRules:
+            [
+                new EncounterDirectorRuleSpec(
+                    "r_wipe_w0_round_start",
+                    EncounterHook.OnRoundStart,
+                    priority: 10,
+                    once: true,
+                    conditions: [new RoundAtLeastConditionSpec(1)],
+                    actions: [new ApplyEffectActionSpec(EncounterTargetScope.AllEnemies, "effect_test_wipe_wave")]),
+            ]);
+
+        var sessionB = new BattleSession(
+            new RpgBattleSetup([hero], [], encRoundStart, 4102UL),
+            new BattleSessionOptions
+            {
+                EnemyAbilitySystemDefinition = customDef,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
+            });
+
+        Assert.Equal(BattleSessionPhase.Planning, sessionB.Phase);
+        Assert.Equal(1, sessionB.CurrentWaveIndex);
+        Assert.Equal(2, sessionB.CurrentRound);
+        Assert.True(sessionB.GetUnit("enemy_w1_s0").IsAlive);
+        Assert.Single(sessionB.LogicEvents.OfType<GasSteppedEvent>());
     }
 }

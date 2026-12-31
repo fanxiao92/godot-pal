@@ -11,15 +11,6 @@ namespace Pal.Rpg.Tests.Battle.Replay;
 
 public sealed class BattleReplayLogTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        MinHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void CreateReplayLog_ManualAndWaitResumeDecisions_ExcludesAiCommands_AndReplaysEventForEventIdentically()
     {
@@ -65,7 +56,7 @@ public sealed class BattleReplayLogTests
             GasCatalog = gasCatalog,
             DeadTargetPolicy = DeadTargetPolicy.PauseForExternalDecision,
             EventMode = BattleEventMode.Full,
-            FormulaOptions = DeterministicFormulaOptions,
+            FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             RecordLogicChecksums = true,
         };
 

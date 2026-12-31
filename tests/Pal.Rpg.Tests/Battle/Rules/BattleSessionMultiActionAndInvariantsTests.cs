@@ -1,4 +1,5 @@
 using Pal.Gameplay.TableData;
+using Pal.Rpg.Battle.Replay;
 using Pal.Rpg.Battle.Rules;
 using Pal.Rpg.Battle.Setup;
 using Pal.Rpg.Battle.TurnScheduling;
@@ -8,15 +9,6 @@ namespace Pal.Rpg.Tests.Battle.Rules;
 
 public sealed class BattleSessionMultiActionAndInvariantsTests
 {
-    private static readonly BattleFormulaOptions DeterministicFormulaOptions = new()
-    {
-        BaseHitChanceBps = 10_000,
-        BaseCritChanceBps = 0,
-        SpeedCritFactorBps = 0,
-        VarianceMinBps = 10_000,
-        VarianceMaxBps = 10_000,
-    };
-
     [Fact]
     public void DoubleStrike_ExecutesExactlyTwoAttacksInOneRound_WithoutSelfChainingOrMidRoundGasStep()
     {
@@ -38,7 +30,7 @@ public sealed class BattleSessionMultiActionAndInvariantsTests
 
         var session = new BattleSession(
             new RpgBattleSetup([striker], [], enc, 2001UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_striker", "enemy_w0_s0"), out _));
         Assert.Equal(BattlePlanError.None, session.CommitRoundPlanning());
@@ -91,7 +83,7 @@ public sealed class BattleSessionMultiActionAndInvariantsTests
             {
                 GasCatalog = db.ToGasSpec(),
                 MaxSlotsPerRound = 2,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(slotCapSession.TryPlanPartyCommand(BattleCommand.Attack("hero_striker", "enemy_w0_s0"), out _));
@@ -111,7 +103,7 @@ public sealed class BattleSessionMultiActionAndInvariantsTests
             {
                 GasCatalog = db.ToGasSpec(),
                 MaxExtraActionsPerActorPerRound = 0,
-                FormulaOptions = DeterministicFormulaOptions,
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
             });
 
         Assert.True(actorCapSession.TryPlanPartyCommand(BattleCommand.Attack("hero_striker", "enemy_w0_s0"), out _));
@@ -151,7 +143,7 @@ public sealed class BattleSessionMultiActionAndInvariantsTests
 
         var defaultCapSession = new BattleSession(
             new RpgBattleSetup(party60, [], enc64, 2004UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         for (int i = 0; i < 60; i++)
         {
@@ -231,7 +223,7 @@ public sealed class BattleSessionMultiActionAndInvariantsTests
 
         var session = new BattleSession(
             new RpgBattleSetup([fastHero, slowHero], [], enc, 2006UL),
-            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = DeterministicFormulaOptions });
+            new BattleSessionOptions { GasCatalog = db.ToGasSpec(), FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions });
 
         // Round 1 (Wave 0): hero_fast kills wave 0 enemy -> hero_slow's pending slot cancelled, normal round end runs GAS 1 step, Wave 1 spawns for Round 2!
         Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_fast", "enemy_w0_s0"), out _));
@@ -261,5 +253,53 @@ public sealed class BattleSessionMultiActionAndInvariantsTests
         // Still only 1 GasSteppedEvent (from Wave 0 round end; final Wave 1 did NOT step GAS!)
         Assert.Single(session.LogicEvents.OfType<GasSteppedEvent>());
         Assert.Equal(90, session.GetUnit("hero_fast").CurrentHp);
+    }
+
+    [Fact]
+    public void DoubleStrike_LethalBasicAttackClearingBattleOrWave_DoesNotEmitUnexecutedExtraActionScheduledEvent()
+    {
+        TableDatabase db = BattleRulesTestFixtures.LoadCommittedTableDatabase();
+        BattlePartyMemberSetup hero = BattleRulesTestFixtures.CreatePartyMember(
+            db, "hero_combo", slot: 0, hp: 100, maxHp: 100, atk: 80, spd: 30,
+            initialTags: [BattleTagIds.StateBuffDoubleStrike]);
+        BattleEncounterSpec singleWeakEnemy = BattleRulesTestFixtures.CreateSingleEnemyEncounter(
+            maxHp: 30, atk: 5, def: 0, spd: 10);
+
+        var session = new BattleSession(
+            new RpgBattleSetup([hero], [], singleWeakEnemy, 2099UL),
+            new BattleSessionOptions
+            {
+                GasCatalog = db.ToGasSpec(),
+                FormulaOptions = BattleRulesTestFixtures.DeterministicFormulaOptions,
+            });
+
+        Assert.True(session.TryPlanPartyCommand(BattleCommand.Attack("hero_combo", "enemy_w0_s0"), out _));
+        Assert.Equal(BattlePlanError.None, session.CommitRoundPlanning());
+        session.ExecuteCurrentRound();
+
+        Assert.Equal(BattleOutcome.Victory, session.Outcome);
+        Assert.Empty(session.LogicEvents.OfType<ExtraActionScheduledEvent>());
+    }
+
+    [Fact]
+    public void SessionExposedCollections_AreReadOnlyWrappersNotCastableToMutableContainers()
+    {
+        TableDatabase db = BattleRulesTestFixtures.LoadCommittedTableDatabase();
+        BattlePartyMemberSetup hero = BattleRulesTestFixtures.CreatePartyMember(db, "hero_1", slot: 0);
+        BattleEncounterSpec enc = BattleRulesTestFixtures.CreateSingleEnemyEncounter();
+
+        var session = new BattleSession(
+            new RpgBattleSetup([hero], [], enc, 2100UL),
+            new BattleSessionOptions
+            {
+                GasCatalog = db.ToGasSpec(),
+                RecordLogicChecksums = true,
+            });
+
+        Assert.False(session.Events is List<BattleEvent>);
+        Assert.False(session.LogicEvents is List<BattleLogicEvent>);
+        Assert.False(session.LogicChecksums is List<BattleRoundChecksum>);
+        Assert.False(session.BattlefieldRuleTags is HashSet<string>);
+        Assert.False(session.RegisteredAiPolicies is Dictionary<string, AiPolicySpec>);
     }
 }
