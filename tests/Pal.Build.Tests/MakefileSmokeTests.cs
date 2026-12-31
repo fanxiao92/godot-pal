@@ -100,7 +100,6 @@ public sealed class MakefileSmokeTests
         Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-import", result.StdOut, StringComparison.Ordinal);
-        Assert.Contains("gas-godot", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("game", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("e2e", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("full", result.StdOut, StringComparison.Ordinal);
@@ -375,12 +374,6 @@ public sealed class MakefileSmokeTests
         var ciDotnet = await RunMakeAsync("-n", "ci-dotnet");
         Assert.Equal(0, ciDotnet.ExitCode);
         Assert.Contains("-- ci dotnet", ciDotnet.StdOut, StringComparison.Ordinal);
-
-        var gasGodot = await RunMakeAsync("-n", "gas-godot", "FILTER=Plugin", "OUT=.artifacts/gas-smoke");
-        Assert.Equal(0, gasGodot.ExitCode);
-        Assert.Contains("-- test gas-godot", gasGodot.StdOut, StringComparison.Ordinal);
-        Assert.Contains("--filter \"Plugin\"", gasGodot.StdOut, StringComparison.Ordinal);
-        Assert.Contains("--out \".artifacts/gas-smoke\"", gasGodot.StdOut, StringComparison.Ordinal);
 
         var ciPrepare = await RunMakeAsync("-n", "ci-prepare", "GODOT_PATH=/tmp/godot-bin");
         Assert.Equal(0, ciPrepare.ExitCode);

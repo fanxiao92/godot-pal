@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Pal.Build.Arch;
 using Pal.Build.Tests.Fixtures;
 using Xunit;
@@ -305,12 +306,9 @@ public sealed class AffectedSelectionTests
             ("tests/Fixtures/SolverBattleFixture.cs", "L3", FullTargets),
             ("tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs", "L1", ["solver-unit"]),
             ("tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs", "L1", ["solver-integration"]),
-            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L2", ["gas-godot", "gas-unit", "rpg-unit", "tabledata-unit", "game:Smoke"]),
-            ("src/Pal.Gameplay.GAS/Effects/NewEffectSpec.cs", "L2", ["gas-godot", "gas-unit", "rpg-unit", "tabledata-unit", "game:Smoke"]),
+            ("src/Pal.Gameplay.GAS/GrantSource.cs", "L1", ["gas-unit", "rpg-unit", "tabledata-unit"]),
+            ("src/Pal.Gameplay.GAS/Effects/NewEffectSpec.cs", "L1", ["gas-unit", "rpg-unit", "tabledata-unit"]),
             ("tests/Pal.Gameplay.GAS.UnitTests/GrantSourceTests.cs", "L1", ["gas-unit"]),
-            ("addons/pal_gameplay_gas/GasEditorPlugin.cs", "L2", ["gas-godot", "game:Smoke"]),
-            ("addons/pal_gameplay_gas/plugin.cfg", "L2", ["gas-godot", "game:Smoke"]),
-            ("tests/Pal.Gameplay.GAS.GodotTests/Tests/GasEditorPluginLifecycleTests.cs", "L2", ["gas-godot", "game:Smoke"]),
             ("src/Pal.Gameplay.Inventory/ItemId.cs", "L1", ["inventory-unit", "rpg-unit"]),
             ("src/Pal.Gameplay.Inventory/NewExchangeSnapshot.cs", "L1", ["inventory-unit", "rpg-unit"]),
             ("tests/Pal.Gameplay.Inventory.UnitTests/ItemIdTests.cs", "L1", ["inventory-unit"]),
@@ -360,7 +358,7 @@ public sealed class AffectedSelectionTests
         Assert.Contains("admitted", cliRes.StdOut, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "gas-godot", "inventory-unit", "tabledata-unit", "rpg-unit", "extract-unit", "extract-integration", "solver-unit",
+    private static readonly string[] FullTargets = ["core-unit", "gas-unit", "inventory-unit", "tabledata-unit", "rpg-unit", "extract-unit", "extract-integration", "solver-unit",
         "solver-integration", "prepare", "game:*", "build-unit", "analyzers-unit"];
 
     [Fact]
@@ -828,5 +826,98 @@ public sealed class AffectedSelectionTests
         var ex = Assert.Throws<AffectedAnalysisException>(() =>
             AffectedSelector.ResolveSelections(fixture.RepoDir, [(["docs/README.md"], false)], SyntheticTrustedGit));
         Assert.Contains("No registered owner for test source", ex.SafeMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AffectedSelection_RetiredDeletedTestSource_EscalatesToFullL3AndPassesReplay()
+    {
+        using var fixture = new FakeRepoFixture();
+        await fixture.InitializeVerificationRepositoryAsync();
+        var root = fixture.RepoDir;
+        async Task<string> GitAsync(params string[] args)
+        {
+            var res = await PalCliProcessRunner.RunProcessAsync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", .. args], root);
+            Assert.True(res.ExitCode == 0, res.StdErr);
+            return res.StdOut.Trim();
+        }
+
+        const string retiredSource = "tests/Pal.Retired.Tests/RetiredContractTests.cs";
+        var retiredFullPath = Path.Combine(root, retiredSource.Replace('/', Path.DirectorySeparatorChar));
+        FakeRepoFixture.WriteFile(retiredFullPath, "public sealed class RetiredContractTests {}\n");
+        await GitAsync("add", retiredSource);
+        await GitAsync("commit", "-m", "base with retired test source");
+
+        await GitAsync("switch", "-c", "feature");
+        File.Delete(retiredFullPath);
+        await GitAsync("commit", "-am", "retire test project");
+
+        var output = fixture.CreateArtifactDir();
+        var result = await PalCliProcessRunner.RunInProcessAsync(
+            ["test", "affected", "--explain", "--base", "main", "--out", output],
+            root,
+            fixture.CreateIsolatedEnv());
+        Assert.True(result.ExitCode == 0, result.StdErr);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "run-summary.json")));
+        var planElement = doc.RootElement.GetProperty("verification").GetProperty("plan");
+        Assert.Equal("L3", planElement.GetProperty("level").GetString());
+
+        var changes = planElement.GetProperty("changes");
+        Assert.Equal("full", changes.GetProperty("mode").GetString());
+        Assert.Equal("L3", changes.GetProperty("candidateLevel").GetString());
+        Assert.Equal([retiredSource], changes.GetProperty("git").GetProperty("removedPaths").EnumerateArray().Select(p => p.GetString()));
+        Assert.Equal([retiredSource], changes.GetProperty("unmatchedFiles").EnumerateArray().Select(p => p.GetString()));
+
+        var decision = Assert.Single(changes.GetProperty("fileDecisions").EnumerateArray());
+        Assert.Equal(retiredSource, decision.GetProperty("file").GetString());
+        Assert.Empty(decision.GetProperty("rules").EnumerateArray());
+        Assert.Equal("full", decision.GetProperty("action").GetString());
+        Assert.Equal("Unmatched path: unknown production or shared input.", decision.GetProperty("reason").GetString());
+
+        // Execute full verification with fake tools so report exercises VerificationPlan.ReadForReplay -> AffectedRules.ReplayV2.
+        TestOrchestrationTestBase.SeedWarmGodotImportCache(root);
+        TestOrchestrationTestBase.WriteFakeSmartDotnet(fixture);
+        var trx = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(trx, TestOrchestrationTestBase.PassingTrxXml);
+        var runOutput = fixture.CreateArtifactDir("run-replay");
+        var runResult = await PalCliProcessRunner.RunInProcessAsync(
+            ["test", "affected", "--base", "main", "--godot-path", TestOrchestrationTestBase.WriteFakeGodot(fixture), "--out", runOutput],
+            root,
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["PAL_FAKE_TRX_SRC"] = trx,
+                ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "engine.lock"),
+            }));
+        Assert.True(runResult.ExitCode == 0, runResult.StdErr);
+
+        // ReplayV2 accepts the recorded deleted-test fallback decision when Git RemovedPaths witnesses deletion.
+        var report = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", runOutput], root);
+        Assert.True(report.ExitCode == 0, report.StdErr);
+        Assert.Contains("PASS", report.StdOut, StringComparison.Ordinal);
+        Assert.Contains("L3", report.StdOut, StringComparison.Ordinal);
+
+        // Negative guard: ReplayV2 rejects an unmatched tests/**/*.cs decision if removedPaths no longer witnesses it.
+        var summaryPath = Path.Combine(runOutput, "run-summary.json");
+        var forgedSummary = JsonNode.Parse(File.ReadAllText(summaryPath))!;
+        forgedSummary["verification"]!["plan"]!["changes"]!["git"]!["removedPaths"] = new JsonArray();
+        File.WriteAllText(summaryPath, forgedSummary.ToJsonString());
+        var forgedReport = await PalCliProcessRunner.RunInProcessAsync(["report", "--from", runOutput], root);
+        Assert.Equal(1, forgedReport.ExitCode);
+        Assert.Contains("InvalidDataException", forgedReport.StdErr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AffectedSelection_UnownedTestSourceNotInRemovedPaths_StillThrowsTestOwner()
+    {
+        var realRepo = PalCliProcessRunner.FindRepositoryRoot();
+        const string unownedSource = "tests/Pal.Retired.Tests/UnownedActiveTests.cs";
+
+        var withEmptyRemoved = Assert.Throws<AffectedAnalysisException>(() =>
+            AffectedSelector.ResolveSelections(realRepo, [([unownedSource], false)], SyntheticTrustedGit));
+        Assert.Equal("affected.test-owner", withEmptyRemoved.Code);
+
+        var withoutGit = Assert.Throws<AffectedAnalysisException>(() =>
+            AffectedSelector.ResolveSelections(realRepo, [([unownedSource], false)], git: null));
+        Assert.Equal("affected.test-owner", withoutGit.Code);
     }
 }

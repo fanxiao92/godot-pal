@@ -109,8 +109,7 @@ public static class AffectedSelector
             using var reader = XmlReader.Create(fullPath, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
             var xml = XDocument.Load(reader);
             if (xml.Root?.Name.LocalName != "Project") throw new InvalidDataException("Invalid solution project.");
-            foreach (var source in xml.Descendants().Where(n => n.Name.LocalName == "Compile" && n.Attribute("Include") != null &&
-                n.Ancestors().All(a => a.Name.LocalName != "Target")))
+            foreach (var source in xml.Descendants().Where(n => n.Name.LocalName == "Compile" && n.Attribute("Include") != null))
             {
                 var include = source.Attribute("Include")!.Value.Replace('\\', '/');
                 var path = ResolvePathUnderRoot(repositoryRoot, Path.Combine(Path.GetDirectoryName(fullPath)!, include));

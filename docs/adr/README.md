@@ -29,4 +29,4 @@
 
 | 编号 | 决策主题 | 拍板日期 | 退役状态与替代说明 |
 | :--- | :--- | :--- | :--- |
-| ADR-0027 | [独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制](0027-standalone-library-godot-addon-layout-and-mirror-sync.md) | 2026-12-29 | `Superseded`（由 ADR-0028 取代；已合入主干的 `addons/pal_gameplay_gas/` 与 `tests/Pal.Gameplay.GAS.GodotTests/` 原地保留，不再向后续独立库推广） |
+| ADR-0027 | [独立子系统库 Godot Addon 单真源布局与空白冒烟工程构建前镜像同步机制](0027-standalone-library-godot-addon-layout-and-mirror-sync.md) | 2026-12-29 | `Superseded`（由 ADR-0028 取代；独立库统一纯 .NET 交付并同步下线清理 `addons/pal_gameplay_gas/` 与 `tests/Pal.Gameplay.GAS.GodotTests/`） |

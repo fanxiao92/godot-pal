@@ -603,6 +603,183 @@ public sealed class GasTableSpecTests
         Assert.Contains("value", badMagnitudeRangeEx.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ToGasSpec_DefaultAndNullExecutorResolver_LeavesAllCustomExecutionsNull()
+    {
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
+
+        GasCatalogSpec defaultSpec = db.ToGasSpec();
+        GasCatalogSpec nullSpec = db.ToGasSpec(executorResolver: null);
+
+        Assert.True(defaultSpec.ValidationReport.IsValid);
+        Assert.True(nullSpec.ValidationReport.IsValid);
+        foreach (string abilityId in new[] { "ability_firebolt", "ability_poison_strike", "ability_heal_pulse" })
+        {
+            Assert.Null(defaultSpec.Registry.GetAbility(abilityId).CustomExecution);
+            Assert.Null(nullSpec.Registry.GetAbility(abilityId).CustomExecution);
+        }
+
+        Tables rawTables = BuildRawGasTablesWithAbilities("ability_plain");
+
+        GasCatalogSpec mapperDefaultSpec = GasTableMapper.ToSpec(rawTables);
+        GasCatalogSpec mapperNullSpec = GasTableMapper.ToSpec(rawTables, executorResolver: null);
+
+        Assert.True(mapperDefaultSpec.ValidationReport.IsValid);
+        Assert.True(mapperNullSpec.ValidationReport.IsValid);
+        Assert.Null(mapperDefaultSpec.Registry.GetAbility("ability_plain").CustomExecution);
+        Assert.Null(mapperNullSpec.Registry.GetAbility("ability_plain").CustomExecution);
+    }
+
+    [Fact]
+    public void ToGasSpec_WithExecutorResolver_BindsMatchedAbilityAndExecutesWithRealAbilitySystem()
+    {
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
+        var resolvedAbilityIds = new List<string>();
+        var fireboltHandler = new RecordingExecutionHandler();
+
+        GasCatalogSpec spec = db.ToGasSpec(abilityId =>
+        {
+            resolvedAbilityIds.Add(abilityId);
+            return string.Equals(abilityId, "ability_firebolt", StringComparison.Ordinal)
+                ? fireboltHandler.Execute
+                : null;
+        });
+
+        Assert.True(spec.ValidationReport.IsValid);
+        Assert.Equal(["ability_firebolt", "ability_poison_strike", "ability_heal_pulse"], resolvedAbilityIds);
+        Assert.NotNull(spec.Registry.GetAbility("ability_firebolt").CustomExecution);
+        Assert.Null(spec.Registry.GetAbility("ability_poison_strike").CustomExecution);
+        Assert.Null(spec.Registry.GetAbility("ability_heal_pulse").CustomExecution);
+
+        AbilitySystemDefinition systemDef = spec.CreateAbilitySystemDefinition("combat_default");
+        var caster = new AbilitySystem("hero_xiaoyao", systemDef);
+        var target = new AbilitySystem("enemy_bandit", systemDef);
+        var grantSource = new GrantSource("loadout_default", "Character");
+        Assert.True(caster.Abilities.GrantAbility("ability_firebolt", grantSource).IsSuccess);
+        Assert.True(caster.Abilities.GrantAbility("ability_poison_strike", grantSource).IsSuccess);
+
+        var userContext = new object();
+        AbilityActivationResult fireboltResult = caster.Abilities.ActivateAbility(
+            "ability_firebolt",
+            new AbilityActivationContext(
+                targets: [target],
+                parameters: [new KeyValuePair<string, double>("bonus_scale", 1.5)],
+                userContext: userContext));
+
+        Assert.True(fireboltResult.IsSuccess);
+        Assert.True(fireboltResult.WasCommitted);
+        Assert.True(fireboltResult.CustomExecutionInvoked);
+        Assert.Equal(1, fireboltHandler.InvocationCount);
+        Assert.Equal("ability_firebolt", fireboltHandler.LastAbilityId);
+        Assert.Same(caster, fireboltHandler.LastCaster);
+        Assert.Same(target, Assert.Single(fireboltHandler.LastTargets!));
+        Assert.Equal(1.5, fireboltHandler.LastBonusScale);
+        Assert.Same(userContext, fireboltHandler.LastUserContext);
+        Assert.Equal(35.0, fireboltHandler.ObservedCasterMpDuringCallback);
+        Assert.True(fireboltHandler.ObservedCooldownTagDuringCallback);
+        Assert.Equal(65.0, fireboltHandler.ObservedTargetHpDuringCallback);
+
+        // Cooldown-blocked activation must not commit or invoke custom execution
+        AbilityActivationResult blockedResult = caster.Abilities.ActivateAbility(
+            "ability_firebolt",
+            new AbilityActivationContext(targets: [target]));
+        Assert.True(blockedResult.IsFailure);
+        Assert.False(blockedResult.WasCommitted);
+        Assert.False(blockedResult.CustomExecutionInvoked);
+        Assert.Equal(1, fireboltHandler.InvocationCount);
+
+        // Unmatched pure-declarative ability continues executing normally without custom execution
+        AbilityActivationResult poisonResult = caster.Abilities.ActivateAbility(
+            "ability_poison_strike",
+            new AbilityActivationContext(targets: [target]));
+        Assert.True(poisonResult.IsSuccess);
+        Assert.True(poisonResult.WasCommitted);
+        Assert.False(poisonResult.CustomExecutionInvoked);
+        Assert.True(target.Tags.HasTag(new GameplayTag("State.Status.Poison")));
+        Assert.Equal(1, fireboltHandler.InvocationCount);
+
+        // Direct GasTableMapper.ToSpec entry also binds matched ability and leaves unmatched null
+        Tables rawTables = BuildRawGasTablesWithAbilities("ability_custom", "ability_declarative");
+
+        AbilityExecutionCallback customCallback = _ => { };
+        GasCatalogSpec mapperSpec = GasTableMapper.ToSpec(
+            rawTables,
+            abilityId => string.Equals(abilityId, "ability_custom", StringComparison.Ordinal) ? customCallback : null);
+
+        Assert.Same(customCallback, mapperSpec.Registry.GetAbility("ability_custom").CustomExecution);
+        Assert.Null(mapperSpec.Registry.GetAbility("ability_declarative").CustomExecution);
+    }
+
+    [Fact]
+    public void ToGasSpec_WhenExecutorResolverThrows_FailsClosedWithTableDataLoadException()
+    {
+        TableDatabase db = TableDataTestFixtures.LoadCommittedDatabase();
+        var rootCause = new InvalidOperationException("Handler registry is not initialized.");
+
+        var wrappedFromDb = Assert.Throws<TableDataLoadException>(() =>
+            db.ToGasSpec(abilityId =>
+                string.Equals(abilityId, "ability_poison_strike", StringComparison.Ordinal)
+                    ? throw rootCause
+                    : null));
+        Assert.Contains("ability_poison_strike", wrappedFromDb.Message, StringComparison.Ordinal);
+        Assert.Same(rootCause, wrappedFromDb.InnerException);
+
+        var expectedLoadEx = new TableDataLoadException("Custom handler registration error for ability_heal_pulse.");
+        var passthroughFromDb = Assert.Throws<TableDataLoadException>(() =>
+            db.ToGasSpec(abilityId =>
+                string.Equals(abilityId, "ability_heal_pulse", StringComparison.Ordinal)
+                    ? throw expectedLoadEx
+                    : null));
+        Assert.Same(expectedLoadEx, passthroughFromDb);
+
+        Tables rawTables = BuildRawGasTablesWithAbilities("ability_broken");
+
+        var mapperRootCause = new KeyNotFoundException("Missing handler key.");
+        var wrappedFromMapper = Assert.Throws<TableDataLoadException>(() =>
+            GasTableMapper.ToSpec(rawTables, _ => throw mapperRootCause));
+        Assert.Contains("ability_broken", wrappedFromMapper.Message, StringComparison.Ordinal);
+        Assert.Same(mapperRootCause, wrappedFromMapper.InnerException);
+
+        var mapperLoadEx = new TableDataLoadException("Explicit load error for ability_broken.");
+        var passthroughFromMapper = Assert.Throws<TableDataLoadException>(() =>
+            GasTableMapper.ToSpec(rawTables, _ => throw mapperLoadEx));
+        Assert.Same(mapperLoadEx, passthroughFromMapper);
+    }
+
+    private sealed class RecordingExecutionHandler : IAbilityExecutionHandler
+    {
+        public int InvocationCount { get; private set; }
+
+        public string? LastAbilityId { get; private set; }
+
+        public AbilitySystem? LastCaster { get; private set; }
+
+        public IReadOnlyList<AbilitySystem>? LastTargets { get; private set; }
+
+        public double LastBonusScale { get; private set; }
+
+        public object? LastUserContext { get; private set; }
+
+        public double ObservedCasterMpDuringCallback { get; private set; }
+
+        public bool ObservedCooldownTagDuringCallback { get; private set; }
+
+        public double ObservedTargetHpDuringCallback { get; private set; }
+
+        public void Execute(AbilityExecutionContext context)
+        {
+            InvocationCount++;
+            LastAbilityId = context.Ability.AbilityId;
+            LastCaster = context.Caster;
+            LastTargets = context.Targets;
+            LastBonusScale = context.Parameters["bonus_scale"];
+            LastUserContext = context.UserContext;
+            ObservedCasterMpDuringCallback = context.CasterAttributes.GetCurrentValue("MP").Value;
+            ObservedCooldownTagDuringCallback = context.CasterTags.HasTag(new GameplayTag("Cooldown.Ability.Firebolt"));
+            ObservedTargetHpDuringCallback = context.Targets[0].Attributes.GetCurrentValue("HP").Value;
+        }
+    }
+
     private const string DefaultGasTexts = """
     [
       {"key":"t.tag","zh_cn":"标签"},
@@ -671,4 +848,13 @@ public sealed class GasTableSpecTests
             attributeSetsJson: attributeSetsJson ?? DefaultGasAttributeSets,
             effectsJson: effectsJson ?? "[]",
             abilitiesJson: abilitiesJson ?? "[]");
+
+    private static Tables BuildRawGasTablesWithAbilities(params string[] abilityIds)
+    {
+        string entries = string.Join(
+            ",",
+            abilityIds.Select(id =>
+                $$"""{"id":"{{id}}","name_key":"t.ability","desc_key":"t.ability","icon_path":"icons/a.tres","flags":1,"activation_match_mode":0,"required_tags":[],"blocked_tags":[],"cost_amount":0,"self_effect_ids":[],"target_effect_ids":[]}"""));
+        return BuildRawGasTables(abilitiesJson: $"[{entries}]");
+    }
 }

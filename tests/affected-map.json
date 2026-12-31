@@ -8,7 +8,6 @@
   "testProjects": {
     "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
     "tests/Pal.Gameplay.GAS.UnitTests/Pal.Gameplay.GAS.UnitTests.csproj": "gas-unit",
-    "tests/Pal.Gameplay.GAS.GodotTests/Pal.Gameplay.GAS.GodotTests.csproj": "gas-godot",
     "tests/Pal.Gameplay.Inventory.UnitTests/Pal.Gameplay.Inventory.UnitTests.csproj": "inventory-unit",
     "tests/Pal.Gameplay.TableData.UnitTests/Pal.Gameplay.TableData.UnitTests.csproj": "tabledata-unit",
     "tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj": "rpg-unit",
@@ -235,34 +234,6 @@
       "modules": ["TableData"],
       "targets": [
         "tabledata-unit"
-      ]
-    },
-    {
-      "name": "addons-pal-gameplay-gas",
-      "paths": [
-        "addons/pal_gameplay_gas/**/*.cs",
-        "addons/pal_gameplay_gas/**/*.cs.uid",
-        "addons/pal_gameplay_gas/**/*.cfg",
-        "addons/pal_gameplay_gas/**/*.tres",
-        "addons/pal_gameplay_gas/**/*.tscn"
-      ],
-      "modules": ["GAS"],
-      "sets": ["GAS"],
-      "targets": [
-        "gas-godot"
-      ]
-    },
-    {
-      "name": "tests-gas-godot",
-      "paths": [
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.cs",
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.cs.uid",
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.tres",
-        "tests/Pal.Gameplay.GAS.GodotTests/**/*.tscn"
-      ],
-      "modules": ["GAS"],
-      "targets": [
-        "gas-godot"
       ]
     },
     {

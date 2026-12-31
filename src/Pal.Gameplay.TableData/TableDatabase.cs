@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
+using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData.Generated;
 using Pal.Gameplay.TableData.Generated.l10n;
 using Pal.Gameplay.TableData.Generated.rpg;
@@ -135,7 +136,8 @@ public sealed class TableDatabase : ITextResolver
 
     public IReadOnlyList<CharacterGrowthSpec> CharacterGrowth { get; }
 
-    public GasCatalogSpec ToGasSpec() => GasTableMapper.ToSpec(Tables);
+    public GasCatalogSpec ToGasSpec(Func<string, AbilityExecutionCallback?>? executorResolver = null) =>
+        GasTableMapper.ToSpec(Tables, executorResolver);
 
     public BattleEncounterCatalogSpec ToBattleEncounterCatalog() => BattleEncounterMapper.ToSpec(Tables);
 
