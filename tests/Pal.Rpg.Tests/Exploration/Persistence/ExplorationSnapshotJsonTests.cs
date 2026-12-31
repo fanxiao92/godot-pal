@@ -7,20 +7,12 @@ namespace Pal.Rpg.Tests.Exploration.Persistence;
 public sealed class ExplorationSnapshotJsonTests
 {
     private static StoryProgressSchema CreateStorySchema()
-        => StoryProgressSchema.Create(
-        [
-            StoryProgressKeyDefinition.Bool(new StoryProgressKey("ch1.met_elder"), defaultValue: false),
-            StoryProgressKeyDefinition.Bool(new StoryProgressKey("ch1.bridge_open"), defaultValue: true),
-            StoryProgressKeyDefinition.Int32(new StoryProgressKey("ch1.stage"), defaultValue: 0, minValue: 0, maxValue: 10),
-            StoryProgressKeyDefinition.Int32(new StoryProgressKey("global.reputation"), defaultValue: 50, minValue: -100, maxValue: 100),
-        ]);
+        => ExplorationPersistenceTestSchemas.CreateStorySchema(includeExtendedKeys: true);
 
     private static SceneObjectFieldSchema CreateSceneFieldSchema()
-        => SceneObjectFieldSchema.Create(
-        [
+        => ExplorationPersistenceTestSchemas.CreateFieldSchema(
             SceneObjectFieldDefinition.Bool(new SceneObjectFieldKey("PuzzleLit")),
-            SceneObjectFieldDefinition.Int32(new SceneObjectFieldKey("DialPosition"), minValue: 0, maxValue: 3),
-        ]);
+            SceneObjectFieldDefinition.Int32(new SceneObjectFieldKey("DialPosition"), minValue: 0, maxValue: 3));
 
     [Fact]
     public void SnapshotAndJson_RoundTripsDeterministicallyAndIdenticalAcrossDifferentMutationOrders()

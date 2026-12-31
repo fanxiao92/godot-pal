@@ -100,17 +100,36 @@ public sealed class ExplorationLoadCoordinator
                 if (decodeResult.IsFailure)
                 {
                     var diagnostics = new List<ExplorationLoadDiagnostic>(decodeResult.Diagnostics.Count);
+                    bool hasUnsupportedVersion = false;
+                    bool hasJsonSyntaxOrStructureError = false;
+
                     for (int i = 0; i < decodeResult.Diagnostics.Count; i++)
                     {
                         ExplorationSnapshotJsonDiagnostic diag = decodeResult.Diagnostics[i];
+                        ExplorationLoadFailureCode mappedCode = MapJsonDecodeFailureCode(diag.Code);
+                        if (mappedCode == ExplorationLoadFailureCode.UnsupportedFormatVersion)
+                        {
+                            hasUnsupportedVersion = true;
+                        }
+                        else if (mappedCode == ExplorationLoadFailureCode.JsonDecodeFailed)
+                        {
+                            hasJsonSyntaxOrStructureError = true;
+                        }
+
                         diagnostics.Add(new ExplorationLoadDiagnostic(
                             ExplorationLoadStage.LockAndPreflight,
-                            ExplorationLoadFailureCode.JsonDecodeFailed,
+                            mappedCode,
                             diag.JsonPath,
                             $"{diag.Code}: {diag.Detail}"));
                     }
 
-                    return (null, ExplorationLoadFailureCode.JsonDecodeFailed, diagnostics);
+                    ExplorationLoadFailureCode topFailureCode = hasUnsupportedVersion
+                        ? ExplorationLoadFailureCode.UnsupportedFormatVersion
+                        : hasJsonSyntaxOrStructureError
+                            ? ExplorationLoadFailureCode.JsonDecodeFailed
+                            : ExplorationLoadFailureCode.SnapshotSchemaValidationFailed;
+
+                    return (null, topFailureCode, diagnostics);
                 }
 
                 return (decodeResult.Snapshot, ExplorationLoadFailureCode.None, null);
@@ -249,322 +268,41 @@ public sealed class ExplorationLoadCoordinator
                 resolveSnapshot();
             if (snapshot is null)
             {
-                GameEventOrchestratorStepResult unlockOnResolveFail = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                return ExplorationLoadResult.Failure(
+                return FailAndUnlock(
                     ExplorationLoadStage.LockAndPreflight,
                     resolveError,
-                    PersistenceCollectionHelper.FreezeList(resolveDiagnostics),
-                    loadLockSource: loadLockSource,
-                    rolledBackDomainState: false,
-                    unlockResult: unlockOnResolveFail);
+                    resolveDiagnostics ?? [],
+                    loadLockSource);
             }
 
-            var context = new ExplorationLoadContext(snapshot);
-            var preparedStates = new List<PreparedParticipant>(_participants.Count);
-            for (int i = 0; i < _participants.Count; i++)
+            if (!TryRunParticipantPreflight(snapshot, loadLockSource, out List<PreparedParticipant>? preparedStates, out ExplorationLoadResult? preflightFailure))
             {
-                IExplorationLoadParticipant participant = _participants[i];
-                ExplorationLoadParticipantPrepareResult? prepareResult;
-                try
-                {
-                    prepareResult = participant.PrepareRestore(context);
-                }
-                catch (Exception ex)
-                {
-                    GameEventOrchestratorStepResult unlockOnThrow = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                    return ExplorationLoadResult.SingleFailure(
-                        ExplorationLoadStage.LockAndPreflight,
-                        ExplorationLoadFailureCode.ParticipantPreflightFailed,
-                        participant.ParticipantId,
-                        $"Participant '{participant.ParticipantId}' threw during preflight: {ex.Message}",
-                        loadLockSource: loadLockSource,
-                        rolledBackDomainState: false,
-                        unlockResult: unlockOnThrow);
-                }
-
-                if (prepareResult is null || prepareResult.IsFailure || prepareResult.PreparedState is null)
-                {
-                    string detail = string.IsNullOrWhiteSpace(prepareResult?.Detail)
-                        ? $"Participant '{participant.ParticipantId}' failed preflight validation."
-                        : prepareResult.Detail;
-                    GameEventOrchestratorStepResult unlockOnFail = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                    return ExplorationLoadResult.SingleFailure(
-                        ExplorationLoadStage.LockAndPreflight,
-                        ExplorationLoadFailureCode.ParticipantPreflightFailed,
-                        participant.ParticipantId,
-                        detail,
-                        loadLockSource: loadLockSource,
-                        rolledBackDomainState: false,
-                        unlockResult: unlockOnFail);
-                }
-
-                preparedStates.Add(new PreparedParticipant(participant.ParticipantId, prepareResult.PreparedState));
+                return preflightFailure!;
             }
 
             // Step 2: Capture pre-load rollback points and atomically commit story progress,
             // scene object sparse state, and all external participants in registration order.
-            IReadOnlyList<StoryProgressEntry> previousStoryEntries = _storyProgressStore.ExportDirtyEntries();
-            IReadOnlyList<SceneObjectStatePatch> previousScenePatches = _sceneObjectStateStore.ExportAllDirtyObjects();
+            var transaction = new LoadTransactionState(
+                loadLockSource,
+                _storyProgressStore.ExportDirtyEntries(),
+                _sceneObjectStateStore.ExportAllDirtyObjects(),
+                preparedStates!);
 
-            bool storyCommitted = false;
-            bool sceneObjectsCommitted = false;
-            int committedParticipantCount = 0;
-
-            PersistenceValidationResult storyCommit = _storyProgressStore.ReplaceAllDirtyEntries(snapshot.StoryProgressEntries);
-            if (storyCommit.IsFailure)
+            if (!TryCommitDomainState(snapshot, transaction, out ExplorationLoadResult? commitFailure))
             {
-                GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                return ExplorationLoadResult.SingleFailure(
-                    ExplorationLoadStage.DomainCommit,
-                    ExplorationLoadFailureCode.DomainCommitFailed,
-                    nameof(StoryProgressStore),
-                    $"Failed to replace StoryProgressStore during Step 2: {storyCommit.Errors[0].Code} ({storyCommit.Errors[0].Detail}).",
-                    loadLockSource: loadLockSource,
-                    rolledBackDomainState: false,
-                    unlockResult: unlock);
-            }
-
-            storyCommitted = true;
-
-            PersistenceValidationResult sceneCommit = _sceneObjectStateStore.ReplaceAllDirtyObjects(snapshot.SceneObjectPatches);
-            if (sceneCommit.IsFailure)
-            {
-                var rollbackDiagnostics = new List<ExplorationLoadDiagnostic>
-                {
-                    new(
-                        ExplorationLoadStage.DomainCommit,
-                        ExplorationLoadFailureCode.DomainCommitFailed,
-                        nameof(SceneObjectStateStore),
-                        $"Failed to replace SceneObjectStateStore during Step 2: {sceneCommit.Errors[0].Code} ({sceneCommit.Errors[0].Detail})."),
-                };
-                RollbackDomainState(
-                    previousStoryEntries,
-                    previousScenePatches,
-                    storyCommitted,
-                    sceneObjectsCommitted,
-                    preparedStates,
-                    committedParticipantCount,
-                    rollbackDiagnostics);
-                GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                return ExplorationLoadResult.Failure(
-                    ExplorationLoadStage.DomainCommit,
-                    ExplorationLoadFailureCode.DomainCommitFailed,
-                    PersistenceCollectionHelper.FreezeList(rollbackDiagnostics),
-                    loadLockSource: loadLockSource,
-                    rolledBackDomainState: true,
-                    unlockResult: unlock);
-            }
-
-            sceneObjectsCommitted = true;
-
-            for (int i = 0; i < preparedStates.Count; i++)
-            {
-                PreparedParticipant prepared = preparedStates[i];
-                try
-                {
-                    prepared.State.Commit();
-                    committedParticipantCount = i + 1;
-                }
-                catch (Exception ex)
-                {
-                    var diagnostics = new List<ExplorationLoadDiagnostic>
-                    {
-                        new(
-                            ExplorationLoadStage.DomainCommit,
-                            ExplorationLoadFailureCode.ParticipantCommitFailed,
-                            prepared.ParticipantId,
-                            $"Participant '{prepared.ParticipantId}' threw during commit: {ex.Message}"),
-                    };
-                    RollbackDomainState(
-                        previousStoryEntries,
-                        previousScenePatches,
-                        storyCommitted,
-                        sceneObjectsCommitted,
-                        preparedStates,
-                        committedParticipantCount,
-                        diagnostics);
-                    GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                    return ExplorationLoadResult.Failure(
-                        ExplorationLoadStage.DomainCommit,
-                        ExplorationLoadFailureCode.ParticipantCommitFailed,
-                        PersistenceCollectionHelper.FreezeList(diagnostics),
-                        loadLockSource: loadLockSource,
-                        rolledBackDomainState: true,
-                        unlockResult: unlock);
-                }
+                return commitFailure!;
             }
 
             // Step 3: Resolve target scene host and execute Hydrate Before Ready with SceneEntryReason.LoadSave.
-            ISceneHydrationTarget? target;
-            try
+            if (!TryResolveAndHydrateScene(
+                snapshot,
+                sceneTargetFactory,
+                unknownPlacementPolicy,
+                transaction,
+                out SceneHydrationResult? hydrationResult,
+                out ExplorationLoadResult? hydrationFailure))
             {
-                target = sceneTargetFactory(snapshot.CurrentSceneId);
-            }
-            catch (Exception ex)
-            {
-                var diagnostics = new List<ExplorationLoadDiagnostic>
-                {
-                    new(
-                        ExplorationLoadStage.SceneHydration,
-                        ExplorationLoadFailureCode.SceneTargetResolutionFailed,
-                        snapshot.CurrentSceneId.Value,
-                        $"Scene target factory threw for '{snapshot.CurrentSceneId.Value}': {ex.Message}"),
-                };
-                RollbackDomainState(
-                    previousStoryEntries,
-                    previousScenePatches,
-                    storyCommitted,
-                    sceneObjectsCommitted,
-                    preparedStates,
-                    committedParticipantCount,
-                    diagnostics);
-                GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                return ExplorationLoadResult.Failure(
-                    ExplorationLoadStage.SceneHydration,
-                    ExplorationLoadFailureCode.SceneTargetResolutionFailed,
-                    PersistenceCollectionHelper.FreezeList(diagnostics),
-                    loadLockSource: loadLockSource,
-                    rolledBackDomainState: true,
-                    unlockResult: unlock);
-            }
-
-            if (target is null || target.SceneId != snapshot.CurrentSceneId)
-            {
-                string detail = target is null
-                    ? $"Scene target factory returned null for '{snapshot.CurrentSceneId.Value}'."
-                    : $"Scene target factory returned SceneId '{target.SceneId.Value}' instead of expected '{snapshot.CurrentSceneId.Value}'.";
-                var diagnostics = new List<ExplorationLoadDiagnostic>
-                {
-                    new(
-                        ExplorationLoadStage.SceneHydration,
-                        ExplorationLoadFailureCode.SceneTargetResolutionFailed,
-                        snapshot.CurrentSceneId.Value,
-                        detail),
-                };
-                RollbackDomainState(
-                    previousStoryEntries,
-                    previousScenePatches,
-                    storyCommitted,
-                    sceneObjectsCommitted,
-                    preparedStates,
-                    committedParticipantCount,
-                    diagnostics);
-                GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                return ExplorationLoadResult.Failure(
-                    ExplorationLoadStage.SceneHydration,
-                    ExplorationLoadFailureCode.SceneTargetResolutionFailed,
-                    PersistenceCollectionHelper.FreezeList(diagnostics),
-                    loadLockSource: loadLockSource,
-                    rolledBackDomainState: true,
-                    unlockResult: unlock);
-            }
-
-            if (_sceneHydrationController.State != SceneHydrationState.Unloaded)
-            {
-                SceneHydrationTransitionResult unloadResult = _sceneHydrationController.Unload();
-                if (unloadResult.IsFailure)
-                {
-                    var diagnostics = new List<ExplorationLoadDiagnostic>
-                    {
-                        new(
-                            ExplorationLoadStage.SceneHydration,
-                            ExplorationLoadFailureCode.SceneHydrationFailed,
-                            snapshot.CurrentSceneId.Value,
-                            $"Failed to unload previous scene before hydration: {unloadResult.ErrorCode} ({unloadResult.Detail})."),
-                    };
-                    RollbackDomainState(
-                        previousStoryEntries,
-                        previousScenePatches,
-                        storyCommitted,
-                        sceneObjectsCommitted,
-                        preparedStates,
-                        committedParticipantCount,
-                        diagnostics);
-                    GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(loadLockSource);
-                    return ExplorationLoadResult.Failure(
-                        ExplorationLoadStage.SceneHydration,
-                        ExplorationLoadFailureCode.SceneHydrationFailed,
-                        PersistenceCollectionHelper.FreezeList(diagnostics),
-                        loadLockSource: loadLockSource,
-                        rolledBackDomainState: true,
-                        unlockResult: unlock);
-                }
-            }
-
-            SceneHydrationResult? hydrationResult = null;
-            Exception? hydrationException = null;
-            try
-            {
-                hydrationResult = _sceneHydrationController.Hydrate(
-                    _sceneObjectStateStore,
-                    target,
-                    SceneEntryReason.LoadSave,
-                    unknownPlacementPolicy);
-            }
-            catch (Exception ex)
-            {
-                hydrationException = ex;
-            }
-
-            if (hydrationException is not null || hydrationResult is null || hydrationResult.IsFailure)
-            {
-                var diagnostics = new List<ExplorationLoadDiagnostic>();
-                if (hydrationException is not null)
-                {
-                    diagnostics.Add(new ExplorationLoadDiagnostic(
-                        ExplorationLoadStage.SceneHydration,
-                        ExplorationLoadFailureCode.SceneHydrationFailed,
-                        snapshot.CurrentSceneId.Value,
-                        $"Scene hydration threw for '{snapshot.CurrentSceneId.Value}': {hydrationException.Message}"));
-                }
-                else if (hydrationResult is not null && hydrationResult.Diagnostics.Count > 0)
-                {
-                    for (int i = 0; i < hydrationResult.Diagnostics.Count; i++)
-                    {
-                        SceneHydrationDiagnostic hd = hydrationResult.Diagnostics[i];
-                        string source = hd.PlacementId.IsValid
-                            ? $"{hd.SceneId.Value}/{hd.PlacementId.Value}"
-                            : hd.SceneId.Value;
-                        diagnostics.Add(new ExplorationLoadDiagnostic(
-                            ExplorationLoadStage.SceneHydration,
-                            ExplorationLoadFailureCode.SceneHydrationFailed,
-                            source,
-                            $"{hd.Code}: {hd.Detail}"));
-                    }
-                }
-                else
-                {
-                    diagnostics.Add(new ExplorationLoadDiagnostic(
-                        ExplorationLoadStage.SceneHydration,
-                        ExplorationLoadFailureCode.SceneHydrationFailed,
-                        snapshot.CurrentSceneId.Value,
-                        $"Scene hydration failed for '{snapshot.CurrentSceneId.Value}'."));
-                }
-
-                // Roll back Step 2 domain truth and cleanly finalize orchestrator & LoadSave lock.
-                RollbackDomainState(
-                    previousStoryEntries,
-                    previousScenePatches,
-                    storyCommitted,
-                    sceneObjectsCommitted,
-                    preparedStates,
-                    committedParticipantCount,
-                    diagnostics);
-
-                GameEventOrchestratorResetResult failureReset =
-                    _eventOrchestrator.ResetOrchestrationState(preserveDirectExternalScopes: true);
-                GameEventOrchestratorStepResult failureUnlock =
-                    _eventOrchestrator.CompleteExternalScope(loadLockSource);
-
-                return ExplorationLoadResult.Failure(
-                    ExplorationLoadStage.SceneHydration,
-                    ExplorationLoadFailureCode.SceneHydrationFailed,
-                    PersistenceCollectionHelper.FreezeList(diagnostics),
-                    loadLockSource: loadLockSource,
-                    rolledBackDomainState: true,
-                    hydrationResult: hydrationResult,
-                    orchestratorResetResult: failureReset,
-                    unlockResult: failureUnlock);
+                return hydrationFailure!;
             }
 
             // Step 4: Force-reset transient orchestration state (clearing old active event, pending interrupt,
@@ -592,7 +330,7 @@ public sealed class ExplorationLoadCoordinator
             return ExplorationLoadResult.Success(
                 snapshot,
                 loadLockSource,
-                hydrationResult,
+                hydrationResult!,
                 resetResult,
                 unlockResult);
         }
@@ -602,18 +340,308 @@ public sealed class ExplorationLoadCoordinator
         }
     }
 
+    private bool TryRunParticipantPreflight(
+        ExplorationSnapshot snapshot,
+        GrantSource loadLockSource,
+        out List<PreparedParticipant>? preparedStates,
+        out ExplorationLoadResult? failure)
+    {
+        var context = new ExplorationLoadContext(snapshot);
+        var prepared = new List<PreparedParticipant>(_participants.Count);
+
+        for (int i = 0; i < _participants.Count; i++)
+        {
+            IExplorationLoadParticipant participant = _participants[i];
+            ExplorationLoadParticipantPrepareResult? prepareResult;
+            try
+            {
+                prepareResult = participant.PrepareRestore(context);
+            }
+            catch (Exception ex)
+            {
+                preparedStates = null;
+                failure = FailSingleAndUnlock(
+                    ExplorationLoadStage.LockAndPreflight,
+                    ExplorationLoadFailureCode.ParticipantPreflightFailed,
+                    participant.ParticipantId,
+                    $"Participant '{participant.ParticipantId}' threw during preflight: {ex.Message}",
+                    loadLockSource);
+                return false;
+            }
+
+            if (prepareResult is null || prepareResult.IsFailure || prepareResult.PreparedState is null)
+            {
+                string detail = string.IsNullOrWhiteSpace(prepareResult?.Detail)
+                    ? $"Participant '{participant.ParticipantId}' failed preflight validation."
+                    : prepareResult.Detail;
+                preparedStates = null;
+                failure = FailSingleAndUnlock(
+                    ExplorationLoadStage.LockAndPreflight,
+                    ExplorationLoadFailureCode.ParticipantPreflightFailed,
+                    participant.ParticipantId,
+                    detail,
+                    loadLockSource);
+                return false;
+            }
+
+            prepared.Add(new PreparedParticipant(participant.ParticipantId, prepareResult.PreparedState));
+        }
+
+        preparedStates = prepared;
+        failure = null;
+        return true;
+    }
+
+    private bool TryCommitDomainState(
+        ExplorationSnapshot snapshot,
+        LoadTransactionState transaction,
+        out ExplorationLoadResult? failure)
+    {
+        PersistenceValidationResult storyCommit = _storyProgressStore.ReplaceAllDirtyEntries(snapshot.StoryProgressEntries);
+        if (storyCommit.IsFailure)
+        {
+            failure = FailSingleAndUnlock(
+                ExplorationLoadStage.DomainCommit,
+                ExplorationLoadFailureCode.DomainCommitFailed,
+                nameof(StoryProgressStore),
+                $"Failed to replace StoryProgressStore during Step 2: {storyCommit.Errors[0].Code} ({storyCommit.Errors[0].Detail}).",
+                transaction.LoadLockSource);
+            return false;
+        }
+
+        transaction.StoryCommitted = true;
+
+        PersistenceValidationResult sceneCommit = _sceneObjectStateStore.ReplaceAllDirtyObjects(snapshot.SceneObjectPatches);
+        if (sceneCommit.IsFailure)
+        {
+            failure = FailWithRollbackAndUnlock(
+                transaction,
+                ExplorationLoadStage.DomainCommit,
+                ExplorationLoadFailureCode.DomainCommitFailed,
+                nameof(SceneObjectStateStore),
+                $"Failed to replace SceneObjectStateStore during Step 2: {sceneCommit.Errors[0].Code} ({sceneCommit.Errors[0].Detail}).");
+            return false;
+        }
+
+        transaction.SceneObjectsCommitted = true;
+
+        for (int i = 0; i < transaction.PreparedStates.Count; i++)
+        {
+            PreparedParticipant prepared = transaction.PreparedStates[i];
+            try
+            {
+                prepared.State.Commit();
+                transaction.CommittedParticipantCount = i + 1;
+            }
+            catch (Exception ex)
+            {
+                failure = FailWithRollbackAndUnlock(
+                    transaction,
+                    ExplorationLoadStage.DomainCommit,
+                    ExplorationLoadFailureCode.ParticipantCommitFailed,
+                    prepared.ParticipantId,
+                    $"Participant '{prepared.ParticipantId}' threw during commit: {ex.Message}");
+                return false;
+            }
+        }
+
+        failure = null;
+        return true;
+    }
+
+    private bool TryResolveAndHydrateScene(
+        ExplorationSnapshot snapshot,
+        Func<SceneId, ISceneHydrationTarget> sceneTargetFactory,
+        UnknownPlacementPolicy unknownPlacementPolicy,
+        LoadTransactionState transaction,
+        out SceneHydrationResult? hydrationResult,
+        out ExplorationLoadResult? failure)
+    {
+        hydrationResult = null;
+
+        ISceneHydrationTarget? target;
+        try
+        {
+            target = sceneTargetFactory(snapshot.CurrentSceneId);
+        }
+        catch (Exception ex)
+        {
+            failure = FailWithRollbackAndUnlock(
+                transaction,
+                ExplorationLoadStage.SceneHydration,
+                ExplorationLoadFailureCode.SceneTargetResolutionFailed,
+                snapshot.CurrentSceneId.Value,
+                $"Scene target factory threw for '{snapshot.CurrentSceneId.Value}': {ex.Message}");
+            return false;
+        }
+
+        if (target is null || target.SceneId != snapshot.CurrentSceneId)
+        {
+            string detail = target is null
+                ? $"Scene target factory returned null for '{snapshot.CurrentSceneId.Value}'."
+                : $"Scene target factory returned SceneId '{target.SceneId.Value}' instead of expected '{snapshot.CurrentSceneId.Value}'.";
+            failure = FailWithRollbackAndUnlock(
+                transaction,
+                ExplorationLoadStage.SceneHydration,
+                ExplorationLoadFailureCode.SceneTargetResolutionFailed,
+                snapshot.CurrentSceneId.Value,
+                detail);
+            return false;
+        }
+
+        if (_sceneHydrationController.State != SceneHydrationState.Unloaded)
+        {
+            SceneHydrationTransitionResult unloadResult = _sceneHydrationController.Unload();
+            if (unloadResult.IsFailure)
+            {
+                failure = FailWithRollbackAndUnlock(
+                    transaction,
+                    ExplorationLoadStage.SceneHydration,
+                    ExplorationLoadFailureCode.SceneHydrationFailed,
+                    snapshot.CurrentSceneId.Value,
+                    $"Failed to unload previous scene before hydration: {unloadResult.ErrorCode} ({unloadResult.Detail}).");
+                return false;
+            }
+        }
+
+        Exception? hydrationException = null;
+        try
+        {
+            hydrationResult = _sceneHydrationController.Hydrate(
+                _sceneObjectStateStore,
+                target,
+                SceneEntryReason.LoadSave,
+                unknownPlacementPolicy);
+        }
+        catch (Exception ex)
+        {
+            hydrationException = ex;
+        }
+
+        if (hydrationException is not null || hydrationResult is null || hydrationResult.IsFailure)
+        {
+            var diagnostics = new List<ExplorationLoadDiagnostic>();
+            if (hydrationException is not null)
+            {
+                diagnostics.Add(new ExplorationLoadDiagnostic(
+                    ExplorationLoadStage.SceneHydration,
+                    ExplorationLoadFailureCode.SceneHydrationFailed,
+                    snapshot.CurrentSceneId.Value,
+                    $"Scene hydration threw for '{snapshot.CurrentSceneId.Value}': {hydrationException.Message}"));
+            }
+            else if (hydrationResult is not null && hydrationResult.Diagnostics.Count > 0)
+            {
+                for (int i = 0; i < hydrationResult.Diagnostics.Count; i++)
+                {
+                    SceneHydrationDiagnostic hd = hydrationResult.Diagnostics[i];
+                    string source = hd.PlacementId.IsValid
+                        ? $"{hd.SceneId.Value}/{hd.PlacementId.Value}"
+                        : hd.SceneId.Value;
+                    diagnostics.Add(new ExplorationLoadDiagnostic(
+                        ExplorationLoadStage.SceneHydration,
+                        ExplorationLoadFailureCode.SceneHydrationFailed,
+                        source,
+                        $"{hd.Code}: {hd.Detail}"));
+                }
+            }
+            else
+            {
+                diagnostics.Add(new ExplorationLoadDiagnostic(
+                    ExplorationLoadStage.SceneHydration,
+                    ExplorationLoadFailureCode.SceneHydrationFailed,
+                    snapshot.CurrentSceneId.Value,
+                    $"Scene hydration failed for '{snapshot.CurrentSceneId.Value}'."));
+            }
+
+            failure = FailWithRollbackAndUnlock(
+                transaction,
+                ExplorationLoadStage.SceneHydration,
+                ExplorationLoadFailureCode.SceneHydrationFailed,
+                diagnostics,
+                resetOrchestrator: true,
+                hydrationResult: hydrationResult);
+            return false;
+        }
+
+        failure = null;
+        return true;
+    }
+
+    private ExplorationLoadResult FailAndUnlock(
+        ExplorationLoadStage stage,
+        ExplorationLoadFailureCode failureCode,
+        List<ExplorationLoadDiagnostic> diagnostics,
+        GrantSource loadLockSource)
+    {
+        GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(loadLockSource);
+        return ExplorationLoadResult.Failure(
+            stage,
+            failureCode,
+            PersistenceCollectionHelper.FreezeList(diagnostics),
+            loadLockSource: loadLockSource,
+            rolledBackDomainState: false,
+            unlockResult: unlock);
+    }
+
+    private ExplorationLoadResult FailSingleAndUnlock(
+        ExplorationLoadStage stage,
+        ExplorationLoadFailureCode failureCode,
+        string source,
+        string detail,
+        GrantSource loadLockSource)
+        => FailAndUnlock(
+            stage,
+            failureCode,
+            [new ExplorationLoadDiagnostic(stage, failureCode, source, detail)],
+            loadLockSource);
+
+    private ExplorationLoadResult FailWithRollbackAndUnlock(
+        LoadTransactionState transaction,
+        ExplorationLoadStage stage,
+        ExplorationLoadFailureCode failureCode,
+        string source,
+        string detail)
+        => FailWithRollbackAndUnlock(
+            transaction,
+            stage,
+            failureCode,
+            [new ExplorationLoadDiagnostic(stage, failureCode, source, detail)],
+            resetOrchestrator: false,
+            hydrationResult: null);
+
+    private ExplorationLoadResult FailWithRollbackAndUnlock(
+        LoadTransactionState transaction,
+        ExplorationLoadStage stage,
+        ExplorationLoadFailureCode failureCode,
+        List<ExplorationLoadDiagnostic> diagnostics,
+        bool resetOrchestrator,
+        SceneHydrationResult? hydrationResult)
+    {
+        RollbackDomainState(transaction, diagnostics);
+
+        GameEventOrchestratorResetResult? failureReset = resetOrchestrator
+            ? _eventOrchestrator.ResetOrchestrationState(preserveDirectExternalScopes: true)
+            : null;
+        GameEventOrchestratorStepResult unlock = _eventOrchestrator.CompleteExternalScope(transaction.LoadLockSource);
+
+        return ExplorationLoadResult.Failure(
+            stage,
+            failureCode,
+            PersistenceCollectionHelper.FreezeList(diagnostics),
+            loadLockSource: transaction.LoadLockSource,
+            rolledBackDomainState: true,
+            hydrationResult: hydrationResult,
+            orchestratorResetResult: failureReset,
+            unlockResult: unlock);
+    }
+
     private void RollbackDomainState(
-        IReadOnlyList<StoryProgressEntry> previousStoryEntries,
-        IReadOnlyList<SceneObjectStatePatch> previousScenePatches,
-        bool storyCommitted,
-        bool sceneObjectsCommitted,
-        List<PreparedParticipant> preparedStates,
-        int committedParticipantCount,
+        LoadTransactionState transaction,
         List<ExplorationLoadDiagnostic> diagnostics)
     {
-        for (int i = committedParticipantCount - 1; i >= 0; i--)
+        for (int i = transaction.CommittedParticipantCount - 1; i >= 0; i--)
         {
-            PreparedParticipant prepared = preparedStates[i];
+            PreparedParticipant prepared = transaction.PreparedStates[i];
             try
             {
                 prepared.State.Rollback();
@@ -628,16 +656,30 @@ public sealed class ExplorationLoadCoordinator
             }
         }
 
-        if (sceneObjectsCommitted)
+        if (transaction.SceneObjectsCommitted)
         {
-            _ = _sceneObjectStateStore.ReplaceAllDirtyObjects(previousScenePatches);
+            _ = _sceneObjectStateStore.ReplaceAllDirtyObjects(transaction.PreviousScenePatches);
         }
 
-        if (storyCommitted)
+        if (transaction.StoryCommitted)
         {
-            _ = _storyProgressStore.ReplaceAllDirtyEntries(previousStoryEntries);
+            _ = _storyProgressStore.ReplaceAllDirtyEntries(transaction.PreviousStoryEntries);
         }
     }
+
+    private static ExplorationLoadFailureCode MapJsonDecodeFailureCode(ExplorationSnapshotJsonErrorCode code)
+        => code switch
+        {
+            ExplorationSnapshotJsonErrorCode.UnsupportedFormatVersion
+                => ExplorationLoadFailureCode.UnsupportedFormatVersion,
+            ExplorationSnapshotJsonErrorCode.UnknownSchemaKey
+                or ExplorationSnapshotJsonErrorCode.SchemaTypeMismatch
+                or ExplorationSnapshotJsonErrorCode.ValueOutOfRange
+                or ExplorationSnapshotJsonErrorCode.DuplicatePlacementId
+                or ExplorationSnapshotJsonErrorCode.EmptyPatch
+                => ExplorationLoadFailureCode.SnapshotSchemaValidationFailed,
+            _ => ExplorationLoadFailureCode.JsonDecodeFailed,
+        };
 
     private GrantSource AllocateLoadLockSource()
     {
@@ -649,6 +691,35 @@ public sealed class ExplorationLoadCoordinator
         return new GrantSource(
             string.Create(CultureInfo.InvariantCulture, $"load_save:{_nextLoadSequence}"),
             ExplorationInputLockSourceCategories.LoadSave);
+    }
+
+    private sealed class LoadTransactionState
+    {
+        public LoadTransactionState(
+            GrantSource loadLockSource,
+            IReadOnlyList<StoryProgressEntry> previousStoryEntries,
+            IReadOnlyList<SceneObjectStatePatch> previousScenePatches,
+            List<PreparedParticipant> preparedStates)
+        {
+            LoadLockSource = loadLockSource;
+            PreviousStoryEntries = previousStoryEntries;
+            PreviousScenePatches = previousScenePatches;
+            PreparedStates = preparedStates;
+        }
+
+        public GrantSource LoadLockSource { get; }
+
+        public IReadOnlyList<StoryProgressEntry> PreviousStoryEntries { get; }
+
+        public IReadOnlyList<SceneObjectStatePatch> PreviousScenePatches { get; }
+
+        public List<PreparedParticipant> PreparedStates { get; }
+
+        public bool StoryCommitted { get; set; }
+
+        public bool SceneObjectsCommitted { get; set; }
+
+        public int CommittedParticipantCount { get; set; }
     }
 
     private readonly record struct PreparedParticipant(

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 namespace Pal.Rpg.Exploration.Persistence;
 
@@ -123,12 +124,14 @@ public sealed class StoryProgressSchema
                         entryValid = false;
                     }
                     else if (definition.DefaultValue.TryGetInt32(out int defaultInt)
-                        && !IsWithinBounds(defaultInt, definition.MinValue, definition.MaxValue))
+                        && !PersistenceValueValidation.IsWithinBounds(defaultInt, definition.MinValue, definition.MaxValue))
                     {
                         errors.Add(new PersistenceValidationError(
                             PersistenceErrorCode.ValueOutOfRange,
                             $"{fieldPath}.DefaultValue",
-                            $"Default value {defaultInt} is outside declared bounds [{definition.MinValue?.ToString() ?? "-inf"}, {definition.MaxValue?.ToString() ?? "+inf"}]."));
+                            string.Create(
+                                CultureInfo.InvariantCulture,
+                                $"Default value {defaultInt} is outside declared bounds {PersistenceValueValidation.FormatBounds(definition.MinValue, definition.MaxValue)}.")));
                         entryValid = false;
                     }
                 }
@@ -204,33 +207,68 @@ public sealed class StoryProgressSchema
     internal static PersistenceWriteResult ValidateValueAgainstDefinition(
         StoryProgressKeyDefinition definition,
         PersistenceValue value)
+        => PersistenceValueValidation.ValidateValueAgainstDefinition(
+            "key",
+            definition.Key.Value,
+            definition.Kind,
+            definition.MinValue,
+            definition.MaxValue,
+            value);
+
+    internal void ValidateEntries(
+        IEnumerable<StoryProgressEntry> entries,
+        string collectionName,
+        List<PersistenceValidationError> errors,
+        Dictionary<StoryProgressKey, PersistenceValue>? dirtyAccumulator = null)
     {
-        if (!value.IsValid)
+        var seenKeys = new HashSet<StoryProgressKey>();
+        int index = 0;
+        foreach (StoryProgressEntry entry in entries)
         {
-            return PersistenceWriteResult.Failure(
-                PersistenceErrorCode.InvalidValue,
-                $"Value for key '{definition.Key.Value}' is invalid.");
-        }
+            string fieldPath = $"{collectionName}[{index}]";
+            index++;
 
-        if (value.Kind != definition.Kind)
-        {
-            return PersistenceWriteResult.Failure(
-                PersistenceErrorCode.TypeMismatch,
-                $"Key '{definition.Key.Value}' expects {definition.Kind} but received {value.Kind}.");
-        }
+            if (!entry.Key.IsValid)
+            {
+                errors.Add(new PersistenceValidationError(
+                    PersistenceErrorCode.InvalidKey,
+                    $"{fieldPath}.Key",
+                    "Story progress key must be valid and non-empty."));
+                continue;
+            }
 
-        if (value.TryGetInt32(out int intValue)
-            && !IsWithinBounds(intValue, definition.MinValue, definition.MaxValue))
-        {
-            return PersistenceWriteResult.Failure(
-                PersistenceErrorCode.ValueOutOfRange,
-                $"Value {intValue} for key '{definition.Key.Value}' is outside declared bounds [{definition.MinValue?.ToString() ?? "-inf"}, {definition.MaxValue?.ToString() ?? "+inf"}].");
-        }
+            if (!seenKeys.Add(entry.Key))
+            {
+                errors.Add(new PersistenceValidationError(
+                    PersistenceErrorCode.DuplicateKey,
+                    $"{fieldPath}.Key",
+                    $"Duplicate story progress key '{entry.Key.Value}'."));
+                continue;
+            }
 
-        return PersistenceWriteResult.Success(changed: false);
+            if (!_definitionsByKey.TryGetValue(entry.Key, out StoryProgressKeyDefinition? definition))
+            {
+                errors.Add(new PersistenceValidationError(
+                    PersistenceErrorCode.UnknownKey,
+                    $"{fieldPath}.Key",
+                    $"Story progress key '{entry.Key.Value}' is not declared in the schema."));
+                continue;
+            }
+
+            PersistenceWriteResult validation = ValidateValueAgainstDefinition(definition, entry.Value);
+            if (validation.IsFailure)
+            {
+                errors.Add(new PersistenceValidationError(
+                    validation.ErrorCode,
+                    $"{fieldPath}.Value",
+                    validation.Detail!));
+                continue;
+            }
+
+            if (dirtyAccumulator is not null && entry.Value != definition.DefaultValue)
+            {
+                dirtyAccumulator.Add(entry.Key, entry.Value);
+            }
+        }
     }
-
-    internal static bool IsWithinBounds(int value, int? minValue, int? maxValue)
-        => (!minValue.HasValue || value >= minValue.Value)
-            && (!maxValue.HasValue || value <= maxValue.Value);
 }

@@ -403,29 +403,133 @@ public sealed class SceneObjectFieldSchema
     internal static PersistenceWriteResult ValidateValueAgainstDefinition(
         SceneObjectFieldDefinition definition,
         PersistenceValue value)
+        => PersistenceValueValidation.ValidateValueAgainstDefinition(
+            "field",
+            definition.Key.Value,
+            definition.Kind,
+            definition.MinValue,
+            definition.MaxValue,
+            value);
+
+    internal void ValidatePatches(
+        IEnumerable<SceneObjectStatePatch?> patches,
+        string collectionName,
+        List<PersistenceValidationError> errors,
+        Dictionary<ScenePlacementId, Dictionary<SceneObjectFieldKey, PersistenceValue>>? patchAccumulator = null,
+        Dictionary<SceneId, HashSet<PlacementId>>? sceneIndexAccumulator = null)
     {
-        if (!value.IsValid)
+        var seenPlacements = new HashSet<ScenePlacementId>();
+        int patchIndex = 0;
+        foreach (SceneObjectStatePatch? patch in patches)
         {
-            return PersistenceWriteResult.Failure(
-                PersistenceErrorCode.InvalidValue,
-                $"Value for field '{definition.Key.Value}' is invalid.");
-        }
+            string patchPath = $"{collectionName}[{patchIndex}]";
+            patchIndex++;
 
-        if (value.Kind != definition.Kind)
-        {
-            return PersistenceWriteResult.Failure(
-                PersistenceErrorCode.TypeMismatch,
-                $"Field '{definition.Key.Value}' expects {definition.Kind} but received {value.Kind}.");
-        }
+            if (patch is null)
+            {
+                errors.Add(new PersistenceValidationError(
+                    PersistenceErrorCode.NullEntry,
+                    patchPath,
+                    "Scene object state patch cannot be null."));
+                continue;
+            }
 
-        if (value.TryGetInt32(out int intValue)
-            && !StoryProgressSchema.IsWithinBounds(intValue, definition.MinValue, definition.MaxValue))
-        {
-            return PersistenceWriteResult.Failure(
-                PersistenceErrorCode.ValueOutOfRange,
-                $"Value {intValue} for field '{definition.Key.Value}' is outside declared bounds [{definition.MinValue?.ToString() ?? "-inf"}, {definition.MaxValue?.ToString() ?? "+inf"}].");
-        }
+            if (!patch.PlacementId.IsValid)
+            {
+                errors.Add(new PersistenceValidationError(
+                    PersistenceErrorCode.InvalidPlacementId,
+                    $"{patchPath}.PlacementId",
+                    "ScenePlacementId must be valid."));
+                continue;
+            }
 
-        return PersistenceWriteResult.Success(changed: false);
+            if (!seenPlacements.Add(patch.PlacementId))
+            {
+                errors.Add(new PersistenceValidationError(
+                    PersistenceErrorCode.DuplicatePlacementId,
+                    $"{patchPath}.PlacementId",
+                    $"Duplicate ScenePlacementId '{patch.PlacementId}'."));
+                continue;
+            }
+
+            if (patch.Fields.Count == 0)
+            {
+                errors.Add(new PersistenceValidationError(
+                    PersistenceErrorCode.EmptyPatch,
+                    $"{patchPath}.Fields",
+                    $"Scene object patch '{patch.PlacementId}' must contain at least one field."));
+                continue;
+            }
+
+            var seenFields = new HashSet<SceneObjectFieldKey>();
+            Dictionary<SceneObjectFieldKey, PersistenceValue>? fieldsCopy = patchAccumulator is not null
+                ? new Dictionary<SceneObjectFieldKey, PersistenceValue>(patch.Fields.Count)
+                : null;
+            bool patchValid = true;
+
+            for (int f = 0; f < patch.Fields.Count; f++)
+            {
+                SceneObjectFieldEntry entry = patch.Fields[f];
+                string fieldPath = $"{patchPath}.Fields[{f}]";
+
+                if (!entry.FieldKey.IsValid)
+                {
+                    errors.Add(new PersistenceValidationError(
+                        PersistenceErrorCode.InvalidKey,
+                        $"{fieldPath}.FieldKey",
+                        "Scene object field key must be valid."));
+                    patchValid = false;
+                    continue;
+                }
+
+                if (!seenFields.Add(entry.FieldKey))
+                {
+                    errors.Add(new PersistenceValidationError(
+                        PersistenceErrorCode.DuplicateKey,
+                        $"{fieldPath}.FieldKey",
+                        $"Duplicate field key '{entry.FieldKey.Value}' in patch '{patch.PlacementId}'."));
+                    patchValid = false;
+                    continue;
+                }
+
+                if (!_definitionsByKey.TryGetValue(entry.FieldKey, out SceneObjectFieldDefinition? definition))
+                {
+                    errors.Add(new PersistenceValidationError(
+                        PersistenceErrorCode.UnknownKey,
+                        $"{fieldPath}.FieldKey",
+                        $"Scene object field '{entry.FieldKey.Value}' is not declared in the schema."));
+                    patchValid = false;
+                    continue;
+                }
+
+                PersistenceWriteResult validation = ValidateValueAgainstDefinition(definition, entry.Value);
+                if (validation.IsFailure)
+                {
+                    errors.Add(new PersistenceValidationError(
+                        validation.ErrorCode,
+                        $"{fieldPath}.Value",
+                        validation.Detail!));
+                    patchValid = false;
+                    continue;
+                }
+
+                fieldsCopy?.Add(entry.FieldKey, entry.Value);
+            }
+
+            if (patchValid && patchAccumulator is not null && fieldsCopy is not null)
+            {
+                patchAccumulator.Add(patch.PlacementId, fieldsCopy);
+                if (sceneIndexAccumulator is not null)
+                {
+                    if (!sceneIndexAccumulator.TryGetValue(patch.PlacementId.SceneId, out HashSet<PlacementId>? placements))
+                    {
+                        placements = new HashSet<PlacementId>();
+                        sceneIndexAccumulator.Add(patch.PlacementId.SceneId, placements);
+                    }
+
+                    placements.Add(patch.PlacementId.PlacementId);
+                }
+            }
+        }
     }
 }

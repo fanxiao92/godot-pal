@@ -1234,4 +1234,299 @@ public sealed class GameEventOrchestratorInterruptAndHandoffTests
         Assert.True(cleanExit.ClearedInputBuffer);
         Assert.False(orchestrator.IsExplorationInputLocked);
     }
+
+    [Fact]
+    public void ConcurrentDirectExternalScope_WithInterruptibleActiveEvent_BlocksInterruptAndReportsExternalScopePhase()
+    {
+        var orchestrator = new GameEventOrchestrator();
+        var observedLockCounts = new List<int>();
+        using IDisposable sub = orchestrator.SubscribeInputLockChanges(change =>
+        {
+            if (change.Tag.MatchesExact(ExplorationGameplayTags.InputBlockExploration))
+            {
+                observedLockCounts.Add(change.NewCount);
+            }
+        });
+
+        GameEventSubmissionResult active = orchestrator.SubmitEvent(new GameEventRequest(
+            eventId: "talk.npc",
+            sourceKey: new GameEventSourceKey("npc.talk"),
+            allowInterrupt: true,
+            startsAtSafeInterruptPoint: true));
+        Assert.Equal(GameEventSubmissionOutcome.Started, active.Outcome);
+        Assert.Equal(GameEventOrchestratorPhase.Running, orchestrator.Phase);
+
+        var directLock = new GrantSource("transition:concurrent", ExplorationInputLockSourceCategories.SceneTransition);
+        Assert.True(orchestrator.BeginExternalScope(directLock).IsSuccess);
+        Assert.Equal(GameEventOrchestratorPhase.ExternalScope, orchestrator.Phase);
+        Assert.True(orchestrator.HasActiveEvent);
+        Assert.True(orchestrator.HasActiveExternalScopes);
+        Assert.Equal(2, orchestrator.ExplorationInputLockCount);
+
+        // Interrupt with Reject fallback must fail with ExternalScopeActive rather than preempting during directLock.
+        GameEventSubmissionResult rejectInterrupt = orchestrator.SubmitEvent(new GameEventRequest(
+            eventId: "story.urgent_reject",
+            sourceKey: new GameEventSourceKey("zone.urgent_reject"),
+            priority: 100,
+            interactionRequestId: new InteractionRequestId(701),
+            requestInterrupt: true,
+            interruptFallbackPolicy: GameEventInterruptFallbackPolicy.Reject));
+        Assert.Equal(GameEventSubmissionOutcome.Rejected, rejectInterrupt.Outcome);
+        Assert.Equal(GameEventRejectionReason.ExternalScopeActive, rejectInterrupt.RejectionReason);
+        Assert.Equal(active.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+        Assert.Equal(GameEventOrchestratorPhase.ExternalScope, orchestrator.Phase);
+
+        // Interrupt with Enqueue fallback must enqueue instead of starting immediately during directLock.
+        GameEventSubmissionResult enqueueInterrupt = orchestrator.SubmitEvent(new GameEventRequest(
+            eventId: "story.urgent_enqueue",
+            sourceKey: new GameEventSourceKey("zone.urgent_enqueue"),
+            priority: 100,
+            requestInterrupt: true,
+            interruptFallbackPolicy: GameEventInterruptFallbackPolicy.Enqueue));
+        Assert.Equal(GameEventSubmissionOutcome.Enqueued, enqueueInterrupt.Outcome);
+        Assert.Equal(active.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+        Assert.Equal(1, orchestrator.PendingEventCount);
+        Assert.Equal(GameEventOrchestratorPhase.ExternalScope, orchestrator.Phase);
+
+        // Completing active event while directLock remains active holds queued event until directLock finishes.
+        GameEventOrchestratorStepResult activeDone = orchestrator.CompleteActiveEvent(active.InstanceId);
+        Assert.True(activeDone.IsSuccess);
+        Assert.False(activeDone.ClearedInputBuffer);
+        Assert.False(orchestrator.HasActiveEvent);
+        Assert.Equal(1, orchestrator.PendingEventCount);
+        Assert.Equal(GameEventOrchestratorPhase.ExternalScope, orchestrator.Phase);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+
+        // Completing directLock advances the queued event atomically with zero lock gap.
+        GameEventOrchestratorStepResult scopeDone = orchestrator.CompleteExternalScope(directLock);
+        Assert.True(scopeDone.IsSuccess);
+        Assert.False(scopeDone.ClearedInputBuffer);
+        Assert.Equal(GameEventOrchestratorPhase.Running, orchestrator.Phase);
+        Assert.Equal(enqueueInterrupt.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+        Assert.DoesNotContain(0, observedLockCounts);
+    }
+
+    [Theory]
+    [InlineData(GameEventInterruptFallbackPolicy.Enqueue, true)]
+    [InlineData(GameEventInterruptFallbackPolicy.Reject, true)]
+    [InlineData(GameEventInterruptFallbackPolicy.Enqueue, false)]
+    [InlineData(GameEventInterruptFallbackPolicy.Reject, false)]
+    public void ConcurrentDirectExternalScope_OverlaidDuringInterruptPending_NeverStartsNewEventAtSafePoint(
+        GameEventInterruptFallbackPolicy fallbackPolicy,
+        bool finalizeViaSafePoint)
+    {
+        var orchestrator = new GameEventOrchestrator();
+        var observedLockCounts = new List<int>();
+        using IDisposable sub = orchestrator.SubscribeInputLockChanges(change =>
+        {
+            if (change.Tag.MatchesExact(ExplorationGameplayTags.InputBlockExploration))
+            {
+                observedLockCounts.Add(change.NewCount);
+            }
+        });
+
+        GameEventSubmissionResult active = orchestrator.SubmitEvent(new GameEventRequest(
+            eventId: "talk.active",
+            sourceKey: new GameEventSourceKey("src.active"),
+            allowInterrupt: true,
+            startsAtSafeInterruptPoint: false));
+        Assert.Equal(GameEventSubmissionOutcome.Started, active.Outcome);
+
+        var interruptSource = new GameEventSourceKey("src.interrupt");
+        GameEventSubmissionResult pending = orchestrator.SubmitEvent(new GameEventRequest(
+            eventId: "story.interrupt",
+            sourceKey: interruptSource,
+            priority: 50,
+            interactionRequestId: new InteractionRequestId(702),
+            requestInterrupt: true,
+            interruptFallbackPolicy: fallbackPolicy));
+        Assert.Equal(GameEventSubmissionOutcome.InterruptPending, pending.Outcome);
+        Assert.Equal(GameEventOrchestratorPhase.InterruptPending, orchestrator.Phase);
+
+        var directLock = new GrantSource("load:concurrent_overlay", ExplorationInputLockSourceCategories.LoadSave);
+        Assert.True(orchestrator.BeginExternalScope(directLock).IsSuccess);
+        Assert.Equal(GameEventOrchestratorPhase.ExternalScope, orchestrator.Phase);
+        Assert.Equal(2, orchestrator.ExplorationInputLockCount);
+
+        GameEventOrchestratorStepResult finalizeStep = finalizeViaSafePoint
+            ? orchestrator.SetActiveEventSafeInterruptPoint(true, active.InstanceId)
+            : orchestrator.CompleteActiveEventInterrupted(active.InstanceId);
+
+        Assert.True(finalizeStep.IsSuccess);
+        Assert.False(finalizeStep.ClearedInputBuffer);
+        Assert.False(orchestrator.HasActiveEvent);
+        Assert.False(orchestrator.HasPendingInterrupt);
+        Assert.Equal(GameEventOrchestratorPhase.ExternalScope, orchestrator.Phase);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+        Assert.IsType<GameEventInterruptedDecision>(finalizeStep.Decisions[0]);
+
+        if (fallbackPolicy == GameEventInterruptFallbackPolicy.Enqueue)
+        {
+            Assert.IsType<GameEventEnqueuedDecision>(finalizeStep.Decisions[1]);
+            Assert.Equal(1, orchestrator.PendingEventCount);
+
+            GameEventOrchestratorStepResult releaseScope = orchestrator.CompleteExternalScope(directLock);
+            Assert.True(releaseScope.IsSuccess);
+            Assert.False(releaseScope.ClearedInputBuffer);
+            Assert.Equal(GameEventOrchestratorPhase.Running, orchestrator.Phase);
+            Assert.Equal(pending.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+            Assert.DoesNotContain(0, observedLockCounts);
+        }
+        else
+        {
+            GameEventRejectedDecision rejected = Assert.IsType<GameEventRejectedDecision>(finalizeStep.Decisions[1]);
+            Assert.Equal(GameEventRejectionReason.ExternalScopeActive, rejected.Reason);
+            Assert.Equal(new InteractionRequestId(702), rejected.InteractionRequestId);
+            Assert.Equal(0, orchestrator.PendingEventCount);
+
+            GameEventOrchestratorStepResult releaseScope = orchestrator.CompleteExternalScope(directLock);
+            Assert.True(releaseScope.IsSuccess);
+            Assert.True(releaseScope.ClearedInputBuffer);
+            Assert.Equal(GameEventOrchestratorPhase.Idle, orchestrator.Phase);
+
+            // Freed source key can be re-submitted cleanly after rejection.
+            GameEventSubmissionResult resubmit = orchestrator.SubmitEvent(new GameEventRequest("story.interrupt", interruptSource));
+            Assert.Equal(GameEventSubmissionOutcome.Started, resubmit.Outcome);
+        }
+    }
+
+    [Fact]
+    public void CompleteExternalScope_WithMultipleFollowUpCandidates_ArbitratesByPriorityDescendingThenFifo()
+    {
+        var orchestrator = new GameEventOrchestrator();
+        var battleSource = new GrantSource("battle:priority_batch", ExplorationInputLockSourceCategories.Battle);
+        Assert.True(orchestrator.BeginExternalScope(battleSource).IsSuccess);
+
+        GameEventOrchestratorStepResult exitBattle = orchestrator.CompleteExternalScope(
+            battleSource,
+            [
+                new GameEventRequest("post.low", new GameEventSourceKey("src.low"), priority: 10),
+                new GameEventRequest("post.high_first", new GameEventSourceKey("src.high_1"), priority: 30),
+                new GameEventRequest("post.high_second", new GameEventSourceKey("src.high_2"), priority: 30),
+            ]);
+
+        Assert.True(exitBattle.IsSuccess);
+        Assert.False(exitBattle.ClearedInputBuffer);
+        Assert.Equal("post.high_first", orchestrator.ActiveEvent?.EventId);
+        Assert.Equal(
+            ["post.high_second", "post.low"],
+            orchestrator.GetPendingEvents().Select(static x => x.EventId).ToArray());
+        Assert.Equal("post.high_first", Assert.IsType<GameEventStartedDecision>(exitBattle.Decisions[0]).EventId);
+        Assert.Equal("post.high_second", Assert.IsType<GameEventEnqueuedDecision>(exitBattle.Decisions[1]).EventId);
+        Assert.Equal("post.low", Assert.IsType<GameEventEnqueuedDecision>(exitBattle.Decisions[2]).EventId);
+        Assert.IsType<ExternalScopeCompletedDecision>(exitBattle.Decisions[3]);
+
+        // Pre-existing higher-priority queued event still beats lower-priority follow-up candidate on scope exit.
+        var orchestrator2 = new GameEventOrchestrator();
+        var scope2 = new GrantSource("battle:queue_vs_followup", ExplorationInputLockSourceCategories.Battle);
+        Assert.True(orchestrator2.BeginExternalScope(scope2).IsSuccess);
+        Assert.Equal(
+            GameEventSubmissionOutcome.Enqueued,
+            orchestrator2.SubmitEvent(new GameEventRequest("queued.high", new GameEventSourceKey("src.q_high"), priority: 40)).Outcome);
+
+        GameEventOrchestratorStepResult exit2 = orchestrator2.CompleteExternalScope(
+            scope2,
+            [new GameEventRequest("followup.low", new GameEventSourceKey("src.f_low"), priority: 10)]);
+        Assert.True(exit2.IsSuccess);
+        Assert.Equal("queued.high", orchestrator2.ActiveEvent?.EventId);
+        Assert.Equal(["followup.low"], orchestrator2.GetPendingEvents().Select(static x => x.EventId).ToArray());
+    }
+
+    [Fact]
+    public void CompleteExternalScope_WhenSecondFollowUpValidatorThrows_PreservesExternalScopeWithoutLeakingEarlierCandidate()
+    {
+        var orchestrator = new GameEventOrchestrator();
+        var battleSource = new GrantSource("battle:atomic_followup", ExplorationInputLockSourceCategories.Battle);
+        Assert.True(orchestrator.BeginExternalScope(battleSource).IsSuccess);
+
+        var firstSource = new GameEventSourceKey("src.first_ok");
+        var secondSource = new GameEventSourceKey("src.second_throws");
+
+        Assert.Throws<InvalidOperationException>(() =>
+            orchestrator.CompleteExternalScope(
+                battleSource,
+                [
+                    new GameEventRequest("post.first_ok", firstSource, priority: 20, preStartValidator: static () => true),
+                    new GameEventRequest(
+                        "post.second_throws",
+                        secondSource,
+                        priority: 10,
+                        preStartValidator: static () => throw new InvalidOperationException("Boom in second candidate.")),
+                ]));
+
+        // External scope must still be active, no event started, and firstSource must not be leaked in occupied sources.
+        Assert.True(orchestrator.HasActiveExternalScopes);
+        Assert.False(orchestrator.HasActiveEvent);
+        Assert.Equal(0, orchestrator.PendingEventCount);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+        Assert.Equal(GameEventOrchestratorPhase.ExternalScope, orchestrator.Phase);
+
+        // Retrying with just firstSource succeeds cleanly without Deduplicated rejection.
+        GameEventOrchestratorStepResult cleanExit = orchestrator.CompleteExternalScope(
+            battleSource,
+            [new GameEventRequest("post.first_ok", firstSource, priority: 20)]);
+        Assert.True(cleanExit.IsSuccess);
+        Assert.False(cleanExit.ClearedInputBuffer);
+        Assert.False(orchestrator.HasActiveExternalScopes);
+        Assert.Equal("post.first_ok", orchestrator.ActiveEvent?.EventId);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+    }
+
+    [Fact]
+    public void FinalizePendingInterrupt_WhenQueuedFallbackValidatorThrows_PreservesActiveAndPendingInterruptAtomically()
+    {
+        var orchestrator = new GameEventOrchestrator();
+        var activeSource = new GameEventSourceKey("src.active");
+        var interruptSource = new GameEventSourceKey("src.interrupt");
+        var queuedSource = new GameEventSourceKey("src.queued");
+
+        GameEventSubmissionResult active = orchestrator.SubmitEvent(new GameEventRequest(
+            "talk.active",
+            activeSource,
+            allowInterrupt: true,
+            startsAtSafeInterruptPoint: false));
+        bool interruptStillValid = true;
+        GameEventSubmissionResult pending = orchestrator.SubmitEvent(new GameEventRequest(
+            "story.interrupt_false",
+            interruptSource,
+            requestInterrupt: true,
+            preStartValidator: () => interruptStillValid));
+        Assert.Equal(GameEventSubmissionOutcome.InterruptPending, pending.Outcome);
+
+        bool shouldThrow = true;
+        GameEventSubmissionResult queued = orchestrator.SubmitEvent(new GameEventRequest(
+            "story.queued_throws",
+            queuedSource,
+            preStartValidator: () =>
+            {
+                if (shouldThrow)
+                {
+                    throw new InvalidOperationException("Queued validator threw.");
+                }
+
+                return true;
+            }));
+        Assert.Equal(GameEventSubmissionOutcome.Enqueued, queued.Outcome);
+
+        interruptStillValid = false;
+        Assert.Throws<InvalidOperationException>(() =>
+            orchestrator.SetActiveEventSafeInterruptPoint(true, active.InstanceId));
+
+        // Zero partial mutation: active event, safe point flag, pending interrupt, queue, and occupied sources stay intact.
+        Assert.True(orchestrator.HasActiveEvent);
+        Assert.Equal(active.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+        Assert.False(orchestrator.ActiveEvent!.IsAtSafeInterruptPoint);
+        Assert.True(orchestrator.HasPendingInterrupt);
+        Assert.Equal(pending.InstanceId, orchestrator.PendingInterrupt?.InstanceId);
+        Assert.Equal(1, orchestrator.PendingEventCount);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+
+        // Once validator stops throwing, reaching safe point transitions cleanly to queued event.
+        shouldThrow = false;
+        GameEventOrchestratorStepResult recovered = orchestrator.SetActiveEventSafeInterruptPoint(true, active.InstanceId);
+        Assert.True(recovered.IsSuccess);
+        Assert.Equal(queued.InstanceId, orchestrator.ActiveEvent?.InstanceId);
+        Assert.Equal(0, orchestrator.PendingEventCount);
+        Assert.Equal(1, orchestrator.ExplorationInputLockCount);
+    }
 }

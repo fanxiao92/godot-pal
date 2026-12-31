@@ -26,6 +26,11 @@ public sealed class GameEventOrchestrator
     {
         get
         {
+            if (_activeExternalScopes.Count > 0)
+            {
+                return GameEventOrchestratorPhase.ExternalScope;
+            }
+
             if (_activeEvent is not null)
             {
                 return _pendingInterrupt is not null
@@ -33,9 +38,7 @@ public sealed class GameEventOrchestrator
                     : GameEventOrchestratorPhase.Running;
             }
 
-            return _activeExternalScopes.Count > 0
-                ? GameEventOrchestratorPhase.ExternalScope
-                : GameEventOrchestratorPhase.Idle;
+            return GameEventOrchestratorPhase.Idle;
         }
     }
 
@@ -102,7 +105,7 @@ public sealed class GameEventOrchestrator
         {
             return GameEventOrchestratorStepResult.Failure(
                 GameEventOrchestratorError.InvalidPendingInput,
-                "Pending exploration input kind must not be None.");
+                "Pending exploration input kind must be Investigate or Menu.");
         }
 
         var decisions = new List<GameEventDecision>();
@@ -144,15 +147,84 @@ public sealed class GameEventOrchestrator
         var decisions = new List<GameEventDecision>();
         bool anyContactAccepted = false;
 
-        for (int i = 0; i < contactEvents.Count; i++)
+        if (contactEvents.Count > 0)
         {
-            GameEventSubmissionResult submission = SubmitEventInternal(
-                contactEvents[i],
-                decisions,
-                discardPendingInputOnAccept: false);
-            if (submission.IsAccepted)
+            (List<RankedCandidate> rankedCandidates, List<GameEventDecision> prePassRejections) =
+                ValidateDeduplicateAndRankCandidates(contactEvents, validatePreStartAll: false);
+
+            if (_activeEvent is null && _activeExternalScopes.Count == 0)
             {
-                anyContactAccepted = true;
+                // Probe PreStartValidator in (Priority descending, FIFO) order BEFORE mutating any state.
+                var preStartRejections = new List<GameEventDecision>();
+                int winnerIndex = -1;
+                for (int i = 0; i < rankedCandidates.Count; i++)
+                {
+                    GameEventRequest candidate = rankedCandidates[i].Request;
+                    if (EvaluatePreStartValidator(candidate.PreStartValidator))
+                    {
+                        winnerIndex = i;
+                        break;
+                    }
+
+                    preStartRejections.Add(CreateRejectedDecision(
+                        candidate,
+                        GameEventRejectionReason.PreStartValidationFailed,
+                        $"Pre-start validation failed for event '{candidate.EventId}'."));
+                }
+
+                // Commit phase (zero callbacks, infallible).
+                decisions.AddRange(prePassRejections);
+                decisions.AddRange(preStartRejections);
+
+                if (winnerIndex >= 0)
+                {
+                    anyContactAccepted = true;
+                    EventEntry winner = AllocateAndRegisterEntry(rankedCandidates[winnerIndex].Request);
+                    StartEntry(winner, decisions);
+
+                    for (int i = winnerIndex + 1; i < rankedCandidates.Count; i++)
+                    {
+                        EnqueueRegisteredEntry(AllocateAndRegisterEntry(rankedCandidates[i].Request), decisions);
+                    }
+                }
+            }
+            else
+            {
+                // When an active event is interruptible and no external scope is active, probe the first
+                // eligible interrupting candidate's PreStartValidator before mutating any state for the batch.
+                int preProbedInterruptIndex = -1;
+                bool preProbedInterruptValid = false;
+                if (_activeExternalScopes.Count == 0
+                    && _activeEvent is not null
+                    && !_activeEvent.IsInCommitWindow
+                    && _activeEvent.AllowInterrupt
+                    && _pendingInterrupt is null)
+                {
+                    for (int i = 0; i < rankedCandidates.Count; i++)
+                    {
+                        if (rankedCandidates[i].Request.RequestInterrupt)
+                        {
+                            preProbedInterruptIndex = i;
+                            preProbedInterruptValid = EvaluatePreStartValidator(rankedCandidates[i].Request.PreStartValidator);
+                            break;
+                        }
+                    }
+                }
+
+                // Commit phase: pre-pass rejections, then submit ranked candidates in priority + FIFO order.
+                decisions.AddRange(prePassRejections);
+                for (int i = 0; i < rankedCandidates.Count; i++)
+                {
+                    GameEventSubmissionResult submission = SubmitEventInternal(
+                        rankedCandidates[i].Request,
+                        decisions,
+                        discardPendingInputOnAccept: false,
+                        preEvaluatedValidator: i == preProbedInterruptIndex ? preProbedInterruptValid : null);
+                    if (submission.IsAccepted)
+                    {
+                        anyContactAccepted = true;
+                    }
+                }
             }
         }
 
@@ -188,7 +260,8 @@ public sealed class GameEventOrchestrator
     private GameEventSubmissionResult SubmitEventInternal(
         GameEventRequest request,
         List<GameEventDecision> decisions,
-        bool discardPendingInputOnAccept)
+        bool discardPendingInputOnAccept,
+        bool? preEvaluatedValidator = null)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -210,7 +283,8 @@ public sealed class GameEventOrchestrator
 
         if (_activeEvent is null && _activeExternalScopes.Count == 0)
         {
-            if (!EvaluatePreStartValidator(request.PreStartValidator))
+            bool isValid = preEvaluatedValidator ?? EvaluatePreStartValidator(request.PreStartValidator);
+            if (!isValid)
             {
                 return RejectSubmission(
                     request,
@@ -220,9 +294,7 @@ public sealed class GameEventOrchestrator
                     decisions);
             }
 
-            GameEventInstanceId startInstanceId = AllocateInstanceId();
-            var startEntry = new EventEntry(startInstanceId, request, CreateEventGrantSource(startInstanceId));
-            _occupiedSources.Add(startEntry.SourceKey);
+            EventEntry startEntry = AllocateAndRegisterEntry(request);
             StartEntry(startEntry, localDecisions);
 
             if (discardPendingInputOnAccept)
@@ -239,9 +311,10 @@ public sealed class GameEventOrchestrator
                 localDecisions);
         }
 
-        if (_activeEvent is null)
+        if (_activeExternalScopes.Count > 0)
         {
             // One or more external scopes (e.g. Battle, SceneTransition, LoadSave) hold exclusive control.
+            // Never start or immediately interrupt into a new event while any external scope is active.
             if (request.RequestInterrupt && request.InterruptFallbackPolicy == GameEventInterruptFallbackPolicy.Reject)
             {
                 return RejectSubmission(
@@ -254,7 +327,7 @@ public sealed class GameEventOrchestrator
         }
         else if (request.RequestInterrupt)
         {
-            if (_activeEvent.IsInCommitWindow)
+            if (_activeEvent!.IsInCommitWindow)
             {
                 if (request.InterruptFallbackPolicy == GameEventInterruptFallbackPolicy.Reject)
                 {
@@ -292,7 +365,8 @@ public sealed class GameEventOrchestrator
             }
             else
             {
-                if (!EvaluatePreStartValidator(request.PreStartValidator))
+                bool isValid = preEvaluatedValidator ?? EvaluatePreStartValidator(request.PreStartValidator);
+                if (!isValid)
                 {
                     return RejectSubmission(
                         request,
@@ -373,16 +447,8 @@ public sealed class GameEventOrchestrator
             }
         }
 
-        GameEventInstanceId queuedInstanceId = AllocateInstanceId();
-        var queuedEntry = new EventEntry(queuedInstanceId, request, CreateEventGrantSource(queuedInstanceId));
-        _occupiedSources.Add(queuedEntry.SourceKey);
-        InsertIntoPendingQueue(queuedEntry);
-        localDecisions.Add(new GameEventEnqueuedDecision(
-            queuedEntry.InstanceId,
-            queuedEntry.EventId,
-            queuedEntry.SourceKey,
-            queuedEntry.Priority,
-            queuedEntry.InteractionRequestId));
+        EventEntry queuedEntry = AllocateAndRegisterEntry(request);
+        EnqueueRegisteredEntry(queuedEntry, localDecisions);
 
         if (discardPendingInputOnAccept)
         {
@@ -417,14 +483,15 @@ public sealed class GameEventOrchestrator
                 $"Active event '{active.EventId}' is inside a commit window and cannot enter a safe interrupt point.");
         }
 
-        active.IsAtSafeInterruptPoint = isAtSafeInterruptPoint;
-
         var decisions = new List<GameEventDecision>();
         if (isAtSafeInterruptPoint && _pendingInterrupt is not null)
         {
+            // Keep active.IsAtSafeInterruptPoint untouched if PreStartValidator throws during finalization.
             FinalizePendingInterrupt(active, _pendingInterrupt, decisions);
+            return GameEventOrchestratorStepResult.Success(decisions);
         }
 
+        active.IsAtSafeInterruptPoint = isAtSafeInterruptPoint;
         return GameEventOrchestratorStepResult.Success(decisions);
     }
 
@@ -505,6 +572,21 @@ public sealed class GameEventOrchestrator
         }
 
         EventEntry completed = _activeEvent!;
+
+        // Probe phase: run all PreStartValidators BEFORE mutating _activeEvent, _occupiedSources,
+        // _pendingInterrupt, _pendingQueue, or _inputLock so exceptions leave state 100% atomic.
+        bool canAdvanceQueue = _activeExternalScopes.Count == 0;
+        QueueProbeResult queueProbe = default;
+        if (canAdvanceQueue)
+        {
+            EventEntry? pendingToEnqueue =
+                _pendingInterrupt is not null && _pendingInterrupt.InterruptFallbackPolicy == GameEventInterruptFallbackPolicy.Enqueue
+                    ? _pendingInterrupt
+                    : null;
+            queueProbe = ProbePendingQueueWithOptionalInsertion(pendingToEnqueue);
+        }
+
+        // Commit phase (zero callbacks, infallible).
         _occupiedSources.Remove(completed.SourceKey);
 
         var decisions = new List<GameEventDecision>
@@ -526,25 +608,14 @@ public sealed class GameEventOrchestrator
                 decisions);
         }
 
-        EventEntry? nextEntry = _activeExternalScopes.Count == 0
-            ? DequeueNextValidEvent(decisions)
-            : null;
-        if (nextEntry is not null)
+        if (canAdvanceQueue)
         {
-            // Strict handoff invariant: grant new source before revoking the previous event's source.
-            StartEntry(nextEntry, decisions);
-            _inputLock.Revoke(completed.GrantSource, out _);
+            AdvanceQueueOrReleaseLock(queueProbe, completed.GrantSource, decisions);
             return GameEventOrchestratorStepResult.Success(decisions);
         }
 
         _activeEvent = null;
-        _inputLock.Revoke(completed.GrantSource, out bool releasedToZero);
-        if (releasedToZero)
-        {
-            DiscardPendingInputIfPresent(decisions, PendingInputDiscardReason.InputLockReleased);
-            decisions.Add(new ClearInputBufferDecision(ExplorationGameplayTags.InputBlockExploration));
-        }
-
+        ReleaseLockIfZero(completed.GrantSource, decisions);
         return GameEventOrchestratorStepResult.Success(decisions);
     }
 
@@ -576,7 +647,7 @@ public sealed class GameEventOrchestrator
         EventEntry active = _activeEvent!;
 
         // Strict handoff invariant: grant the external source BEFORE revoking the active event's source.
-        _inputLock.TryGrantUnique(externalSource);
+        _inputLock.Grant(externalSource);
         _activeExternalScopes.Add(new ActiveExternalScopeSnapshot(externalSource, ExternalScopeKind.EventHandoff));
         _occupiedSources.Remove(active.SourceKey);
         _activeEvent = null;
@@ -624,7 +695,7 @@ public sealed class GameEventOrchestrator
                 $"External grant source '{externalSource}' is already active.");
         }
 
-        _inputLock.TryGrantUnique(externalSource);
+        _inputLock.Grant(externalSource);
         _activeExternalScopes.Add(new ActiveExternalScopeSnapshot(externalSource, ExternalScopeKind.DirectLock));
 
         var decisions = new List<GameEventDecision>
@@ -671,78 +742,78 @@ public sealed class GameEventOrchestrator
 
         ActiveExternalScopeSnapshot completingScope = _activeExternalScopes[scopeIndex];
         bool otherExternalScopesRemain = _activeExternalScopes.Count > 1;
-        bool anyEventAcceptedOrStarted = false;
-        var decisions = new List<GameEventDecision>();
+        bool canStartEvent = _activeEvent is null && !otherExternalScopesRemain;
 
-        // Strict handoff invariant: validate and start/enqueue follow-ups (or advance existing queue)
-        // while externalSource is STILL granted on _inputLock, so Input.Block.Exploration never drops to 0.
-        if (followUpCandidates is not null)
+        // Probe phase: validate follow-ups and probe existing queue BEFORE mutating any state or revoking externalSource.
+        List<RankedCandidate> acceptedFollowUps;
+        List<GameEventDecision> rejectedFollowUps;
+        if (followUpCandidates is not null && followUpCandidates.Count > 0)
         {
-            for (int i = 0; i < followUpCandidates.Count; i++)
+            (acceptedFollowUps, rejectedFollowUps) =
+                ValidateDeduplicateAndRankCandidates(followUpCandidates, validatePreStartAll: true);
+        }
+        else
+        {
+            acceptedFollowUps = [];
+            rejectedFollowUps = [];
+        }
+
+        QueueProbeResult queueProbe = default;
+        if (canStartEvent && _pendingQueue.Count > 0)
+        {
+            int stopBeforeIndex = _pendingQueue.Count;
+            if (acceptedFollowUps.Count > 0)
             {
-                GameEventRequest candidate = followUpCandidates[i];
-                if (!TryValidateRequest(candidate, out GameEventRejectionReason invalidReason, out string invalidDetail))
+                int topFollowUpPriority = acceptedFollowUps[0].Request.Priority;
+                for (int i = 0; i < _pendingQueue.Count; i++)
                 {
-                    decisions.Add(new GameEventRejectedDecision(
-                        candidate.EventId ?? string.Empty,
-                        candidate.SourceKey,
-                        candidate.InteractionRequestId,
-                        invalidReason,
-                        invalidDetail));
-                    continue;
+                    if (_pendingQueue[i].Priority < topFollowUpPriority)
+                    {
+                        stopBeforeIndex = i;
+                        break;
+                    }
                 }
+            }
 
-                if (_occupiedSources.Contains(candidate.SourceKey))
-                {
-                    decisions.Add(new GameEventRejectedDecision(
-                        candidate.EventId,
-                        candidate.SourceKey,
-                        candidate.InteractionRequestId,
-                        GameEventRejectionReason.Deduplicated,
-                        $"Source '{candidate.SourceKey}' is already active or queued."));
-                    continue;
-                }
+            queueProbe = ProbeNextValidQueuedEvent(stopBeforeIndex);
+        }
 
-                if (!EvaluatePreStartValidator(candidate.PreStartValidator))
-                {
-                    decisions.Add(new GameEventRejectedDecision(
-                        candidate.EventId,
-                        candidate.SourceKey,
-                        candidate.InteractionRequestId,
-                        GameEventRejectionReason.PreStartValidationFailed,
-                        $"Pre-start validation failed for follow-up event '{candidate.EventId}'."));
-                    continue;
-                }
+        // Commit phase (zero callbacks, infallible).
+        // Strict handoff invariant: start/enqueue follow-ups (or advance existing queue) while externalSource
+        // is STILL granted on _inputLock, so Input.Block.Exploration never drops to 0.
+        var decisions = new List<GameEventDecision>(rejectedFollowUps.Count + acceptedFollowUps.Count + 2);
+        decisions.AddRange(rejectedFollowUps);
 
-                GameEventInstanceId instanceId = AllocateInstanceId();
-                var entry = new EventEntry(instanceId, candidate, CreateEventGrantSource(instanceId));
-                _occupiedSources.Add(entry.SourceKey);
+        bool anyEventAcceptedOrStarted = acceptedFollowUps.Count > 0;
+        if (canStartEvent)
+        {
+            ApplyQueueProbeDrops(queueProbe.DroppedCount, decisions);
+            if (queueProbe.HasMatch)
+            {
+                EventEntry nextQueued = _pendingQueue[0];
+                _pendingQueue.RemoveAt(0);
                 anyEventAcceptedOrStarted = true;
+                StartEntry(nextQueued, decisions);
 
-                if (_activeEvent is null && !otherExternalScopesRemain)
+                for (int i = 0; i < acceptedFollowUps.Count; i++)
                 {
-                    StartEntry(entry, decisions);
+                    EnqueueRegisteredEntry(AllocateAndRegisterEntry(acceptedFollowUps[i].Request), decisions);
                 }
-                else
+            }
+            else if (acceptedFollowUps.Count > 0)
+            {
+                StartEntry(AllocateAndRegisterEntry(acceptedFollowUps[0].Request), decisions);
+                for (int i = 1; i < acceptedFollowUps.Count; i++)
                 {
-                    InsertIntoPendingQueue(entry);
-                    decisions.Add(new GameEventEnqueuedDecision(
-                        entry.InstanceId,
-                        entry.EventId,
-                        entry.SourceKey,
-                        entry.Priority,
-                        entry.InteractionRequestId));
+                    EnqueueRegisteredEntry(AllocateAndRegisterEntry(acceptedFollowUps[i].Request), decisions);
                 }
             }
         }
-
-        if (_activeEvent is null && !otherExternalScopesRemain)
+        else
         {
-            EventEntry? nextEntry = DequeueNextValidEvent(decisions);
-            if (nextEntry is not null)
+            for (int i = 0; i < acceptedFollowUps.Count; i++)
             {
-                anyEventAcceptedOrStarted = true;
-                StartEntry(nextEntry, decisions);
+                EnqueueRegisteredEntry(AllocateAndRegisterEntry(acceptedFollowUps[i].Request), decisions);
             }
         }
 
@@ -757,8 +828,7 @@ public sealed class GameEventOrchestrator
 
         if (releasedToZero)
         {
-            DiscardPendingInputIfPresent(decisions, PendingInputDiscardReason.InputLockReleased);
-            decisions.Add(new ClearInputBufferDecision(ExplorationGameplayTags.InputBlockExploration));
+            EmitLockReleasedToZeroDecisions(decisions);
         }
 
         return GameEventOrchestratorStepResult.Success(decisions);
@@ -1026,8 +1096,45 @@ public sealed class GameEventOrchestrator
         EventEntry pendingInterrupt,
         List<GameEventDecision> decisions)
     {
-        bool pendingStillValid = EvaluatePreStartValidator(pendingInterrupt.PreStartValidator);
+        if (_activeExternalScopes.Count > 0)
+        {
+            // External scope holds exclusive control: active event stops cleanly at its safe interrupt point,
+            // while the interrupting event cannot start until all external scopes complete.
+            _pendingInterrupt = null;
+            _occupiedSources.Remove(active.SourceKey);
+            decisions.Add(new GameEventInterruptedDecision(
+                active.InstanceId,
+                active.EventId,
+                active.SourceKey,
+                active.InteractionRequestId,
+                pendingInterrupt.InstanceId,
+                pendingInterrupt.EventId));
 
+            if (pendingInterrupt.InterruptFallbackPolicy == GameEventInterruptFallbackPolicy.Enqueue)
+            {
+                EnqueueRegisteredEntry(pendingInterrupt, decisions);
+            }
+            else
+            {
+                _occupiedSources.Remove(pendingInterrupt.SourceKey);
+                decisions.Add(new GameEventRejectedDecision(
+                    pendingInterrupt.EventId,
+                    pendingInterrupt.SourceKey,
+                    pendingInterrupt.InteractionRequestId,
+                    GameEventRejectionReason.ExternalScopeActive,
+                    $"Cannot start interrupting event '{pendingInterrupt.EventId}' while {_activeExternalScopes.Count} external scope(s) are active."));
+            }
+
+            _activeEvent = null;
+            ReleaseLockIfZero(active.GrantSource, decisions);
+            return;
+        }
+
+        // Probe phase: evaluate pendingInterrupt and any fallback queue candidates BEFORE mutating state.
+        bool pendingStillValid = EvaluatePreStartValidator(pendingInterrupt.PreStartValidator);
+        QueueProbeResult queueProbe = pendingStillValid ? default : ProbeNextValidQueuedEvent();
+
+        // Commit phase (zero callbacks, infallible).
         _pendingInterrupt = null;
         _occupiedSources.Remove(active.SourceKey);
         decisions.Add(new GameEventInterruptedDecision(
@@ -1055,23 +1162,124 @@ public sealed class GameEventOrchestrator
             GameEventDropReason.PreStartValidationFailed,
             $"Pre-start validation failed for pending interrupting event '{pendingInterrupt.EventId}'."));
 
-        EventEntry? nextEntry = _activeExternalScopes.Count == 0
-            ? DequeueNextValidEvent(decisions)
-            : null;
-        if (nextEntry is not null)
+        AdvanceQueueOrReleaseLock(queueProbe, active.GrantSource, decisions);
+    }
+
+    private (List<RankedCandidate> RankedCandidates, List<GameEventDecision> RejectedDecisions)
+        ValidateDeduplicateAndRankCandidates(
+            IReadOnlyList<GameEventRequest> candidates,
+            bool validatePreStartAll)
+    {
+        var ranked = new List<RankedCandidate>(candidates.Count);
+        var rejected = new List<GameEventDecision>();
+        var batchSeenSources = new HashSet<GameEventSourceKey>();
+
+        for (int i = 0; i < candidates.Count; i++)
         {
+            GameEventRequest candidate = candidates[i];
+            if (!TryValidateRequest(candidate, out GameEventRejectionReason invalidReason, out string invalidDetail))
+            {
+                rejected.Add(CreateRejectedDecision(candidate, invalidReason, invalidDetail));
+                continue;
+            }
+
+            if (_occupiedSources.Contains(candidate.SourceKey) || batchSeenSources.Contains(candidate.SourceKey))
+            {
+                rejected.Add(CreateRejectedDecision(
+                    candidate,
+                    GameEventRejectionReason.Deduplicated,
+                    $"Source '{candidate.SourceKey}' is already active or queued."));
+                continue;
+            }
+
+            if (validatePreStartAll && !EvaluatePreStartValidator(candidate.PreStartValidator))
+            {
+                rejected.Add(CreateRejectedDecision(
+                    candidate,
+                    GameEventRejectionReason.PreStartValidationFailed,
+                    $"Pre-start validation failed for follow-up event '{candidate.EventId}'."));
+                continue;
+            }
+
+            batchSeenSources.Add(candidate.SourceKey);
+            ranked.Add(new RankedCandidate(candidate, i));
+        }
+
+        ranked.Sort(static (left, right) =>
+        {
+            int priorityComparison = right.Request.Priority.CompareTo(left.Request.Priority);
+            return priorityComparison != 0
+                ? priorityComparison
+                : left.OriginalIndex.CompareTo(right.OriginalIndex);
+        });
+
+        return (ranked, rejected);
+    }
+
+    private static GameEventRejectedDecision CreateRejectedDecision(
+        GameEventRequest request,
+        GameEventRejectionReason reason,
+        string detail)
+        => new(
+            request.EventId ?? string.Empty,
+            request.SourceKey,
+            request.InteractionRequestId,
+            reason,
+            detail);
+
+    private EventEntry AllocateAndRegisterEntry(GameEventRequest request)
+    {
+        GameEventInstanceId instanceId = AllocateInstanceId();
+        var entry = new EventEntry(instanceId, request, CreateEventGrantSource(instanceId));
+        _occupiedSources.Add(entry.SourceKey);
+        return entry;
+    }
+
+    private void EnqueueRegisteredEntry(EventEntry entry, List<GameEventDecision> decisions)
+    {
+        InsertIntoPendingQueue(entry);
+        decisions.Add(new GameEventEnqueuedDecision(
+            entry.InstanceId,
+            entry.EventId,
+            entry.SourceKey,
+            entry.Priority,
+            entry.InteractionRequestId));
+    }
+
+    private void AdvanceQueueOrReleaseLock(
+        QueueProbeResult queueProbe,
+        GrantSource previousGrantSource,
+        List<GameEventDecision> decisions)
+    {
+        ApplyQueueProbeDrops(queueProbe.DroppedCount, decisions);
+
+        if (queueProbe.HasMatch)
+        {
+            EventEntry nextEntry = _pendingQueue[0];
+            _pendingQueue.RemoveAt(0);
+            // Strict handoff invariant: grant new source before revoking the previous event's source.
             StartEntry(nextEntry, decisions);
-            _inputLock.Revoke(active.GrantSource, out _);
+            _inputLock.Revoke(previousGrantSource, out _);
             return;
         }
 
         _activeEvent = null;
-        _inputLock.Revoke(active.GrantSource, out bool releasedToZero);
+        ReleaseLockIfZero(previousGrantSource, decisions);
+    }
+
+    private void ReleaseLockIfZero(GrantSource grantSource, List<GameEventDecision> decisions)
+    {
+        _inputLock.Revoke(grantSource, out bool releasedToZero);
         if (releasedToZero)
         {
-            DiscardPendingInputIfPresent(decisions, PendingInputDiscardReason.InputLockReleased);
-            decisions.Add(new ClearInputBufferDecision(ExplorationGameplayTags.InputBlockExploration));
+            EmitLockReleasedToZeroDecisions(decisions);
         }
+    }
+
+    private void EmitLockReleasedToZeroDecisions(List<GameEventDecision> decisions)
+    {
+        DiscardPendingInputIfPresent(decisions, PendingInputDiscardReason.InputLockReleased);
+        decisions.Add(new ClearInputBufferDecision(ExplorationGameplayTags.InputBlockExploration));
     }
 
     private void StartEntry(EventEntry entry, List<GameEventDecision> decisions)
@@ -1086,35 +1294,84 @@ public sealed class GameEventOrchestrator
             entry.InteractionRequestId));
     }
 
-    private void InsertIntoPendingQueue(EventEntry entry)
+    private int FindPendingQueueInsertIndex(EventEntry entry)
     {
-        int insertIndex = _pendingQueue.Count;
         for (int i = 0; i < _pendingQueue.Count; i++)
         {
             EventEntry existing = _pendingQueue[i];
             if (entry.Priority > existing.Priority
                 || (entry.Priority == existing.Priority && entry.InstanceId < existing.InstanceId))
             {
-                insertIndex = i;
-                break;
+                return i;
             }
         }
 
-        _pendingQueue.Insert(insertIndex, entry);
+        return _pendingQueue.Count;
     }
 
-    private EventEntry? DequeueNextValidEvent(List<GameEventDecision> decisions)
+    private void InsertIntoPendingQueue(EventEntry entry)
+        => _pendingQueue.Insert(FindPendingQueueInsertIndex(entry), entry);
+
+    private QueueProbeResult ProbeNextValidQueuedEvent(int stopBeforeIndex = int.MaxValue)
     {
-        while (_pendingQueue.Count > 0)
+        int limit = Math.Min(_pendingQueue.Count, stopBeforeIndex);
+        for (int i = 0; i < limit; i++)
+        {
+            if (EvaluatePreStartValidator(_pendingQueue[i].PreStartValidator))
+            {
+                return new QueueProbeResult(HasMatch: true, DroppedCount: i);
+            }
+        }
+
+        return new QueueProbeResult(HasMatch: false, DroppedCount: limit);
+    }
+
+    private QueueProbeResult ProbePendingQueueWithOptionalInsertion(EventEntry? optionalEntry)
+    {
+        if (optionalEntry is null)
+        {
+            return ProbeNextValidQueuedEvent();
+        }
+
+        int insertIndex = FindPendingQueueInsertIndex(optionalEntry);
+        int dropped = 0;
+
+        for (int i = 0; i < insertIndex; i++)
+        {
+            if (EvaluatePreStartValidator(_pendingQueue[i].PreStartValidator))
+            {
+                return new QueueProbeResult(HasMatch: true, DroppedCount: dropped);
+            }
+
+            dropped++;
+        }
+
+        if (EvaluatePreStartValidator(optionalEntry.PreStartValidator))
+        {
+            return new QueueProbeResult(HasMatch: true, DroppedCount: dropped);
+        }
+
+        dropped++;
+
+        for (int i = insertIndex; i < _pendingQueue.Count; i++)
+        {
+            if (EvaluatePreStartValidator(_pendingQueue[i].PreStartValidator))
+            {
+                return new QueueProbeResult(HasMatch: true, DroppedCount: dropped);
+            }
+
+            dropped++;
+        }
+
+        return new QueueProbeResult(HasMatch: false, DroppedCount: dropped);
+    }
+
+    private void ApplyQueueProbeDrops(int droppedCount, List<GameEventDecision> decisions)
+    {
+        for (int i = 0; i < droppedCount; i++)
         {
             EventEntry candidate = _pendingQueue[0];
             _pendingQueue.RemoveAt(0);
-
-            if (EvaluatePreStartValidator(candidate.PreStartValidator))
-            {
-                return candidate;
-            }
-
             _occupiedSources.Remove(candidate.SourceKey);
             decisions.Add(new GameEventDroppedDecision(
                 candidate.InstanceId,
@@ -1124,9 +1381,11 @@ public sealed class GameEventOrchestrator
                 GameEventDropReason.PreStartValidationFailed,
                 $"Pre-start validation failed for queued event '{candidate.EventId}'."));
         }
-
-        return null;
     }
+
+    private readonly record struct RankedCandidate(GameEventRequest Request, int OriginalIndex);
+
+    private readonly record struct QueueProbeResult(bool HasMatch, int DroppedCount);
 
     private void EnsureNotReenteringValidator()
     {

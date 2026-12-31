@@ -9,18 +9,12 @@ namespace Pal.Rpg.Tests.Exploration.Persistence;
 public sealed class ExplorationLoadCoordinatorTests
 {
     private static StoryProgressSchema CreateStorySchema()
-        => StoryProgressSchema.Create(
-        [
-            StoryProgressKeyDefinition.Bool(new StoryProgressKey("ch1.met_elder"), defaultValue: false),
-            StoryProgressKeyDefinition.Int32(new StoryProgressKey("ch1.stage"), defaultValue: 0, minValue: 0, maxValue: 10),
-        ]);
+        => ExplorationPersistenceTestSchemas.CreateStorySchema();
 
     private static SceneObjectFieldSchema CreateFieldSchema()
-        => SceneObjectFieldSchema.Create(
-        [
+        => ExplorationPersistenceTestSchemas.CreateFieldSchema(
             SceneObjectFieldDefinition.Bool(new SceneObjectFieldKey("BridgeRaised")),
-            SceneObjectFieldDefinition.Int32(new SceneObjectFieldKey("LeverStep"), minValue: 0, maxValue: 3),
-        ]);
+            SceneObjectFieldDefinition.Int32(new SceneObjectFieldKey("LeverStep"), minValue: 0, maxValue: 3));
 
     [Fact]
     public void LoadFromJson_WhenSnapshotOrExternalParticipantPreflightFails_LeavesAllLiveStateUntouchedAndRevokesLoadLock()
@@ -40,7 +34,7 @@ public sealed class ExplorationLoadCoordinatorTests
         Assert.True(objectStore.SetBool(new ScenePlacementId(sceneLive, chestLive), SceneObjectStandardFields.IsOpened, true).IsSuccess);
 
         var hydrationController = new SceneHydrationController();
-        var liveTarget = new FakeSceneHostTarget(sceneLive, [chestLive]);
+        var liveTarget = new FakeSceneHydrationTarget(sceneLive, [chestLive]);
         Assert.True(hydrationController.Hydrate(objectStore, liveTarget, SceneEntryReason.NormalTransition).IsSuccess);
 
         var orchestrator = new GameEventOrchestrator();
@@ -79,12 +73,12 @@ public sealed class ExplorationLoadCoordinatorTests
             _ =>
             {
                 targetFactoryCalled = true;
-                return new FakeSceneHostTarget(sceneTarget, []);
+                return new FakeSceneHydrationTarget(sceneTarget, []);
             });
 
         Assert.True(badVersionResult.IsFailure);
         Assert.Equal(ExplorationLoadStage.LockAndPreflight, badVersionResult.FailureStage);
-        Assert.Equal(ExplorationLoadFailureCode.JsonDecodeFailed, badVersionResult.FailureCode);
+        Assert.Equal(ExplorationLoadFailureCode.UnsupportedFormatVersion, badVersionResult.FailureCode);
         Assert.False(badVersionResult.RolledBackDomainState);
         Assert.False(badVersionResult.ClearedInputBuffer); // Active event still holds lock!
         Assert.False(targetFactoryCalled);
@@ -106,7 +100,7 @@ public sealed class ExplorationLoadCoordinatorTests
             _ =>
             {
                 targetFactoryCalled = true;
-                return new FakeSceneHostTarget(sceneTarget, [new PlacementId("gate_01")]);
+                return new FakeSceneHydrationTarget(sceneTarget, [new PlacementId("gate_01")]);
             });
 
         Assert.True(participantFailResult.IsFailure);
@@ -161,7 +155,7 @@ public sealed class ExplorationLoadCoordinatorTests
         Assert.True(objectStore.SetBool(new ScenePlacementId(sceneOld, new PlacementId("old_prop")), SceneObjectStandardFields.IsRemoved, true).IsSuccess);
 
         var hydrationController = new SceneHydrationController();
-        Assert.True(hydrationController.Hydrate(objectStore, new FakeSceneHostTarget(sceneOld, [new PlacementId("old_prop")]), SceneEntryReason.NormalTransition).IsSuccess);
+        Assert.True(hydrationController.Hydrate(objectStore, new FakeSceneHydrationTarget(sceneOld, [new PlacementId("old_prop")]), SceneEntryReason.NormalTransition).IsSuccess);
 
         // Pre-load orchestrator has: active event (req 501), pending interrupt (req 502), queued event (req 503), and an old EventHandoff scope!
         var orchestrator = new GameEventOrchestrator();
@@ -235,7 +229,7 @@ public sealed class ExplorationLoadCoordinatorTests
             ]);
 
         string json = ExplorationSnapshotJson.Encode(snapshot);
-        FakeSceneHostTarget? hydratedTarget = null;
+        FakeSceneHydrationTarget? hydratedTarget = null;
         bool observedOldEventsStillPresentDuringHydration = false;
         bool observedLockHeldDuringHydration = false;
         bool observedNewStoresCommittedBeforeHydration = false;
@@ -251,9 +245,9 @@ public sealed class ExplorationLoadCoordinatorTests
                     && objectStore.HasDirtyState(new ScenePlacementId(sceneLoaded, innDoor));
                 observedOldEventsStillPresentDuringHydration = orchestrator.HasActiveEvent;
 
-                hydratedTarget = new FakeSceneHostTarget(sceneId, [innDoor, innChest])
+                hydratedTarget = new FakeSceneHydrationTarget(sceneId, [innDoor, innChest])
                 {
-                    OnApplyPatch = patch =>
+                    OnBeforeApplyPatch = patch =>
                     {
                         timeline.Add($"hydrate_patch:{patch.PlacementId.PlacementId.Value}");
                         Assert.True(orchestrator.IsExplorationInputLocked);
@@ -378,7 +372,7 @@ public sealed class ExplorationLoadCoordinatorTests
 
         ExplorationLoadResult loadResult = coordinator.LoadSnapshot(
             snapshot,
-            id => new FakeSceneHostTarget(id, []));
+            id => new FakeSceneHydrationTarget(id, []));
 
         Assert.True(loadResult.IsSuccess);
         // Old EventHandoff scope was cleared, while concurrent DirectLock remained active!
@@ -420,7 +414,7 @@ public sealed class ExplorationLoadCoordinatorTests
 
         ExplorationLoadResult result = coordinator.LoadFromJson(
             ExplorationSnapshotJson.Encode(snapshot),
-            id => new FakeSceneHostTarget(id, []));
+            id => new FakeSceneHydrationTarget(id, []));
 
         Assert.True(result.IsSuccess);
         Assert.Equal(staleInput, result.ClearedPendingInput);
@@ -440,7 +434,7 @@ public sealed class ExplorationLoadCoordinatorTests
         var coordinator = new ExplorationLoadCoordinator(orchestrator, storyStore, objectStore, hydrationController);
 
         // Null snapshot -> fail-closed.
-        ExplorationLoadResult nullResult = coordinator.LoadSnapshot(null, id => new FakeSceneHostTarget(id, []));
+        ExplorationLoadResult nullResult = coordinator.LoadSnapshot(null, id => new FakeSceneHydrationTarget(id, []));
         Assert.True(nullResult.IsFailure);
         Assert.Equal(ExplorationLoadStage.LockAndPreflight, nullResult.FailureStage);
         Assert.Equal(ExplorationLoadFailureCode.InvalidSnapshot, nullResult.FailureCode);
@@ -454,7 +448,7 @@ public sealed class ExplorationLoadCoordinatorTests
             [],
             [],
             formatVersion: 2);
-        ExplorationLoadResult versionResult = coordinator.LoadSnapshot(badVersionSnap, id => new FakeSceneHostTarget(id, []));
+        ExplorationLoadResult versionResult = coordinator.LoadSnapshot(badVersionSnap, id => new FakeSceneHydrationTarget(id, []));
         Assert.True(versionResult.IsFailure);
         Assert.Equal(ExplorationLoadFailureCode.UnsupportedFormatVersion, versionResult.FailureCode);
         Assert.True(versionResult.ClearedInputBuffer);
@@ -466,7 +460,7 @@ public sealed class ExplorationLoadCoordinatorTests
             new ExplorationPlayerSpawn(0, 0, 0, ExplorationFacing.South),
             [new StoryProgressEntry(new StoryProgressKey("unknown.flag"), PersistenceValue.FromBool(true))],
             []);
-        ExplorationLoadResult schemaResult = coordinator.LoadSnapshot(badSchemaSnap, id => new FakeSceneHostTarget(id, []));
+        ExplorationLoadResult schemaResult = coordinator.LoadSnapshot(badSchemaSnap, id => new FakeSceneHydrationTarget(id, []));
         Assert.True(schemaResult.IsFailure);
         Assert.Equal(ExplorationLoadFailureCode.SnapshotSchemaValidationFailed, schemaResult.FailureCode);
         Assert.True(schemaResult.ClearedInputBuffer);
@@ -491,7 +485,7 @@ public sealed class ExplorationLoadCoordinatorTests
         Assert.True(objectStore.SetBool(new ScenePlacementId(sceneOld, propOld), SceneObjectStandardFields.IsOpened, true).IsSuccess);
 
         var hydrationController = new SceneHydrationController();
-        Assert.True(hydrationController.Hydrate(objectStore, new FakeSceneHostTarget(sceneOld, [propOld]), SceneEntryReason.NormalTransition).IsSuccess);
+        Assert.True(hydrationController.Hydrate(objectStore, new FakeSceneHydrationTarget(sceneOld, [propOld]), SceneEntryReason.NormalTransition).IsSuccess);
 
         var orchestrator = new GameEventOrchestrator();
         var timeline = new List<string>();
@@ -526,7 +520,7 @@ public sealed class ExplorationLoadCoordinatorTests
             id =>
             {
                 targetFactoryCalled = true;
-                return new FakeSceneHostTarget(id, []);
+                return new FakeSceneHydrationTarget(id, []);
             });
 
         Assert.True(result.IsFailure);
@@ -574,7 +568,7 @@ public sealed class ExplorationLoadCoordinatorTests
         Assert.True(objectStore.SetBool(new ScenePlacementId(sceneOld, oldChest), SceneObjectStandardFields.IsOpened, true).IsSuccess);
 
         var hydrationController = new SceneHydrationController();
-        Assert.True(hydrationController.Hydrate(objectStore, new FakeSceneHostTarget(sceneOld, [oldChest]), SceneEntryReason.NormalTransition).IsSuccess);
+        Assert.True(hydrationController.Hydrate(objectStore, new FakeSceneHydrationTarget(sceneOld, [oldChest]), SceneEntryReason.NormalTransition).IsSuccess);
 
         var orchestrator = new GameEventOrchestrator();
         GameEventSubmissionResult staleEvt = orchestrator.SubmitEvent(new GameEventRequest(
@@ -616,7 +610,7 @@ public sealed class ExplorationLoadCoordinatorTests
         // stale orchestrator events are cleaned up, LoadSave lock is released, outerLock stays held.
         ExplorationLoadResult failResult = coordinator.LoadSnapshot(
             snapshotWithOrphan,
-            id => new FakeSceneHostTarget(id, [validDoor]));
+            id => new FakeSceneHydrationTarget(id, [validDoor]));
 
         Assert.True(failResult.IsFailure);
         Assert.Equal(ExplorationLoadStage.SceneHydration, failResult.FailureStage);
@@ -649,7 +643,7 @@ public sealed class ExplorationLoadCoordinatorTests
         Assert.True(orchestrator.CompleteExternalScope(outerLock).IsSuccess);
         ExplorationLoadResult skipResult = coordinator.LoadSnapshot(
             snapshotWithOrphan,
-            id => new FakeSceneHostTarget(id, [validDoor]),
+            id => new FakeSceneHydrationTarget(id, [validDoor]),
             new ExplorationLoadOptions(UnknownPlacementPolicy: UnknownPlacementPolicy.SkipWithDiagnostic));
 
         Assert.True(skipResult.IsSuccess);
@@ -699,12 +693,12 @@ public sealed class ExplorationLoadCoordinatorTests
         var orchestrator = new GameEventOrchestrator();
         var coordinator = new ExplorationLoadCoordinator(orchestrator, storyStore, objectStore, hydrationController);
 
-        FakeSceneHostTarget? reloadedHost = null;
+        FakeSceneHydrationTarget? reloadedHost = null;
         ExplorationLoadResult loadResult = coordinator.LoadFromJson(
             savedJson,
             id =>
             {
-                reloadedHost = new FakeSceneHostTarget(id, [innDoor]);
+                reloadedHost = new FakeSceneHydrationTarget(id, [innDoor]);
                 return reloadedHost;
             });
 
@@ -741,7 +735,7 @@ public sealed class ExplorationLoadCoordinatorTests
                 new ExplorationPlayerSpawn(0, 0, 0, ExplorationFacing.South),
                 [],
                 []);
-            nestedResult = coordinator.LoadSnapshot(innerSnap, id => new FakeSceneHostTarget(id, []));
+            nestedResult = coordinator.LoadSnapshot(innerSnap, id => new FakeSceneHydrationTarget(id, []));
         });
 
         coordinator.RegisterParticipant(reentrantParticipant);
@@ -756,7 +750,7 @@ public sealed class ExplorationLoadCoordinatorTests
         // Invalid options rejected fail-closed.
         ExplorationLoadResult badPolicy = coordinator.LoadSnapshot(
             outerSnap,
-            id => new FakeSceneHostTarget(id, []),
+            id => new FakeSceneHydrationTarget(id, []),
             new ExplorationLoadOptions(UnknownPlacementPolicy: (UnknownPlacementPolicy)0));
         Assert.True(badPolicy.IsFailure);
         Assert.Equal(ExplorationLoadFailureCode.InvalidOptions, badPolicy.FailureCode);
@@ -764,13 +758,13 @@ public sealed class ExplorationLoadCoordinatorTests
 
         ExplorationLoadResult badLockSource = coordinator.LoadSnapshot(
             outerSnap,
-            id => new FakeSceneHostTarget(id, []),
+            id => new FakeSceneHydrationTarget(id, []),
             new ExplorationLoadOptions(LoadLockSource: default(GrantSource)));
         Assert.True(badLockSource.IsFailure);
         Assert.Equal(ExplorationLoadFailureCode.InvalidOptions, badLockSource.FailureCode);
 
         // Re-entrant nested load fails closed without disrupting the outer load.
-        ExplorationLoadResult outerResult = coordinator.LoadSnapshot(outerSnap, id => new FakeSceneHostTarget(id, []));
+        ExplorationLoadResult outerResult = coordinator.LoadSnapshot(outerSnap, id => new FakeSceneHydrationTarget(id, []));
         Assert.True(outerResult.IsSuccess);
         Assert.NotNull(nestedResult);
         Assert.True(nestedResult!.IsFailure);
@@ -780,6 +774,61 @@ public sealed class ExplorationLoadCoordinatorTests
         // Exposed collections are frozen.
         Assert.False(coordinator.Participants is List<IExplorationLoadParticipant>);
         Assert.Throws<NotSupportedException>(() => ((IList<IExplorationLoadParticipant>)coordinator.Participants).Clear());
+    }
+
+    [Fact]
+    public void LoadFromJson_MapsDecodeFailureCodesSymmetricallyWithLoadSnapshot()
+    {
+        var storyStore = new StoryProgressStore(CreateStorySchema());
+        var objectStore = new SceneObjectStateStore(CreateFieldSchema());
+        var hydrationController = new SceneHydrationController();
+        var orchestrator = new GameEventOrchestrator();
+        var coordinator = new ExplorationLoadCoordinator(orchestrator, storyStore, objectStore, hydrationController);
+
+        static FakeSceneHydrationTarget UnusedTarget(SceneId id) => new(id, []);
+
+        // 1. Unsupported formatVersion -> UnsupportedFormatVersion
+        ExplorationLoadResult versionFail = coordinator.LoadFromJson(
+            "{\"formatVersion\":2,\"currentSceneId\":\"scene.a\",\"playerSpawn\":{\"x\":0,\"y\":0,\"z\":0,\"facing\":\"South\"},\"storyProgress\":{},\"sceneObjects\":[]}",
+            UnusedTarget);
+        Assert.True(versionFail.IsFailure);
+        Assert.Equal(ExplorationLoadStage.LockAndPreflight, versionFail.FailureStage);
+        Assert.Equal(ExplorationLoadFailureCode.UnsupportedFormatVersion, versionFail.FailureCode);
+        Assert.All(versionFail.Diagnostics, static d => Assert.Equal(ExplorationLoadFailureCode.UnsupportedFormatVersion, d.Code));
+
+        // 2. Schema violations (UnknownSchemaKey, SchemaTypeMismatch, ValueOutOfRange) -> SnapshotSchemaValidationFailed
+        string unknownKeyJson =
+            "{\"formatVersion\":1,\"currentSceneId\":\"scene.a\",\"playerSpawn\":{\"x\":0,\"y\":0,\"z\":0,\"facing\":\"South\"},\"storyProgress\":{\"ch1.unknown_flag\":true},\"sceneObjects\":[]}";
+        ExplorationLoadResult unknownKeyFail = coordinator.LoadFromJson(unknownKeyJson, UnusedTarget);
+        Assert.True(unknownKeyFail.IsFailure);
+        Assert.Equal(ExplorationLoadFailureCode.SnapshotSchemaValidationFailed, unknownKeyFail.FailureCode);
+        Assert.All(unknownKeyFail.Diagnostics, static d => Assert.Equal(ExplorationLoadFailureCode.SnapshotSchemaValidationFailed, d.Code));
+
+        string typeMismatchJson =
+            "{\"formatVersion\":1,\"currentSceneId\":\"scene.a\",\"playerSpawn\":{\"x\":0,\"y\":0,\"z\":0,\"facing\":\"South\"},\"storyProgress\":{\"ch1.stage\":true},\"sceneObjects\":[]}";
+        ExplorationLoadResult typeMismatchFail = coordinator.LoadFromJson(typeMismatchJson, UnusedTarget);
+        Assert.True(typeMismatchFail.IsFailure);
+        Assert.Equal(ExplorationLoadFailureCode.SnapshotSchemaValidationFailed, typeMismatchFail.FailureCode);
+
+        string outOfRangeJson =
+            "{\"formatVersion\":1,\"currentSceneId\":\"scene.a\",\"playerSpawn\":{\"x\":0,\"y\":0,\"z\":0,\"facing\":\"South\"},\"storyProgress\":{\"ch1.stage\":99},\"sceneObjects\":[]}";
+        ExplorationLoadResult outOfRangeFail = coordinator.LoadFromJson(outOfRangeJson, UnusedTarget);
+        Assert.True(outOfRangeFail.IsFailure);
+        Assert.Equal(ExplorationLoadFailureCode.SnapshotSchemaValidationFailed, outOfRangeFail.FailureCode);
+
+        // 3. Syntax / structural JSON errors -> JsonDecodeFailed
+        ExplorationLoadResult syntaxFail = coordinator.LoadFromJson("{not-valid-json", UnusedTarget);
+        Assert.True(syntaxFail.IsFailure);
+        Assert.Equal(ExplorationLoadFailureCode.JsonDecodeFailed, syntaxFail.FailureCode);
+        Assert.All(syntaxFail.Diagnostics, static d => Assert.Equal(ExplorationLoadFailureCode.JsonDecodeFailed, d.Code));
+
+        ExplorationLoadResult missingFieldFail = coordinator.LoadFromJson(
+            "{\"formatVersion\":1,\"currentSceneId\":\"scene.a\"}",
+            UnusedTarget);
+        Assert.True(missingFieldFail.IsFailure);
+        Assert.Equal(ExplorationLoadFailureCode.JsonDecodeFailed, missingFieldFail.FailureCode);
+
+        Assert.False(orchestrator.IsExplorationInputLocked);
     }
 
     private sealed class ReentrantTestParticipant : IExplorationLoadParticipant
@@ -799,33 +848,6 @@ public sealed class ExplorationLoadCoordinatorTests
             _onPrepare();
             return ExplorationLoadParticipantPrepareResult.Success(
                 new ExplorationLoadPreparedActions(static () => { }, static () => { }));
-        }
-    }
-
-    private sealed class FakeSceneHostTarget : ISceneHydrationTarget
-    {
-        private readonly HashSet<PlacementId> _placements;
-
-        public FakeSceneHostTarget(SceneId sceneId, IEnumerable<PlacementId> placements)
-        {
-            SceneId = sceneId;
-            _placements = new HashSet<PlacementId>(placements);
-        }
-
-        public SceneId SceneId { get; }
-
-        public List<SceneObjectStatePatch> AppliedPatches { get; } = [];
-
-        public Action<SceneObjectStatePatch>? OnApplyPatch { get; init; }
-
-        public bool ContainsPlacement(PlacementId placementId) => _placements.Contains(placementId);
-
-        public bool TryApplyPatch(SceneObjectStatePatch patch, out string? failureDetail)
-        {
-            OnApplyPatch?.Invoke(patch);
-            AppliedPatches.Add(patch);
-            failureDetail = null;
-            return true;
         }
     }
 

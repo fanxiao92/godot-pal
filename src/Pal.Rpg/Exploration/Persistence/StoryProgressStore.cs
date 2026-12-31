@@ -195,57 +195,8 @@ public sealed class StoryProgressStore
         }
 
         var errors = new List<PersistenceValidationError>();
-        var seenKeys = new HashSet<StoryProgressKey>();
         var nextDirty = new Dictionary<StoryProgressKey, PersistenceValue>();
-
-        int index = 0;
-        foreach (StoryProgressEntry entry in entries)
-        {
-            string fieldPath = $"Entries[{index}]";
-            index++;
-
-            if (!entry.Key.IsValid)
-            {
-                errors.Add(new PersistenceValidationError(
-                    PersistenceErrorCode.InvalidKey,
-                    $"{fieldPath}.Key",
-                    "Story progress key must be valid and non-empty."));
-                continue;
-            }
-
-            if (!seenKeys.Add(entry.Key))
-            {
-                errors.Add(new PersistenceValidationError(
-                    PersistenceErrorCode.DuplicateKey,
-                    $"{fieldPath}.Key",
-                    $"Duplicate story progress key '{entry.Key.Value}' in replacement entries."));
-                continue;
-            }
-
-            if (!Schema.TryGetDefinition(entry.Key, out StoryProgressKeyDefinition? definition))
-            {
-                errors.Add(new PersistenceValidationError(
-                    PersistenceErrorCode.UnknownKey,
-                    $"{fieldPath}.Key",
-                    $"Story progress key '{entry.Key.Value}' is not declared in the schema."));
-                continue;
-            }
-
-            PersistenceWriteResult validation = StoryProgressSchema.ValidateValueAgainstDefinition(definition, entry.Value);
-            if (validation.IsFailure)
-            {
-                errors.Add(new PersistenceValidationError(
-                    validation.ErrorCode,
-                    $"{fieldPath}.Value",
-                    validation.Detail!));
-                continue;
-            }
-
-            if (entry.Value != definition.DefaultValue)
-            {
-                nextDirty.Add(entry.Key, entry.Value);
-            }
-        }
+        Schema.ValidateEntries(entries, "Entries", errors, nextDirty);
 
         if (errors.Count > 0)
         {

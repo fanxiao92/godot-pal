@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 
 namespace Pal.Rpg.Exploration.Persistence;
 
@@ -293,6 +294,53 @@ internal static class PersistenceKeyValidation
         }
 
         return value!;
+    }
+}
+
+internal static class PersistenceValueValidation
+{
+    internal static bool IsWithinBounds(int value, int? minValue, int? maxValue)
+        => (!minValue.HasValue || value >= minValue.Value)
+            && (!maxValue.HasValue || value <= maxValue.Value);
+
+    internal static string FormatBounds(int? minValue, int? maxValue)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"[{minValue?.ToString(CultureInfo.InvariantCulture) ?? "-inf"}, {maxValue?.ToString(CultureInfo.InvariantCulture) ?? "+inf"}]");
+
+    internal static PersistenceWriteResult ValidateValueAgainstDefinition(
+        string subjectLabel,
+        string keyName,
+        PersistenceValueKind expectedKind,
+        int? minValue,
+        int? maxValue,
+        PersistenceValue value)
+    {
+        if (!value.IsValid)
+        {
+            return PersistenceWriteResult.Failure(
+                PersistenceErrorCode.InvalidValue,
+                $"Value for {subjectLabel} '{keyName}' is invalid.");
+        }
+
+        if (value.Kind != expectedKind)
+        {
+            return PersistenceWriteResult.Failure(
+                PersistenceErrorCode.TypeMismatch,
+                $"{char.ToUpperInvariant(subjectLabel[0])}{subjectLabel[1..]} '{keyName}' expects {expectedKind} but received {value.Kind}.");
+        }
+
+        if (value.TryGetInt32(out int intValue)
+            && !IsWithinBounds(intValue, minValue, maxValue))
+        {
+            return PersistenceWriteResult.Failure(
+                PersistenceErrorCode.ValueOutOfRange,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Value {intValue} for {subjectLabel} '{keyName}' is outside declared bounds {FormatBounds(minValue, maxValue)}."));
+        }
+
+        return PersistenceWriteResult.Success(changed: false);
     }
 }
 

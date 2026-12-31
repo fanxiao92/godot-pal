@@ -80,67 +80,20 @@ public sealed class SceneHydrationController
                 $"Cannot complete hydration while scene lifecycle state is '{State}'.");
         }
 
-        if (store is null)
+        if (!TryValidateHydrationArguments(
+            store,
+            target,
+            CurrentSceneId,
+            CurrentEntryReason!.Value,
+            unknownPlacementPolicy,
+            expectedSceneId: CurrentSceneId,
+            validateEntryReason: false,
+            out SceneHydrationResult? validationFailure))
         {
-            return SceneHydrationResult.SingleFailure(
-                State,
-                CurrentSceneId,
-                PlacementId.Invalid,
-                CurrentEntryReason!.Value,
-                unknownPlacementPolicy,
-                SceneHydrationErrorCode.NullStore,
-                "SceneObjectStateStore cannot be null.");
+            return validationFailure!;
         }
 
-        if (target is null)
-        {
-            return SceneHydrationResult.SingleFailure(
-                State,
-                CurrentSceneId,
-                PlacementId.Invalid,
-                CurrentEntryReason!.Value,
-                unknownPlacementPolicy,
-                SceneHydrationErrorCode.NullTarget,
-                "ISceneHydrationTarget cannot be null.");
-        }
-
-        if (!target.SceneId.IsValid)
-        {
-            return SceneHydrationResult.SingleFailure(
-                State,
-                CurrentSceneId,
-                PlacementId.Invalid,
-                CurrentEntryReason!.Value,
-                unknownPlacementPolicy,
-                SceneHydrationErrorCode.InvalidSceneId,
-                "Hydration target must declare a valid SceneId.");
-        }
-
-        if (target.SceneId != CurrentSceneId)
-        {
-            return SceneHydrationResult.SingleFailure(
-                State,
-                CurrentSceneId,
-                PlacementId.Invalid,
-                CurrentEntryReason!.Value,
-                unknownPlacementPolicy,
-                SceneHydrationErrorCode.SceneIdMismatch,
-                $"Hydration target SceneId '{target.SceneId.Value}' does not match hydrating SceneId '{CurrentSceneId.Value}'.");
-        }
-
-        if (!IsValidUnknownPlacementPolicy(unknownPlacementPolicy))
-        {
-            return SceneHydrationResult.SingleFailure(
-                State,
-                CurrentSceneId,
-                PlacementId.Invalid,
-                CurrentEntryReason!.Value,
-                unknownPlacementPolicy,
-                SceneHydrationErrorCode.InvalidUnknownPlacementPolicy,
-                $"UnknownPlacementPolicy '{unknownPlacementPolicy}' is not supported.");
-        }
-
-        return ExecuteHydrationCore(store, target, CurrentSceneId, CurrentEntryReason!.Value, unknownPlacementPolicy);
+        return ExecuteHydrationCore(store!, target!, CurrentSceneId, CurrentEntryReason!.Value, unknownPlacementPolicy);
     }
 
     public SceneHydrationResult Hydrate(
@@ -163,71 +116,117 @@ public sealed class SceneHydrationController
                 $"Cannot hydrate scene while lifecycle state is '{State}'. Unload the current scene first.");
         }
 
+        if (!TryValidateHydrationArguments(
+            store,
+            target,
+            sceneId,
+            entryReason,
+            unknownPlacementPolicy,
+            expectedSceneId: null,
+            validateEntryReason: true,
+            out SceneHydrationResult? validationFailure))
+        {
+            return validationFailure!;
+        }
+
+        State = SceneHydrationState.Hydrating;
+        CurrentSceneId = target!.SceneId;
+        CurrentEntryReason = entryReason;
+
+        return ExecuteHydrationCore(store!, target, target.SceneId, entryReason, unknownPlacementPolicy);
+    }
+
+    private bool TryValidateHydrationArguments(
+        SceneObjectStateStore? store,
+        ISceneHydrationTarget? target,
+        SceneId diagnosticSceneId,
+        SceneEntryReason entryReason,
+        UnknownPlacementPolicy unknownPlacementPolicy,
+        SceneId? expectedSceneId,
+        bool validateEntryReason,
+        out SceneHydrationResult? failure)
+    {
         if (store is null)
         {
-            return SceneHydrationResult.SingleFailure(
+            failure = SceneHydrationResult.SingleFailure(
                 State,
-                sceneId,
+                diagnosticSceneId,
                 PlacementId.Invalid,
                 entryReason,
                 unknownPlacementPolicy,
                 SceneHydrationErrorCode.NullStore,
                 "SceneObjectStateStore cannot be null.");
+            return false;
         }
 
         if (target is null)
         {
-            return SceneHydrationResult.SingleFailure(
+            failure = SceneHydrationResult.SingleFailure(
                 State,
-                SceneId.Invalid,
+                expectedSceneId ?? SceneId.Invalid,
                 PlacementId.Invalid,
                 entryReason,
                 unknownPlacementPolicy,
                 SceneHydrationErrorCode.NullTarget,
                 "ISceneHydrationTarget cannot be null.");
+            return false;
         }
 
         if (!target.SceneId.IsValid)
         {
-            return SceneHydrationResult.SingleFailure(
+            failure = SceneHydrationResult.SingleFailure(
                 State,
-                SceneId.Invalid,
+                expectedSceneId ?? SceneId.Invalid,
                 PlacementId.Invalid,
                 entryReason,
                 unknownPlacementPolicy,
                 SceneHydrationErrorCode.InvalidSceneId,
                 "Hydration target must declare a valid SceneId.");
+            return false;
         }
 
-        if (!IsValidEntryReason(entryReason))
+        if (expectedSceneId.HasValue && target.SceneId != expectedSceneId.Value)
         {
-            return SceneHydrationResult.SingleFailure(
+            failure = SceneHydrationResult.SingleFailure(
                 State,
-                target.SceneId,
+                expectedSceneId.Value,
+                PlacementId.Invalid,
+                entryReason,
+                unknownPlacementPolicy,
+                SceneHydrationErrorCode.SceneIdMismatch,
+                $"Hydration target SceneId '{target.SceneId.Value}' does not match hydrating SceneId '{expectedSceneId.Value.Value}'.");
+            return false;
+        }
+
+        SceneId resolvedSceneId = expectedSceneId ?? target.SceneId;
+        if (validateEntryReason && !IsValidEntryReason(entryReason))
+        {
+            failure = SceneHydrationResult.SingleFailure(
+                State,
+                resolvedSceneId,
                 PlacementId.Invalid,
                 entryReason,
                 unknownPlacementPolicy,
                 SceneHydrationErrorCode.InvalidEntryReason,
                 $"SceneEntryReason '{entryReason}' is not supported.");
+            return false;
         }
 
         if (!IsValidUnknownPlacementPolicy(unknownPlacementPolicy))
         {
-            return SceneHydrationResult.SingleFailure(
+            failure = SceneHydrationResult.SingleFailure(
                 State,
-                target.SceneId,
+                resolvedSceneId,
                 PlacementId.Invalid,
                 entryReason,
                 unknownPlacementPolicy,
                 SceneHydrationErrorCode.InvalidUnknownPlacementPolicy,
                 $"UnknownPlacementPolicy '{unknownPlacementPolicy}' is not supported.");
+            return false;
         }
 
-        State = SceneHydrationState.Hydrating;
-        CurrentSceneId = target.SceneId;
-        CurrentEntryReason = entryReason;
-
-        return ExecuteHydrationCore(store, target, target.SceneId, entryReason, unknownPlacementPolicy);
+        failure = null;
+        return true;
     }
 
     public SceneHydrationTransitionResult Unload()
