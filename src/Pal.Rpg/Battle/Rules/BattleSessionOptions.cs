@@ -1,6 +1,7 @@
 using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.battle;
+using Pal.Rpg.Battle.AI;
 using Pal.Rpg.Battle.Setup;
 using Pal.Rpg.Battle.TurnScheduling;
 
@@ -43,6 +44,16 @@ public sealed class BattleSessionOptions
     public AbilitySystemDefinition? EnemyAbilitySystemDefinition { get; init; }
 
     public IBattleScriptCatalog? ScriptCatalog { get; init; }
+
+    public BattleEncounterCatalogSpec? EncounterCatalog { get; init; }
+
+    public IReadOnlyDictionary<string, AiPolicySpec>? AiPolicies { get; init; }
+
+    public IBattleDecisionProvider? EnemyDecisionProvider { get; init; }
+
+    public IBattleDecisionProvider? PartyDecisionProvider { get; init; }
+
+    public DeterministicBattleAiOptions? AiOptions { get; init; }
 
     public BattleFormulaOptions FormulaOptions { get; init; } = BattleFormulaOptions.Default;
 }
