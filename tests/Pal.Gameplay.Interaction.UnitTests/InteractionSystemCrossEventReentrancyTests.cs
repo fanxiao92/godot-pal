@@ -1,4 +1,5 @@
 using Xunit;
+using static Pal.Gameplay.Interaction.UnitTests.InteractionTestFixtures;
 
 namespace Pal.Gameplay.Interaction.UnitTests;
 
@@ -398,15 +399,67 @@ public sealed class InteractionSystemCrossEventReentrancyTests
         Assert.Equal(["Sel:Chest_01"], deliveredAfterRecovery);
     }
 
-    private static void Register(
-        InteractionSystem system,
-        InteractableId id,
-        InteractionOptionId optionId,
-        InteractionCompletionMode completionMode)
+    [Fact]
+    public void ReentryFromSelectionChanged_ClearingOtherInteractorWithUnsubscribedRequestOnly_DoesNotExceedTightReentrancyLimit()
     {
-        var spec = new InteractableSpec(
-            id,
-            [new InteractionOptionSpec(optionId, InteractionTriggerSources.Both, Priority: 0, completionMode)]);
-        Assert.True(system.RegisterInteractable(spec).IsSuccess);
+        var system = new InteractionSystem(maxReentrancyRounds: 1);
+        Register(system, ChestId, OpenId, InteractionCompletionMode.External);
+        Register(system, NpcId, TalkId, InteractionCompletionMode.External);
+
+        // PlayerB has ONLY a pending request (no selection), and RequestChanged has NO subscribers
+        var reqB = system.RequestInteraction(PlayerB, NpcId, InteractionSource.Manual);
+        Assert.True(reqB.IsSuccess);
+
+        var observed = new List<InteractableId?>();
+        using var selSub = system.SubscribeSelectionChanged(e =>
+        {
+            observed.Add(e.Current.FocusedInteractableId);
+            if (e.InteractorId == PlayerA)
+            {
+                Assert.True(system.ClearInteractor(PlayerB).IsSuccess);
+            }
+        });
+
+        // Must NOT throw InteractionReentrancyLimitExceededException due to an unsubscribed RequestChanged item
+        var result = system.UpdateSelection(PlayerA, InteractionSource.Manual, [new InteractionCandidate(ChestId, 10)]);
+        Assert.True(result.IsSuccess);
+        Assert.Equal([ChestId], observed);
+        Assert.True(system.TryGetRequest(reqB.RequestId, out var stored));
+        Assert.Equal(InteractionRequestStatus.Invalidated, stored.Status);
+    }
+
+    [Fact]
+    public void TightReentrancyLimit_StillAllowsDynamicCrossHubSubscriptionWithinSameWave()
+    {
+        var system = new InteractionSystem(maxReentrancyRounds: 1);
+        Register(system, ChestId, OpenId, InteractionCompletionMode.External);
+        Register(system, NpcId, TalkId, InteractionCompletionMode.External);
+
+        Assert.True(system.UpdateSelection(
+            PlayerA,
+            InteractionSource.Manual,
+            [new InteractionCandidate(ChestId, 20), new InteractionCandidate(NpcId, 10)]).IsSuccess);
+        var req = system.RequestFocusedInteraction(PlayerA, InteractionSource.Manual);
+        Assert.True(req.IsSuccess);
+
+        var receivedSelections = new List<InteractableId?>();
+        IDisposable? dynamicSelSub = null;
+        using var reqSub = system.SubscribeRequestChanged(e =>
+        {
+            if (e.CurrentStatus == InteractionRequestStatus.Invalidated)
+            {
+                dynamicSelSub ??= system.SubscribeSelectionChanged(se => receivedSelections.Add(se.Current.FocusedInteractableId));
+            }
+        });
+
+        try
+        {
+            Assert.True(system.UnregisterInteractable(ChestId).IsSuccess);
+            Assert.Equal([NpcId], receivedSelections);
+        }
+        finally
+        {
+            dynamicSelSub?.Dispose();
+        }
     }
 }

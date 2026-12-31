@@ -197,7 +197,7 @@ public static class ProjectGuardrailChecker
         new("src/Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj", ProjectTier.TableDataLibrary, TableDataSymbolsFile, [], AllowsOptionalStandaloneCoreRefs: true),
 
         // 1 Release 2.0 consumer-project pure .NET core library:
-        // Only one-way references to registered StandaloneLibraryCore & TableDataLibrary (GAS, Inventory, TableData) are permitted;
+        // Only one-way references to registered StandaloneLibraryCore & TableDataLibrary (GAS, Inventory, Interaction, TableData) are permitted;
         // Release 1.0 business projects (Pal.Core, Pal.Game, Pal.BattleSolver, Pal.Extract) and GodotSharp are forbidden.
         new("src/Pal.Rpg/Pal.Rpg.csproj", ProjectTier.ConsumerCoreLibrary, PureDotNetSymbolsFile, []),
 

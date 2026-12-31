@@ -132,6 +132,13 @@ public sealed partial class InteractionSystem
                 $"Interactor '{interactorId.Value}' has no focused interactable for source '{source}'.");
         }
 
+        if (!_interactables.TryGetValue(selection.FocusedInteractableId.Value, out var registered))
+        {
+            return InteractionRequestResult.Failure(
+                InteractionFailureReason.TargetNotRegistered,
+                $"Focused interactable '{selection.FocusedInteractableId.Value.Value}' is no longer registered.");
+        }
+
         InteractionOption selectedOption;
         if (optionId.HasValue)
         {
@@ -139,7 +146,7 @@ public sealed partial class InteractionSystem
             {
                 return InteractionRequestResult.Failure(
                     InteractionFailureReason.OptionUnavailable,
-                    $"Option '{optionId.Value.Value}' is not available on focused interactable '{selection.FocusedInteractableId.Value.Value}'.");
+                    $"Option '{optionId.Value.Value}' is not available on focused interactable '{registered.Spec.InteractableId.Value}'.");
             }
         }
         else if (selection.DefaultOption.HasValue)
@@ -150,14 +157,10 @@ public sealed partial class InteractionSystem
         {
             return InteractionRequestResult.Failure(
                 InteractionFailureReason.OptionUnavailable,
-                $"Focused interactable '{selection.FocusedInteractableId.Value.Value}' has no available default option.");
+                $"Focused interactable '{registered.Spec.InteractableId.Value}' has no available default option.");
         }
 
-        var targetId = _interactables.TryGetValue(selection.FocusedInteractableId.Value, out var registered)
-            ? registered.Spec.InteractableId
-            : selection.FocusedInteractableId.Value;
-
-        return CreateOrReusePendingRequest(interactorId, targetId, source, selectedOption);
+        return CreateOrReusePendingRequest(interactorId, registered.Spec.InteractableId, source, selectedOption);
     }
 
     public InteractionRequestResult RequestInteraction(
@@ -270,27 +273,9 @@ public sealed partial class InteractionSystem
         }
 
         var availableOptions = EvaluateOptionsCore(request.InteractorId, registered, request.Source);
-
-        // Re-check invariants in case the dynamic option provider mutated system state reentrantly.
-        if (!_requests.TryGetValue(requestId, out request) || !request.IsPending)
+        if (!TryValidatePendingRequestAfterCallback(requestId, "re-verification", out request, out var callbackFailure))
         {
-            return InteractionResult<InteractionSession>.Failure(
-                InteractionFailureReason.RequestAlreadyResolved,
-                $"Interaction request '{requestId}' was already resolved during re-verification.");
-        }
-
-        if (_activeSessionIdsByInteractor.ContainsKey(request.InteractorId))
-        {
-            return InteractionResult<InteractionSession>.Failure(
-                InteractionFailureReason.InteractorBusy,
-                $"Interactor '{request.InteractorId.Value}' already has an active interaction session.");
-        }
-
-        if (!_interactables.ContainsKey(request.InteractableId))
-        {
-            var reason = $"Interactable '{request.InteractableId.Value}' is no longer registered.";
-            RejectPendingRequest(request, reason);
-            return InteractionResult<InteractionSession>.Failure(InteractionFailureReason.TargetNotRegistered, reason);
+            return callbackFailure;
         }
 
         if (!TryFindOption(availableOptions, request.OptionId, out var verifiedOption))
@@ -307,27 +292,9 @@ public sealed partial class InteractionSystem
                 : request with { CompletionMode = verifiedOption.CompletionMode };
 
             var verified = extraVerify(verificationSnapshot);
-
-            // Re-check invariants in case extraVerify mutated system state reentrantly.
-            if (!_requests.TryGetValue(requestId, out request) || !request.IsPending)
+            if (!TryValidatePendingRequestAfterCallback(requestId, "extra verification", out request, out callbackFailure))
             {
-                return InteractionResult<InteractionSession>.Failure(
-                    InteractionFailureReason.RequestAlreadyResolved,
-                    $"Interaction request '{requestId}' was already resolved during extra verification.");
-            }
-
-            if (_activeSessionIdsByInteractor.ContainsKey(request.InteractorId))
-            {
-                return InteractionResult<InteractionSession>.Failure(
-                    InteractionFailureReason.InteractorBusy,
-                    $"Interactor '{request.InteractorId.Value}' already has an active interaction session.");
-            }
-
-            if (!_interactables.ContainsKey(request.InteractableId))
-            {
-                var reason = $"Interactable '{request.InteractableId.Value}' is no longer registered.";
-                RejectPendingRequest(request, reason);
-                return InteractionResult<InteractionSession>.Failure(InteractionFailureReason.TargetNotRegistered, reason);
+                return callbackFailure;
             }
 
             if (!verified)
@@ -361,44 +328,40 @@ public sealed partial class InteractionSystem
             verifiedOption.CompletionMode,
             InteractionSessionStatus.Active);
 
-        if (verifiedOption.CompletionMode == InteractionCompletionMode.Immediate)
+        var isImmediate = verifiedOption.CompletionMode == InteractionCompletionMode.Immediate;
+        var resultSession = isImmediate
+            ? activeSession with { Status = InteractionSessionStatus.Completed }
+            : activeSession;
+
+        _sessions.Add(sessionId, resultSession);
+        if (!isImmediate)
         {
-            var completedSession = activeSession with { Status = InteractionSessionStatus.Completed };
-            _sessions.Add(sessionId, completedSession);
-
-            if (HasRequestOrSessionSubscribers)
-            {
-                var requestEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, approvedRequest);
-                var startedEvent = new InteractionSessionChangedEvent(PreviousStatus: null, activeSession);
-                var completedEvent = new InteractionSessionChangedEvent(InteractionSessionStatus.Active, completedSession);
-                var dispatchItems = new List<InteractionDispatchItem>(3)
-                {
-                    new(FormatRequestTargetName(requestId), () => _requestChangedHub.Publish(requestEvent)),
-                    new(FormatSessionTargetName(sessionId), () => _sessionChangedHub.Publish(startedEvent)),
-                    new(FormatSessionTargetName(sessionId), () => _sessionChangedHub.Publish(completedEvent)),
-                };
-                _dispatchCoordinator.EnqueueAndDrain(dispatchItems);
-            }
-
-            return InteractionResult<InteractionSession>.Success(completedSession);
+            _activeSessionIdsByInteractor.Add(request.InteractorId, sessionId);
         }
-
-        _sessions.Add(sessionId, activeSession);
-        _activeSessionIdsByInteractor.Add(request.InteractorId, sessionId);
 
         if (HasRequestOrSessionSubscribers)
         {
-            var requestEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, approvedRequest);
-            var startedEvent = new InteractionSessionChangedEvent(PreviousStatus: null, activeSession);
-            var dispatchItems = new List<InteractionDispatchItem>(2)
+            var dispatchItems = new List<InteractionDispatchItem>(isImmediate ? 3 : 2)
             {
-                new(FormatRequestTargetName(requestId), () => _requestChangedHub.Publish(requestEvent)),
-                new(FormatSessionTargetName(sessionId), () => _sessionChangedHub.Publish(startedEvent)),
+                CreateRequestDispatchItem(
+                    requestId,
+                    new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, approvedRequest)),
+                CreateSessionDispatchItem(
+                    sessionId,
+                    new InteractionSessionChangedEvent(PreviousStatus: null, activeSession)),
             };
+
+            if (isImmediate)
+            {
+                dispatchItems.Add(CreateSessionDispatchItem(
+                    sessionId,
+                    new InteractionSessionChangedEvent(InteractionSessionStatus.Active, resultSession)));
+            }
+
             _dispatchCoordinator.EnqueueAndDrain(dispatchItems);
         }
 
-        return InteractionResult<InteractionSession>.Success(activeSession);
+        return InteractionResult<InteractionSession>.Success(resultSession);
     }
 
     public InteractionResult<InteractionRequest> DenyRequest(InteractionRequestId requestId, string? reason = null)
@@ -412,6 +375,44 @@ public sealed partial class InteractionSystem
 
     public InteractionResult<InteractionSession> CancelSession(InteractionSessionId sessionId, string? reason = null)
         => TerminateActiveSession(sessionId, InteractionSessionStatus.Cancelled, reason);
+
+    private bool TryValidatePendingRequestAfterCallback(
+        InteractionRequestId requestId,
+        string callbackPhase,
+        [NotNullWhen(true)] out InteractionRequest? request,
+        out InteractionResult<InteractionSession> failure)
+    {
+        if (!_requests.TryGetValue(requestId, out var currentRequest) || !currentRequest.IsPending)
+        {
+            request = null;
+            failure = InteractionResult<InteractionSession>.Failure(
+                InteractionFailureReason.RequestAlreadyResolved,
+                $"Interaction request '{requestId}' was already resolved during {callbackPhase}.");
+            return false;
+        }
+
+        if (_activeSessionIdsByInteractor.ContainsKey(currentRequest.InteractorId))
+        {
+            request = null;
+            failure = InteractionResult<InteractionSession>.Failure(
+                InteractionFailureReason.InteractorBusy,
+                $"Interactor '{currentRequest.InteractorId.Value}' already has an active interaction session.");
+            return false;
+        }
+
+        if (!_interactables.ContainsKey(currentRequest.InteractableId))
+        {
+            var reason = $"Interactable '{currentRequest.InteractableId.Value}' is no longer registered.";
+            RejectPendingRequest(currentRequest, reason);
+            request = null;
+            failure = InteractionResult<InteractionSession>.Failure(InteractionFailureReason.TargetNotRegistered, reason);
+            return false;
+        }
+
+        request = currentRequest;
+        failure = default;
+        return true;
+    }
 
     private InteractionResult<InteractionSession> TerminateActiveSession(
         InteractionSessionId sessionId,
@@ -444,9 +445,7 @@ public sealed partial class InteractionSystem
         if (_sessionChangedHub.HasSubscribers)
         {
             var changedEvent = new InteractionSessionChangedEvent(InteractionSessionStatus.Active, updated);
-            _dispatchCoordinator.EnqueueAndDrain(new InteractionDispatchItem(
-                FormatSessionTargetName(sessionId),
-                () => _sessionChangedHub.Publish(changedEvent)));
+            _dispatchCoordinator.EnqueueAndDrain(CreateSessionDispatchItem(sessionId, changedEvent));
         }
 
         return InteractionResult<InteractionSession>.Success(updated);
@@ -471,6 +470,18 @@ public sealed partial class InteractionSystem
                 $"Interaction request '{requestId}' is already resolved with status '{request.Status}'.");
         }
 
+        var updated = TransitionPendingRequest(request, terminalStatus, reason);
+        return InteractionResult<InteractionRequest>.Success(updated);
+    }
+
+    private void RejectPendingRequest(InteractionRequest request, string reason)
+        => TransitionPendingRequest(request, InteractionRequestStatus.Rejected, reason);
+
+    private InteractionRequest TransitionPendingRequest(
+        InteractionRequest request,
+        InteractionRequestStatus terminalStatus,
+        string? reason)
+    {
         var dedupKey = new PendingRequestKey(request.InteractorId, request.InteractableId, request.OptionId);
         _pendingRequestIdsByKey.Remove(dedupKey);
 
@@ -479,38 +490,15 @@ public sealed partial class InteractionSystem
             Status = terminalStatus,
             Reason = reason,
         };
-        _requests[requestId] = updated;
+        _requests[request.RequestId] = updated;
 
         if (_requestChangedHub.HasSubscribers)
         {
             var changedEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, updated);
-            _dispatchCoordinator.EnqueueAndDrain(new InteractionDispatchItem(
-                FormatRequestTargetName(requestId),
-                () => _requestChangedHub.Publish(changedEvent)));
+            _dispatchCoordinator.EnqueueAndDrain(CreateRequestDispatchItem(request.RequestId, changedEvent));
         }
 
-        return InteractionResult<InteractionRequest>.Success(updated);
-    }
-
-    private void RejectPendingRequest(InteractionRequest request, string reason)
-    {
-        var dedupKey = new PendingRequestKey(request.InteractorId, request.InteractableId, request.OptionId);
-        _pendingRequestIdsByKey.Remove(dedupKey);
-
-        var rejected = request with
-        {
-            Status = InteractionRequestStatus.Rejected,
-            Reason = reason,
-        };
-        _requests[request.RequestId] = rejected;
-
-        if (_requestChangedHub.HasSubscribers)
-        {
-            var changedEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, rejected);
-            _dispatchCoordinator.EnqueueAndDrain(new InteractionDispatchItem(
-                FormatRequestTargetName(request.RequestId),
-                () => _requestChangedHub.Publish(changedEvent)));
-        }
+        return updated;
     }
 
     private bool HasRequestOrSessionSubscribers
@@ -518,285 +506,6 @@ public sealed partial class InteractionSystem
 
     private bool HasAnyEventSubscribers
         => _selectionChangedHub.HasSubscribers || _requestChangedHub.HasSubscribers || _sessionChangedHub.HasSubscribers;
-
-    private void InvalidatePendingRequestsForTarget(
-        InteractableId removedId,
-        ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_pendingRequestIdsByKey.Count == 0)
-        {
-            return;
-        }
-
-        List<InteractionRequest>? affected = null;
-        foreach (var pair in _pendingRequestIdsByKey)
-        {
-            if (pair.Key.InteractableId == removedId && _requests.TryGetValue(pair.Value, out var request))
-            {
-                affected ??= new List<InteractionRequest>();
-                affected.Add(request);
-            }
-        }
-
-        if (affected is null)
-        {
-            return;
-        }
-
-        affected.Sort(static (left, right) => left.RequestId.CompareTo(right.RequestId));
-
-        var reason = $"Interactable '{removedId.Value}' was unregistered.";
-        var shouldDispatch = HasAnyEventSubscribers;
-
-        for (var i = 0; i < affected.Count; i++)
-        {
-            var request = affected[i];
-            var dedupKey = new PendingRequestKey(request.InteractorId, request.InteractableId, request.OptionId);
-            _pendingRequestIdsByKey.Remove(dedupKey);
-
-            var invalidated = request with
-            {
-                Status = InteractionRequestStatus.Invalidated,
-                Reason = reason,
-            };
-            _requests[request.RequestId] = invalidated;
-
-            if (shouldDispatch)
-            {
-                dispatchItems ??= new List<InteractionDispatchItem>();
-                var changedEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, invalidated);
-                var targetName = FormatRequestTargetName(request.RequestId);
-                dispatchItems.Add(new InteractionDispatchItem(
-                    targetName,
-                    () => _requestChangedHub.Publish(changedEvent)));
-            }
-        }
-    }
-
-    private void InvalidateActiveSessionsForTarget(
-        InteractableId removedId,
-        ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_activeSessionIdsByInteractor.Count == 0)
-        {
-            return;
-        }
-
-        List<InteractionSession>? affected = null;
-        foreach (var pair in _activeSessionIdsByInteractor)
-        {
-            if (_sessions.TryGetValue(pair.Value, out var session) && session.InteractableId == removedId)
-            {
-                affected ??= new List<InteractionSession>();
-                affected.Add(session);
-            }
-        }
-
-        if (affected is null)
-        {
-            return;
-        }
-
-        affected.Sort(static (left, right) => left.SessionId.CompareTo(right.SessionId));
-
-        var reason = $"Interactable '{removedId.Value}' was unregistered.";
-        var shouldDispatch = HasAnyEventSubscribers;
-
-        for (var i = 0; i < affected.Count; i++)
-        {
-            var session = affected[i];
-            _activeSessionIdsByInteractor.Remove(session.InteractorId);
-
-            var invalidated = session with
-            {
-                Status = InteractionSessionStatus.Invalidated,
-                Reason = reason,
-            };
-            _sessions[session.SessionId] = invalidated;
-
-            if (shouldDispatch)
-            {
-                dispatchItems ??= new List<InteractionDispatchItem>();
-                var changedEvent = new InteractionSessionChangedEvent(InteractionSessionStatus.Active, invalidated);
-                var targetName = FormatSessionTargetName(session.SessionId);
-                dispatchItems.Add(new InteractionDispatchItem(
-                    targetName,
-                    () => _sessionChangedHub.Publish(changedEvent)));
-            }
-        }
-    }
-
-    private void InvalidatePendingRequestsForInteractor(
-        InteractorId interactorId,
-        ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_pendingRequestIdsByKey.Count == 0)
-        {
-            return;
-        }
-
-        List<InteractionRequest>? affected = null;
-        foreach (var pair in _pendingRequestIdsByKey)
-        {
-            if (pair.Key.InteractorId == interactorId && _requests.TryGetValue(pair.Value, out var request))
-            {
-                affected ??= new List<InteractionRequest>();
-                affected.Add(request);
-            }
-        }
-
-        if (affected is null)
-        {
-            return;
-        }
-
-        affected.Sort(static (left, right) => left.RequestId.CompareTo(right.RequestId));
-
-        var reason = $"Interactor '{interactorId.Value}' was cleared.";
-        var shouldDispatch = HasAnyEventSubscribers;
-
-        for (var i = 0; i < affected.Count; i++)
-        {
-            var request = affected[i];
-            var dedupKey = new PendingRequestKey(request.InteractorId, request.InteractableId, request.OptionId);
-            _pendingRequestIdsByKey.Remove(dedupKey);
-
-            var invalidated = request with
-            {
-                Status = InteractionRequestStatus.Invalidated,
-                Reason = reason,
-            };
-            _requests[request.RequestId] = invalidated;
-
-            if (shouldDispatch)
-            {
-                dispatchItems ??= new List<InteractionDispatchItem>();
-                var changedEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, invalidated);
-                var targetName = FormatRequestTargetName(request.RequestId);
-                dispatchItems.Add(new InteractionDispatchItem(
-                    targetName,
-                    () => _requestChangedHub.Publish(changedEvent)));
-            }
-        }
-    }
-
-    private void InvalidateActiveSessionForInteractor(
-        InteractorId interactorId,
-        ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (!_activeSessionIdsByInteractor.Remove(interactorId, out var sessionId)
-            || !_sessions.TryGetValue(sessionId, out var session))
-        {
-            return;
-        }
-
-        var invalidated = session with
-        {
-            Status = InteractionSessionStatus.Invalidated,
-            Reason = $"Interactor '{interactorId.Value}' was cleared.",
-        };
-        _sessions[sessionId] = invalidated;
-
-        if (HasAnyEventSubscribers)
-        {
-            dispatchItems ??= new List<InteractionDispatchItem>();
-            var changedEvent = new InteractionSessionChangedEvent(InteractionSessionStatus.Active, invalidated);
-            var targetName = FormatSessionTargetName(sessionId);
-            dispatchItems.Add(new InteractionDispatchItem(
-                targetName,
-                () => _sessionChangedHub.Publish(changedEvent)));
-        }
-    }
-
-    private void CollectAllPendingRequestInvalidations(ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_pendingRequestIdsByKey.Count == 0)
-        {
-            return;
-        }
-
-        var pending = new List<InteractionRequest>(_pendingRequestIdsByKey.Count);
-        foreach (var pair in _pendingRequestIdsByKey)
-        {
-            if (_requests.TryGetValue(pair.Value, out var request))
-            {
-                pending.Add(request);
-            }
-        }
-
-        if (pending.Count == 0)
-        {
-            return;
-        }
-
-        pending.Sort(static (left, right) => left.RequestId.CompareTo(right.RequestId));
-        dispatchItems ??= new List<InteractionDispatchItem>();
-
-        const string reason = "Interaction system was cleared.";
-        for (var i = 0; i < pending.Count; i++)
-        {
-            var request = pending[i];
-            var invalidated = request with
-            {
-                Status = InteractionRequestStatus.Invalidated,
-                Reason = reason,
-            };
-            var changedEvent = new InteractionRequestChangedEvent(InteractionRequestStatus.Pending, invalidated);
-            var targetName = FormatRequestTargetName(request.RequestId);
-            dispatchItems.Add(new InteractionDispatchItem(
-                targetName,
-                () => _requestChangedHub.Publish(changedEvent)));
-        }
-    }
-
-    private void CollectAllActiveSessionInvalidations(ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_activeSessionIdsByInteractor.Count == 0)
-        {
-            return;
-        }
-
-        var active = new List<InteractionSession>(_activeSessionIdsByInteractor.Count);
-        foreach (var pair in _activeSessionIdsByInteractor)
-        {
-            if (_sessions.TryGetValue(pair.Value, out var session))
-            {
-                active.Add(session);
-            }
-        }
-
-        if (active.Count == 0)
-        {
-            return;
-        }
-
-        active.Sort(static (left, right) => left.SessionId.CompareTo(right.SessionId));
-        dispatchItems ??= new List<InteractionDispatchItem>();
-
-        const string reason = "Interaction system was cleared.";
-        for (var i = 0; i < active.Count; i++)
-        {
-            var session = active[i];
-            var invalidated = session with
-            {
-                Status = InteractionSessionStatus.Invalidated,
-                Reason = reason,
-            };
-            var changedEvent = new InteractionSessionChangedEvent(InteractionSessionStatus.Active, invalidated);
-            var targetName = FormatSessionTargetName(session.SessionId);
-            dispatchItems.Add(new InteractionDispatchItem(
-                targetName,
-                () => _sessionChangedHub.Publish(changedEvent)));
-        }
-    }
-
-    private void ClearAllRequestAndSessionState()
-    {
-        _pendingRequestIdsByKey.Clear();
-        _activeSessionIdsByInteractor.Clear();
-        _requests.Clear();
-        _sessions.Clear();
-    }
 
     private InteractionSessionId NextSessionId()
     {
@@ -809,9 +518,6 @@ public sealed partial class InteractionSystem
         _lastSessionId++;
         return new InteractionSessionId(_lastSessionId);
     }
-
-    private static string FormatSessionTargetName(InteractionSessionId sessionId)
-        => $"Session:{sessionId.Value}";
 
     private InteractionRequestResult CreateOrReusePendingRequest(
         InteractorId interactorId,
@@ -842,9 +548,7 @@ public sealed partial class InteractionSystem
         if (_requestChangedHub.HasSubscribers)
         {
             var changedEvent = new InteractionRequestChangedEvent(PreviousStatus: null, request);
-            _dispatchCoordinator.EnqueueAndDrain(new InteractionDispatchItem(
-                FormatRequestTargetName(requestId),
-                () => _requestChangedHub.Publish(changedEvent)));
+            _dispatchCoordinator.EnqueueAndDrain(CreateRequestDispatchItem(requestId, changedEvent));
         }
 
         return InteractionRequestResult.Success(request, wasDeduplicated: false);
@@ -861,6 +565,22 @@ public sealed partial class InteractionSystem
         _lastRequestId++;
         return new InteractionRequestId(_lastRequestId);
     }
+
+    private InteractionDispatchItem CreateRequestDispatchItem(
+        InteractionRequestId requestId,
+        InteractionRequestChangedEvent changedEvent)
+        => new(
+            FormatRequestTargetName(requestId),
+            _requestChangedHub,
+            () => _requestChangedHub.Publish(changedEvent));
+
+    private InteractionDispatchItem CreateSessionDispatchItem(
+        InteractionSessionId sessionId,
+        InteractionSessionChangedEvent changedEvent)
+        => new(
+            FormatSessionTargetName(sessionId),
+            _sessionChangedHub,
+            () => _sessionChangedHub.Publish(changedEvent));
 
     private static bool TryFindOption(
         IReadOnlyList<InteractionOption> availableOptions,
@@ -882,6 +602,9 @@ public sealed partial class InteractionSystem
 
     private static string FormatRequestTargetName(InteractionRequestId requestId)
         => $"Request:{requestId.Value}";
+
+    private static string FormatSessionTargetName(InteractionSessionId sessionId)
+        => $"Session:{sessionId.Value}";
 
     private readonly record struct PendingRequestKey(
         InteractorId InteractorId,

@@ -1,4 +1,5 @@
 using Xunit;
+using static Pal.Gameplay.Interaction.UnitTests.InteractionTestFixtures;
 
 namespace Pal.Gameplay.Interaction.UnitTests;
 
@@ -406,13 +407,5 @@ public sealed class InteractionSystemEventsAndReentrancyTests
         Assert.False(snap1 == snapDifferent);
         Assert.True(snap1 != snapDifferent);
         Assert.False(snap1.Equals((object?)null));
-    }
-
-    private static void RegisterBoth(InteractionSystem system, InteractableId id, InteractionOptionId optionId)
-    {
-        var spec = new InteractableSpec(
-            id,
-            [new InteractionOptionSpec(optionId, InteractionTriggerSources.Both)]);
-        Assert.True(system.RegisterInteractable(spec).IsSuccess);
     }
 }

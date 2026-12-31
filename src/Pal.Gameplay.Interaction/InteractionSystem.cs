@@ -14,6 +14,7 @@ public sealed partial class InteractionSystem
     private readonly InteractionEventHub<InteractionSelectionChangedEvent> _selectionChangedHub = new();
     private readonly Dictionary<InteractableId, RegisteredInteractable> _interactables = new();
     private readonly Dictionary<SelectionKey, SelectionEntry> _selections = new();
+    private ulong _clearEpoch;
 
     public InteractionSystem(int maxReentrancyRounds = InteractionReentrancyLimitExceededException.DefaultMaxRounds)
     {
@@ -86,78 +87,6 @@ public sealed partial class InteractionSystem
         return InteractionResult.Success();
     }
 
-    public InteractionResult UnregisterInteractable(InteractableId interactableId)
-    {
-        if (!interactableId.IsValid)
-        {
-            return InteractionResult.Failure(
-                InteractionFailureReason.InvalidArgument,
-                "InteractableId must be valid.");
-        }
-
-        if (!_interactables.Remove(interactableId))
-        {
-            return InteractionResult.Failure(
-                InteractionFailureReason.TargetNotRegistered,
-                $"Interactable '{interactableId.Value}' is not registered.");
-        }
-
-        List<InteractionDispatchItem>? dispatchItems = null;
-        InvalidatePendingRequestsForTarget(interactableId, ref dispatchItems);
-        InvalidateActiveSessionsForTarget(interactableId, ref dispatchItems);
-        RefreshSelectionsAfterUnregister(interactableId, ref dispatchItems);
-
-        if (dispatchItems is not null)
-        {
-            _dispatchCoordinator.EnqueueAndDrain(dispatchItems);
-        }
-
-        return InteractionResult.Success();
-    }
-
-    public InteractionResult ClearInteractor(InteractorId interactorId)
-    {
-        if (!interactorId.IsValid)
-        {
-            return InteractionResult.Failure(
-                InteractionFailureReason.InvalidArgument,
-                "InteractorId must be valid.");
-        }
-
-        List<InteractionDispatchItem>? dispatchItems = null;
-        InvalidatePendingRequestsForInteractor(interactorId, ref dispatchItems);
-        InvalidateActiveSessionForInteractor(interactorId, ref dispatchItems);
-        ClearSelectionsForInteractor(interactorId, ref dispatchItems);
-
-        if (dispatchItems is not null)
-        {
-            _dispatchCoordinator.EnqueueAndDrain(dispatchItems);
-        }
-
-        return InteractionResult.Success();
-    }
-
-    public void Clear()
-    {
-        List<InteractionDispatchItem>? dispatchItems = null;
-
-        if (HasAnyEventSubscribers)
-        {
-            CollectAllPendingRequestInvalidations(ref dispatchItems);
-            CollectAllActiveSessionInvalidations(ref dispatchItems);
-            CollectAllSelectionClearEvents(ref dispatchItems);
-        }
-
-        _interactables.Clear();
-        _selections.Clear();
-        ClearAllRequestAndSessionState();
-
-        if (dispatchItems is not null)
-        {
-            _dispatchCoordinator.EnqueueAndDrain(dispatchItems);
-        }
-    }
-
     public InteractionResult<InteractionSelectionSnapshot> UpdateSelection(
         InteractorId interactorId,
         InteractionSource source,
@@ -173,190 +102,53 @@ public sealed partial class InteractionSystem
                 "InteractorId must be valid.");
         }
 
+        var startClearEpoch = _clearEpoch;
         var deduplicated = DeduplicateCandidates(candidates);
-        var nextSnapshot = ComputeSelectionSnapshot(interactorId, source, deduplicated);
+        var nextSnapshot = ComputeSelectionSnapshot(
+            interactorId,
+            source,
+            deduplicated,
+            startClearEpoch,
+            out var liveCandidates);
+
+        if (_clearEpoch != startClearEpoch)
+        {
+            return InteractionResult<InteractionSelectionSnapshot>.Success(GetSelection(interactorId, source));
+        }
 
         var key = new SelectionKey(interactorId, source);
         var previousSnapshot = _selections.TryGetValue(key, out var existing)
             ? existing.Snapshot
             : InteractionSelectionSnapshot.Empty(interactorId, source);
 
-        if (deduplicated.Length == 0 && !nextSnapshot.HasFocus)
+        if (liveCandidates.Length == 0 && !nextSnapshot.HasFocus)
         {
             _selections.Remove(key);
         }
         else
         {
-            _selections[key] = new SelectionEntry(deduplicated, nextSnapshot);
+            _selections[key] = new SelectionEntry(liveCandidates, nextSnapshot);
         }
 
         if (!previousSnapshot.Equals(nextSnapshot) && _selectionChangedHub.HasSubscribers)
         {
             var changedEvent = new InteractionSelectionChangedEvent(interactorId, source, previousSnapshot, nextSnapshot);
-            var targetName = FormatSelectionTargetName(interactorId, source);
-            _dispatchCoordinator.EnqueueAndDrain(new InteractionDispatchItem(
-                targetName,
-                () => _selectionChangedHub.Publish(changedEvent)));
+            _dispatchCoordinator.EnqueueAndDrain(CreateSelectionDispatchItem(interactorId, source, changedEvent));
         }
 
         return InteractionResult<InteractionSelectionSnapshot>.Success(nextSnapshot);
     }
 
-    private void RefreshSelectionsAfterUnregister(
-        InteractableId removedId,
-        ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_selections.Count == 0)
-        {
-            return;
-        }
-
-        List<SelectionKey>? affectedKeys = null;
-        foreach (var pair in _selections)
-        {
-            if (ContainsCandidate(pair.Value.CachedCandidates, removedId))
-            {
-                affectedKeys ??= new List<SelectionKey>();
-                affectedKeys.Add(pair.Key);
-            }
-        }
-
-        if (affectedKeys is null)
-        {
-            return;
-        }
-
-        affectedKeys.Sort(SelectionKey.CompareDeterministic);
-
-        for (var i = 0; i < affectedKeys.Count; i++)
-        {
-            var key = affectedKeys[i];
-            if (!_selections.TryGetValue(key, out var entry))
-            {
-                continue;
-            }
-
-            var remaining = RemoveCandidate(entry.CachedCandidates, removedId);
-            var nextSnapshot = ComputeSelectionSnapshot(key.InteractorId, key.Source, remaining);
-            var previousSnapshot = entry.Snapshot;
-
-            if (remaining.Length == 0 && !nextSnapshot.HasFocus)
-            {
-                _selections.Remove(key);
-            }
-            else
-            {
-                _selections[key] = new SelectionEntry(remaining, nextSnapshot);
-            }
-
-            if (!previousSnapshot.Equals(nextSnapshot) && HasAnyEventSubscribers)
-            {
-                dispatchItems ??= new List<InteractionDispatchItem>();
-                var changedEvent = new InteractionSelectionChangedEvent(
-                    key.InteractorId,
-                    key.Source,
-                    previousSnapshot,
-                    nextSnapshot);
-                var targetName = FormatSelectionTargetName(key.InteractorId, key.Source);
-                dispatchItems.Add(new InteractionDispatchItem(
-                    targetName,
-                    () => _selectionChangedHub.Publish(changedEvent)));
-            }
-        }
-    }
-
-    private void ClearSelectionsForInteractor(
-        InteractorId interactorId,
-        ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_selections.Count == 0)
-        {
-            return;
-        }
-
-        ClearSelectionChannel(interactorId, InteractionSource.Manual, ref dispatchItems);
-        ClearSelectionChannel(interactorId, InteractionSource.Contact, ref dispatchItems);
-    }
-
-    private void ClearSelectionChannel(
-        InteractorId interactorId,
-        InteractionSource source,
-        ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        var key = new SelectionKey(interactorId, source);
-        if (!_selections.Remove(key, out var entry))
-        {
-            return;
-        }
-
-        var previousSnapshot = entry.Snapshot;
-        var emptySnapshot = InteractionSelectionSnapshot.Empty(previousSnapshot.InteractorId, source);
-        if (!previousSnapshot.Equals(emptySnapshot) && HasAnyEventSubscribers)
-        {
-            dispatchItems ??= new List<InteractionDispatchItem>();
-            var changedEvent = new InteractionSelectionChangedEvent(
-                previousSnapshot.InteractorId,
-                source,
-                previousSnapshot,
-                emptySnapshot);
-            var targetName = FormatSelectionTargetName(previousSnapshot.InteractorId, source);
-            dispatchItems.Add(new InteractionDispatchItem(
-                targetName,
-                () => _selectionChangedHub.Publish(changedEvent)));
-        }
-    }
-
-    private void CollectAllSelectionClearEvents(ref List<InteractionDispatchItem>? dispatchItems)
-    {
-        if (_selections.Count == 0)
-        {
-            return;
-        }
-
-        List<SelectionKey>? nonEmptyKeys = null;
-        foreach (var pair in _selections)
-        {
-            var previousSnapshot = pair.Value.Snapshot;
-            var emptySnapshot = InteractionSelectionSnapshot.Empty(previousSnapshot.InteractorId, pair.Key.Source);
-            if (!previousSnapshot.Equals(emptySnapshot))
-            {
-                nonEmptyKeys ??= new List<SelectionKey>();
-                nonEmptyKeys.Add(pair.Key);
-            }
-        }
-
-        if (nonEmptyKeys is null)
-        {
-            return;
-        }
-
-        nonEmptyKeys.Sort(SelectionKey.CompareDeterministic);
-        dispatchItems ??= new List<InteractionDispatchItem>();
-
-        for (var i = 0; i < nonEmptyKeys.Count; i++)
-        {
-            var key = nonEmptyKeys[i];
-            var previousSnapshot = _selections[key].Snapshot;
-            var emptySnapshot = InteractionSelectionSnapshot.Empty(previousSnapshot.InteractorId, key.Source);
-            var changedEvent = new InteractionSelectionChangedEvent(
-                previousSnapshot.InteractorId,
-                key.Source,
-                previousSnapshot,
-                emptySnapshot);
-            var targetName = FormatSelectionTargetName(previousSnapshot.InteractorId, key.Source);
-            dispatchItems.Add(new InteractionDispatchItem(
-                targetName,
-                () => _selectionChangedHub.Publish(changedEvent)));
-        }
-    }
-
     private InteractionSelectionSnapshot ComputeSelectionSnapshot(
         InteractorId interactorId,
         InteractionSource source,
-        IndexedCandidate[] deduplicatedCandidates)
+        IndexedCandidate[] deduplicatedCandidates,
+        ulong expectedClearEpoch,
+        out IndexedCandidate[] liveCandidates)
     {
         if (deduplicatedCandidates.Length == 0)
         {
+            liveCandidates = [];
             return InteractionSelectionSnapshot.Empty(interactorId, source);
         }
 
@@ -371,14 +163,38 @@ public sealed partial class InteractionSystem
             }
 
             var options = EvaluateOptionsCore(interactorId, registered, source);
-            if (options.Count == 0)
+            if (_clearEpoch != expectedClearEpoch)
+            {
+                liveCandidates = [];
+                return InteractionSelectionSnapshot.Empty(interactorId, source);
+            }
+
+            if (options.Count == 0
+                || !_interactables.TryGetValue(indexed.Candidate.InteractableId, out var currentRegistered)
+                || !ReferenceEquals(currentRegistered, registered))
             {
                 continue;
             }
 
             valid ??= new List<EvaluatedCandidate>();
-            valid.Add(new EvaluatedCandidate(indexed.Candidate, indexed.OrderIndex, registered.Spec, options));
+            valid.Add(new EvaluatedCandidate(indexed.Candidate, indexed.OrderIndex, registered, options));
         }
+
+        // Re-verify liveness of all evaluated candidates in case a later OptionProvider unregistered an earlier one.
+        if (valid is not null && valid.Count > 0)
+        {
+            for (var i = valid.Count - 1; i >= 0; i--)
+            {
+                var evaluated = valid[i];
+                if (!_interactables.TryGetValue(evaluated.Candidate.InteractableId, out var currentRegistered)
+                    || !ReferenceEquals(currentRegistered, evaluated.Registered))
+                {
+                    valid.RemoveAt(i);
+                }
+            }
+        }
+
+        liveCandidates = FilterLiveCandidates(deduplicatedCandidates);
 
         if (valid is null || valid.Count == 0)
         {
@@ -398,7 +214,7 @@ public sealed partial class InteractionSystem
         }
 
         var focused = valid[0];
-        var defaultOption = ResolveDefaultOption(focused.Spec, focused.AvailableOptions);
+        var defaultOption = ResolveDefaultOption(focused.Registered.Spec, focused.AvailableOptions);
 
         return new InteractionSelectionSnapshot(
             interactorId,
@@ -406,6 +222,45 @@ public sealed partial class InteractionSystem
             Array.AsReadOnly(sortedCandidates),
             focused.AvailableOptions,
             defaultOption);
+    }
+
+    private IndexedCandidate[] FilterLiveCandidates(IndexedCandidate[] candidates)
+    {
+        if (candidates.Length == 0)
+        {
+            return [];
+        }
+
+        var liveCount = 0;
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            if (_interactables.ContainsKey(candidates[i].Candidate.InteractableId))
+            {
+                liveCount++;
+            }
+        }
+
+        if (liveCount == candidates.Length)
+        {
+            return candidates;
+        }
+
+        if (liveCount == 0)
+        {
+            return [];
+        }
+
+        var filtered = new IndexedCandidate[liveCount];
+        var writeIndex = 0;
+        for (var i = 0; i < candidates.Length; i++)
+        {
+            if (_interactables.ContainsKey(candidates[i].Candidate.InteractableId))
+            {
+                filtered[writeIndex++] = candidates[i];
+            }
+        }
+
+        return filtered;
     }
 
     private IReadOnlyList<InteractionOption> EvaluateOptionsCore(
@@ -582,32 +437,14 @@ public sealed partial class InteractionSystem
             : deduplicated.ToArray();
     }
 
-    private static bool ContainsCandidate(IndexedCandidate[] cachedCandidates, InteractableId targetId)
-    {
-        for (var i = 0; i < cachedCandidates.Length; i++)
-        {
-            if (cachedCandidates[i].Candidate.InteractableId == targetId)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static IndexedCandidate[] RemoveCandidate(IndexedCandidate[] cachedCandidates, InteractableId targetId)
-    {
-        var remaining = new List<IndexedCandidate>(cachedCandidates.Length);
-        for (var i = 0; i < cachedCandidates.Length; i++)
-        {
-            if (cachedCandidates[i].Candidate.InteractableId != targetId)
-            {
-                remaining.Add(cachedCandidates[i]);
-            }
-        }
-
-        return remaining.Count == 0 ? [] : remaining.ToArray();
-    }
+    private InteractionDispatchItem CreateSelectionDispatchItem(
+        InteractorId interactorId,
+        InteractionSource source,
+        InteractionSelectionChangedEvent changedEvent)
+        => new(
+            FormatSelectionTargetName(interactorId, source),
+            _selectionChangedHub,
+            () => _selectionChangedHub.Publish(changedEvent));
 
     private static string FormatSelectionTargetName(InteractorId interactorId, InteractionSource source)
         => $"Selection:{interactorId.Value}:{source}";
@@ -632,7 +469,7 @@ public sealed partial class InteractionSystem
     private readonly record struct EvaluatedCandidate(
         InteractionCandidate Candidate,
         int OrderIndex,
-        InteractableSpec Spec,
+        RegisteredInteractable Registered,
         IReadOnlyList<InteractionOption> AvailableOptions);
 
     private sealed record SelectionEntry(

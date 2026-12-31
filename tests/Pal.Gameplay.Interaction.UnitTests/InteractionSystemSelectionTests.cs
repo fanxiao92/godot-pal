@@ -1,4 +1,5 @@
 using Xunit;
+using static Pal.Gameplay.Interaction.UnitTests.InteractionTestFixtures;
 
 namespace Pal.Gameplay.Interaction.UnitTests;
 
@@ -55,9 +56,9 @@ public sealed class InteractionSystemSelectionTests
     public void UpdateSelection_RanksByPriorityDescending_AndBreaksTiesByStableInputOrder()
     {
         var system = new InteractionSystem();
-        RegisterSimpleManual(system, ChestId, OpenId);
-        RegisterSimpleManual(system, NpcId, TalkId);
-        RegisterSimpleManual(system, DoorId, EnterId);
+        RegisterManual(system, ChestId, OpenId);
+        RegisterManual(system, NpcId, TalkId);
+        RegisterManual(system, DoorId, EnterId);
 
         // Chest appears first (e.g. "closer") with lower priority 1; Npc (priority 10) must win,
         // and Door (priority 10, later in input) must come strictly after Npc.
@@ -93,7 +94,7 @@ public sealed class InteractionSystemSelectionTests
         Assert.True(system.RegisterInteractable(new InteractableSpec(
             ChestId,
             [new InteractionOptionSpec(OpenId, InteractionTriggerSources.Contact)])).IsSuccess);
-        RegisterSimpleManual(system, NpcId, TalkId);
+        RegisterManual(system, NpcId, TalkId);
 
         var result = system.UpdateSelection(
             PlayerId,
@@ -120,8 +121,8 @@ public sealed class InteractionSystemSelectionTests
     public void UpdateSelection_DeduplicatesRepeatedCandidatesByHighestPriorityAndEarliestOccurrence()
     {
         var system = new InteractionSystem();
-        RegisterSimpleManual(system, ChestId, OpenId);
-        RegisterSimpleManual(system, NpcId, TalkId);
+        RegisterManual(system, ChestId, OpenId);
+        RegisterManual(system, NpcId, TalkId);
 
         // Case 1: Higher priority later occurrence upgrades priority (and takes winning position)
         var res1 = system.UpdateSelection(
@@ -174,13 +175,5 @@ public sealed class InteractionSystemSelectionTests
                 new InteractionCandidate(NpcId, Priority: 10),
             ],
             res3.Value!.Candidates);
-    }
-
-    private static void RegisterSimpleManual(InteractionSystem system, InteractableId id, InteractionOptionId optionId)
-    {
-        var spec = new InteractableSpec(
-            id,
-            [new InteractionOptionSpec(optionId, InteractionTriggerSources.Manual)]);
-        Assert.True(system.RegisterInteractable(spec).IsSuccess);
     }
 }

@@ -1,10 +1,15 @@
 namespace Pal.Gameplay.Interaction;
 
+internal interface IInteractionEventHub
+{
+    bool HasSubscribers { get; }
+}
+
 /// <summary>
 /// Internal synchronous event subscription hub with copy-on-mutate delivery snapshots and
 /// idempotent <see cref="IDisposable"/> subscription handles.
 /// </summary>
-internal sealed class InteractionEventHub<TEvent>
+internal sealed class InteractionEventHub<TEvent> : IInteractionEventHub
 {
     private readonly List<SubscriberEntry> _subscribers = [];
     private Action<TEvent>[] _snapshot = [];

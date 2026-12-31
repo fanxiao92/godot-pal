@@ -222,4 +222,143 @@ public sealed class InteractionSystemUnregisterCascadeTests
             dynamicSelSub?.Dispose();
         }
     }
+
+    [Fact]
+    public void UnregisterInteractable_WhenRemainingCandidateProviderThrows_StripsRemovedTargetFromAllSelectionsAndStillDeliversInvalidatedEvents()
+    {
+        var system = new InteractionSystem();
+        var barrelId = InteractableId.Parse("Barrel_01");
+        var shouldThrow = false;
+
+        Assert.True(system.RegisterInteractable(
+            new InteractableSpec(ChestId, [new InteractionOptionSpec(OpenId, InteractionTriggerSources.Manual)])).IsSuccess);
+        Assert.True(system.RegisterInteractable(
+            new InteractableSpec(NpcId, [new InteractionOptionSpec(TalkId, InteractionTriggerSources.Manual)]),
+            _ =>
+            {
+                if (shouldThrow)
+                {
+                    throw new InvalidOperationException("Simulated option provider failure.");
+                }
+
+                return [new InteractionOption(TalkId)];
+            }).IsSuccess);
+        Assert.True(system.RegisterInteractable(
+            new InteractableSpec(barrelId, [new InteractionOptionSpec(InspectId, InteractionTriggerSources.Manual)])).IsSuccess);
+
+        Assert.True(system.UpdateSelection(
+            PlayerA,
+            InteractionSource.Manual,
+            [new InteractionCandidate(ChestId, 20), new InteractionCandidate(NpcId, 10)]).IsSuccess);
+        Assert.True(system.UpdateSelection(
+            PlayerB,
+            InteractionSource.Manual,
+            [new InteractionCandidate(ChestId, 20), new InteractionCandidate(barrelId, 10)]).IsSuccess);
+
+        var reqA = system.RequestFocusedInteraction(PlayerA, InteractionSource.Manual);
+        var sessA = system.ApproveRequest(reqA.RequestId);
+        Assert.True(sessA.IsSuccess);
+        var reqB = system.RequestFocusedInteraction(PlayerB, InteractionSource.Manual);
+        Assert.True(reqB.IsSuccess);
+
+        var reqEvents = new List<InteractionRequestChangedEvent>();
+        var sessEvents = new List<InteractionSessionChangedEvent>();
+        var selEvents = new List<InteractionSelectionChangedEvent>();
+        using var reqSub = system.SubscribeRequestChanged(reqEvents.Add);
+        using var sessSub = system.SubscribeSessionChanged(sessEvents.Add);
+        using var selSub = system.SubscribeSelectionChanged(selEvents.Add);
+
+        shouldThrow = true;
+        var ex = Assert.Throws<InvalidOperationException>(() => system.UnregisterInteractable(ChestId));
+        Assert.Equal("Simulated option provider failure.", ex.Message);
+
+        // Unregistered target must be completely stripped from state and ALL affected selections (including PlayerB)
+        Assert.False(system.IsRegistered(ChestId));
+        Assert.False(system.HasActiveSession(PlayerA));
+        Assert.Equal(0, system.PendingRequestCount);
+        Assert.Equal(0, system.ActiveSessionCount);
+
+        var selA = system.GetSelection(PlayerA, InteractionSource.Manual);
+        var selB = system.GetSelection(PlayerB, InteractionSource.Manual);
+        Assert.DoesNotContain(selA.Candidates, c => c.InteractableId == ChestId);
+        Assert.DoesNotContain(selB.Candidates, c => c.InteractableId == ChestId);
+        Assert.NotEqual(ChestId, selA.FocusedInteractableId);
+        Assert.NotEqual(ChestId, selB.FocusedInteractableId);
+
+        // Committed Invalidated events must NOT be lost when the option provider throws
+        var invReqEvent = Assert.Single(reqEvents);
+        Assert.Equal(reqB.RequestId, invReqEvent.RequestId);
+        Assert.Equal(InteractionRequestStatus.Invalidated, invReqEvent.CurrentStatus);
+
+        var invSessEvent = Assert.Single(sessEvents);
+        Assert.Equal(sessA.Value!.SessionId, invSessEvent.SessionId);
+        Assert.Equal(InteractionSessionStatus.Invalidated, invSessEvent.CurrentStatus);
+
+        // Subsequent operations after the exception must work cleanly (no stuck deferral/drain state)
+        shouldThrow = false;
+        var freshReq = system.RequestInteraction(PlayerA, barrelId, InteractionSource.Manual);
+        Assert.True(freshReq.IsSuccess);
+        Assert.Equal(2, reqEvents.Count);
+        Assert.Equal(InteractionRequestStatus.Pending, reqEvents[1].CurrentStatus);
+    }
+
+    [Fact]
+    public void UnregisterInteractable_WhenRemainingCandidateProviderReenters_DeliversInvalidatedEventsStrictlyBeforeReentrantEvents()
+    {
+        var system = new InteractionSystem();
+        var playerC = InteractorId.Parse("Player_C");
+        var barrelId = InteractableId.Parse("Barrel_01");
+        var triggerReentry = false;
+
+        Assert.True(system.RegisterInteractable(
+            new InteractableSpec(ChestId, [new InteractionOptionSpec(OpenId, InteractionTriggerSources.Manual)])).IsSuccess);
+        Assert.True(system.RegisterInteractable(
+            new InteractableSpec(barrelId, [new InteractionOptionSpec(InspectId, InteractionTriggerSources.Manual)])).IsSuccess);
+        Assert.True(system.RegisterInteractable(
+            new InteractableSpec(NpcId, [new InteractionOptionSpec(TalkId, InteractionTriggerSources.Manual)]),
+            _ =>
+            {
+                if (triggerReentry)
+                {
+                    triggerReentry = false;
+                    var reentrantReq = system.RequestInteraction(playerC, barrelId, InteractionSource.Manual);
+                    Assert.True(reentrantReq.IsSuccess);
+                }
+
+                return [new InteractionOption(TalkId)];
+            }).IsSuccess);
+
+        Assert.True(system.UpdateSelection(
+            PlayerA,
+            InteractionSource.Manual,
+            [new InteractionCandidate(ChestId, 20), new InteractionCandidate(NpcId, 10)]).IsSuccess);
+
+        var reqA = system.RequestFocusedInteraction(PlayerA, InteractionSource.Manual);
+        var sessA = system.ApproveRequest(reqA.RequestId);
+        Assert.True(sessA.IsSuccess);
+        var reqB = system.RequestInteraction(PlayerB, ChestId, InteractionSource.Manual);
+        Assert.True(reqB.IsSuccess);
+
+        var timeline = new List<string>();
+        using var reqSub = system.SubscribeRequestChanged(e =>
+            timeline.Add($"Req:{e.Request.InteractorId.Value}:{e.CurrentStatus}"));
+        using var sessSub = system.SubscribeSessionChanged(e =>
+            timeline.Add($"Sess:{e.Session.InteractorId.Value}:{e.CurrentStatus}"));
+        using var selSub = system.SubscribeSelectionChanged(e =>
+            timeline.Add($"Sel:{e.InteractorId.Value}:{e.Current.FocusedInteractableId?.Value ?? "<none>"}"));
+
+        triggerReentry = true;
+        Assert.True(system.UnregisterInteractable(ChestId).IsSuccess);
+
+        // Committed Invalidated events from Chest MUST drain strictly BEFORE reentrant Player_C request event
+        var invReqIdx = timeline.IndexOf("Req:Player_B:Invalidated");
+        var invSessIdx = timeline.IndexOf("Sess:Player_A:Invalidated");
+        var reentrantIdx = timeline.IndexOf("Req:Player_C:Pending");
+        var selRefreshIdx = timeline.IndexOf("Sel:Player_A:Npc_Elder");
+
+        Assert.True(invReqIdx >= 0);
+        Assert.True(invSessIdx > invReqIdx);
+        Assert.True(reentrantIdx > invSessIdx, $"Expected Invalidated before reentrant event, got: [{string.Join(", ", timeline)}]");
+        Assert.True(selRefreshIdx > invSessIdx);
+    }
 }

@@ -242,4 +242,85 @@ public sealed class InteractionSystemDynamicOptionsTests
         var fallback = system.UpdateSelection(PlayerId, InteractionSource.Manual, [new InteractionCandidate(NpcId)]).Value!;
         Assert.Equal(InspectId, fallback.DefaultOption!.Value.OptionId);
     }
+
+    [Fact]
+    public void UpdateSelection_WhenOptionProviderUnregistersSelf_DoesNotKeepDeadTargetAsFocusOrAllowFocusedRequest()
+    {
+        var system = new InteractionSystem();
+        var spec = new InteractableSpec(
+            NpcId,
+            [new InteractionOptionSpec(TalkId, InteractionTriggerSources.Manual)]);
+
+        Assert.True(system.RegisterInteractable(spec, _ =>
+        {
+            Assert.True(system.UnregisterInteractable(NpcId).IsSuccess);
+            return [new InteractionOption(TalkId)];
+        }).IsSuccess);
+
+        var result = system.UpdateSelection(PlayerId, InteractionSource.Manual, [new InteractionCandidate(NpcId, 10)]);
+        Assert.True(result.IsSuccess);
+        Assert.False(result.Value!.HasFocus);
+        Assert.Empty(result.Value.Candidates);
+        Assert.False(system.GetSelection(PlayerId, InteractionSource.Manual).HasFocus);
+
+        // RequestFocusedInteraction must never create a pending request targeting the unregistered interactable
+        var req = system.RequestFocusedInteraction(PlayerId, InteractionSource.Manual);
+        Assert.True(req.IsFailure);
+        Assert.Equal(InteractionFailureReason.NoFocus, req.FailureReason);
+        Assert.Equal(0, system.PendingRequestCount);
+    }
+
+    [Fact]
+    public void UpdateSelection_WhenLaterCandidateOptionProviderUnregistersEarlierCandidate_DoesNotKeepDeadTargetAsFocus()
+    {
+        var system = new InteractionSystem();
+        var firstSpec = new InteractableSpec(
+            NpcId,
+            [new InteractionOptionSpec(TalkId, InteractionTriggerSources.Manual)]);
+        var secondSpec = new InteractableSpec(
+            TriggerZoneId,
+            [new InteractionOptionSpec(InspectId, InteractionTriggerSources.Manual)]);
+
+        Assert.True(system.RegisterInteractable(firstSpec).IsSuccess);
+        Assert.True(system.RegisterInteractable(secondSpec, _ =>
+        {
+            Assert.True(system.UnregisterInteractable(NpcId).IsSuccess);
+            return [new InteractionOption(InspectId)];
+        }).IsSuccess);
+
+        var result = system.UpdateSelection(
+            PlayerId,
+            InteractionSource.Manual,
+            [new InteractionCandidate(NpcId, 50), new InteractionCandidate(TriggerZoneId, 10)]);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(TriggerZoneId, result.Value!.FocusedInteractableId);
+        Assert.DoesNotContain(result.Value.Candidates, c => c.InteractableId == NpcId);
+        Assert.Equal(TriggerZoneId, system.GetSelection(PlayerId, InteractionSource.Manual).FocusedInteractableId);
+    }
+
+    [Fact]
+    public void UpdateSelection_WhenOptionProviderClearsSystem_DoesNotWriteStaleCandidatesBack()
+    {
+        var system = new InteractionSystem();
+        var spec = new InteractableSpec(
+            NpcId,
+            [new InteractionOptionSpec(TalkId, InteractionTriggerSources.Manual)]);
+
+        Assert.True(system.RegisterInteractable(spec, _ =>
+        {
+            system.Clear();
+            return [new InteractionOption(TalkId)];
+        }).IsSuccess);
+
+        var selectionEvents = new List<InteractionSelectionChangedEvent>();
+        using var sub = system.SubscribeSelectionChanged(selectionEvents.Add);
+
+        var result = system.UpdateSelection(PlayerId, InteractionSource.Manual, [new InteractionCandidate(NpcId, 10)]);
+        Assert.True(result.IsSuccess);
+        Assert.False(result.Value!.HasFocus);
+        Assert.Empty(result.Value.Candidates);
+        Assert.False(system.GetSelection(PlayerId, InteractionSource.Manual).HasFocus);
+        Assert.Empty(selectionEvents);
+    }
 }

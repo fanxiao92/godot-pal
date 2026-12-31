@@ -1,10 +1,17 @@
 namespace Pal.Gameplay.Interaction;
 
-internal readonly record struct InteractionDispatchItem(string TargetName, Action Deliver);
+internal readonly record struct InteractionDispatchItem(
+    string TargetName,
+    IInteractionEventHub Hub,
+    Action Deliver)
+{
+    public bool HasSubscribers => Hub.HasSubscribers;
+}
 
 /// <summary>
 /// Internal FIFO notification dispatch coordinator ensuring state transitions commit before
-/// synchronous callbacks run, with deterministic wave-based reentrancy cycle protection.
+/// synchronous callbacks run, with deterministic wave-based reentrancy cycle protection and
+/// deferred batching scopes for multi-step atomic cascades.
 /// </summary>
 internal sealed class InteractionDispatchCoordinator
 {
@@ -13,6 +20,7 @@ internal sealed class InteractionDispatchCoordinator
     private readonly int _maxReentrancyRounds;
     private readonly Queue<InteractionDispatchItem> _queue = new();
     private bool _isDraining;
+    private int _deferDepth;
 
     public InteractionDispatchCoordinator(int maxReentrancyRounds)
     {
@@ -28,6 +36,29 @@ internal sealed class InteractionDispatchCoordinator
     }
 
     public int MaxReentrancyRounds => _maxReentrancyRounds;
+
+    public void BeginDeferral()
+    {
+        _deferDepth++;
+    }
+
+    public void EndDeferralAndDrain()
+    {
+        if (_deferDepth > 0)
+        {
+            _deferDepth--;
+        }
+
+        if (_deferDepth == 0)
+        {
+            DrainIfOuter();
+        }
+    }
+
+    public void Enqueue(InteractionDispatchItem item)
+    {
+        _queue.Enqueue(item);
+    }
 
     public void EnqueueAndDrain(InteractionDispatchItem item)
     {
@@ -54,7 +85,7 @@ internal sealed class InteractionDispatchCoordinator
 
     private void DrainIfOuter()
     {
-        if (_isDraining)
+        if (_isDraining || _deferDepth > 0 || _queue.Count == 0)
         {
             return;
         }
@@ -69,6 +100,12 @@ internal sealed class InteractionDispatchCoordinator
         {
             while (_queue.Count > 0)
             {
+                if (!HasAnySubscribedItemInQueue())
+                {
+                    _queue.Clear();
+                    break;
+                }
+
                 rounds++;
                 if (rounds > _maxReentrancyRounds)
                 {
@@ -78,7 +115,7 @@ internal sealed class InteractionDispatchCoordinator
                     while (_queue.Count > 0)
                     {
                         var pending = _queue.Dequeue();
-                        if (seenTargets.Add(pending.TargetName))
+                        if (pending.HasSubscribers && seenTargets.Add(pending.TargetName))
                         {
                             recentTargets.Add(pending.TargetName);
                         }
@@ -91,6 +128,11 @@ internal sealed class InteractionDispatchCoordinator
                 for (var i = 0; i < waveCount; i++)
                 {
                     var item = _queue.Dequeue();
+                    if (!item.HasSubscribers)
+                    {
+                        continue;
+                    }
+
                     if (rounds >= captureStartRound)
                     {
                         recentTargets ??= new List<string>();
@@ -110,5 +152,18 @@ internal sealed class InteractionDispatchCoordinator
             _queue.Clear();
             _isDraining = false;
         }
+    }
+
+    private bool HasAnySubscribedItemInQueue()
+    {
+        foreach (var item in _queue)
+        {
+            if (item.HasSubscribers)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

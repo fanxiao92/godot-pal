@@ -1,4 +1,5 @@
 using Xunit;
+using static Pal.Gameplay.Interaction.UnitTests.InteractionTestFixtures;
 
 namespace Pal.Gameplay.Interaction.UnitTests;
 
@@ -465,13 +466,5 @@ public sealed class InteractionSystemClearTests
         Assert.Equal(0, system.RegisteredInteractableCount);
         Assert.Equal(0, system.PendingRequestCount);
         Assert.Equal(0, system.ActiveSessionCount);
-    }
-
-    private static void RegisterBoth(InteractionSystem system, InteractableId id, InteractionOptionId optionId)
-    {
-        var spec = new InteractableSpec(
-            id,
-            [new InteractionOptionSpec(optionId, InteractionTriggerSources.Both)]);
-        Assert.True(system.RegisterInteractable(spec).IsSuccess);
     }
 }
