@@ -2,6 +2,7 @@ using Pal.Gameplay.GAS;
 using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.battle;
 using Pal.Rpg.Battle.AI;
+using Pal.Rpg.Battle.Director;
 using Pal.Rpg.Battle.Setup;
 using Pal.Rpg.Battle.TurnScheduling;
 
@@ -26,6 +27,7 @@ public sealed class BattleSessionOptions
     public const int DefaultMaxSlotsPerRound = TurnActionScheduler<BattleScheduledAction>.DefaultMaxSlotsPerRound;
     public const int DefaultMaxExtraActionsPerActorPerRound = 4;
     public const int DefaultMaxRounds = 100;
+    public const int DefaultMaxDirectorReentrancyDepth = EncounterDirectorRuntime.DefaultMaxReentrancyDepth;
 
     public static BattleSessionOptions Default { get; } = new();
 
@@ -39,6 +41,8 @@ public sealed class BattleSessionOptions
 
     public int MaxRounds { get; init; } = DefaultMaxRounds;
 
+    public int MaxDirectorReentrancyDepth { get; init; } = DefaultMaxDirectorReentrancyDepth;
+
     public GasCatalogSpec? GasCatalog { get; init; }
 
     public AbilitySystemDefinition? EnemyAbilitySystemDefinition { get; init; }
@@ -48,6 +52,10 @@ public sealed class BattleSessionOptions
     public BattleEncounterCatalogSpec? EncounterCatalog { get; init; }
 
     public IReadOnlyDictionary<string, AiPolicySpec>? AiPolicies { get; init; }
+
+    public IReadOnlyDictionary<string, BattleEnemySpec>? Enemies { get; init; }
+
+    public IReadOnlyDictionary<string, LootPoolSpec>? LootPools { get; init; }
 
     public IBattleDecisionProvider? EnemyDecisionProvider { get; init; }
 

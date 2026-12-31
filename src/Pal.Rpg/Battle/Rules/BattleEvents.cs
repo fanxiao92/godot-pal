@@ -311,6 +311,17 @@ public sealed record DirectorDiagnosticEvent(
     string Detail)
     : BattleLogicEvent(SequenceNumber, RoundNumber, WaveIndex);
 
+public sealed record ReinforcementSpawnedEvent(
+    int SequenceNumber,
+    int RoundNumber,
+    int WaveIndex,
+    string RuleId,
+    string UnitId,
+    string EnemyId,
+    int PreferredFormationSlot,
+    int ResolvedFormationSlot)
+    : BattleLogicEvent(SequenceNumber, RoundNumber, WaveIndex);
+
 // ----- Pure Presentation Events -----
 
 public sealed record PlayCuePresentationEvent(
