@@ -8,5 +8,6 @@ public static class DemoVerificationRegistry
     public static IReadOnlyList<IDemoVerificationScenario> CreateDefaultScenarios() =>
     [
         new InteractionConnectivityVerificationScenario(),
+        new InteractionValidationClosureVerificationScenario(),
     ];
 }
