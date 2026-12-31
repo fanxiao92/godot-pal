@@ -304,10 +304,11 @@
         "samples/Pal.Rpg.Demo/**"
       ],
       "action": "full",
-      "modules": ["GAS", "GameplayInventory", "TableData"],
+      "modules": ["GAS", "GameplayInventory", "GameplayInteraction", "TableData"],
       "targets": [
         "gas-unit",
         "inventory-unit",
+        "interaction-unit",
         "tabledata-unit",
         "build-unit"
       ]

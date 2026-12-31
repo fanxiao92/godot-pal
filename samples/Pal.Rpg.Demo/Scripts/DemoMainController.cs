@@ -1,6 +1,7 @@
 using Godot;
 using Pal.Gameplay.TableData;
 using Pal.Rpg.Demo.Runtime;
+using Pal.Rpg.Demo.Verification;
 
 namespace Pal.Rpg.Demo.UI;
 
@@ -30,8 +31,60 @@ public partial class DemoMainController : Control
 
     public override void _Ready()
     {
+        if (DemoLaunchArguments.ShouldRunInteractionVerification(OS.GetCmdlineUserArgs()))
+        {
+            CallDeferred(MethodName.BeginHeadlessVerification);
+            return;
+        }
+
         BindSceneNodes();
         InitializeSession();
+    }
+
+    private void BeginHeadlessVerification()
+    {
+        _ = RunHeadlessVerificationAndQuitAsync();
+    }
+
+    private async Task RunHeadlessVerificationAndQuitAsync()
+    {
+        int exitCode = 1;
+        Node? verificationHost = null;
+        try
+        {
+            SceneTree tree = GetTree();
+            verificationHost = new Node { Name = "VerificationHost" };
+            AddChild(verificationHost);
+
+            var runner = new DemoVerificationRunner(DemoVerificationRegistry.CreateDefaultScenarios());
+            exitCode = await runner.RunAsync(tree, verificationHost);
+        }
+        catch (Exception ex)
+        {
+            DemoVerificationRunner.EmitFatalFailure(ex);
+            exitCode = 1;
+        }
+        finally
+        {
+            if (verificationHost is not null && GodotObject.IsInstanceValid(verificationHost))
+            {
+                if (verificationHost.GetParent() == this)
+                {
+                    RemoveChild(verificationHost);
+                }
+
+                verificationHost.QueueFree();
+            }
+
+            if (IsInsideTree())
+            {
+                SceneTree tree = GetTree();
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                tree.Quit(exitCode);
+            }
+        }
     }
 
     private void BindSceneNodes()
