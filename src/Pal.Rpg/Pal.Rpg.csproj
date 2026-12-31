@@ -11,6 +11,7 @@
     </PackageReference>
     <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
     <ProjectReference Include="../Pal.Gameplay.GAS/Pal.Gameplay.GAS.csproj" />
+    <ProjectReference Include="../Pal.Gameplay.Interaction/Pal.Gameplay.Interaction.csproj" />
     <ProjectReference Include="../Pal.Gameplay.Inventory/Pal.Gameplay.Inventory.csproj" />
     <ProjectReference Include="../Pal.Gameplay.TableData/Pal.Gameplay.TableData.csproj" />
     <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
