@@ -4,6 +4,7 @@ using Pal.Gameplay.TableData;
 using Pal.Gameplay.TableData.Generated.battle;
 using Pal.Gameplay.TableData.Generated.gas;
 using Pal.Rpg.Battle.AI;
+using Pal.Rpg.Battle.Director;
 using Pal.Rpg.Battle.Setup;
 using Pal.Rpg.Battle.TurnScheduling;
 
@@ -40,7 +41,10 @@ public sealed class BattleSession
     private readonly BattleRandom _random;
     private readonly BattleItemLedger _itemLedger;
     private readonly TurnActionScheduler<BattleScheduledAction> _scheduler;
+    private readonly EncounterDirectorRuntime _director;
     private readonly IReadOnlyDictionary<string, AiPolicySpec> _aiPoliciesById;
+    private readonly IReadOnlyDictionary<string, BattleEnemySpec> _enemiesById;
+    private readonly IReadOnlyDictionary<string, LootPoolSpec> _lootPoolsById;
     private readonly IBattleDecisionProvider _enemyDecisionProvider;
 
     private readonly List<BattleUnit> _partyUnits = [];
@@ -86,7 +90,10 @@ public sealed class BattleSession
         _random = new BattleRandom(setup.BattleSeed);
         _itemLedger = new BattleItemLedger(setup.ItemStock);
         _scheduler = new TurnActionScheduler<BattleScheduledAction>(_options.MaxSlotsPerRound);
+        _director = new EncounterDirectorRuntime(setup.Encounter!, _options.MaxDirectorReentrancyDepth);
         _aiPoliciesById = BuildAiPolicyRegistry(setup, _options);
+        _enemiesById = BuildEnemyRegistry(setup, _options);
+        _lootPoolsById = BuildLootPoolRegistry(setup, _options);
         _enemyDecisionProvider = _options.EnemyDecisionProvider
             ?? new DeterministicBattleAiProvider(ResolveAiPolicyOrNull, _options.AiOptions);
         _activeBonusLootPool = setup.Encounter!.BonusLootPool;
@@ -141,6 +148,12 @@ public sealed class BattleSession
 
     public BattleOutcome Outcome { get; private set; } = BattleOutcome.None;
 
+    public BattleOutcomeSnapshot? OutcomeSnapshot { get; private set; }
+
+    public BattleOutcomeSnapshot GetOutcomeSnapshot()
+        => OutcomeSnapshot ?? throw new InvalidOperationException(
+            $"Battle outcome snapshot is not available while session phase is '{Phase}'.");
+
     public int CurrentRound { get; private set; }
 
     public int CurrentWaveIndex { get; private set; }
@@ -158,6 +171,10 @@ public sealed class BattleSession
     public IReadOnlyCollection<string> BattlefieldRuleTags => _battlefieldRuleTags;
 
     public IReadOnlyDictionary<string, AiPolicySpec> RegisteredAiPolicies => _aiPoliciesById;
+
+    public EncounterDirectorRuntime Director => _director;
+
+    public IReadOnlyList<string> ConsumedDirectorOnceRuleIds => _director.GetConsumedOnceRuleIds();
 
     public bool TryResolveAiPolicy(string policyId, out AiPolicySpec? policy)
     {
@@ -768,6 +785,28 @@ public sealed class BattleSession
     internal bool TryGetRuntimeUnit(string unitId, out BattleUnit? unit)
         => _unitsById.TryGetValue(unitId, out unit);
 
+    internal bool TryResolveEnemySpec(string enemyId, out BattleEnemySpec? enemySpec)
+    {
+        if (!string.IsNullOrWhiteSpace(enemyId) && _enemiesById.TryGetValue(enemyId, out enemySpec))
+        {
+            return true;
+        }
+
+        enemySpec = null;
+        return false;
+    }
+
+    internal bool TryResolveLootPool(string lootPoolId, out LootPoolSpec? lootPool)
+    {
+        if (!string.IsNullOrWhiteSpace(lootPoolId) && _lootPoolsById.TryGetValue(lootPoolId, out lootPool))
+        {
+            return true;
+        }
+
+        lootPool = null;
+        return false;
+    }
+
     internal IReadOnlyList<BattleUnit> GetRuntimePartyUnits() => _partyUnits;
 
     internal IReadOnlyList<BattleUnit> GetRuntimeEnemyUnits() => _enemyUnits;
@@ -1024,6 +1063,28 @@ public sealed class BattleSession
                 return BuildResult(slot.SlotId, actor.UnitId, roundEnded: false, waiting: false);
             }
 
+            if (!HasAliveUnits(_partyUnits))
+            {
+                ReleaseSlotReservationIfHeld(command);
+                TerminateBattle(BattleOutcome.Defeat, "PartyDefeatedBeforeAction");
+                return BuildResult(slot.SlotId, actor.UnitId, roundEnded: false, waiting: false);
+            }
+
+            if (!HasAliveUnits(_enemyUnits))
+            {
+                ReleaseSlotReservationIfHeld(command);
+                if (CurrentWaveIndex + 1 >= _setup.Encounter!.Waves.Count)
+                {
+                    TerminateBattle(BattleOutcome.Victory, "AllWavesClearedBeforeAction");
+                    return BuildResult(slot.SlotId, actor.UnitId, roundEnded: false, waiting: false);
+                }
+
+                SkipActiveSlot(slot, command, "WaveClearedBeforeAction");
+                CancelAllPendingSlots();
+                _pendingWaveTransition = true;
+                return FinishOrAdvanceAfterSlot(slot.SlotId, actor.UnitId);
+            }
+
             if (!CheckStep1Eligibility(actor, command, out string? postHookReason))
             {
                 ReleaseSlotReservationIfHeld(command);
@@ -1113,6 +1174,11 @@ public sealed class BattleSession
         // Step 5: Defeat check, CancelPendingByActor, and synchronous OnHpBelow / OnUnitDefeated hooks
         for (int i = 0; i < damagedTargets.Count; i++)
         {
+            if (_forcedOutcome.HasValue)
+            {
+                break;
+            }
+
             (BattleUnit target, int hpBefore) = damagedTargets[i];
             NotifyUnitHpLoss(target, hpBefore, actor.UnitId);
         }
@@ -1907,6 +1973,11 @@ public sealed class BattleSession
 
         for (int i = 0; i < periodicDamaged.Count; i++)
         {
+            if (_forcedOutcome.HasValue)
+            {
+                break;
+            }
+
             (BattleUnit unit, int hpBefore) = periodicDamaged[i];
             NotifyUnitHpLoss(unit, hpBefore, attackerUnitId: null);
         }
@@ -1948,6 +2019,17 @@ public sealed class BattleSession
             return;
         }
 
+        if (!_pendingWaveTransition && !HasAliveUnits(_enemyUnits))
+        {
+            if (CurrentWaveIndex + 1 >= _setup.Encounter!.Waves.Count)
+            {
+                TerminateBattle(BattleOutcome.Victory, "AllWavesClearedAtRoundEnd");
+                return;
+            }
+
+            _pendingWaveTransition = true;
+        }
+
         _itemLedger.ClearAllReservations();
         _scheduler.AcknowledgeRoundEnd();
 
@@ -1959,6 +2041,7 @@ public sealed class BattleSession
         {
             Outcome = BattleOutcome.RoundLimitReached;
             Phase = BattleSessionPhase.Ended;
+            OutcomeSnapshot = BattleOutcomeSnapshot.Settle(this, Outcome, completedRound, "MaxRoundsReached");
             EmitLogicEvent(seq => new BattleEndedEvent(seq, completedRound, CurrentWaveIndex, Outcome, completedRound, "MaxRoundsReached"));
             _hooks?.OnBattleEnded?.Invoke(Outcome);
             return;
@@ -2003,6 +2086,7 @@ public sealed class BattleSession
 
         Outcome = outcome;
         Phase = BattleSessionPhase.Ended;
+        OutcomeSnapshot = BattleOutcomeSnapshot.Settle(this, outcome, CurrentRound, reason);
         EmitLogicEvent(seq => new BattleEndedEvent(seq, CurrentRound, CurrentWaveIndex, outcome, CurrentRound, reason));
         _hooks?.OnBattleEnded?.Invoke(outcome);
     }
@@ -2190,6 +2274,107 @@ public sealed class BattleSession
         }
 
         return new ReadOnlyDictionary<string, AiPolicySpec>(map);
+    }
+
+    private static IReadOnlyDictionary<string, BattleEnemySpec> BuildEnemyRegistry(
+        RpgBattleSetup setup,
+        BattleSessionOptions options)
+    {
+        var map = new Dictionary<string, BattleEnemySpec>(StringComparer.Ordinal);
+
+        BattleEncounterSpec? encounter = setup.Encounter;
+        if (encounter is not null)
+        {
+            for (int w = 0; w < encounter.Waves.Count; w++)
+            {
+                IReadOnlyList<EncounterEnemyPlacementSpec> placements = encounter.Waves[w].Enemies;
+                for (int i = 0; i < placements.Count; i++)
+                {
+                    BattleEnemySpec? enemy = placements[i].Enemy;
+                    if (enemy is not null && !string.IsNullOrWhiteSpace(enemy.EnemyId))
+                    {
+                        map[enemy.EnemyId] = enemy;
+                    }
+                }
+            }
+        }
+
+        if (options.EncounterCatalog is not null)
+        {
+            foreach ((string id, BattleEnemySpec enemy) in options.EncounterCatalog.Enemies)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && enemy is not null)
+                {
+                    map[id] = enemy;
+                }
+            }
+        }
+
+        if (options.Enemies is not null)
+        {
+            foreach ((string id, BattleEnemySpec enemy) in options.Enemies)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && enemy is not null)
+                {
+                    map[id] = enemy;
+                }
+            }
+        }
+
+        return new ReadOnlyDictionary<string, BattleEnemySpec>(map);
+    }
+
+    private static IReadOnlyDictionary<string, LootPoolSpec> BuildLootPoolRegistry(
+        RpgBattleSetup setup,
+        BattleSessionOptions options)
+    {
+        var map = new Dictionary<string, LootPoolSpec>(StringComparer.Ordinal);
+
+        BattleEncounterSpec? encounter = setup.Encounter;
+        if (encounter is not null)
+        {
+            if (encounter.BonusLootPool is not null && !string.IsNullOrWhiteSpace(encounter.BonusLootPool.LootPoolId))
+            {
+                map[encounter.BonusLootPool.LootPoolId] = encounter.BonusLootPool;
+            }
+
+            for (int w = 0; w < encounter.Waves.Count; w++)
+            {
+                IReadOnlyList<EncounterEnemyPlacementSpec> placements = encounter.Waves[w].Enemies;
+                for (int i = 0; i < placements.Count; i++)
+                {
+                    LootPoolSpec? pool = placements[i].Enemy?.LootPool;
+                    if (pool is not null && !string.IsNullOrWhiteSpace(pool.LootPoolId))
+                    {
+                        map[pool.LootPoolId] = pool;
+                    }
+                }
+            }
+        }
+
+        if (options.EncounterCatalog is not null)
+        {
+            foreach ((string id, LootPoolSpec pool) in options.EncounterCatalog.LootPools)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && pool is not null)
+                {
+                    map[id] = pool;
+                }
+            }
+        }
+
+        if (options.LootPools is not null)
+        {
+            foreach ((string id, LootPoolSpec pool) in options.LootPools)
+            {
+                if (!string.IsNullOrWhiteSpace(id) && pool is not null)
+                {
+                    map[id] = pool;
+                }
+            }
+        }
+
+        return new ReadOnlyDictionary<string, LootPoolSpec>(map);
     }
 
     private static BattleUnitView BuildUnitView(BattleUnit unit)
@@ -2401,7 +2586,10 @@ public sealed class BattleSession
     }
 
     private void DispatchDirectorHook(BattleDirectorHookContext context)
-        => _hooks?.DirectorHook?.OnHook(context);
+    {
+        _director.DispatchHook(context);
+        _hooks?.DirectorHook?.OnHook(context);
+    }
 
     // ----- Initialization Helpers -----
 
@@ -2912,6 +3100,11 @@ public sealed class BattleSession
         if (options.MaxRounds <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "MaxRounds must be positive.");
+        }
+
+        if (options.MaxDirectorReentrancyDepth <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxDirectorReentrancyDepth must be positive.");
         }
     }
 
