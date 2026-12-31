@@ -107,7 +107,15 @@ public sealed class BattleEnemySpec
         string? hitCueId,
         string spriteResPath,
         string portraitResPath,
-        AiPolicySpec defaultAiPolicy)
+        AiPolicySpec defaultAiPolicy,
+        int mag = 0,
+        int flee = 0,
+        int resWind = 0,
+        int resThunder = 0,
+        int resWater = 0,
+        int resFire = 0,
+        int resEarth = 0,
+        int resPoison = 0)
         : this(
             enemyId ?? string.Empty,
             nameKey ?? string.Empty,
@@ -126,7 +134,15 @@ public sealed class BattleEnemySpec
             hitCueId,
             spriteResPath ?? string.Empty,
             portraitResPath ?? string.Empty,
-            defaultAiPolicy ?? throw new ArgumentNullException(nameof(defaultAiPolicy)))
+            defaultAiPolicy ?? throw new ArgumentNullException(nameof(defaultAiPolicy)),
+            mag,
+            flee,
+            resWind,
+            resThunder,
+            resWater,
+            resFire,
+            resEarth,
+            resPoison)
     {
     }
 
@@ -148,7 +164,15 @@ public sealed class BattleEnemySpec
         string? hitCueId,
         string spriteResPath,
         string portraitResPath,
-        AiPolicySpec defaultAiPolicy)
+        AiPolicySpec defaultAiPolicy,
+        int mag = 0,
+        int flee = 0,
+        int resWind = 0,
+        int resThunder = 0,
+        int resWater = 0,
+        int resFire = 0,
+        int resEarth = 0,
+        int resPoison = 0)
     {
         EnemyId = enemyId;
         NameKey = nameKey;
@@ -158,8 +182,16 @@ public sealed class BattleEnemySpec
         MaxHp = maxHp;
         MaxMp = maxMp;
         Atk = atk;
+        Mag = mag;
         Def = def;
         Spd = spd;
+        Flee = flee;
+        ResWind = resWind;
+        ResThunder = resThunder;
+        ResWater = resWater;
+        ResFire = resFire;
+        ResEarth = resEarth;
+        ResPoison = resPoison;
         ExpReward = expReward;
         GoldReward = goldReward;
         AbilityIds = abilityIds;
@@ -186,9 +218,25 @@ public sealed class BattleEnemySpec
 
     public int Atk { get; }
 
+    public int Mag { get; }
+
     public int Def { get; }
 
     public int Spd { get; }
+
+    public int Flee { get; }
+
+    public int ResWind { get; }
+
+    public int ResThunder { get; }
+
+    public int ResWater { get; }
+
+    public int ResFire { get; }
+
+    public int ResEarth { get; }
+
+    public int ResPoison { get; }
 
     public int ExpReward { get; }
 

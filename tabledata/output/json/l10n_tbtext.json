@@ -302,5 +302,141 @@
   {
     "key": "encounter.banner.stronghold_wave1_intro",
     "zh_cn": "第二波：黑风寨主率亲卫压阵而来！"
+  },
+  {
+    "key": "attr.mag.name",
+    "zh_cn": "灵力"
+  },
+  {
+    "key": "attr.spd.name",
+    "zh_cn": "速度"
+  },
+  {
+    "key": "attr.flee.name",
+    "zh_cn": "吉运"
+  },
+  {
+    "key": "attr.res_wind.name",
+    "zh_cn": "风抗"
+  },
+  {
+    "key": "attr.res_thunder.name",
+    "zh_cn": "雷抗"
+  },
+  {
+    "key": "attr.res_water.name",
+    "zh_cn": "水抗"
+  },
+  {
+    "key": "attr.res_fire.name",
+    "zh_cn": "火抗"
+  },
+  {
+    "key": "attr.res_earth.name",
+    "zh_cn": "土抗"
+  },
+  {
+    "key": "attr.res_poison.name",
+    "zh_cn": "毒抗"
+  },
+  {
+    "key": "tag.state.buff.double_strike.name",
+    "zh_cn": "连击"
+  },
+  {
+    "key": "tag.state.buff.defending.name",
+    "zh_cn": "防御"
+  },
+  {
+    "key": "tag.ability.element.wind.name",
+    "zh_cn": "风系"
+  },
+  {
+    "key": "tag.ability.element.thunder.name",
+    "zh_cn": "雷系"
+  },
+  {
+    "key": "tag.ability.element.water.name",
+    "zh_cn": "水系"
+  },
+  {
+    "key": "tag.ability.element.earth.name",
+    "zh_cn": "土系"
+  },
+  {
+    "key": "tag.ability.element.poison.name",
+    "zh_cn": "毒系"
+  },
+  {
+    "key": "tag.battle.immune.element.wind.name",
+    "zh_cn": "风系免疫"
+  },
+  {
+    "key": "tag.battle.immune.element.thunder.name",
+    "zh_cn": "雷系免疫"
+  },
+  {
+    "key": "tag.battle.immune.element.water.name",
+    "zh_cn": "水系免疫"
+  },
+  {
+    "key": "tag.battle.immune.element.fire.name",
+    "zh_cn": "火系免疫"
+  },
+  {
+    "key": "tag.battle.immune.element.earth.name",
+    "zh_cn": "土系免疫"
+  },
+  {
+    "key": "tag.battle.immune.element.poison.name",
+    "zh_cn": "毒系免疫"
+  },
+  {
+    "key": "tag.battle.weakness.element.wind.name",
+    "zh_cn": "风系弱点"
+  },
+  {
+    "key": "tag.battle.weakness.element.thunder.name",
+    "zh_cn": "雷系弱点"
+  },
+  {
+    "key": "tag.battle.weakness.element.water.name",
+    "zh_cn": "水系弱点"
+  },
+  {
+    "key": "tag.battle.weakness.element.fire.name",
+    "zh_cn": "火系弱点"
+  },
+  {
+    "key": "tag.battle.weakness.element.earth.name",
+    "zh_cn": "土系弱点"
+  },
+  {
+    "key": "tag.battle.weakness.element.poison.name",
+    "zh_cn": "毒系弱点"
+  },
+  {
+    "key": "tag.battle.resist.element.wind.name",
+    "zh_cn": "风系抗性"
+  },
+  {
+    "key": "tag.battle.resist.element.thunder.name",
+    "zh_cn": "雷系抗性"
+  },
+  {
+    "key": "tag.battle.resist.element.water.name",
+    "zh_cn": "水系抗性"
+  },
+  {
+    "key": "tag.battle.resist.element.fire.name",
+    "zh_cn": "火系抗性"
+  },
+  {
+    "key": "tag.battle.resist.element.earth.name",
+    "zh_cn": "土系抗性"
+  },
+  {
+    "key": "tag.battle.resist.element.poison.name",
+    "zh_cn": "毒系抗性"
   }
 ]
