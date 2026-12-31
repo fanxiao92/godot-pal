@@ -100,6 +100,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-import", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("demo-verify", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("game", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("e2e", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("full", result.StdOut, StringComparison.Ordinal);
@@ -637,5 +638,25 @@ public sealed class MakefileSmokeTests
         var rpgUnitRes = await RunMakeAsync("-n", "unit", "PROJECT=rpg");
         Assert.Equal(0, rpgUnitRes.ExitCode);
         Assert.Contains("tests/Pal.Rpg.Tests/Pal.Rpg.Tests.csproj", rpgUnitRes.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MakeDryRun_DemoVerify_DelegatesToPalBuildAndForwardsOptions()
+    {
+        var defaultRes = await RunMakeAsync("-n", "demo-verify");
+        Assert.Equal(0, defaultRes.ExitCode);
+        Assert.Contains("-- demo verify", defaultRes.StdOut, StringComparison.Ordinal);
+
+        var customRes = await RunMakeAsync(
+            "-n",
+            "demo-verify",
+            "GODOT_PATH=/tmp/godot-mono",
+            "OUT=/tmp/demo-out",
+            "ARGS=--timeout-seconds 90");
+        Assert.Equal(0, customRes.ExitCode);
+        Assert.Contains("-- demo verify", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-mono\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--out \"/tmp/demo-out\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--timeout-seconds 90", customRes.StdOut, StringComparison.Ordinal);
     }
 }
