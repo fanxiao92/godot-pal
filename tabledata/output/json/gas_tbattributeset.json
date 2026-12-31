@@ -8,7 +8,16 @@
       "MaxMP",
       "MP",
       "ATK",
-      "DEF"
+      "MAG",
+      "DEF",
+      "SPD",
+      "FLEE",
+      "RES_WIND",
+      "RES_THUNDER",
+      "RES_WATER",
+      "RES_FIRE",
+      "RES_EARTH",
+      "RES_POISON"
     ]
   }
 ]

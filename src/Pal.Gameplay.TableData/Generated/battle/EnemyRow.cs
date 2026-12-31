@@ -30,8 +30,16 @@ public sealed partial class EnemyRow : Luban.BeanBase
         MaxHp = _buf.GetProperty("max_hp").GetInt32();
         MaxMp = _buf.GetProperty("max_mp").GetInt32();
         Atk = _buf.GetProperty("atk").GetInt32();
+        {if (_buf.TryGetProperty("mag", out var _j) && _j.ValueKind != JsonValueKind.Null) { Mag = _j.GetInt32(); } else { Mag = null; } }
         Def = _buf.GetProperty("def").GetInt32();
         Spd = _buf.GetProperty("spd").GetInt32();
+        {if (_buf.TryGetProperty("flee", out var _j) && _j.ValueKind != JsonValueKind.Null) { Flee = _j.GetInt32(); } else { Flee = null; } }
+        {if (_buf.TryGetProperty("res_wind", out var _j) && _j.ValueKind != JsonValueKind.Null) { ResWind = _j.GetInt32(); } else { ResWind = null; } }
+        {if (_buf.TryGetProperty("res_thunder", out var _j) && _j.ValueKind != JsonValueKind.Null) { ResThunder = _j.GetInt32(); } else { ResThunder = null; } }
+        {if (_buf.TryGetProperty("res_water", out var _j) && _j.ValueKind != JsonValueKind.Null) { ResWater = _j.GetInt32(); } else { ResWater = null; } }
+        {if (_buf.TryGetProperty("res_fire", out var _j) && _j.ValueKind != JsonValueKind.Null) { ResFire = _j.GetInt32(); } else { ResFire = null; } }
+        {if (_buf.TryGetProperty("res_earth", out var _j) && _j.ValueKind != JsonValueKind.Null) { ResEarth = _j.GetInt32(); } else { ResEarth = null; } }
+        {if (_buf.TryGetProperty("res_poison", out var _j) && _j.ValueKind != JsonValueKind.Null) { ResPoison = _j.GetInt32(); } else { ResPoison = null; } }
         ExpReward = _buf.GetProperty("exp_reward").GetInt32();
         GoldReward = _buf.GetProperty("gold_reward").GetInt32();
         { var __json0 = _buf.GetProperty("ability_ids"); AbilityIds = new System.Collections.Generic.List<string>(__json0.GetArrayLength()); foreach(JsonElement __e0 in __json0.EnumerateArray()) { string __v0;  __v0 = __e0.GetString();  AbilityIds.Add(__v0); }   }
@@ -85,6 +93,10 @@ public sealed partial class EnemyRow : Luban.BeanBase
     /// </summary>
     public readonly int Atk;
     /// <summary>
+    /// 灵力（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? Mag;
+    /// <summary>
     /// 防御力
     /// </summary>
     public readonly int Def;
@@ -92,6 +104,34 @@ public sealed partial class EnemyRow : Luban.BeanBase
     /// 速度
     /// </summary>
     public readonly int Spd;
+    /// <summary>
+    /// 吉运/逃跑（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? Flee;
+    /// <summary>
+    /// 风属性抗性（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? ResWind;
+    /// <summary>
+    /// 雷属性抗性（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? ResThunder;
+    /// <summary>
+    /// 水属性抗性（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? ResWater;
+    /// <summary>
+    /// 火属性抗性（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? ResFire;
+    /// <summary>
+    /// 土属性抗性（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? ResEarth;
+    /// <summary>
+    /// 毒抗性（可选，缺省默认 0）
+    /// </summary>
+    public readonly int? ResPoison;
     /// <summary>
     /// 击败经验奖励
     /// </summary>
@@ -155,8 +195,16 @@ public sealed partial class EnemyRow : Luban.BeanBase
         + "maxHp:" + MaxHp + ","
         + "maxMp:" + MaxMp + ","
         + "atk:" + Atk + ","
+        + "mag:" + Mag + ","
         + "def:" + Def + ","
         + "spd:" + Spd + ","
+        + "flee:" + Flee + ","
+        + "resWind:" + ResWind + ","
+        + "resThunder:" + ResThunder + ","
+        + "resWater:" + ResWater + ","
+        + "resFire:" + ResFire + ","
+        + "resEarth:" + ResEarth + ","
+        + "resPoison:" + ResPoison + ","
         + "expReward:" + ExpReward + ","
         + "goldReward:" + GoldReward + ","
         + "abilityIds:" + Luban.StringUtil.CollectionToString(AbilityIds) + ","

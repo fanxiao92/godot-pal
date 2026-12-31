@@ -1,4 +1,4 @@
 ##var,id,name_key,attribute_ids
 ##type,string,string,list
 ##,属性集ID,名称文本键,包含属性ID列表
-,combat_default,attr_set.combat_default.name,MaxHP;HP;MaxMP;MP;ATK;DEF
+,combat_default,attr_set.combat_default.name,MaxHP;HP;MaxMP;MP;ATK;MAG;DEF;SPD;FLEE;RES_WIND;RES_THUNDER;RES_WATER;RES_FIRE;RES_EARTH;RES_POISON

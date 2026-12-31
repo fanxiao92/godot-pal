@@ -191,14 +191,7 @@ public static class BattleEncounterMapper
             }
 
             string enemyScope = $"battle.TbEnemy['{row.Id}']";
-            TableDataValidation.ValidateIntRange(enemyScope, "level", row.Level, 1, 99);
-            TableDataValidation.ValidateIntRange(enemyScope, "max_hp", row.MaxHp, 1, 999999);
-            TableDataValidation.ValidateIntRange(enemyScope, "max_mp", row.MaxMp, 0, 99999);
-            TableDataValidation.ValidateIntRange(enemyScope, "atk", row.Atk, 1, 9999);
-            TableDataValidation.ValidateIntRange(enemyScope, "def", row.Def, 0, 9999);
-            TableDataValidation.ValidateIntRange(enemyScope, "spd", row.Spd, 1, 999);
-            TableDataValidation.ValidateIntRange(enemyScope, "exp_reward", row.ExpReward, 0, 999999);
-            TableDataValidation.ValidateIntRange(enemyScope, "gold_reward", row.GoldReward, 0, 999999);
+            TableDataValidation.ValidateEnemyNumericRanges(enemyScope, row);
 
             if (string.IsNullOrWhiteSpace(row.AttributeSetId) || tables.TbAttributeSet.GetOrDefault(row.AttributeSetId) is null)
             {
@@ -269,7 +262,15 @@ public static class BattleEncounterMapper
                 hitCueId,
                 spriteResPath,
                 portraitResPath,
-                defaultAiPolicy);
+                defaultAiPolicy,
+                mag: row.Mag ?? 0,
+                flee: row.Flee ?? 0,
+                resWind: row.ResWind ?? 0,
+                resThunder: row.ResThunder ?? 0,
+                resWater: row.ResWater ?? 0,
+                resFire: row.ResFire ?? 0,
+                resEarth: row.ResEarth ?? 0,
+                resPoison: row.ResPoison ?? 0);
 
             if (!result.TryAdd(row.Id, enemySpec))
             {

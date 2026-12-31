@@ -6,4 +6,13 @@
 ,MaxMP,attr.max_mp.name,50,0,9999,null,true,icons/placeholder_attr.tres
 ,MP,attr.mp.name,50,0,null,MaxMP,true,icons/placeholder_attr.tres
 ,ATK,attr.atk.name,20,0,9999,null,false,icons/placeholder_attr.tres
+,MAG,attr.mag.name,10,0,9999,null,false,icons/placeholder_attr.tres
 ,DEF,attr.def.name,10,0,9999,null,false,icons/placeholder_attr.tres
+,SPD,attr.spd.name,10,0,999,null,false,icons/placeholder_attr.tres
+,FLEE,attr.flee.name,10,0,999,null,false,icons/placeholder_attr.tres
+,RES_WIND,attr.res_wind.name,0,0,100,null,true,icons/placeholder_attr.tres
+,RES_THUNDER,attr.res_thunder.name,0,0,100,null,true,icons/placeholder_attr.tres
+,RES_WATER,attr.res_water.name,0,0,100,null,true,icons/placeholder_attr.tres
+,RES_FIRE,attr.res_fire.name,0,0,100,null,true,icons/placeholder_attr.tres
+,RES_EARTH,attr.res_earth.name,0,0,100,null,true,icons/placeholder_attr.tres
+,RES_POISON,attr.res_poison.name,0,0,100,null,true,icons/placeholder_attr.tres
