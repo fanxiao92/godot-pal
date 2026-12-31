@@ -72,6 +72,18 @@ public sealed class EncounterDirectorRuntime : IBattleDirectorHook
         return Array.AsReadOnly(sorted);
     }
 
+    internal void RestoreConsumedOnceRuleIds(IReadOnlyList<string> ruleIds)
+    {
+        _consumedOnceRuleIds.Clear();
+        for (int i = 0; i < ruleIds.Count; i++)
+        {
+            if (!string.IsNullOrWhiteSpace(ruleIds[i]))
+            {
+                _consumedOnceRuleIds.Add(ruleIds[i]);
+            }
+        }
+    }
+
     void IBattleDirectorHook.OnHook(BattleDirectorHookContext context)
         => DispatchHook(context);
 

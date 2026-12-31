@@ -64,6 +64,13 @@ public sealed class BattleSessionOptions
     public DeterministicBattleAiOptions? AiOptions { get; init; }
 
     public BattleFormulaOptions FormulaOptions { get; init; } = BattleFormulaOptions.Default;
+
+    /// <summary>
+    /// When <see langword="true"/>, computes and records canonical round-end and terminal SHA-256
+    /// logic checksums in <see cref="BattleSession.LogicChecksums"/>. Defaults to <see langword="false"/>
+    /// to keep batch hot paths free of hashing overhead unless requested.
+    /// </summary>
+    public bool RecordLogicChecksums { get; init; }
 }
 
 /// <summary>Read-only result returned by stepping one scheduled action or submitting an external decision.</summary>
