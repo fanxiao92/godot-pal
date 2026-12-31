@@ -5,7 +5,8 @@ namespace Pal.Gameplay.Interaction;
 
 /// <summary>
 /// Non-static single-instance runtime facade coordinating interactable registration, dynamic option
-/// evaluation, deterministic dual-source target selection, and FIFO post-commit event dispatch.
+/// evaluation, deterministic dual-source target selection, two-step interaction requests with forced
+/// re-verification, managed session lifecycles, and FIFO post-commit event dispatch.
 /// </summary>
 public sealed partial class InteractionSystem
 {
@@ -102,6 +103,8 @@ public sealed partial class InteractionSystem
         }
 
         List<InteractionDispatchItem>? dispatchItems = null;
+        InvalidatePendingRequestsForTarget(interactableId, ref dispatchItems);
+        InvalidateActiveSessionsForTarget(interactableId, ref dispatchItems);
         RefreshSelectionsAfterUnregister(interactableId, ref dispatchItems);
 
         if (dispatchItems is not null)
@@ -203,7 +206,7 @@ public sealed partial class InteractionSystem
                 _selections[key] = new SelectionEntry(remaining, nextSnapshot);
             }
 
-            if (!previousSnapshot.Equals(nextSnapshot) && _selectionChangedHub.HasSubscribers)
+            if (!previousSnapshot.Equals(nextSnapshot) && HasAnyEventSubscribers)
             {
                 dispatchItems ??= new List<InteractionDispatchItem>();
                 var changedEvent = new InteractionSelectionChangedEvent(
