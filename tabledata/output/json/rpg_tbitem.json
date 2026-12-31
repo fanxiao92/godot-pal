@@ -48,5 +48,101 @@
     "buy_price": 0,
     "sell_price": 0,
     "icon_path": "icons/placeholder_emblem.tres"
+  },
+  {
+    "id": "equip_head_circlet",
+    "name_key": "item.equip_head_circlet.name",
+    "desc_key": "item.equip_head_circlet.desc",
+    "category_id": "equip_head",
+    "rarity": 2,
+    "flags": 2,
+    "max_stack": 1,
+    "buy_price": 180,
+    "sell_price": 90,
+    "icon_path": "icons/placeholder_emblem.tres"
+  },
+  {
+    "id": "equip_body_vital_armor",
+    "name_key": "item.equip_body_vital_armor.name",
+    "desc_key": "item.equip_body_vital_armor.desc",
+    "category_id": "equip_body",
+    "rarity": 3,
+    "flags": 2,
+    "max_stack": 1,
+    "buy_price": 320,
+    "sell_price": 160,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "equip_shoulder_cloak",
+    "name_key": "item.equip_shoulder_cloak.name",
+    "desc_key": "item.equip_shoulder_cloak.desc",
+    "category_id": "equip_shoulder",
+    "rarity": 2,
+    "flags": 2,
+    "max_stack": 1,
+    "buy_price": 200,
+    "sell_price": 100,
+    "icon_path": "icons/placeholder_buff.tres"
+  },
+  {
+    "id": "equip_hand_iron_sword",
+    "name_key": "item.equip_hand_iron_sword.name",
+    "desc_key": "item.equip_hand_iron_sword.desc",
+    "category_id": "equip_hand",
+    "rarity": 2,
+    "flags": 2,
+    "max_stack": 1,
+    "buy_price": 260,
+    "sell_price": 130,
+    "icon_path": "icons/placeholder_firebolt.tres"
+  },
+  {
+    "id": "equip_hand_spirit_staff",
+    "name_key": "item.equip_hand_spirit_staff.name",
+    "desc_key": "item.equip_hand_spirit_staff.desc",
+    "category_id": "equip_hand",
+    "rarity": 4,
+    "flags": 2,
+    "max_stack": 1,
+    "buy_price": 480,
+    "sell_price": 240,
+    "icon_path": "icons/placeholder_heal.tres"
+  },
+  {
+    "id": "equip_feet_wind_boots",
+    "name_key": "item.equip_feet_wind_boots.name",
+    "desc_key": "item.equip_feet_wind_boots.desc",
+    "category_id": "equip_feet",
+    "rarity": 2,
+    "flags": 2,
+    "max_stack": 1,
+    "buy_price": 220,
+    "sell_price": 110,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "equip_wear_ward_pendant",
+    "name_key": "item.equip_wear_ward_pendant.name",
+    "desc_key": "item.equip_wear_ward_pendant.desc",
+    "category_id": "equip_wear",
+    "rarity": 3,
+    "flags": 2,
+    "max_stack": 1,
+    "buy_price": 300,
+    "sell_price": 150,
+    "icon_path": "icons/placeholder_emblem.tres"
+  },
+  {
+    "id": "equip_wear_lucky_charm",
+    "name_key": "item.equip_wear_lucky_charm.name",
+    "desc_key": "item.equip_wear_lucky_charm.desc",
+    "category_id": "equip_wear",
+    "rarity": 1,
+    "flags": 2,
+    "max_stack": 5,
+    "buy_price": 90,
+    "sell_price": 45,
+    "icon_path": "icons/placeholder_elixir.tres"
   }
 ]

@@ -14,6 +14,8 @@ public sealed class TableDatabase : ITextResolver
 
     private readonly ReadOnlyDictionary<(string CharacterId, int Level), CharacterGrowthSpec> _characterGrowthByKey;
     private readonly ReadOnlyDictionary<string, IReadOnlyList<CharacterGrowthSpec>> _characterGrowthCurves;
+    private readonly CharacterProgressionCatalogSpec _characterProgressionCatalog;
+    private readonly EquipmentCatalogSpec _equipmentCatalog;
 
     internal TableDatabase(Tables tables)
     {
@@ -91,33 +93,15 @@ public sealed class TableDatabase : ITextResolver
 
         Shops = new ReadOnlyDictionary<string, ShopSpec>(shops);
 
-        var allGrowth = new List<CharacterGrowthSpec>(tables.TbCharacterGrowth.DataList.Count);
-        var growthByKey = new Dictionary<(string CharacterId, int Level), CharacterGrowthSpec>(tables.TbCharacterGrowth.DataList.Count);
-        var curvesRaw = new Dictionary<string, List<CharacterGrowthSpec>>(StringComparer.Ordinal);
-        foreach (CharacterGrowthRow row in tables.TbCharacterGrowth.DataList)
-        {
-            CharacterGrowthSpec spec = MapCharacterGrowth(row);
-            allGrowth.Add(spec);
-            growthByKey.Add((row.CharacterId, row.Level), spec);
-            if (!curvesRaw.TryGetValue(row.CharacterId, out List<CharacterGrowthSpec>? curve))
-            {
-                curve = new List<CharacterGrowthSpec>();
-                curvesRaw.Add(row.CharacterId, curve);
-            }
+        CharacterProgressionMapper.BuiltProgressionData progression = CharacterProgressionMapper.ValidateAndBuild(tables);
+        CharacterGrowth = progression.AllRows;
+        _characterGrowthByKey = progression.ByKey;
+        _characterGrowthCurves = progression.Curves;
+        _characterProgressionCatalog = progression.Catalog;
+        CharacterProgressionProfiles = progression.Catalog.Profiles;
 
-            curve.Add(spec);
-        }
-
-        var curves = new Dictionary<string, IReadOnlyList<CharacterGrowthSpec>>(curvesRaw.Count, StringComparer.Ordinal);
-        foreach ((string characterId, List<CharacterGrowthSpec> curve) in curvesRaw)
-        {
-            curve.Sort(static (left, right) => left.Level.CompareTo(right.Level));
-            curves.Add(characterId, new ReadOnlyCollection<CharacterGrowthSpec>(curve.ToArray()));
-        }
-
-        CharacterGrowth = new ReadOnlyCollection<CharacterGrowthSpec>(allGrowth.ToArray());
-        _characterGrowthByKey = new ReadOnlyDictionary<(string CharacterId, int Level), CharacterGrowthSpec>(growthByKey);
-        _characterGrowthCurves = new ReadOnlyDictionary<string, IReadOnlyList<CharacterGrowthSpec>>(curves);
+        _equipmentCatalog = EquipmentTableMapper.ToSpec(tables, Items);
+        Equipments = _equipmentCatalog.Equipments;
     }
 
     internal Tables Tables { get; }
@@ -136,6 +120,10 @@ public sealed class TableDatabase : ITextResolver
 
     public IReadOnlyList<CharacterGrowthSpec> CharacterGrowth { get; }
 
+    public IReadOnlyDictionary<string, CharacterProgressionProfileSpec> CharacterProgressionProfiles { get; }
+
+    public IReadOnlyDictionary<string, EquipmentSpec> Equipments { get; }
+
     public GasCatalogSpec ToGasSpec(Func<string, AbilityExecutionCallback?>? executorResolver = null) =>
         GasTableMapper.ToSpec(Tables, executorResolver);
 
@@ -143,6 +131,10 @@ public sealed class TableDatabase : ITextResolver
 
     public BattleEncounterSpec ToBattleEncounterSpec(string encounterId) =>
         BattleEncounterMapper.ToEncounterSpec(Tables, encounterId);
+
+    public CharacterProgressionCatalogSpec ToCharacterProgressionCatalog() => _characterProgressionCatalog;
+
+    public EquipmentCatalogSpec ToEquipmentCatalog() => _equipmentCatalog;
 
     public GameplayTagEntrySpec GetGameplayTag(string id)
     {
@@ -295,6 +287,19 @@ public sealed class TableDatabase : ITextResolver
         return curve;
     }
 
+    public CharacterProgressionProfileSpec GetCharacterProgressionProfile(string characterId) =>
+        _characterProgressionCatalog.GetProfile(characterId);
+
+    public bool TryGetCharacterProgressionProfile(
+        string characterId,
+        [NotNullWhen(true)] out CharacterProgressionProfileSpec? profile) =>
+        _characterProgressionCatalog.TryGetProfile(characterId, out profile);
+
+    public EquipmentSpec GetEquipment(string itemId) => _equipmentCatalog.GetEquipment(itemId);
+
+    public bool TryGetEquipment(string itemId, [NotNullWhen(true)] out EquipmentSpec? equipment) =>
+        _equipmentCatalog.TryGetEquipment(itemId, out equipment);
+
     public string ResolveText(string key, string lang)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -332,15 +337,4 @@ public sealed class TableDatabase : ITextResolver
         text = entry.ZhCn;
         return true;
     }
-
-    private static CharacterGrowthSpec MapCharacterGrowth(CharacterGrowthRow row) =>
-        new(
-            row.CharacterId,
-            row.Level,
-            row.ExpRequired,
-            row.MaxHp,
-            row.MaxMp,
-            row.Atk,
-            row.Def,
-            row.Spd);
 }

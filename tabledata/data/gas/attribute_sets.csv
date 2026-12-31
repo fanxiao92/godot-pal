@@ -2,3 +2,4 @@
 ##type,string,string,list
 ##,属性集ID,名称文本键,包含属性ID列表
 ,combat_default,attr_set.combat_default.name,MaxHP;HP;MaxMP;MP;ATK;DEF
+,rpg_character,attr_set.rpg_character.name,MaxHP;HP;MaxMP;MP;ATK;MagicPower;DEF;Dexterity;FleeRate

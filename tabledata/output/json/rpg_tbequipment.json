@@ -1,0 +1,90 @@
+[
+  {
+    "item_id": "equip_head_circlet",
+    "equip_slot": 1,
+    "effect_ids": [
+      "effect_equip_head_circlet"
+    ],
+    "ability_ids": [],
+    "allowed_character_ids": [],
+    "min_level": 1
+  },
+  {
+    "item_id": "equip_body_vital_armor",
+    "equip_slot": 2,
+    "effect_ids": [
+      "effect_equip_body_vital_armor"
+    ],
+    "ability_ids": [],
+    "allowed_character_ids": [],
+    "min_level": 1
+  },
+  {
+    "item_id": "equip_shoulder_cloak",
+    "equip_slot": 3,
+    "effect_ids": [
+      "effect_equip_shoulder_cloak"
+    ],
+    "ability_ids": [],
+    "allowed_character_ids": [],
+    "min_level": 1
+  },
+  {
+    "item_id": "equip_hand_iron_sword",
+    "equip_slot": 4,
+    "effect_ids": [
+      "effect_equip_hand_iron_sword"
+    ],
+    "ability_ids": [
+      "ability_ward_aura"
+    ],
+    "allowed_character_ids": [],
+    "min_level": 1
+  },
+  {
+    "item_id": "equip_hand_spirit_staff",
+    "equip_slot": 4,
+    "effect_ids": [
+      "effect_equip_hand_spirit_staff"
+    ],
+    "ability_ids": [
+      "ability_firebolt"
+    ],
+    "allowed_character_ids": [
+      "hero_linger"
+    ],
+    "min_level": 3
+  },
+  {
+    "item_id": "equip_feet_wind_boots",
+    "equip_slot": 5,
+    "effect_ids": [
+      "effect_equip_feet_wind_boots"
+    ],
+    "ability_ids": [],
+    "allowed_character_ids": [],
+    "min_level": 2
+  },
+  {
+    "item_id": "equip_wear_ward_pendant",
+    "equip_slot": 6,
+    "effect_ids": [
+      "effect_equip_wear_ward_pendant"
+    ],
+    "ability_ids": [
+      "ability_ward_aura"
+    ],
+    "allowed_character_ids": [],
+    "min_level": 1
+  },
+  {
+    "item_id": "equip_wear_lucky_charm",
+    "equip_slot": 6,
+    "effect_ids": [
+      "effect_equip_wear_lucky_charm"
+    ],
+    "ability_ids": [],
+    "allowed_character_ids": [],
+    "min_level": 1
+  }
+]

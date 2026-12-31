@@ -30,14 +30,16 @@ public sealed class GasTableSpecTests
         Assert.True(spec.TagCatalog.Contains("State.Buff.Focus"));
         Assert.True(spec.TagCatalog.Contains("Cooldown.Ability.Firebolt"));
 
-        Assert.Equal(6, spec.Attributes.Count);
+        Assert.Equal(9, spec.Attributes.Count);
         Assert.True(spec.Attributes.Contains("HP"));
         Assert.Equal("MaxHP", spec.Attributes.GetDefinition("HP").MaxAttributeId);
         Assert.True(spec.AttributeSets.ContainsKey("combat_default"));
         Assert.Equal(6, spec.GetAttributeSet("combat_default").Count);
+        Assert.True(spec.AttributeSets.ContainsKey("rpg_character"));
+        Assert.Equal(9, spec.GetAttributeSet("rpg_character").Count);
 
-        Assert.Equal(7, spec.Registry.EffectCount);
-        Assert.Equal(3, spec.Registry.AbilityCount);
+        Assert.Equal(15, spec.Registry.EffectCount);
+        Assert.Equal(5, spec.Registry.AbilityCount);
 
         var fireboltAbility = spec.Registry.GetAbility("ability_firebolt");
         Assert.Equal("effect_cd_firebolt", fireboltAbility.CooldownEffectId);
@@ -646,7 +648,9 @@ public sealed class GasTableSpecTests
         });
 
         Assert.True(spec.ValidationReport.IsValid);
-        Assert.Equal(["ability_firebolt", "ability_poison_strike", "ability_heal_pulse"], resolvedAbilityIds);
+        Assert.Equal(
+            ["ability_firebolt", "ability_poison_strike", "ability_heal_pulse", "ability_sword_slash", "ability_ward_aura"],
+            resolvedAbilityIds);
         Assert.NotNull(spec.Registry.GetAbility("ability_firebolt").CustomExecution);
         Assert.Null(spec.Registry.GetAbility("ability_poison_strike").CustomExecution);
         Assert.Null(spec.Registry.GetAbility("ability_heal_pulse").CustomExecution);

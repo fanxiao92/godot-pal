@@ -127,6 +127,7 @@ public static class RepoHygieneChecker
         "data",
         "docs",
         "reference",
+        "samples",
         "src",
         "tabledata",
         "tests",
@@ -147,7 +148,6 @@ public static class RepoHygieneChecker
 
     private static readonly string[] RetiredDirectories =
     [
-        "samples",
         "src/Pal.Game/Samples",
         "src/Pal.Core/Legacy",
         "tests/Pal.Game.Tests/Tests/Fixtures",
@@ -516,7 +516,7 @@ public static class RepoHygieneChecker
 
     private static void CheckGdignoreStrayUids(string root, List<string> failures)
     {
-        foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
+        foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests", "samples/Pal.Rpg.Demo" })
         {
             var projectRoot = Path.Combine(root, godotDir.Replace('/', Path.DirectorySeparatorChar));
             if (!IsScanDirectory(root, projectRoot))
@@ -1003,7 +1003,7 @@ public static class RepoHygieneChecker
             "gdunit4_testadapter_v5",
         };
 
-        foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
+        foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests", "samples/Pal.Rpg.Demo" })
         {
             var projectRoot = Path.Combine(root, godotDir.Replace('/', Path.DirectorySeparatorChar));
             if (!IsScanDirectory(root, projectRoot))

@@ -245,8 +245,8 @@ public sealed class TableDataPipelineTests
             committedBefore,
             caseName: "dup-composite-growth-key",
             relativeXlsxFile: "tabledata/data/rpg/character_growth.xlsx",
-            oldToken: "<c r=\"C5\"><v>2</v></c>",
-            newToken: "<c r=\"C5\"><v>1</v></c>",
+            oldToken: "<c r=\"D5\" t=\"n\"><v>2</v></c>",
+            newToken: "<c r=\"D5\" t=\"n\"><v>1</v></c>",
             expectedDiagnosticTokens: ["rpg.TbCharacterGrowth", "character_id+level", "hero_xiaoyao"]);
 
         // 2. Broken cross-table ItemId in battle/loot_pools

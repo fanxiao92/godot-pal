@@ -21,13 +21,18 @@ public sealed partial class CharacterGrowthRow : Luban.BeanBase
     public CharacterGrowthRow(JsonElement _buf) 
     {
         CharacterId = _buf.GetProperty("character_id").GetString();
+        CharacterNameKey = _buf.GetProperty("character_name_key").GetString();
+        CharacterNameKey_Ref = null;
         Level = _buf.GetProperty("level").GetInt32();
-        ExpRequired = _buf.GetProperty("exp_required").GetInt32();
+        ExpToNext = _buf.GetProperty("exp_to_next").GetInt32();
         MaxHp = _buf.GetProperty("max_hp").GetInt32();
         MaxMp = _buf.GetProperty("max_mp").GetInt32();
-        Atk = _buf.GetProperty("atk").GetInt32();
-        Def = _buf.GetProperty("def").GetInt32();
-        Spd = _buf.GetProperty("spd").GetInt32();
+        Attack = _buf.GetProperty("attack").GetInt32();
+        MagicPower = _buf.GetProperty("magic_power").GetInt32();
+        Defense = _buf.GetProperty("defense").GetInt32();
+        Dexterity = _buf.GetProperty("dexterity").GetInt32();
+        FleeRate = _buf.GetProperty("flee_rate").GetInt32();
+        { var __json0 = _buf.GetProperty("unlock_ability_ids"); UnlockAbilityIds = new System.Collections.Generic.List<string>(__json0.GetArrayLength()); foreach(JsonElement __e0 in __json0.EnumerateArray()) { string __v0;  __v0 = __e0.GetString();  UnlockAbilityIds.Add(__v0); }   }
     }
 
     public static CharacterGrowthRow DeserializeCharacterGrowthRow(JsonElement _buf)
@@ -40,13 +45,18 @@ public sealed partial class CharacterGrowthRow : Luban.BeanBase
     /// </summary>
     public readonly string CharacterId;
     /// <summary>
+    /// 角色显示名称稳定文本键
+    /// </summary>
+    public readonly string CharacterNameKey;
+    public l10n.TextRow CharacterNameKey_Ref;
+    /// <summary>
     /// 等级
     /// </summary>
     public readonly int Level;
     /// <summary>
-    /// 升至该等级累计经验
+    /// 升至下一级所需经验（非满级须大于0，满级须为0）
     /// </summary>
-    public readonly int ExpRequired;
+    public readonly int ExpToNext;
     /// <summary>
     /// 最大生命值
     /// </summary>
@@ -58,34 +68,55 @@ public sealed partial class CharacterGrowthRow : Luban.BeanBase
     /// <summary>
     /// 攻击力
     /// </summary>
-    public readonly int Atk;
+    public readonly int Attack;
+    /// <summary>
+    /// 灵力
+    /// </summary>
+    public readonly int MagicPower;
     /// <summary>
     /// 防御力
     /// </summary>
-    public readonly int Def;
+    public readonly int Defense;
     /// <summary>
-    /// 速度
+    /// 身法
     /// </summary>
-    public readonly int Spd;
+    public readonly int Dexterity;
+    /// <summary>
+    /// 吉运
+    /// </summary>
+    public readonly int FleeRate;
+    /// <summary>
+    /// 本级解锁的 GAS 能力ID列表
+    /// </summary>
+    public readonly System.Collections.Generic.List<string> UnlockAbilityIds;
+    public System.Collections.Generic.List<gas.AbilityRow> UnlockAbilityIds_Ref;
    
     public const int __ID__ = 1010379183;
     public override int GetTypeId() => __ID__;
 
     public  void ResolveRef(Tables tables)
     {
+        CharacterNameKey_Ref = tables.TbText.GetOrDefault(CharacterNameKey);
+        UnlockAbilityIds_Ref = new System.Collections.Generic.List<gas.AbilityRow>();
+        foreach (var _v in UnlockAbilityIds) { UnlockAbilityIds_Ref.Add(tables.TbAbility.GetOrDefault(_v)); }
+
     }
 
     public override string ToString()
     {
         return "{ "
         + "characterId:" + CharacterId + ","
+        + "characterNameKey:" + CharacterNameKey + ","
         + "level:" + Level + ","
-        + "expRequired:" + ExpRequired + ","
+        + "expToNext:" + ExpToNext + ","
         + "maxHp:" + MaxHp + ","
         + "maxMp:" + MaxMp + ","
-        + "atk:" + Atk + ","
-        + "def:" + Def + ","
-        + "spd:" + Spd + ","
+        + "attack:" + Attack + ","
+        + "magicPower:" + MagicPower + ","
+        + "defense:" + Defense + ","
+        + "dexterity:" + Dexterity + ","
+        + "fleeRate:" + FleeRate + ","
+        + "unlockAbilityIds:" + Luban.StringUtil.CollectionToString(UnlockAbilityIds) + ","
         + "}";
     }
 }

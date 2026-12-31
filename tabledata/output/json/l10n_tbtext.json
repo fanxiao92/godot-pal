@@ -302,5 +302,217 @@
   {
     "key": "encounter.banner.stronghold_wave1_intro",
     "zh_cn": "第二波：黑风寨主率亲卫压阵而来！"
+  },
+  {
+    "key": "attr.magic_power.name",
+    "zh_cn": "灵力"
+  },
+  {
+    "key": "attr.dexterity.name",
+    "zh_cn": "身法"
+  },
+  {
+    "key": "attr.flee_rate.name",
+    "zh_cn": "吉运"
+  },
+  {
+    "key": "attr_set.rpg_character.name",
+    "zh_cn": "角色养成属性集"
+  },
+  {
+    "key": "char.hero_xiaoyao.name",
+    "zh_cn": "青衫剑客"
+  },
+  {
+    "key": "char.hero_linger.name",
+    "zh_cn": "灵泉术士"
+  },
+  {
+    "key": "equip_slot.head.name",
+    "zh_cn": "头戴"
+  },
+  {
+    "key": "equip_slot.body.name",
+    "zh_cn": "身穿"
+  },
+  {
+    "key": "equip_slot.shoulder.name",
+    "zh_cn": "披挂"
+  },
+  {
+    "key": "equip_slot.hand.name",
+    "zh_cn": "手持"
+  },
+  {
+    "key": "equip_slot.feet.name",
+    "zh_cn": "脚穿"
+  },
+  {
+    "key": "equip_slot.wear.name",
+    "zh_cn": "佩戴"
+  },
+  {
+    "key": "item_cat.equip_head.name",
+    "zh_cn": "头戴装备"
+  },
+  {
+    "key": "item_cat.equip_body.name",
+    "zh_cn": "身穿装备"
+  },
+  {
+    "key": "item_cat.equip_shoulder.name",
+    "zh_cn": "披挂装备"
+  },
+  {
+    "key": "item_cat.equip_hand.name",
+    "zh_cn": "手持装备"
+  },
+  {
+    "key": "item_cat.equip_feet.name",
+    "zh_cn": "脚穿装备"
+  },
+  {
+    "key": "item_cat.equip_wear.name",
+    "zh_cn": "佩戴装备"
+  },
+  {
+    "key": "ability.sword_slash.name",
+    "zh_cn": "御风剑诀"
+  },
+  {
+    "key": "ability.sword_slash.desc",
+    "zh_cn": "凝气挥剑对单体目标造成稳定斩击伤害"
+  },
+  {
+    "key": "ability.ward_aura.name",
+    "zh_cn": "灵护真诀"
+  },
+  {
+    "key": "ability.ward_aura.desc",
+    "zh_cn": "施展护体灵光恢复自身生命并驱散异常"
+  },
+  {
+    "key": "effect.equip_head_circlet.name",
+    "zh_cn": "青玉头冠加持"
+  },
+  {
+    "key": "effect.equip_body_vital_armor.name",
+    "zh_cn": "生机皮甲加持"
+  },
+  {
+    "key": "effect.equip_shoulder_cloak.name",
+    "zh_cn": "流云披风加持"
+  },
+  {
+    "key": "effect.equip_hand_iron_sword.name",
+    "zh_cn": "精铁长剑加持"
+  },
+  {
+    "key": "effect.equip_hand_spirit_staff.name",
+    "zh_cn": "灵木法杖加持"
+  },
+  {
+    "key": "effect.equip_feet_wind_boots.name",
+    "zh_cn": "疾风布靴加持"
+  },
+  {
+    "key": "effect.equip_wear_ward_pendant.name",
+    "zh_cn": "护心玉佩加持"
+  },
+  {
+    "key": "effect.equip_wear_lucky_charm.name",
+    "zh_cn": "平安符箓加持"
+  },
+  {
+    "key": "item.equip_head_circlet.name",
+    "zh_cn": "青玉头冠"
+  },
+  {
+    "key": "item.equip_head_circlet.desc",
+    "zh_cn": "温润青玉雕琢的头冠，提升真气上限与灵力"
+  },
+  {
+    "key": "item.equip_body_vital_armor.name",
+    "zh_cn": "生机皮甲"
+  },
+  {
+    "key": "item.equip_body_vital_armor.desc",
+    "zh_cn": "注入生机灵纹的护甲，大幅提升最大生命值与防御力"
+  },
+  {
+    "key": "item.equip_shoulder_cloak.name",
+    "zh_cn": "流云披风"
+  },
+  {
+    "key": "item.equip_shoulder_cloak.desc",
+    "zh_cn": "轻盈耐磨的云纹披风，提升防御与吉运"
+  },
+  {
+    "key": "item.equip_hand_iron_sword.name",
+    "zh_cn": "精铁长剑"
+  },
+  {
+    "key": "item.equip_hand_iron_sword.desc",
+    "zh_cn": "百炼精铁所铸长剑，提升攻击与身法并附带灵护真诀"
+  },
+  {
+    "key": "item.equip_hand_spirit_staff.name",
+    "zh_cn": "灵木法杖"
+  },
+  {
+    "key": "item.equip_hand_spirit_staff.desc",
+    "zh_cn": "古木凝灵制成的法杖，仅限灵泉术士且达到3级后佩用"
+  },
+  {
+    "key": "item.equip_feet_wind_boots.name",
+    "zh_cn": "疾风布靴"
+  },
+  {
+    "key": "item.equip_feet_wind_boots.desc",
+    "zh_cn": "轻捷贴足的布靴，需达到2级方可驾驭，提升身法与吉运"
+  },
+  {
+    "key": "item.equip_wear_ward_pendant.name",
+    "zh_cn": "护心玉佩"
+  },
+  {
+    "key": "item.equip_wear_ward_pendant.desc",
+    "zh_cn": "温润护心佩饰，提升最大生命与防御并附带灵护真诀"
+  },
+  {
+    "key": "item.equip_wear_lucky_charm.name",
+    "zh_cn": "平安符箓"
+  },
+  {
+    "key": "item.equip_wear_lucky_charm.desc",
+    "zh_cn": "可叠放携带的随身符箓，穿戴时小幅提升攻击与吉运"
+  },
+  {
+    "key": "demo.title",
+    "zh_cn": "Pal.Rpg.Demo — 角色成长与装备配表集成验收"
+  },
+  {
+    "key": "demo.section.characters",
+    "zh_cn": "角色与成长曲线摘要"
+  },
+  {
+    "key": "demo.section.equipments",
+    "zh_cn": "装备目录摘要（6 槽覆盖）"
+  },
+  {
+    "key": "demo.status.loaded",
+    "zh_cn": "已通过 Pal.Gameplay.TableData 只读委托成功加载仓内导出 JSON"
+  },
+  {
+    "key": "demo.status.load_failed",
+    "zh_cn": "加载 TableData 导出 JSON 失败"
+  },
+  {
+    "key": "demo.label.universal",
+    "zh_cn": "通用"
+  },
+  {
+    "key": "demo.label.none",
+    "zh_cn": "无"
   }
 ]

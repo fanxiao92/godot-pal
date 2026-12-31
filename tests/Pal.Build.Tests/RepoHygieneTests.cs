@@ -402,12 +402,19 @@ public sealed class RepoHygieneTests : IAsyncLifetime
     [Fact]
     public async Task RetiredDirectoriesAndRetiredLiterals_Rejected()
     {
-        foreach (var retiredDir in new[] { "samples", "src/Pal.Game/Samples", "src/Pal.Core/Legacy", "tests/Pal.Game.Tests/Tests/Fixtures" })
+        foreach (var retiredDir in new[] { "src/Pal.Game/Samples", "src/Pal.Core/Legacy", "tests/Pal.Game.Tests/Tests/Fixtures" })
         {
             await ResetFixtureAsync();
             Directory.CreateDirectory(Path.Combine(_root, retiredDir.Replace('/', Path.DirectorySeparatorChar)));
             Assert.Contains("[hygiene:retired-dir]", Combined(await RunHygieneAsync()), StringComparison.Ordinal);
         }
+
+        // Top-level samples/ is an allowed Release 2.0 sample domain, and Godot scripts under samples/Pal.Rpg.Demo require paired .cs.uid.
+        await ResetFixtureAsync();
+        Put("samples/Pal.Rpg.Demo/Scripts/DemoMain.cs", "namespace Pal.Rpg.Demo; public sealed class DemoMain { }\n");
+        Assert.Contains("[hygiene:missing-cs-uid]", Combined(await RunHygieneAsync()), StringComparison.Ordinal);
+        Put("samples/Pal.Rpg.Demo/Scripts/DemoMain.cs.uid", "uid://demo0001\n");
+        Assert.Equal(0, (await RunHygieneAsync()).ExitCode);
 
         string[] retiredLiterals =
         [

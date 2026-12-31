@@ -271,7 +271,7 @@ public sealed class FakeRepoFixture : IDisposable
             throw new InvalidDataException("Invalid synthetic repository input.");
         var full = Path.GetFullPath(relative, directory);
         var parts = Path.GetRelativePath(root, full).Split(Path.DirectorySeparatorChar);
-        if (parts.Length < 2 || parts[0] is not ("src" or "tools" or "tests"))
+        if (parts.Length < 2 || parts[0] is not ("samples" or "src" or "tools" or "tests"))
             throw new InvalidDataException("Synthetic input escapes the repository.");
         var current = root;
         foreach (var part in parts)

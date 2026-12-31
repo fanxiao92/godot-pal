@@ -39,6 +39,8 @@ public sealed class TableDataLoaderTests
         Assert.NotEmpty(db.Items);
         Assert.NotEmpty(db.Shops);
         Assert.NotEmpty(db.CharacterGrowth);
+        Assert.NotEmpty(db.CharacterProgressionProfiles);
+        Assert.NotEmpty(db.Equipments);
     }
 
     [Fact]
@@ -73,11 +75,15 @@ public sealed class TableDataLoaderTests
         Assert.False(db.Items is Dictionary<string, ItemSpec>);
         Assert.False(db.Shops is Dictionary<string, ShopSpec>);
         Assert.False(db.CharacterGrowth is List<CharacterGrowthSpec>);
+        Assert.False(db.CharacterProgressionProfiles is Dictionary<string, CharacterProgressionProfileSpec>);
+        Assert.False(db.Equipments is Dictionary<string, EquipmentSpec>);
 
         Assert.Throws<NotSupportedException>(() => ((IDictionary<string, TextEntrySpec>)db.Texts).Clear());
         Assert.Throws<NotSupportedException>(() => ((IDictionary<string, GameplayTagEntrySpec>)db.GameplayTags).Clear());
         Assert.Throws<NotSupportedException>(() => ((IDictionary<string, ItemSpec>)db.Items).Clear());
         Assert.Throws<NotSupportedException>(() => ((IList<CharacterGrowthSpec>)db.CharacterGrowth).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IDictionary<string, CharacterProgressionProfileSpec>)db.CharacterProgressionProfiles).Clear());
+        Assert.Throws<NotSupportedException>(() => ((IDictionary<string, EquipmentSpec>)db.Equipments).Clear());
 
         ShopSpec firstShop = db.Shops.Values.First();
         Assert.False(firstShop.StockItemIds is List<string>);
@@ -221,7 +227,8 @@ public sealed class TableDataLoaderTests
 
         // CharacterGrowth level > 99
         var badLevelEx = Assert.Throws<TableDataLoadException>(() => TableDataTestFixtures.LoadInMemory(
-            characterGrowthJson: """[{"character_id":"hero_a","level":100,"exp_required":0,"max_hp":100,"max_mp":50,"atk":10,"def":10,"spd":10}]"""));
+            textsJson: texts,
+            characterGrowthJson: """[{"character_id":"hero_a","character_name_key":"k1","level":100,"exp_to_next":0,"max_hp":100,"max_mp":50,"attack":10,"magic_power":10,"defense":10,"dexterity":10,"flee_rate":10,"unlock_ability_ids":[]}]"""));
         Assert.Contains("level", badLevelEx.Message, StringComparison.Ordinal);
 
         // Shop buy_rate_percent > 300

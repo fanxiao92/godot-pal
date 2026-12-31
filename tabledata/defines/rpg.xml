@@ -14,6 +14,15 @@
     <var name="BattleUsable" alias="战斗可用" value="8"/>
   </enum>
 
+  <enum name="EquipSlot" comment="装备槽位（标准6槽枚举 + 中文别名）">
+    <var name="Head" alias="头戴" value="1" comment="头戴槽位"/>
+    <var name="Body" alias="身穿" value="2" comment="身穿槽位"/>
+    <var name="Shoulder" alias="披挂" value="3" comment="披挂槽位"/>
+    <var name="Hand" alias="手持" value="4" comment="手持槽位"/>
+    <var name="Feet" alias="脚穿" value="5" comment="脚穿槽位"/>
+    <var name="Wear" alias="佩戴" value="6" comment="佩戴槽位"/>
+  </enum>
+
   <bean name="ItemCategoryRow" comment="物品开集分类注册表条目（新增分类无需修改 C# 代码）">
     <var name="id" type="string" comment="分类ID"/>
     <var name="name_key" type="string#ref=l10n.TbText" comment="分类名称稳定文本键"/>
@@ -38,15 +47,29 @@
 
   <bean name="CharacterGrowthRow" comment="角色成长曲线表条目（无代理自增ID，采用 character_id+level 联合主键）">
     <var name="character_id" type="string" comment="角色ID"/>
+    <var name="character_name_key" type="string#ref=l10n.TbText" comment="角色显示名称稳定文本键"/>
     <var name="level" type="int#range=[1,99]" comment="等级"/>
-    <var name="exp_required" type="int#range=[0,9999999]" comment="升至该等级累计经验"/>
+    <var name="exp_to_next" type="int#range=[0,9999999]" comment="升至下一级所需经验（非满级须大于0，满级须为0）"/>
     <var name="max_hp" type="int#range=[1,99999]" comment="最大生命值"/>
     <var name="max_mp" type="int#range=[0,99999]" comment="最大真气值"/>
-    <var name="atk" type="int#range=[1,9999]" comment="攻击力"/>
-    <var name="def" type="int#range=[0,9999]" comment="防御力"/>
-    <var name="spd" type="int#range=[1,999]" comment="速度"/>
+    <var name="attack" type="int#range=[1,9999]" comment="攻击力"/>
+    <var name="magic_power" type="int#range=[0,9999]" comment="灵力"/>
+    <var name="defense" type="int#range=[0,9999]" comment="防御力"/>
+    <var name="dexterity" type="int#range=[1,9999]" comment="身法"/>
+    <var name="flee_rate" type="int#range=[0,9999]" comment="吉运"/>
+    <var name="unlock_ability_ids" type="(list#sep=;),string#ref=gas.TbAbility" comment="本级解锁的 GAS 能力ID列表"/>
   </bean>
   <table name="TbCharacterGrowth" value="CharacterGrowthRow" mode="list" index="character_id+level" input="rpg/character_growth.xlsx" comment="角色成长曲线表（联合唯一主键 character_id+level）"/>
+
+  <bean name="EquipmentRow" comment="装备定义表条目（主键 item_id 关联 TbItem，仅允许引用 Infinite 永久效果）">
+    <var name="item_id" type="string#ref=rpg.TbItem" comment="关联物品ID"/>
+    <var name="equip_slot" type="EquipSlot" comment="目标装备槽位"/>
+    <var name="effect_ids" type="(list#sep=;),string#ref=gas.TbEffect" comment="穿戴常驻 GAS 效果ID列表（必须全部为 Infinite）"/>
+    <var name="ability_ids" type="(list#sep=;),string#ref=gas.TbAbility" comment="穿戴授予 GAS 能力ID列表"/>
+    <var name="allowed_character_ids" type="(list#sep=;),string" comment="允许穿戴的角色ID列表（空表示不限角色）"/>
+    <var name="min_level" type="int#range=[1,99]" comment="最低穿戴等级要求"/>
+  </bean>
+  <table name="TbEquipment" value="EquipmentRow" input="rpg/equipments.csv" comment="装备定义表"/>
 
   <bean name="ShopRow" comment="商店主表条目">
     <var name="id" type="string" comment="商店ID"/>

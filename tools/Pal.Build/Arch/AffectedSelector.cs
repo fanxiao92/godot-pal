@@ -87,7 +87,7 @@ public static class AffectedSelector
     {
         // Validate the original segments before Path.GetFullPath can collapse traversal.
         var parts = project.Split('/');
-        if (parts[0] is not ("src" or "tools" or "tests") || project.Any(char.IsControl) ||
+        if (parts[0] is not ("samples" or "src" or "tools" or "tests") || project.Any(char.IsControl) ||
             parts.Any(p => p is "" or "." or ".." || p.Contains(':') || p.Contains('\\') || p.EndsWith('.') || p.EndsWith(' ')))
             throw new IOException("Expected a repository-relative project path without traversal.");
 
