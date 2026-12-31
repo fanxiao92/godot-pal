@@ -12,12 +12,40 @@
     "name_key": "tag.state.buff.focus.name"
   },
   {
+    "id": "State.Buff.DoubleStrike",
+    "name_key": "tag.state.buff.double_strike.name"
+  },
+  {
+    "id": "State.Buff.Defending",
+    "name_key": "tag.state.buff.defending.name"
+  },
+  {
     "id": "State.Boss.Enraged",
     "name_key": "tag.state.boss.enraged.name"
   },
   {
+    "id": "Ability.Element.Wind",
+    "name_key": "tag.ability.element.wind.name"
+  },
+  {
+    "id": "Ability.Element.Thunder",
+    "name_key": "tag.ability.element.thunder.name"
+  },
+  {
+    "id": "Ability.Element.Water",
+    "name_key": "tag.ability.element.water.name"
+  },
+  {
     "id": "Ability.Element.Fire",
     "name_key": "tag.ability.element.fire.name"
+  },
+  {
+    "id": "Ability.Element.Earth",
+    "name_key": "tag.ability.element.earth.name"
+  },
+  {
+    "id": "Ability.Element.Poison",
+    "name_key": "tag.ability.element.poison.name"
   },
   {
     "id": "Ability.Element.Heal",
@@ -42,5 +70,77 @@
   {
     "id": "Battle.Rule.NoItem",
     "name_key": "tag.battle.rule.no_item.name"
+  },
+  {
+    "id": "Battle.Immune.Element.Wind",
+    "name_key": "tag.battle.immune.element.wind.name"
+  },
+  {
+    "id": "Battle.Immune.Element.Thunder",
+    "name_key": "tag.battle.immune.element.thunder.name"
+  },
+  {
+    "id": "Battle.Immune.Element.Water",
+    "name_key": "tag.battle.immune.element.water.name"
+  },
+  {
+    "id": "Battle.Immune.Element.Fire",
+    "name_key": "tag.battle.immune.element.fire.name"
+  },
+  {
+    "id": "Battle.Immune.Element.Earth",
+    "name_key": "tag.battle.immune.element.earth.name"
+  },
+  {
+    "id": "Battle.Immune.Element.Poison",
+    "name_key": "tag.battle.immune.element.poison.name"
+  },
+  {
+    "id": "Battle.Weakness.Element.Wind",
+    "name_key": "tag.battle.weakness.element.wind.name"
+  },
+  {
+    "id": "Battle.Weakness.Element.Thunder",
+    "name_key": "tag.battle.weakness.element.thunder.name"
+  },
+  {
+    "id": "Battle.Weakness.Element.Water",
+    "name_key": "tag.battle.weakness.element.water.name"
+  },
+  {
+    "id": "Battle.Weakness.Element.Fire",
+    "name_key": "tag.battle.weakness.element.fire.name"
+  },
+  {
+    "id": "Battle.Weakness.Element.Earth",
+    "name_key": "tag.battle.weakness.element.earth.name"
+  },
+  {
+    "id": "Battle.Weakness.Element.Poison",
+    "name_key": "tag.battle.weakness.element.poison.name"
+  },
+  {
+    "id": "Battle.Resist.Element.Wind",
+    "name_key": "tag.battle.resist.element.wind.name"
+  },
+  {
+    "id": "Battle.Resist.Element.Thunder",
+    "name_key": "tag.battle.resist.element.thunder.name"
+  },
+  {
+    "id": "Battle.Resist.Element.Water",
+    "name_key": "tag.battle.resist.element.water.name"
+  },
+  {
+    "id": "Battle.Resist.Element.Fire",
+    "name_key": "tag.battle.resist.element.fire.name"
+  },
+  {
+    "id": "Battle.Resist.Element.Earth",
+    "name_key": "tag.battle.resist.element.earth.name"
+  },
+  {
+    "id": "Battle.Resist.Element.Poison",
+    "name_key": "tag.battle.resist.element.poison.name"
   }
 ]

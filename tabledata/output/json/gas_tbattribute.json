@@ -45,12 +45,93 @@
     "icon_path": "icons/placeholder_attr.tres"
   },
   {
+    "id": "MAG",
+    "name_key": "attr.mag.name",
+    "default_base_value": 10,
+    "min_value": 0,
+    "max_value": 9999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
     "id": "DEF",
     "name_key": "attr.def.name",
     "default_base_value": 10,
     "min_value": 0,
     "max_value": 9999,
     "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "SPD",
+    "name_key": "attr.spd.name",
+    "default_base_value": 10,
+    "min_value": 0,
+    "max_value": 999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "FLEE",
+    "name_key": "attr.flee.name",
+    "default_base_value": 10,
+    "min_value": 0,
+    "max_value": 999,
+    "clamp_base_value": false,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "RES_WIND",
+    "name_key": "attr.res_wind.name",
+    "default_base_value": 0,
+    "min_value": 0,
+    "max_value": 100,
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "RES_THUNDER",
+    "name_key": "attr.res_thunder.name",
+    "default_base_value": 0,
+    "min_value": 0,
+    "max_value": 100,
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "RES_WATER",
+    "name_key": "attr.res_water.name",
+    "default_base_value": 0,
+    "min_value": 0,
+    "max_value": 100,
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "RES_FIRE",
+    "name_key": "attr.res_fire.name",
+    "default_base_value": 0,
+    "min_value": 0,
+    "max_value": 100,
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "RES_EARTH",
+    "name_key": "attr.res_earth.name",
+    "default_base_value": 0,
+    "min_value": 0,
+    "max_value": 100,
+    "clamp_base_value": true,
+    "icon_path": "icons/placeholder_attr.tres"
+  },
+  {
+    "id": "RES_POISON",
+    "name_key": "attr.res_poison.name",
+    "default_base_value": 0,
+    "min_value": 0,
+    "max_value": 100,
+    "clamp_base_value": true,
     "icon_path": "icons/placeholder_attr.tres"
   }
 ]
