@@ -11,6 +11,8 @@ public static class DemoVerificationRegistry
         new InteractionSensorPullVerificationScenario(),
         new InteractionExternalCandidateVerificationScenario(),
         new InteractionDynamicConditionsVerificationScenario(),
+        new InteractionNodeLifecycleVerificationScenario(),
+        new InteractionUnloadRebuildVerificationScenario(),
         new InteractionValidationClosureVerificationScenario(),
     ];
 }

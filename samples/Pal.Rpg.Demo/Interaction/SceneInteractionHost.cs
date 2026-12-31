@@ -19,14 +19,17 @@ public partial class SceneInteractionHost : Node
     private readonly Dictionary<SubmissionKey, IReadOnlyList<InteractionCandidate>> _lastSubmittedCandidates = new();
     private readonly List<IInteractionSensorAdapter> _attachedSensors = [];
 
-    private InteractionSystem _system = new();
+    private InteractionSystem? _system;
     private long _nextRegistrationSequence;
+    private bool _isReady;
+    private bool _hasScannedOnce;
+    private bool _isUnloaded;
     private SceneInteractionValidationReport _lastValidationReport = SceneInteractionValidationReport.Empty;
 
     [Export]
     public bool AutoScanOnReady { get; set; } = true;
 
-    public InteractionSystem System => _system;
+    public InteractionSystem System => _system ??= new InteractionSystem();
 
     public SceneInteractionValidationReport LastValidationReport => _lastValidationReport;
 
@@ -42,14 +45,23 @@ public partial class SceneInteractionHost : Node
 
         if (ReferenceEquals(_system, system))
         {
+            _isUnloaded = false;
             return;
         }
 
         _registeredByNode.Clear();
         _registeredById.Clear();
         _lastSubmittedCandidates.Clear();
+        _hasScannedOnce = false;
+        _isUnloaded = false;
         NotifySensorsClearRawOverlaps();
         _system = system;
+    }
+
+    public override void _EnterTree()
+    {
+        base._EnterTree();
+        _isUnloaded = false;
     }
 
     public override void _Ready()
@@ -62,6 +74,8 @@ public partial class SceneInteractionHost : Node
             return;
         }
 
+        _isReady = true;
+        _isUnloaded = false;
         if (AutoScanOnReady)
         {
             ScanAndRegisterScene();
@@ -70,9 +84,10 @@ public partial class SceneInteractionHost : Node
 
     public override void _ExitTree()
     {
+        _isReady = false;
         if (!Engine.IsEditorHint())
         {
-            ClearHost(clearInteractionSystem: false);
+            UnloadCleanup();
         }
 
         base._ExitTree();
@@ -128,46 +143,54 @@ public partial class SceneInteractionHost : Node
         }
 
         PruneStaleRegistrations();
+        _hasScannedOnce = true;
+        _isUnloaded = false;
 
         List<SceneInteractableNode> nodes = CollectManagedNodes(excludeNode: null);
         for (int i = 0; i < nodes.Count; i++)
         {
-            SceneInteractableNode node = nodes[i];
-            InteractableSpec spec = node.ToSpec();
-            InteractionValidationReport specReport = InteractableSpecValidator.Validate(spec);
-            if (!specReport.IsValid)
-            {
-                continue;
-            }
-
-            if (_registeredByNode.TryGetValue(node, out RegisteredNodeEntry existingEntry)
-                && existingEntry.Id == spec.InteractableId
-                && _system.IsRegistered(existingEntry.Id))
-            {
-                continue;
-            }
-
-            if (_registeredById.TryGetValue(spec.InteractableId, out SceneInteractableNode? owner)
-                && !ReferenceEquals(owner, node))
-            {
-                continue;
-            }
-
-            if (_system.IsRegistered(spec.InteractableId))
-            {
-                continue;
-            }
-
-            InteractionResult registerResult = _system.RegisterInteractable(spec, CreateOptionProviderFor(node));
-            if (registerResult.IsSuccess)
-            {
-                long sequence = ++_nextRegistrationSequence;
-                _registeredByNode[node] = new RegisteredNodeEntry(spec.InteractableId, sequence);
-                _registeredById[spec.InteractableId] = node;
-            }
+            TryRegisterManagedNode(nodes[i]);
         }
 
         return ValidateScene();
+    }
+
+    private void TryRegisterManagedNode(SceneInteractableNode node)
+    {
+        InteractableSpec spec = node.ToSpec();
+        InteractionValidationReport specReport = InteractableSpecValidator.Validate(spec);
+        if (!specReport.IsValid)
+        {
+            return;
+        }
+
+        InteractionSystem system = System;
+
+        if (_registeredByNode.TryGetValue(node, out RegisteredNodeEntry existingEntry)
+            && existingEntry.Id == spec.InteractableId
+            && system.IsRegistered(existingEntry.Id))
+        {
+            return;
+        }
+
+        if (_registeredById.TryGetValue(spec.InteractableId, out SceneInteractableNode? owner)
+            && !ReferenceEquals(owner, node))
+        {
+            return;
+        }
+
+        if (system.IsRegistered(spec.InteractableId))
+        {
+            return;
+        }
+
+        InteractionResult registerResult = system.RegisterInteractable(spec, CreateOptionProviderFor(node));
+        if (registerResult.IsSuccess)
+        {
+            long sequence = ++_nextRegistrationSequence;
+            _registeredByNode[node] = new RegisteredNodeEntry(spec.InteractableId, sequence);
+            _registeredById[spec.InteractableId] = node;
+        }
     }
 
     /// <summary>
@@ -219,10 +242,13 @@ public partial class SceneInteractionHost : Node
             return InteractionResult.Failure(InteractionFailureReason.InvalidSpec, reason);
         }
 
+        InteractionSystem system = System;
+        _isUnloaded = false;
+
         bool conflictsWithManagedPeer = _registeredById.TryGetValue(spec.InteractableId, out SceneInteractableNode? existingOwner)
             && !ReferenceEquals(existingOwner, node);
         bool conflictsWithExternalRegistration = (!hadExisting || existingEntry.Id != spec.InteractableId)
-            && _system.IsRegistered(spec.InteractableId);
+            && system.IsRegistered(spec.InteractableId);
 
         if (conflictsWithManagedPeer || conflictsWithExternalRegistration)
         {
@@ -243,7 +269,7 @@ public partial class SceneInteractionHost : Node
             RemoveRegistrationRecord(node, existingEntry);
         }
 
-        InteractionResult registerResult = _system.RegisterInteractable(spec, CreateOptionProviderFor(node));
+        InteractionResult registerResult = system.RegisterInteractable(spec, CreateOptionProviderFor(node));
         if (registerResult.IsSuccess)
         {
             long sequence = hadExisting && existingEntry.Id == spec.InteractableId
@@ -275,17 +301,52 @@ public partial class SceneInteractionHost : Node
     }
 
     /// <summary>
-    /// Clears all registrations managed by this host. When <paramref name="clearInteractionSystem"/> is
-    /// <see langword="true"/>, delegates directly to <see cref="InteractionSystem.Clear"/> so monotonic
-    /// request/session handles remain strictly increasing across scene rebuilds.
+    /// Performs full idempotent stage-unload teardown: disconnects all managed node registries,
+    /// clears and detaches/disposes all attached sensor adapters (releasing Godot signal bindings),
+    /// clears cached candidate submissions, and invokes <see cref="InteractionSystem.Clear"/> so all
+    /// surviving pending requests and active sessions receive <see cref="InteractionSessionStatus.Invalidated"/>
+    /// while monotonic handle sequences keep advancing without resetting.
     /// </summary>
-    public void ClearHost(bool clearInteractionSystem = false)
+    public void UnloadCleanup()
     {
+        if (_isUnloaded)
+        {
+            return;
+        }
+
+        _isUnloaded = true;
+        ClearHostCore(clearInteractionSystem: true, detachAndDisposeSensors: true);
+    }
+
+    /// <summary>
+    /// Clears all registrations managed by this host and resets cached sensor overlaps.
+    /// When <paramref name="clearInteractionSystem"/> is <see langword="true"/> (default), delegates
+    /// directly to <see cref="InteractionSystem.Clear"/> so monotonic request/session handles remain
+    /// strictly increasing across scene rebuilds.
+    /// </summary>
+    public void ClearHost(bool clearInteractionSystem = true) =>
+        ClearHostCore(clearInteractionSystem, detachAndDisposeSensors: false);
+
+    private void ClearHostCore(bool clearInteractionSystem, bool detachAndDisposeSensors)
+    {
+        _hasScannedOnce = false;
+
+        if (detachAndDisposeSensors)
+        {
+            DetachAndDisposeSensors();
+        }
+        else
+        {
+            NotifySensorsClearRawOverlaps();
+        }
+
+        _lastSubmittedCandidates.Clear();
+
         if (clearInteractionSystem)
         {
             _registeredByNode.Clear();
             _registeredById.Clear();
-            _system.Clear();
+            _system?.Clear();
         }
         else if (_registeredByNode.Count > 0)
         {
@@ -295,17 +356,17 @@ public partial class SceneInteractionHost : Node
             _registeredByNode.Clear();
             _registeredById.Clear();
 
-            for (int i = 0; i < ordered.Count; i++)
+            if (_system is not null)
             {
-                _ = _system.UnregisterInteractable(ordered[i].Value.Id);
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    _ = _system.UnregisterInteractable(ordered[i].Value.Id);
+                }
             }
         }
 
-        _lastSubmittedCandidates.Clear();
-        NotifySensorsClearRawOverlaps();
-
         _lastValidationReport = SceneInteractionValidationReport.Empty;
-        if (IsInsideTree())
+        if (IsInsideTree() && !IsSelfOrAncestorQueuedForDeletion())
         {
             UpdateConfigurationWarnings();
         }
@@ -314,14 +375,16 @@ public partial class SceneInteractionHost : Node
     public bool IsNodeRegistered(SceneInteractableNode node)
     {
         ArgumentNullException.ThrowIfNull(node);
-        return _registeredByNode.TryGetValue(node, out RegisteredNodeEntry entry)
+        return _system is not null
+            && _registeredByNode.TryGetValue(node, out RegisteredNodeEntry entry)
             && _system.IsRegistered(entry.Id);
     }
 
     public bool TryGetRegistrationSequence(SceneInteractableNode node, out long sequence)
     {
         ArgumentNullException.ThrowIfNull(node);
-        if (_registeredByNode.TryGetValue(node, out RegisteredNodeEntry entry)
+        if (_system is not null
+            && _registeredByNode.TryGetValue(node, out RegisteredNodeEntry entry)
             && _system.IsRegistered(entry.Id))
         {
             sequence = entry.Sequence;
@@ -336,7 +399,8 @@ public partial class SceneInteractionHost : Node
         InteractableId interactableId,
         [NotNullWhen(true)] out SceneInteractableNode? node)
     {
-        if (interactableId.IsValid
+        if (_system is not null
+            && interactableId.IsValid
             && _registeredById.TryGetValue(interactableId, out SceneInteractableNode? found)
             && GodotObject.IsInstanceValid(found)
             && !found.IsQueuedForDeletion()
@@ -352,7 +416,7 @@ public partial class SceneInteractionHost : Node
 
     public IReadOnlyList<SceneInteractableNode> GetRegisteredNodes()
     {
-        if (_registeredByNode.Count == 0)
+        if (_system is null || _registeredByNode.Count == 0)
         {
             return [];
         }
@@ -386,6 +450,11 @@ public partial class SceneInteractionHost : Node
     public IReadOnlyList<InteractionCandidate> BuildCandidates(IEnumerable<SceneInteractableNode> nodes)
     {
         ArgumentNullException.ThrowIfNull(nodes);
+
+        if (_system is null)
+        {
+            return [];
+        }
 
         var candidates = new List<InteractionCandidate>();
         foreach (SceneInteractableNode? node in nodes)
@@ -435,6 +504,11 @@ public partial class SceneInteractionHost : Node
         if (!Enum.IsDefined(source))
         {
             throw new ArgumentOutOfRangeException(nameof(source), source, "InteractionSource must be a defined value.");
+        }
+
+        if (_system is null)
+        {
+            return [];
         }
 
         var seenIds = new HashSet<InteractableId>();
@@ -526,7 +600,7 @@ public partial class SceneInteractionHost : Node
             _lastSubmittedCandidates[new SubmissionKey(interactorId, source)] = submitted;
         }
 
-        InteractionResult<InteractionSelectionSnapshot> selectionResult = _system.UpdateSelection(interactorId, source, submitted);
+        InteractionResult<InteractionSelectionSnapshot> selectionResult = System.UpdateSelection(interactorId, source, submitted);
         return new SceneInteractionSyncResult(interactorId, source, submitted, selectionResult);
     }
 
@@ -587,7 +661,7 @@ public partial class SceneInteractionHost : Node
         InteractorId interactorId,
         InteractionSource source,
         InteractionOptionId? optionId = null) =>
-        _system.RequestFocusedInteraction(interactorId, source, optionId);
+        System.RequestFocusedInteraction(interactorId, source, optionId);
 
     internal IReadOnlyList<SceneInteractionDiagnostic> GetDuplicateIdDiagnosticsFor(
         SceneInteractableNode target,
@@ -647,8 +721,38 @@ public partial class SceneInteractionHost : Node
         ];
     }
 
+    internal void HandleNodeReady(SceneInteractableNode node)
+    {
+        if (Engine.IsEditorHint()
+            || _isUnloaded
+            || !_isReady
+            || (!AutoScanOnReady && !_hasScannedOnce)
+            || IsSelfOrAncestorQueuedForDeletion()
+            || !GodotObject.IsInstanceValid(node)
+            || node.IsQueuedForDeletion()
+            || !IsManagedNode(node))
+        {
+            return;
+        }
+
+        PruneStaleRegistrations();
+        TryRegisterManagedNode(node);
+        _lastValidationReport = ValidateSceneCore(excludeNode: null);
+    }
+
     internal void HandleNodeExitingTree(SceneInteractableNode node)
     {
+        if (_isUnloaded)
+        {
+            return;
+        }
+
+        if (!Engine.IsEditorHint() && IsSelfOrAncestorQueuedForDeletion())
+        {
+            UnloadCleanup();
+            return;
+        }
+
         if (!Engine.IsEditorHint()
             && _registeredByNode.TryGetValue(node, out RegisteredNodeEntry entry))
         {
@@ -829,7 +933,7 @@ public partial class SceneInteractionHost : Node
             _registeredById.Remove(entry.Id);
         }
 
-        _ = _system.UnregisterInteractable(entry.Id);
+        _ = _system?.UnregisterInteractable(entry.Id);
     }
 
     private void PruneStaleRegistrations()
@@ -871,6 +975,43 @@ public partial class SceneInteractionHost : Node
         {
             _attachedSensors[i].ClearRawOverlaps();
         }
+    }
+
+    private void DetachAndDisposeSensors()
+    {
+        if (_attachedSensors.Count == 0)
+        {
+            return;
+        }
+
+        IInteractionSensorAdapter[] snapshot = _attachedSensors.ToArray();
+        _attachedSensors.Clear();
+
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            IInteractionSensorAdapter sensor = snapshot[i];
+            sensor.ClearRawOverlaps();
+            if (sensor is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+    }
+
+    private bool IsSelfOrAncestorQueuedForDeletion()
+    {
+        Node? cursor = this;
+        while (cursor is not null && GodotObject.IsInstanceValid(cursor))
+        {
+            if (cursor.IsQueuedForDeletion())
+            {
+                return true;
+            }
+
+            cursor = cursor.GetParent();
+        }
+
+        return false;
     }
 
     private static InteractionOptionProvider CreateOptionProviderFor(SceneInteractableNode node) =>
