@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | **静态与架构护栏** | `make check-arch` / `make lint` | 纯 .NET | 全仓工程元检查与护栏防拆除（`ProjectGuardrailChecker`）、仓库卫生（Git 根目录白名单/断链/私有路径/UID 配对）、`affected-map.json` 自检、能力/消费账本零漂移、Roslyn 编译期护栏（`RS0030` + `PAL0001`–`PAL0017`）与资源 Lint |
 | **影响分析** | `make affected` | 按实际等级 | 根据 Git 差异、`.csproj` 反向依赖闭包和 `tests/affected-map.json` 解释候选范围；未准入的代码变更仍跑全量 |
-| **纯 .NET 单元测试** | `make unit` / `make ci-dotnet` | 纯 .NET | `Pal.Core`、`Pal.Gameplay.GAS`、`Pal.Gameplay.Inventory`、`Pal.Gameplay.TableData`、`Pal.Rpg`、`Pal.BattleSolver`、`Pal.Extract`、`Pal.Build`、`Pal.Analyzers` 纯逻辑与 CLI 集成行为（含覆盖率与守卫） |
+| **纯 .NET 单元测试** | `make unit` / `make ci-dotnet` | 纯 .NET | `Pal.Core`、`Pal.Gameplay.GAS`、`Pal.Gameplay.Inventory`、`Pal.Gameplay.Narrative`、`Pal.Gameplay.TableData`、`Pal.Rpg`、`Pal.BattleSolver`、`Pal.Extract`、`Pal.Build`、`Pal.Analyzers` 纯逻辑与 CLI 集成行为（含覆盖率与守卫） |
 | **配表管线生成与门禁** | `make tabledata-gen` / `make check-tabledata` | 纯 .NET（随仓 Luban） | 混合源表（`.xlsx`/CSV/JSON）跨表外键/范围/路径/联合主键校验、UTF-8 无 BOM LF 规范化、连续双跑逐字节确定性与已提交产物零漂移（详见[配表实操约定](tabledata-authoring.md)） |
 | **无版权引擎测试** | `make ci-prepare` / `make ci-game`（或 `make game`） | 固定版 Godot headless | 基于 `SyntheticCampaignFixture` 走完 11 必选域离线导入与完整 GdUnit4 游戏测试套件，无需任何真实版权素材 |
 | **本地实机 GPU E2E** | `make e2e` | 本地 GPU + 外部只读双 `.pck` | 真实 98 柔情版资产渲染、YAML 端到端剧情/战斗/存读档闭环、运行时消费探针硬门禁（`consumed-assets.json`）及视觉基线比对 |
@@ -52,10 +52,10 @@ make report FROM=.artifacts/selected FORMAT=summary
 | 入口 | 实际职责 |
 | --- | --- |
 | `make affected` | L0 检查单元边界、全仓卫生（含 LFS、断链）及映射。仅可信空差异或明确免测的文档变更可止于 L0。L1 基础回归、L2 业务集合是候选范围；当前没有模块获准减测。未准入、风险未知、强制全量或历史不可信时执行 L3。 |
-| `make full` / `make affected ARGS=--all` | L3：L0、能力及资产账本零漂移、`check-tabledata`、独立 `GodotPal.sln` 构建、资源 Lint、九个纯 .NET 单元项目（含 GAS、Inventory、TableData、Rpg、分析器和 Pal.Build）、Extract / Solver 集成、Prepare 和全量无版权 Game。`test all` 仍是 `test full` 别名。 |
+| `make full` / `make affected ARGS=--all` | L3：L0、能力及资产账本零漂移、`check-tabledata`、独立 `GodotPal.sln` 构建、资源 Lint、十个纯 .NET 单元项目（含 GAS、Inventory、Narrative、TableData、Rpg、分析器和 Pal.Build）、Extract / Solver 集成、Prepare 和全量无版权 Game。`test all` 仍是 `test full` 别名。 |
 | `make check-arch` | L0、账本、分析器测试（核对 TRX）、解决方案构建；不代替带 `Lint.targets` 和 PAL0007 的专用重建。 |
 | `make ci-preflight` | 独立执行 L0 三项预检并记录计划和实跑证据，不运行账本或测试；不向后续 Job 传递本地通过声明。 |
-| `make ci-dotnet` | 在自己的检出中独立做 L0、账本、`check-tabledata`、`GodotPal.sln` 构建、九个纯 .NET 单元项目带覆盖率、两个纯 .NET 集成项目；其中包括资源 Lint 契约测试，不代替实际 Lint 重建。 |
+| `make ci-dotnet` | 在自己的检出中独立做 L0、账本、`check-tabledata`、`GodotPal.sln` 构建、十个纯 .NET 单元项目带覆盖率、两个纯 .NET 集成项目；其中包括资源 Lint 契约测试，不代替实际 Lint 重建。 |
 | `make ci-prepare` / `make ci-game` | 各自做专用资源 Lint，再分别执行受锁 Prepare / Game；三项 CI 均生成 JUnit 与 Markdown。独立 Job 各自取证，不共享本地结果。 |
 | `make unit` / `make integration` / `make game` | `PROJECT`（前两项）、`CATEGORY`（Game）、`FILTER` 用于最小复现，不能代表全量。`make e2e`、`make ui-qa` 仍是本机独立验收。 |
 

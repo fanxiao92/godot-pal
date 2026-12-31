@@ -29,13 +29,14 @@
 - **`src/Pal.Core`**：纯 .NET 核心领域库。承载多场景世界状态（`DynamicEventWorld`）、`trigger`/`auto` 脚本解释器（`SharedScriptInterpreter` / `TriggerScriptSession`）、经典战斗状态机（`ClassicBattleSession` / `BattleSession`）、原版 LCG（`OriginalBattleRandom`）、跨场景稀疏增量存档（`PlayerSaveRestorePlan`）、RIX/OPL2 实时音频合成（`RixSequencer` / `Opl2Synth`）、RNG 过场解码及路径脱敏（`LogPathRedactor`）。
 - **`src/Pal.Gameplay.GAS`**：独立纯 .NET 游戏能力子系统库（`GameplayTag` / `GameplayTagSet` / `GameplayTagQuery` / `GameplayTagCatalog`、`AttributeSetDefinition` / `AttributeSet`、`AbilitySystem`），零 `GodotSharp` 与游戏业务工程依赖，按统一纯 .NET Library 方式交付（见 [ADR-0023](docs/adr/0023-standalone-gameplay-library-layout-and-guardrails.md) 与 [ADR-0028](docs/adr/0028-standalone-library-delivery-and-unified-sample-demo.md)）。
 - **`src/Pal.Gameplay.Inventory`**：独立纯 .NET 库存子系统库（纯依赖反转物品契约 `IInventoryItem` / `InventoryItemStack`、与容器解耦的物品目录与离线校验、稳定槽位容器与复合操作一致性），零 `GodotSharp`、零游戏业务工程及零跨库依赖（见 [ADR-0023](docs/adr/0023-standalone-gameplay-library-layout-and-guardrails.md) 与 [ADR-0028](docs/adr/0028-standalone-library-delivery-and-unified-sample-demo.md)）。
+- **`src/Pal.Gameplay.Narrative`**：独立纯 .NET 剧情脚本内核库（基于锁定版本 `YarnSpinner` / `YarnSpinner.Compiler` `3.3.2` 的纯内存多文档合批编译、不可变节点元数据导出与内置 `Utility.TagLines` 稳定文本键打标、游戏无关命令/查询/动态绑定 Schema 注册表、两层离线静态校验管线、单线程拉取式 `NarrativeStepper`、三态 Skip 及动态绑定 `FailLoud`/`SafeFallback` 失败策略），零 `GodotSharp`、零游戏业务工程及零跨库依赖（见 [ADR-0023](docs/adr/0023-standalone-gameplay-library-layout-and-guardrails.md) 与 [ADR-0028](docs/adr/0028-standalone-library-delivery-and-unified-sample-demo.md)）。
 - **`src/Pal.BattleSolver`**：纯 .NET 离线战斗求解库。复用 `Pal.Core` 无头战斗执行器进行确定性束搜索、生成近失轨迹诊断与离线装备换装假设推演。
 - **`src/Pal.Game`**：Godot .NET 运行时客户端。唯一命令行入口为 `GameStartup`；负责外部双 `.pck` 挂载与 11 域启动硬校验、320×200 索引调色板分层渲染（`PalLutPaletteController` / `PalUiBoxDrawer` / `PalIndexedTextBuffer`）、点阵字库渲染（`PalDialogueFont`）、音频输出、输入映射与 E2E 驱动。
 - **`tools/Pal.Build`**：跨平台统一工程前端。封装测试分层编排、多 worktree 并发护栏锁、架构与仓库卫生检查（`ProjectGuardrailChecker` / `RepoHygieneChecker`）、固定版 Godot 管理、资产打包/审计、纯 .NET 只读世界巡检与 Win64 空壳打包。
 - **`tools/Pal.Extract`**：离线资产与数据工具链。解析原版 98 柔情版 15 个 MKF 归档与词表/消息表，执行忠实低层脚本转写、实料准备闭环审计（`Win95AssetBaseline` / `CampaignClosureAuditor`）以及能力与资产消费账本实时导出（`CapabilityLedgerExporter` / `AssetConsumptionRegistry`）。
 - **`tools/Pal.BattleSolver.Cli`**：离线战斗求解命令行包装器，对外契约见 [tools/Pal.BattleSolver.Cli/README.md](tools/Pal.BattleSolver.Cli/README.md)。
 - **`tools/Pal.Analyzers`**：Roslyn 编译期护栏分析器，将核心边界规则（如禁用 `OS.GetCmdlineArgs`、禁用原始二进制日志载荷、禁止 Godot 节点生命周期误用）固化为编译错误。
-- **`tests/`**：按依赖严格分层的测试套件——纯 .NET 单元与集成测试（`Pal.Core.UnitTests`、`Pal.Gameplay.GAS.UnitTests`、`Pal.Gameplay.Inventory.UnitTests`、`Pal.BattleSolver.*`、`Pal.Extract.*`、`Pal.Build.Tests`、`Pal.Analyzers.Tests`）、离线准备测试（`Pal.Prepare.Tests`）以及独立 GdUnit4 游戏测试工程（`Pal.Game.Tests`）。
+- **`tests/`**：按依赖严格分层的测试套件——纯 .NET 单元与集成测试（`Pal.Core.UnitTests`、`Pal.Gameplay.GAS.UnitTests`、`Pal.Gameplay.Inventory.UnitTests`、`Pal.Gameplay.Narrative.UnitTests`、`Pal.BattleSolver.*`、`Pal.Extract.*`、`Pal.Build.Tests`、`Pal.Analyzers.Tests`）、离线准备测试（`Pal.Prepare.Tests`）以及独立 GdUnit4 游戏测试工程（`Pal.Game.Tests`）。
 
 ## 3. Architectural Invariants
 
